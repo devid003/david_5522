@@ -3671,6 +3671,12 @@ async def join_submit(request):
     if not ok:
         flash(request, "That username is taken. Tap Open tutorials again for a new code and try another name.")
         return redirect("/join")
+    # Audit successful one-time website signup-code redemption with server-observed IP.
+    # The consumed signup code itself is never stored in this log.
+    platform, browser, device, ua = _login_device_details(request)
+    await run(db.add_device_log, platform, browser, device, "web_signup_code_redeemed",
+              f"Website signup code redeemed; Discord user {uid} ({dname}) linked to member {username}",
+              "/join", ua, _client_ip(request))
     request.session["member"] = username
     return redirect("/watch")
 
