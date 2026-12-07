@@ -6878,8 +6878,9 @@ async def _whop_campaign_monitor():
                     except ValueError:
                         pass
                 wait = min(wait, 24 * 3600)   # re-check at least daily in case the plan was upgraded
-                _WHOP_MONITOR_STATUS.update(last_error="Monthly scraper quota used up; paused until it renews"
-                                            + (f" ({m.group(1)[:10]})" if m else ""))
+                paused = ("Monthly scraper quota used up (1000 requests). Paused until it renews"
+                          + (f" on {m.group(1)[:10]}" if m else "") + "; no more requests are sent until then.")
+                _WHOP_MONITOR_STATUS.update(last_error=paused, last_attempt_error=paused)
                 log.warning("Whop scraper quota used up; next try in %d min", wait // 60)
                 await asyncio.sleep(wait)
                 continue
