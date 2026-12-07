@@ -878,6 +878,59 @@ async def whop_access_save(request):
     flash(request, "Whop redeem access settings saved. Members will receive this role after successful redemption.")
     return redirect(f"/codes?guild_id={gid}")
 
+async def web_access_redeem(request):
+    """Website redemption alternative for owner-issued, Discord-ID-bound access codes.
+    Only this route records the browser/server-observed IP; Discord redemptions have no IP API."""
+    if request.method == "GET":
+        csrf = csrf_token(request)
+        flash_msg = request.session.pop("flash", None)
+        page = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Redeem access key</title><body style="margin:0;background:#0b1020;color:#edf2ff;font:16px system-ui;display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box">
+<main style="width:min(520px,100%);background:#151d32;border:1px solid #34415f;border-radius:18px;padding:28px;box-sizing:border-box">
+<h1>Redeem access key</h1><p>Enter the one-time key issued to your Discord account. Your key must be assigned to the Discord ID you enter.</p>"""
+        if flash_msg:
+            page += "<p style='padding:12px;background:#25314b;border-radius:10px'>" + html_escape(str(flash_msg)) + "</p>"
+        page += """<form method="post" action="/redeem"><input type="hidden" name="csrf" value=""" + json.dumps(csrf) + """>
+<label>Discord User ID<br><input name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" required style="width:100%;padding:12px;margin:8px 0 16px;box-sizing:border-box"></label>
+<label>One-time access key<br><input name="code" maxlength="40" autocomplete="one-time-code" required style="width:100%;padding:12px;margin:8px 0 18px;box-sizing:border-box"></label>
+<button style="width:100%;padding:13px;border:0;border-radius:10px;background:#5268e8;color:white;font-weight:700">Redeem key</button></form>
+<p><a style="color:#aab4ff" href="/members/login">Member login</a></p></main></body></html>"""
+        return HTMLResponse(page, headers={"Cache-Control":"no-store"})
+    form, resp = await public_post(request)
+    if resp:
+        return resp
+    ip = _client_ip(request)
+    if _too_many("access-redeem:" + ip, limit=6, window=300):
+        flash(request, "Too many attempts. Wait five minutes and try again.")
+        return redirect("/redeem")
+    raw_uid = str(form.get("discord_id", "")).strip()
+    if not raw_uid.isdigit() or not 15 <= len(raw_uid) <= 22:
+        flash(request, "Enter a valid Discord User ID.")
+        return redirect("/redeem")
+    uid = int(raw_uid)
+    code = str(form.get("code", "")).strip()
+    norm = security.normalize_access_code(code)
+    binding = await run(db.access_code_binding, security._hash_code(norm))
+    if binding is None:
+        flash(request, "That key is invalid, expired, or already redeemed.")
+        return redirect("/redeem")
+    bound_uid, gid = binding
+    if not bound_uid or bound_uid != uid:
+        flash(request, "This key is not assigned to the Discord ID entered. Use the account it was issued to.")
+        return redirect("/redeem")
+    if not gid:
+        flash(request, "This key has no server assignment. Ask the owner to issue a server-specific key.")
+        return redirect("/redeem")
+    try:
+        target = discord_bot.bot.get_user(uid) or await discord_bot.bot.fetch_user(uid)
+        display_name = str(target)
+    except Exception:
+        display_name = str(uid)
+    ok, message, number = await run(security.redeem_access_code_sync, code, uid, display_name, gid, ip)
+    flash(request, message if ok else message)
+    return redirect("/redeem")
+
+
 async def redeem_logcat_page(request):
     """Admin-only web view of successful access-code redemptions."""
     if not authed(request):
@@ -6784,6 +6837,7 @@ app = Starlette(
         Route("/codes/log/save", codes_log_save, methods=["POST"]),
         Route("/codes/whop-access/save", whop_access_save, methods=["POST"]),
         Route("/redeem-logcat", redeem_logcat_page),
+        Route("/redeem", web_access_redeem, methods=["GET", "POST"]),
         Route("/codes/new", codes_new, methods=["POST"]),
         Route("/codes/delete", codes_delete, methods=["POST"]),
         Route("/codes/panel", codes_panel_post, methods=["POST"]),
