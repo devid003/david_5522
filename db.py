@@ -211,6 +211,7 @@ class AccessCode(Base):
     used_by_name: Mapped[str] = mapped_column(String(120), default="")
     used_by_number: Mapped[int] = mapped_column(Integer, default=0)
     used_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -946,7 +947,7 @@ def add_access_code(code_hash: str, label: str, guild_id: int, for_uid: int = 0)
         return row.id
 
 
-def redeem_access_code(code_hash: str, uid: int, name: str, max_age_seconds: int = 0) -> str:
+def redeem_access_code(code_hash: str, uid: int, name: str, max_age_seconds: int = 0, ip_address: str = "") -> str:
     """Try to redeem a code. Returns 'ok', 'used', 'expired', or 'invalid'."""
     with Session.begin() as s:
         row = s.scalars(select(AccessCode).where(AccessCode.code_hash == code_hash)).first()
@@ -962,7 +963,17 @@ def redeem_access_code(code_hash: str, uid: int, name: str, max_age_seconds: int
         row.used_by_uid = uid
         row.used_by_name = (name or "")[:120]
         row.used_at = utcnow()
+        row.ip_address = (ip_address or "")[:64]
         return "ok"
+
+
+def access_code_binding(code_hash: str):
+    """Return only target Discord UID and guild for a hashed code; never expose the code."""
+    with Session() as s:
+        row = s.scalars(select(AccessCode).where(AccessCode.code_hash == code_hash)).first()
+        if row is None or row.used_at is not None:
+            return None
+        return int(row.for_uid or 0), int(row.guild_id or 0)
 
 
 def delete_registration(guild_id: int, user_id: int) -> bool:
