@@ -195,12 +195,69 @@ async def _send_redeem_log(interaction: discord.Interaction, raw_code: str, numb
                     f"Discord Name: {interaction.user}\nDiscord ID: {interaction.user.id}"), inline=False)
     embed.add_field(name="Key Information", value=(f"Key: `{masked}`\nStatus: `USED`\n" +
                     f"Member ID: `ID{number:04d}`"), inline=False)
-    embed.add_field(name="Result", value="Successfully redeemed", inline=False)
+    ip = getattr(interaction, "redeem_ip", "")
+    embed.add_field(name="Result", value="Successfully redeemed" + (f" on the website\nIP address: `{ip}`" if ip else " in Discord (no IP: Discord doesn't share it)"), inline=False)
     embed.set_footer(text="$yndicate Security Logs")
     try:
         await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException) as exc:
         log.warning("Could not post redeem Logcat to channel %s: %s", channel_id, exc)
+
+
+import hashlib as _hashlib
+import hmac as _hmac
+import time as _time
+import types as _types
+
+REDEEM_LINK_TTL = 1800
+
+
+def _redeem_sig(gid: int, uid: int, ts: int) -> str:
+    return _hmac.new(security._CODE_KEY, f"redeem:{gid}:{uid}:{ts}".encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+def web_redeem_link(gid: int, uid: int) -> str:
+    """A personal website redeem link (the website records the member's IP; Discord never shows it)."""
+    base = security.PUBLIC_URL
+    if not base:
+        return ""
+    ts = int(_time.time())
+    return f"{base}/redeem?u={uid}&g={gid}&ts={ts}&t={_redeem_sig(gid, uid, ts)}"
+
+
+def check_redeem_link(gid: int, uid: int, ts: int, sig: str) -> bool:
+    if not (gid and uid and ts and sig) or _time.time() - ts > REDEEM_LINK_TTL or ts > _time.time() + 60:
+        return False
+    return _hmac.compare_digest(_redeem_sig(gid, uid, ts), sig)
+
+
+async def after_web_redeem(gid: int, uid: int, raw_code: str, number: int, ip: str = "") -> str:
+    """The same follow-up as a Discord redeem: ID nickname, Whop access role, redeem log post."""
+    guild = bot.get_guild(gid)
+    if guild is None:
+        return ""
+    member = guild.get_member(uid)
+    if member is None:
+        try:
+            member = await guild.fetch_member(uid)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return ""
+    note = ""
+    if number:
+        try:
+            await security.set_member_number_nick(gid, uid, member.display_name, number)
+        except Exception:
+            log.exception("Could not set nickname after website redeem for %s", uid)
+    fake = _types.SimpleNamespace(guild_id=gid, guild=guild, user=member, redeem_ip=ip)
+    try:
+        await _send_redeem_log(fake, raw_code, number)
+    except Exception:
+        log.exception("Redeem log failed after website redeem")
+    try:
+        note = await _grant_whop_access_role(fake)
+    except Exception:
+        log.exception("Whop role failed after website redeem")
+    return note
 
 
 class AccessCodeModal(discord.ui.Modal):
@@ -334,7 +391,27 @@ async def on_interaction(interaction: discord.Interaction):
     # Verification-role and already-approved checks run after the modal is submitted,
     # where the interaction can safely be deferred before database work.
     if which in ("register", "redeem"):
-        await interaction.response.send_modal(AccessCodeModal(interaction.guild_id))
+        link = web_redeem_link(interaction.guild_id, interaction.user.id)
+        if not link:   # no website address configured: fall back to the Discord form
+            await interaction.response.send_modal(AccessCodeModal(interaction.guild_id))
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if interaction.user.id not in OWNER_IDS:
+            import verify
+            if not await verify._already_verified(interaction):
+                await interaction.followup.send(
+                    "Verify first using the welcome panel. Your configured verified role is required before redeeming an access code.",
+                    ephemeral=True)
+                return
+            if await run(db.is_registered_approved, interaction.guild_id, interaction.user.id):
+                await interaction.followup.send(
+                    "Your website/prompt access is already active. No new access code is needed.", ephemeral=True)
+                return
+        v = discord.ui.View()
+        v.add_item(discord.ui.Button(label="Redeem on the website", url=link, emoji="🔑"))
+        await interaction.followup.send(
+            "Tap the button to redeem your code on the website. The link is only for your account "
+            "and works for 30 minutes.", view=v, ephemeral=True)
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     make = {"verify": _verify_reply, "register": _register_reply,

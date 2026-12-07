@@ -1083,14 +1083,28 @@ async def web_access_redeem(request):
     if request.method == "GET":
         csrf = csrf_token(request)
         flash_msg = request.session.pop("flash", None)
+        q = request.query_params
+        try:
+            lu, lg, lts = int(q.get("u") or 0), int(q.get("g") or 0), int(q.get("ts") or 0)
+        except ValueError:
+            lu = lg = lts = 0
+        if lu and prompt_commands.check_redeem_link(lg, lu, lts, q.get("t", "")):
+            request.session["redeem_link"] = {"u": lu, "g": lg}   # opened from the Discord button
+        link = request.session.get("redeem_link") or {}
+        if link.get("u"):
+            uid_field = ("<p style='padding:12px;background:#25314b;border-radius:10px'>Redeeming for Discord ID <b>"
+                         + str(int(link["u"])) + "</b></p><input type='hidden' name='discord_id' value='"
+                         + str(int(link["u"])) + "'>")
+        else:
+            uid_field = ("<label>Discord User ID<br><input name=\"discord_id\" inputmode=\"numeric\" pattern=\"[0-9]{15,22}\" "
+                         "required style=\"width:100%;padding:12px;margin:8px 0 16px;box-sizing:border-box\"></label>")
         page = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Redeem access key</title><body style="margin:0;background:#0b1020;color:#edf2ff;font:16px system-ui;display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box">
 <main style="width:min(520px,100%);background:#151d32;border:1px solid #34415f;border-radius:18px;padding:28px;box-sizing:border-box">
 <h1>Redeem access key</h1><p>Enter the one-time key issued to your Discord account. Your key must be assigned to the Discord ID you enter.</p>"""
         if flash_msg:
             page += "<p style='padding:12px;background:#25314b;border-radius:10px'>" + html_escape(str(flash_msg)) + "</p>"
-        page += """<form method="post" action="/redeem"><input type="hidden" name="csrf" value=""" + json.dumps(csrf) + """>
-<label>Discord User ID<br><input name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" required style="width:100%;padding:12px;margin:8px 0 16px;box-sizing:border-box"></label>
+        page += """<form method="post" action="/redeem"><input type="hidden" name="csrf" value=""" + json.dumps(csrf) + """>""" + uid_field + """
 <label>One-time access key<br><input name="code" maxlength="40" autocomplete="one-time-code" required style="width:100%;padding:12px;margin:8px 0 18px;box-sizing:border-box"></label>
 <button style="width:100%;padding:13px;border:0;border-radius:10px;background:#5268e8;color:white;font-weight:700">Redeem key</button></form>
 <p><a style="color:#aab4ff" href="/members/login">Member login</a></p></main></body></html>"""
@@ -1127,6 +1141,15 @@ async def web_access_redeem(request):
         display_name = str(uid)
     ok, message, number = await run(security.redeem_access_code_sync, code, uid, display_name, gid, ip)
     if ok:
+        request.session.pop("redeem_link", None)
+        if discord_bot.bot.is_ready():
+            try:
+                extra = await prompt_commands.after_web_redeem(gid, uid, code, number or 0, ip)
+            except Exception:
+                log.exception("Follow-up after website redeem failed")
+                extra = ""
+            if extra:
+                message = (message or "") + extra
         # Explicit second committed write/readback: catches ORM/schema/route regressions
         # and avoids silently showing success while the audit field remains blank.
         code_hash = security._hash_code(norm)
