@@ -6926,7 +6926,10 @@ app = Starlette(
         Route("/v/{token}", verify_submit, methods=["POST"]),
         Route("/security/phone", security_phone, methods=["POST"]),
     ],
-    middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY)],
+    # Session first (outermost) so the gates below can see who is logged in.
+    middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
+                Middleware(MaintenanceGate),          # maintenance mode: members see the notice
+                Middleware(DiscordBanWebsiteGate)],   # banned Discord members lose website access
     lifespan=lifespan,
 )
 
