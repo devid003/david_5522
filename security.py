@@ -305,7 +305,7 @@ def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int, ip_ad
     suffix = norm[-4:] if len(norm) >= 4 else "****"
     masked_code = f"SYND-****-****-{suffix}"
     try:
-        db.add_redeem_log(guild_id, uid, name, masked_code, reg.number)
+        db.add_redeem_log(guild_id, uid, name, masked_code, reg.number, ip_address)
     except Exception:
         log.exception("Could not save successful redeem Logcat for user %s", uid)
     tag = f"ID{reg.number:04d}"
