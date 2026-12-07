@@ -544,6 +544,7 @@ def ticket_stats(guild_id: int | None = None) -> dict:
 
 def init() -> None:
     Base.metadata.create_all(engine)
+    migrate_redeem_log_ip_column()
     # Whop campaign history is a JSON array and routinely exceeds 500 chars.
     # Widen the existing PostgreSQL column in-place; SQLite TEXT affinity is
     # already effectively unbounded and requires no ALTER.
@@ -1038,12 +1039,12 @@ def access_code_counts(guild_id: int | None = None) -> dict:
 
 
 def add_redeem_log(guild_id: int, user_id: int, username: str,
-                   masked_code: str, member_number: int = 0) -> None:
+                   masked_code: str, member_number: int = 0, ip_address: str = "") -> None:
     with Session.begin() as s:
         s.add(RedeemLog(guild_id=guild_id, user_id=user_id,
                         username=(username or "")[:120],
                         masked_code=(masked_code or "")[:40],
-                        member_number=int(member_number or 0)))
+                        member_number=int(member_number or 0), ip_address=(ip_address or "")[:64]))
 
 
 def list_redeem_logs(guild_id: int | None = None, limit: int = 300) -> list:
