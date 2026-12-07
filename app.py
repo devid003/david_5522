@@ -481,6 +481,8 @@ async def index(request):
     if not authed(request):
         # Members must never land on the owner panel. Send them to the tutorials,
         # or the member login if they aren't signed in. The admin panel stays at /login.
+        if request.scope.get("via_admin_path"):
+            return redirect("/login")          # the secret admin address leads to the admin login only
         return redirect("/watch" if member_authed(request) else "/members/login")
     data = await run(db.overview)
     snap = _bot_snapshot()
@@ -2719,6 +2721,14 @@ def _plain_page(title: str, text: str) -> bytes:
             f"<p>{html_escape(text)}</p></div></body></html>").encode()
 
 
+_MEMBER_EXACT = {"/members/login", "/members/logout", "/join", "/manifest.webmanifest", "/voiceover"}
+_MEMBER_PREFIX = ("/watch", "/v/")
+
+
+def _is_member_path(p: str) -> bool:
+    return p in _MEMBER_EXACT or p == "/watch" or p.startswith(_MEMBER_PREFIX)
+
+
 class AdminPath:
     """With ADMIN_PATH set, the panel only answers at /<ADMIN_PATH>/...; the site root is a plain page."""
 
@@ -2740,7 +2750,17 @@ class AdminPath:
                 log.warning("AdminPath denied host=%r path_prefix_match=true; check ADMIN_HOSTS against Render/custom domain.", host)
                 return await self._send(send, 404, _plain_page("Not found", "This page doesn't exist."))
             inner = path[len(pre):] or "/"
-            scope = dict(scope, path=inner, raw_path=inner.encode())
+            # Member pages never live under the secret admin path: send them to the plain address,
+            # so members never see (or share) the admin path in their links.
+            if _is_member_path(inner):
+                qs = scope.get("query_string", b"")
+                loc = inner + ("?" + qs.decode("latin-1") if qs else "")
+                await send({"type": "http.response.start", "status": 302,
+                            "headers": [(b"location", loc.encode("latin-1")), (b"cache-control", b"no-store"),
+                                        (b"content-length", b"0")]})
+                await send({"type": "http.response.body", "body": b""})
+                return
+            scope = dict(scope, path=inner, raw_path=inner.encode(), via_admin_path=True)
             return await self.app(scope, receive, self._rewriter(send, pre.encode()))
         if path == "/":
             html = await _render_landing()
