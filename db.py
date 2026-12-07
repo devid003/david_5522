@@ -614,6 +614,21 @@ def migrate_access_code_for_uid_column() -> None:
 migrate_access_code_for_uid_column()
 
 
+def migrate_access_code_ip_column() -> None:
+    """Add IP audit field without dropping existing redeem history."""
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    if "access_codes" not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns("access_codes")}
+    if "ip_address" not in existing:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE access_codes ADD COLUMN ip_address VARCHAR(64) NOT NULL DEFAULT ''"))
+
+
+migrate_access_code_ip_column()
+
+
 # ---------- servers ----------
 def allowed_guild_ids() -> set[int]:
     with Session() as s:
