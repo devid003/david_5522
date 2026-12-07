@@ -557,6 +557,7 @@ def migrate_redeem_log_ip_column():
 
 def init() -> None:
     Base.metadata.create_all(engine)
+    migrate_access_code_ip_column()
     migrate_redeem_log_ip_column()
     # Whop campaign history is a JSON array and routinely exceeds 500 chars.
     # Widen the existing PostgreSQL column in-place; SQLite TEXT affinity is
