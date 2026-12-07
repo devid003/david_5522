@@ -23,11 +23,26 @@ log = logging.getLogger("filehub")
 MAX_BYTES = 1024 ** 3            # 1 GB
 PART_BYTES = 16 * 1024 * 1024    # multipart chunk for the bucket upload
 
-S3_ENDPOINT = os.getenv("FILES_S3_ENDPOINT", "").strip()
-S3_BUCKET = os.getenv("FILES_S3_BUCKET", "").strip()
-S3_KEY_ID = os.getenv("FILES_S3_KEY_ID", "").strip()
-S3_SECRET = os.getenv("FILES_S3_SECRET", "").strip()
-S3_REGION = os.getenv("FILES_S3_REGION", "auto").strip() or "auto"
+def _clean(name: str) -> str:
+    return os.getenv(name, "").strip().strip('"').strip("'").strip()
+
+
+# Accept the endpoint the way providers show it: with or without https://, with a trailing slash,
+# or with the bucket name stuck in front ("bucket.s3.us-west-004.backblazeb2.com").
+S3_BUCKET = _clean("FILES_S3_BUCKET")
+_ep = _clean("FILES_S3_ENDPOINT").rstrip("/")
+if _ep and "://" not in _ep:
+    _ep = "https://" + _ep
+if S3_BUCKET and f"://{S3_BUCKET}." in _ep:
+    _ep = _ep.replace(f"://{S3_BUCKET}.", "://", 1)
+_ep = re.sub(r"(https?://[^/]+)/.*$", r"\1", _ep)   # drop any path after the host
+S3_ENDPOINT = _ep
+S3_KEY_ID = _clean("FILES_S3_KEY_ID")
+S3_SECRET = _clean("FILES_S3_SECRET")
+S3_REGION = _clean("FILES_S3_REGION")
+if not S3_REGION or S3_REGION == "auto":
+    _m = re.search(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", S3_ENDPOINT)
+    S3_REGION = _m.group(1) if _m else "auto"   # Backblaze needs its real region; R2 uses "auto"
 LOCAL_DIR = Path(os.getenv("FILES_DIR", "data/files"))
 
 

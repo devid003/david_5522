@@ -546,7 +546,10 @@ async def files_upload(request):
         up = await run(filehub.Upload, filename)
     except Exception as ex:
         log.exception("File upload: storage not reachable")
-        return JSONResponse({"ok": False, "message": f"Storage error: {type(ex).__name__}. Check the FILES_S3_* settings."}, status_code=500)
+        detail = str(ex).replace(filehub.S3_SECRET, "***") if filehub.S3_SECRET else str(ex)
+        return JSONResponse({"ok": False, "message": f"Storage error: {type(ex).__name__}: {detail[:300]}. "
+                             f"Endpoint used: {filehub.S3_ENDPOINT or '(empty)'}, bucket: {filehub.S3_BUCKET or '(empty)'}, "
+                             f"region: {filehub.S3_REGION}."}, status_code=500)
     try:
         pending = bytearray()
         async for chunk in request.stream():
