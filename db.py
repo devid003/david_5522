@@ -224,6 +224,7 @@ class RedeemLog(Base):
     username: Mapped[str] = mapped_column(String(120), default="")
     masked_code: Mapped[str] = mapped_column(String(40), default="")
     member_number: Mapped[int] = mapped_column(Integer, default=0)
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
@@ -540,6 +541,18 @@ def ticket_stats(guild_id: int | None = None) -> dict:
             "fba_open": int(topics.get("fba", 0)),
             "total": int(sum(statuses.values())),
         }
+
+
+def migrate_redeem_log_ip_column():
+    """Add IP audit field to redeem history without dropping prior rows."""
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    if "redeem_logs" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("redeem_logs")}
+    if "ip_address" not in existing:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE redeem_logs ADD COLUMN ip_address VARCHAR(64) NOT NULL DEFAULT ''"))
 
 
 def init() -> None:
