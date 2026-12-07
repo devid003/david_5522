@@ -273,7 +273,24 @@ def _too_many(key: str, limit: int = 10, window: int = 300) -> bool:
 
 
 def _client_ip(request) -> str:
-    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    """Resolve the client address from Render's proxy headers, then socket peer."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        # Render forwards the original client as the first address in the chain.
+        candidate = xff.split(",", 1)[0].strip()
+        if candidate:
+            return candidate[:64]
+    x_real = request.headers.get("x-real-ip", "").strip()
+    if x_real:
+        return x_real[:64]
+    forwarded = request.headers.get("forwarded", "")
+    for part in forwarded.split(";"):
+        key, sep, value = part.strip().partition("=")
+        if sep and key.lower() == "for":
+            value = value.strip().strip('"').strip("[]")
+            if value:
+                return value[:64]
+    return (request.client.host if request.client else "")[:64]
 
 
 def parse_int(value) -> int | None:
@@ -927,7 +944,16 @@ async def web_access_redeem(request):
     except Exception:
         display_name = str(uid)
     ok, message, number = await run(security.redeem_access_code_sync, code, uid, display_name, gid, ip)
-    flash(request, message if ok else message)
+    if ok:
+        stored_ip = await run(db.get_access_code_ip, security._hash_code(norm))
+        if stored_ip:
+            flash(request, f"Redeemed successfully. IP recorded: {stored_ip}")
+        else:
+            flash(request, "Redeemed successfully, but IP was NOT persisted. Please contact the owner; this event is flagged for investigation.")
+            log.error("Successful website redemption has blank IP persistence for uid=%s code_hash_prefix=%s request_ip_present=%s",
+                      uid, security._hash_code(norm)[:10], bool(ip))
+    else:
+        flash(request, message)
     return redirect("/redeem")
 
 
