@@ -211,6 +211,11 @@
         <input type="text" name="reason" maxlength="300" placeholder="Reason members will see (optional)" style="flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)">
         <button class="btn bad">Reset all IDs</button>
       </form>
+      <form method="post" action="/security/strip-ids" class="inline" style="align-self:flex-end">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
+        <button class="btn">Remove IDs from names</button>
+      </form>
+      {% set rr = reset_nick_result(s.id) %}{% if rr %}<p class="small muted" style="margin:6px 0 0;width:100%">ID removal: {{ rr.renamed }} nickname{{ '' if rr.renamed == 1 else 's' }} fixed{% if rr.failed %}, <b style="color:#e0524f">{{ rr.failed }} couldn't be changed: put the bot's role above the members' roles and give it Manage Nicknames</b>{% endif %}{{ '' if rr.done else ' (still working, reload in a moment)' }}.</p>{% endif %}
     </div>
   </div>
   {% else %}

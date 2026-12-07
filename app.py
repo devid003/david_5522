@@ -90,7 +90,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -4875,13 +4875,23 @@ async def security_panel_remove(request):
     return redirect("/security")
 
 
+_RESET_TAG_RE = re.compile(r"\s*(?:\bID\s*[:#\-]?\s*0*\d+\b|#0*\d{2,}\b)\s*", re.IGNORECASE)
+RESET_NICK_RESULT: dict = {}
+
+
 async def _reset_aftermath(gid: int, uids: list, reason: str = "") -> None:
-    """After a reset: strip the 'ID00xx' tag from each member's nickname and DM them."""
+    """After a reset: strip the ID tag ("Name ID0026") from the nickname of everyone who still has
+    one in that server, and DM the members whose ID was cleared."""
     import discord
     b = discord_bot.bot
     guild = b.get_guild(gid)
     if guild is None:
         return
+    if not getattr(guild, "chunked", True):
+        try:
+            await asyncio.wait_for(guild.chunk(cache=True), timeout=30)
+        except Exception:
+            pass
     desc = (f"The admin reset member access on **{guild.name}**. Your access has been cleared "
             "- the prompts, the tutorials website, and your member access.\n\n")
     if reason:
@@ -4889,25 +4899,57 @@ async def _reset_aftermath(gid: int, uids: list, reason: str = "") -> None:
     desc += ("To get back in, tap **Redeem code** in the server and enter a new code from the admin. "
              "Contact the admin to get your code.")
     e = discord.Embed(title="Your access was reset", description=desc, color=0x2747C7)
+    res = {"server": guild.name, "renamed": 0, "failed": 0, "at": time.time()}
+    RESET_NICK_RESULT[gid] = res
+    # Everyone whose nickname still carries an ID tag, plus the cleared members we can find.
+    targets = {m.id: m for m in guild.members if m.nick and _RESET_TAG_RE.search(m.nick)}
     for uid in uids:
-        member = guild.get_member(int(uid))
-        # Remove the "Name ID0026" tag the bot added, back to the original name.
-        if member is not None and member.nick:
-            base = member.nick.split(" ID")[0].strip()
-            if base != member.nick.strip():
-                new_nick = None if (not base or base == member.name) else base[:32]
+        uid = int(uid)
+        if uid not in targets:
+            m = guild.get_member(uid)
+            if m is None:
                 try:
-                    await member.edit(nick=new_nick, reason="Access reset: removed ID tag")
-                except (discord.Forbidden, discord.HTTPException):
-                    pass
-        target = member
+                    m = await guild.fetch_member(uid)
+                except (discord.NotFound, discord.HTTPException):
+                    m = None
+            if m is not None and m.nick and _RESET_TAG_RE.search(m.nick):
+                targets[uid] = m
+    for member in targets.values():
+        base = _RESET_TAG_RE.sub(" ", member.nick).strip()
+        new_nick = None if (not base or base == member.name) else base[:32]
         try:
-            if target is None:
-                target = await b.fetch_user(int(uid))
+            await member.edit(nick=new_nick, reason="Access reset: removed ID tag")
+            res["renamed"] += 1
+        except (discord.Forbidden, discord.HTTPException):
+            res["failed"] += 1
+        await asyncio.sleep(0.6)
+    for uid in uids:
+        try:
+            target = guild.get_member(int(uid)) or await b.fetch_user(int(uid))
             await target.send(embed=e)
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             pass
-        await asyncio.sleep(1.0)  # gentle throttle so Discord doesn't rate-limit edits + DMs
+        await asyncio.sleep(1.0)  # gentle throttle so Discord doesn't rate-limit DMs
+    res["done"] = True
+    log.info("Access reset on %s: removed ID tags from %s nicknames, %s failed", guild.name, res["renamed"], res["failed"])
+
+
+async def security_strip_ids(request):
+    """Remove leftover ID tags from nicknames without resetting anyone's ID or sending DMs."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    if not discord_bot.bot.is_ready():
+        flash(request, "The bot is offline. Try again once the dashboard shows Online.")
+        return redirect("/security")
+    for g in ([gid] if gid else list(await run(db.allowed_guild_ids))):
+        asyncio.create_task(_reset_aftermath(int(g), [], ""))
+    flash(request, "Removing the ID from every nickname that still has one. No DMs are sent. Reload in a minute to see the count.")
+    return redirect("/security")
+
+
+templates.env.globals["reset_nick_result"] = lambda gid: RESET_NICK_RESULT.get(int(gid or 0))
 
 
 async def security_reset(request):
@@ -4920,9 +4962,13 @@ async def security_reset(request):
     uids = await run(db.reset_registrations, gid or None)
     n = len(uids)
     note = ""
-    if uids and gid and discord_bot.bot.is_ready():
-        asyncio.create_task(_reset_aftermath(gid, uids, reason))
-        note = f" Removing ID tags and notifying {n} member(s) by DM."
+    if discord_bot.bot.is_ready():
+        gids = [gid] if gid else list(await run(db.allowed_guild_ids))
+        for g in gids:
+            asyncio.create_task(_reset_aftermath(int(g), uids, reason))
+        note = " Removing the ID from every nickname that still has one and DMing the members. Reload this page to see how many were renamed."
+    else:
+        note = " The bot is offline, so nicknames still show the ID. Press reset again once the bot is Online."
     flash(request, f"Reset done. Cleared {n} member ID(s). Everyone must redeem a new code, "                   f"and the next ID starts at ID0001.{note}")
     return redirect("/security")
 
@@ -6718,6 +6764,7 @@ app = Starlette(
         Route("/tickets/panel", tickets_panel_post, methods=["POST"]),
         Route("/security/devices/reset-all", security_devices_reset_all, methods=["POST"]),
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
+        Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/verifier/approve", security_verifier_approve, methods=["POST"]),
         Route("/security/notify", security_notify_save, methods=["POST"]),
         Route("/redeem-kick/run", redeem_kick_run, methods=["POST"]),
