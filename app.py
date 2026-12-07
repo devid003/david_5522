@@ -45,6 +45,7 @@ import antinuke  # noqa: E402  (stops someone from wrecking the server fast)
 import prompt_commands  # noqa: E402,F401  (adds /ghibli, /cooking, ... commands)
 import tickets  # noqa: E402,F401  (support tickets: panel, AI first reply, mod notify)
 import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> redeem -> role)
+import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
 import mailer  # noqa: E402  (sends feedback email via Resend HTTP API, SMTP fallback)
@@ -90,7 +91,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -492,6 +493,184 @@ async def security_pending_clear(request):
     flash(request, f"Cleared {n} request(s) and {codes} Verifier code(s). Reason: {reason}. "
                    "Nobody was kicked and no roles changed. Each one is listed in the Verification activity log.")
     return redirect("/security")
+
+
+# ---------------- File uploads ----------------
+
+def _site_url(request) -> str:
+    if security.PUBLIC_URL:
+        return security.PUBLIC_URL.rstrip("/")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return f"{proto}://{host}" if host else ""
+
+
+async def files_admin_page(request):
+    if not authed(request):
+        return redirect("/login")
+    files = await run(filehub.list_files)
+    cats = await run(filehub.categories)
+    history = await run(filehub.download_history, 300)
+    info = await run(panel_info)
+    names = {}
+    for srv in info.get("servers", []):
+        for _cat, chans in srv["groups"]:
+            for cid, cname in chans:
+                names[int(cid)] = f"#{cname} ({srv['name']})"
+    return templates.TemplateResponse(request=request, name="files.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
+        "files": files, "cats": cats, "history": history, "chan_names": names, "servers": info.get("servers", []),
+        "total_downloads": await run(filehub.download_total), "bucket": filehub.bucket_ready(),
+        "size": filehub.human_size, "max_mb": filehub.MAX_BYTES // (1024 * 1024), "tz": TZ_LABEL})
+
+
+async def files_upload(request):
+    """Raw upload: the browser sends the file as the request body (so 1 GB never sits in memory),
+    with title/category/description in headers."""
+    if not authed(request):
+        return JSONResponse({"ok": False, "message": "Log in again."}, status_code=401)
+    if request.headers.get("x-csrf", "") != request.session.get("csrf", "") or not request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Reload the page and try again."}, status_code=400)
+    from urllib.parse import unquote
+    hd = lambda k: unquote(request.headers.get(k, ""))[:3500]
+    filename = hd("x-filename")
+    title = hd("x-title").strip()[:200] or filename
+    category = hd("x-category").strip()[:80]
+    desc = hd("x-description").strip()
+    declared = int(request.headers.get("content-length") or 0)
+    if not filename:
+        return JSONResponse({"ok": False, "message": "Choose a file."}, status_code=400)
+    if declared > filehub.MAX_BYTES:
+        return JSONResponse({"ok": False, "message": "That file is over 1 GB."}, status_code=413)
+    try:
+        up = await run(filehub.Upload, filename)
+    except Exception as ex:
+        log.exception("File upload: storage not reachable")
+        return JSONResponse({"ok": False, "message": f"Storage error: {type(ex).__name__}. Check the FILES_S3_* settings."}, status_code=500)
+    try:
+        pending = bytearray()
+        async for chunk in request.stream():
+            pending += chunk
+            if len(pending) >= 4 * 1024 * 1024:
+                await run(up.write, bytes(pending))
+                pending = bytearray()
+        if pending:
+            await run(up.write, bytes(pending))
+        if up.size == 0:
+            raise ValueError("empty")
+        await run(up.finish)
+    except ValueError as ex:
+        await run(up.abort)
+        msg = "That file is over 1 GB." if str(ex) == "too_big" else "The file was empty."
+        return JSONResponse({"ok": False, "message": msg}, status_code=400)
+    except Exception as ex:
+        await run(up.abort)
+        log.exception("File upload failed")
+        return JSONResponse({"ok": False, "message": f"Upload failed: {type(ex).__name__}"}, status_code=500)
+    f = await run(lambda: filehub.add_file(title=title, description=desc, category=category, filename=up.filename,
+                                           size=up.size, storage_key=up.key, in_bucket=1 if up.in_bucket else 0))
+    cats = await run(filehub.categories)
+    note = ""
+    if category and cats.get(category):
+        err = await filehub.post_to_discord(f, cats[category], _site_url(request))
+        note = f" Not posted to Discord: {err}" if err else " Posted to Discord."
+    elif category:
+        note = " No channel is set for this category, so it wasn't posted to Discord."
+    flash(request, f"Uploaded {f.title} ({filehub.human_size(f.size)}).{note}")
+    return JSONResponse({"ok": True})
+
+
+async def files_categories_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    cats = await run(filehub.categories)
+    action = form.get("action", "add")
+    name = str(form.get("name", "")).strip()[:80]
+    if action == "remove":
+        cats.pop(name, None)
+        flash(request, f"Removed the category {name}.")
+    elif name:
+        cid = parse_id(form.get("channel")) or 0
+        cats[name] = cid
+        flash(request, f"Saved the category {name}" + ("." if cid else " (no channel yet, so its files aren't posted)."))
+    await run(filehub.save_categories, cats)
+    return redirect("/files")
+
+
+async def files_repost(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    f = await run(filehub.get_file, int(form.get("id") or 0))
+    if f is None:
+        return redirect("/files")
+    cats = await run(filehub.categories)
+    cid = parse_id(form.get("channel")) or cats.get(f.category, 0)
+    await filehub.delete_post(f)
+    err = await filehub.post_to_discord(f, cid, _site_url(request))
+    flash(request, f"Couldn't post {f.title}: {err}" if err else f"Posted {f.title} to Discord.")
+    return redirect("/files")
+
+
+async def files_delete(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    f = await run(filehub.remove_file, int(form.get("id") or 0))
+    if f is not None:
+        await filehub.delete_post(f)
+        await run(filehub.delete_stored, f)
+        flash(request, f"Deleted {f.title} and its Discord post.")
+    return redirect("/files")
+
+
+async def files_history_clear(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    n = await run(filehub.clear_history)
+    flash(request, f"Cleared {n} download record(s).")
+    return redirect("/files")
+
+
+async def member_files_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    files = await run(filehub.list_files)
+    resp = templates.TemplateResponse(request=request, name="member_files.html", context={
+        "files": files, "size": filehub.human_size, "username": request.session.get("member"),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME, "flash": request.session.pop("flash", None)})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_file_download(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    f = await run(filehub.get_file, int(request.path_params.get("fid") or 0))
+    if f is None:
+        flash(request, "That file was removed.")
+        return redirect("/watch/files")
+    username = request.session.get("member", "")
+    user = await run(db.get_web_user, username)
+    platform, browser, device, _ua = _login_device_details(request)
+    await run(filehub.record_download, f, username, int(getattr(user, "discord_user_id", 0) or 0),
+              _client_ip(request), " · ".join(x for x in (platform, browser, device) if x))
+    if f.in_bucket:
+        url = await run(filehub.download_url, f)
+        resp = RedirectResponse(url, status_code=302)
+    else:
+        p = filehub.local_path(f)
+        if p is None:
+            flash(request, "That file is no longer stored on the server. Ask the admin to upload it again.")
+            return redirect("/watch/files")
+        from starlette.responses import FileResponse
+        resp = FileResponse(p, filename=f.filename, media_type="application/octet-stream")
+    _set_dev_cookie(resp, new)
+    return resp
 
 
 async def index(request):
@@ -6902,6 +7081,14 @@ app = Starlette(
         Route("/security/devices/reset-all", security_devices_reset_all, methods=["POST"]),
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
+        Route("/files", files_admin_page),
+        Route("/files/upload", files_upload, methods=["POST"]),
+        Route("/files/categories", files_categories_save, methods=["POST"]),
+        Route("/files/repost", files_repost, methods=["POST"]),
+        Route("/files/delete", files_delete, methods=["POST"]),
+        Route("/files/history/clear", files_history_clear, methods=["POST"]),
+        Route("/watch/files", member_files_page),
+        Route("/watch/files/{fid:int}/download", member_file_download),
         Route("/security/verifier/approve", security_verifier_approve, methods=["POST"]),
         Route("/security/notify", security_notify_save, methods=["POST"]),
         Route("/redeem-kick/run", redeem_kick_run, methods=["POST"]),

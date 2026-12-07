@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Files{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Files</h1><p>Upload a file (up to {{ max_mb }} MB). The bot posts it in its category's channel, and members download it from the website after logging in.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if not bucket %}<div class="flash" role="alert" style="border-color:#e0524f"><b>Files are saved on Render's disk, which is wiped on every redeploy.</b> To keep them, add a free Cloudflare R2 bucket: set <code>FILES_S3_ENDPOINT</code>, <code>FILES_S3_BUCKET</code>, <code>FILES_S3_KEY_ID</code> and <code>FILES_S3_SECRET</code> on Render, then redeploy.</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Upload a file</h2><p>Only upload files you have the right to share, such as your own apps, presets and templates, or free apps whose license allows it.</p></div></div>
+  <div class="panel-body">
+    <form id="upform" style="display:grid;gap:12px">
+      <label class="field" style="margin:0">File<input type="file" id="upfile" required></label>
+      <label class="field" style="margin:0">Title<input type="text" id="uptitle" maxlength="200" placeholder="Shown to members and in the Discord post"></label>
+      <label class="field" style="margin:0">Category
+        <select id="upcat"><option value="">No category (not posted to Discord)</option>{% for name, cid in cats.items() %}<option value="{{ name|e }}">{{ name }}{{ ' → ' ~ chan_names.get(cid, '#' ~ cid) if cid else ' (no channel)' }}</option>{% endfor %}</select>
+      </label>
+      <label class="field" style="margin:0">Description<textarea id="updesc" rows="3" maxlength="3000" placeholder="Version, what it does, how to install"></textarea></label>
+      <div class="row" style="gap:10px;align-items:center"><button class="btn primary" id="upbtn">Upload</button><span class="muted small" id="upstatus" role="status"></span></div>
+      <progress id="upbar" max="100" value="0" hidden style="width:100%"></progress>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Categories</h2><p>Each category posts to its own Discord channel.</p></div></div>
+  <div class="panel-body">
+    {% if cats %}<table><thead><tr><th>Category</th><th>Posts in</th><th></th></tr></thead><tbody>
+    {% for name, cid in cats.items() %}<tr><td>{{ name }}</td><td>{{ chan_names.get(cid, ('#' ~ cid) if cid else 'Not set') }}</td>
+      <td><form method="post" action="/files/categories" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ name|e }}"><button class="btn sm">Remove</button></form></td></tr>{% endfor %}
+    </tbody></table>{% else %}<p class="muted small">No categories yet. Add one below, for example "Apps" or "Templates".</p>{% endif %}
+    <form method="post" action="/files/categories" style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <label class="field" style="margin:0">Category name<input type="text" name="name" maxlength="80" required></label>
+      <label class="field" style="margin:0">Channel
+        <select name="channel"><option value="">Choose a channel</option>{% for srv in servers %}{% for cat, chans in srv.groups %}<optgroup label="{{ srv.name }} · {{ cat }}">{% for cid, cname in chans %}<option value="{{ cid }}">#{{ cname }}</option>{% endfor %}</optgroup>{% endfor %}{% endfor %}</select>
+      </label>
+      <button class="btn primary">Save category</button>
+    </form>
+    {% if not servers %}<p class="muted small" style="margin-top:8px">The channel list appears when the bot is online.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Uploaded files</h2><p>{{ files|length }} file{{ '' if files|length == 1 else 's' }} · {{ total_downloads }} download{{ '' if total_downloads == 1 else 's' }} in total</p></div></div>
+  <div class="panel-body">
+    {% if files %}<table><thead><tr><th>File</th><th>Category</th><th>Size</th><th>Downloads</th><th>Uploaded ({{ tz }})</th><th>Discord</th><th></th></tr></thead><tbody>
+    {% for f in files %}<tr><td><b>{{ f.title }}</b><br><span class="muted small">{{ f.filename }}{{ '' if f.in_bucket else ' · on Render disk' }}</span></td><td>{{ f.category or '—' }}</td><td>{{ size(f.size) }}</td><td>{{ f.downloads }}</td><td>{{ f.created_at|local }}</td>
+      <td>{{ chan_names.get(f.channel_id, 'Posted') if f.message_id else 'Not posted' }}</td>
+      <td style="white-space:nowrap"><form method="post" action="/files/repost" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}"><button class="btn sm">{{ 'Repost' if f.message_id else 'Post' }}</button></form>
+        <form method="post" action="/files/delete" class="inline" onsubmit="return confirm('Delete {{ f.title|e }} for everyone? Its Discord post is deleted too.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
+    </tbody></table>{% else %}<p class="muted small">Nothing uploaded yet.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Download history</h2><p>Every member download, newest first.</p></div>
+    {% if history %}<form method="post" action="/files/history/clear" class="inline" onsubmit="return confirm('Clear the whole download history? The download counts stay.')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm bad">Clear history</button></form>{% endif %}</div>
+  <div class="panel-body">
+    {% if history %}<table><thead><tr><th>Member</th><th>Discord ID</th><th>File</th><th>IP address</th><th>Device</th><th>Date / time ({{ tz }})</th></tr></thead><tbody>
+    {% for h in history %}<tr><td>{{ h.username }}</td><td>{{ h.discord_user_id or '—' }}</td><td>{{ h.file_title }}</td><td><code>{{ h.ip_address }}</code></td><td>{{ h.device }}</td><td>{{ h.created_at|local }}</td></tr>{% endfor %}
+    </tbody></table>{% else %}<p class="muted small">No downloads yet.</p>{% endif %}
+  </div>
+</section>
+
+<script>
+(function(){
+const form=document.getElementById('upform'),btn=document.getElementById('upbtn'),st=document.getElementById('upstatus'),bar=document.getElementById('upbar');
+form.addEventListener('submit',e=>{e.preventDefault();const file=document.getElementById('upfile').files[0];if(!file){st.textContent='Choose a file.';return;}
+ if(file.size>{{ max_mb }}*1024*1024){st.textContent='That file is over 1 GB.';return;}
+ const x=new XMLHttpRequest();x.open('POST','/files/upload');
+ const enc=s=>encodeURIComponent(s||'');
+ x.setRequestHeader('X-CSRF','{{ csrf }}');x.setRequestHeader('X-Filename',enc(file.name));x.setRequestHeader('X-Title',enc(document.getElementById('uptitle').value));
+ x.setRequestHeader('X-Category',enc(document.getElementById('upcat').value));x.setRequestHeader('X-Description',enc(document.getElementById('updesc').value));
+ x.setRequestHeader('Content-Type','application/octet-stream');
+ btn.disabled=true;bar.hidden=false;bar.value=0;
+ x.upload.onprogress=ev=>{if(ev.lengthComputable){const p=Math.round(ev.loaded/ev.total*100);bar.value=p;st.textContent=p<100?`Uploading… ${p}%`:'Saving the file…';}};
+ x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(_){}if(x.status===200&&d.ok){location.reload();}else{st.textContent=d.message||`Upload failed (HTTP ${x.status}).`;btn.disabled=false;bar.hidden=true;}};
+ x.onerror=()=>{st.textContent='Connection lost during the upload. Try again.';btn.disabled=false;bar.hidden=true;};
+ x.send(file);});
+})();
+</script>
+{% endblock %}
