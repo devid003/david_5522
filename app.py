@@ -553,14 +553,15 @@ async def whop_campaigns_page(request):
             for g in discord_bot.bot.guilds:
                 if g.id not in discord_bot.ALLOWED_GUILDS_CACHE:
                     continue
-                targets = await discord_bot.unredeemed_members(g)
+                stats: dict = {}
+                targets = await discord_bot.unredeemed_members(g, stats)
                 job = discord_bot.MANUAL_KICK_JOBS.get(g.id)
                 job_view = None
                 if job:
                     job_view = {k: job.get(k) for k in ("state", "reason", "delay", "kicked", "failed", "total", "note")}
                     job_view["remaining"] = max(0, int(job.get("run_at", now) - now))
                 kick_servers.append({
-                    "id": str(g.id), "name": g.name, "count": len(targets),
+                    "id": str(g.id), "name": g.name, "count": len(targets), "stats": stats,
                     "preview": [m.display_name for m in targets[:15]],
                     "can_kick": bool(g.me and g.me.guild_permissions.kick_members),
                     "job": job_view,

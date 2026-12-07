@@ -18,6 +18,7 @@
 {% if not kick_servers %}<p class="muted small" style="margin:0">The bot isn't online in an approved server right now, so the list can't be checked. Reload in a minute.</p>{% endif %}
 {% for s in kick_servers %}<div class="rk-card">
 <div class="rk-head"><b>{{ s.name }}</b><span class="rk-count">{{ s.count }} without a redeemed ID</span></div>
+{% set st = s.stats or {} %}{% if st %}<p class="muted small" style="margin:6px 0 0">Checked {{ st.loaded }} of {{ st.server_size }} members: {{ st.redeemed }} redeemed a key, {{ st.role }} have the verified role, {{ st.nick_id }} have an ID in their nickname, {{ st.staff }} are staff or bots.{% if not st.member_list %} <b style="color:#e0524f">Server Members Intent is off, so the bot can't see the member list. Turn it on in the Discord Developer Portal (Bot → Privileged Gateway Intents).</b>{% elif st.loaded < st.server_size %} <b style="color:#e0524f">The bot hasn't loaded every member yet; reload this page in a minute.</b>{% endif %}</p>{% endif %}
 {% if s.preview %}<p class="muted small rk-preview">{{ s.preview|join(', ') }}{% if s.count > s.preview|length %} and {{ s.count - s.preview|length }} more{% endif %}</p>{% endif %}
 {% if not s.can_kick %}<p class="rk-warn">The bot needs the Kick Members permission in this server, and its role must sit above the members it kicks.</p>{% endif %}
 {% if s.job and s.job.state in ['scheduled', 'running'] %}

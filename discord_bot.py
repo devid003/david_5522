@@ -339,6 +339,9 @@ class ImageBot(discord.Client):
             partnership.register_persistent_view()
         except Exception:
             log.exception("Could not register persistent partnership panel view")
+        # Re-sync every server's commands now, not at the next scheduled check, so commands left
+        # over from another version disappear and every command works right after a restart.
+        asyncio.create_task(_resync_now())
 
     async def on_guild_join(self, guild: discord.Guild):
         await do_reconcile()
@@ -563,6 +566,21 @@ async def do_reconcile():
     synced.intersection_update(allowed)
 
 
+async def _resync_now() -> None:
+    try:
+        await refresh_access_cache()
+        await do_reconcile()
+        for g in list(bot.guilds):   # load each server's full member list for kick counts and gates
+            if not getattr(g, "chunked", True) and bot._connection._intents.members:
+                try:
+                    await asyncio.wait_for(g.chunk(cache=True), timeout=30)
+                except Exception:
+                    pass
+        log.info("Startup resync finished: commands synced to %s server(s)", len(synced))
+    except Exception:
+        log.exception("Startup resync failed")
+
+
 @tasks.loop(seconds=60)
 async def redeem_id_enforcement():
     """Kick only post-enable joins that have not redeemed a numbered access ID within grace."""
@@ -646,16 +664,38 @@ def _is_protected_member(member, guild) -> bool:
     return bool(perms.administrator or perms.manage_guild or perms.kick_members or perms.ban_members)
 
 
-async def unredeemed_members(guild) -> list:
-    """Members with no access ID by any route (see member_has_id)."""
+async def unredeemed_members(guild, stats: dict | None = None) -> list:
+    """Members with no access ID by any route (see member_has_id). Fills `stats` with why the
+    others were skipped, so the dashboard can explain a count of 0."""
+    if not getattr(guild, "chunked", True) and bot._connection._intents.members:
+        try:   # after a reconnect the member list can be empty until Discord sends it again
+            await asyncio.wait_for(guild.chunk(cache=True), timeout=20)
+        except Exception:
+            log.warning("Could not load the member list of %s", guild.id)
     holders = await run(db.members_with_id_anywhere)
+    import verify as _vrf
+    try:
+        rid = await run(_vrf.role_id, guild.id)
+    except Exception:
+        rid = 0
+    st = {"total": 0, "staff": 0, "redeemed": 0, "nick_id": 0, "role": 0,
+          "member_list": bool(bot._connection._intents.members), "loaded": len(guild.members),
+          "server_size": guild.member_count or 0}
     targets = []
     for member in list(guild.members):
+        st["total"] += 1
         if _is_protected_member(member, guild):
-            continue
-        if await member_has_id(member, guild, holders):
-            continue
-        targets.append(member)
+            st["staff"] += 1
+        elif member.id in holders:
+            st["redeemed"] += 1
+        elif _ID_TAG_RE.search(member.display_name or "") or _ID_TAG_RE.search(getattr(member, "nick", None) or ""):
+            st["nick_id"] += 1
+        elif rid and any(r.id == rid for r in getattr(member, "roles", [])):
+            st["role"] += 1
+        else:
+            targets.append(member)
+    if stats is not None:
+        stats.update(st)
     return targets
 
 
