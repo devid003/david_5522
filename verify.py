@@ -90,6 +90,30 @@ def _check_code(gid: int, uid: int, typed: str) -> bool:
     return ok
 
 
+def waiting_codes() -> list[dict]:
+    """Members who tapped Verify and hold an unexpired code: [{gid, uid, code, expires}]."""
+    out = []
+    now = time.time()
+    for key, raw in db.settings_with_prefix("vrf_pend:").items():
+        parts = key.split(":")
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit() or "|" not in raw:
+            continue
+        code, _, exp = raw.partition("|")
+        if not exp.isdigit() or int(exp) < now:
+            continue
+        out.append({"gid": int(parts[1]), "uid": int(parts[2]), "code": code.upper(), "expires": int(exp)})
+    return sorted(out, key=lambda x: -x["expires"])
+
+
+def find_waiting_code(typed: str):
+    """(gid, uid) of the member whose Verifier code this is, or None."""
+    t = (typed or "").strip().upper()
+    for w in waiting_codes():
+        if secrets.compare_digest(w["code"], t):
+            return w["gid"], w["uid"]
+    return None
+
+
 # ------------------------- the panel -------------------------
 def panel_message():
     e = discord.Embed(

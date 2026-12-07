@@ -89,8 +89,8 @@ class MaintenanceGate(BaseHTTPMiddleware):
         maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/members/set",
+            "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -391,6 +391,92 @@ async def bot_config_save(request):
 
 
 
+async def security_devices_reset_all(request):
+    """Security page: one button to reset every device link (verification + website lock)."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    res = await run(db.reset_all_device_links)
+    flash(request, f"Done. Cleared {res['checks']} verification device record(s) and {res['locks']} website "
+                   "device lock(s). Members can verify and log in on their current device again. No DMs were sent.")
+    back = "/device-logs" if "/device-logs" in (request.headers.get("referer") or "") else "/security"
+    return redirect(back)
+
+async def security_notify_save(request):
+    """One place for all verification notifications of a server."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id"))
+    if not gid or gid not in await run(db.allowed_guild_ids):
+        flash(request, "Pick an approved server.")
+        return redirect("/security")
+    g = discord_bot.bot.get_guild(gid) if discord_bot.bot.is_ready() else None
+    valid = {str(c.id) for c in g.text_channels} if g else set()
+
+    def pick(name):
+        v = str(form.get(name, "")).strip()
+        return v if v.isdigit() and (not valid or v in valid) else ""
+
+    gate, vrf, redeem = pick("gate"), pick("vrf"), pick("redeem")
+    await run(db.set_setting, f"gate_log:{gid}", gate)
+    await run(db.set_setting, f"vrf_log_channel:{gid}", vrf)
+    await run(db.set_setting, f"redeem_log_ch:{gid}", redeem)
+    await run(db.set_setting, f"redeem_log_on:{gid}", "1" if redeem else "0")
+
+    def name(cid):
+        ch = g.get_channel(int(cid)) if (g and cid) else None
+        return f"#{ch.name}" if ch else ("off" if not cid else cid)
+
+    flash(request, f"Notifications saved. Join gate: {name(gate)} · Verifier: {name(vrf)} · Redeem keys: {name(redeem)}.")
+    return redirect("/security#notifications")
+
+async def security_verifier_approve(request):
+    """Approve a member who tapped Verify (Verifier code) straight from the Security page."""
+    import verify as _vrf
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid, uid = parse_id(form.get("gid")), parse_id(form.get("uid"))
+    if not gid or not uid:
+        flash(request, "That member isn't in the list anymore.")
+        return redirect("/security")
+    if not discord_bot.bot.is_ready():
+        flash(request, "The bot isn't connected to Discord right now. Try again once it's Online.")
+        return redirect("/security")
+    ok, detail = await _vrf.grant_and_clear(gid, uid)
+    if ok:
+        await run(db.set_setting, _vrf._pend_key(gid, uid), "")
+    flash(request, (f"Approved: {detail}." if ok else f"Could not approve: {detail}."))
+    return redirect("/security")
+
+async def security_pending_clear(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    reason = str(form.get("reason", "")).strip()[:300] or "Cleared from the waiting list"
+
+    def _clear():
+        cleared = db.clear_pending_joins()
+        for r in cleared:
+            try:
+                db.record_verification_audit(int(r["guild_id"] or 0), int(r["user_id"] or 0), r["username"],
+                                             r["username"], "", "cleared", "", reason)
+            except Exception:
+                log.exception("Clear list: could not log %s", r.get("user_id"))
+        codes = 0
+        for key, raw in db.settings_with_prefix("vrf_pend:").items():   # the 'Tapped Verify' list too
+            if raw:
+                db.set_setting(key, "")
+                codes += 1
+        return len(cleared), codes
+
+    n, codes = await run(_clear)
+    flash(request, f"Cleared {n} request(s) and {codes} Verifier code(s). Reason: {reason}. "
+                   "Nobody was kicked and no roles changed. Each one is listed in the Verification activity log.")
+    return redirect("/security")
+
+
 async def index(request):
     if not authed(request):
         # Members must never land on the owner panel. Send them to the tutorials,
@@ -544,6 +630,46 @@ async def vyro_relay_save(request):
     await run(db.set_setting, vyro_relay.DEST_KEY, channel)
     flash(request, "Vyro campaign alert channel saved.")
     return redirect("/whop-campaigns#vyro-relay")
+
+
+async def admin_home(request):
+    """Website 3 home: maintenance switch for the members website + shortcuts."""
+    if not authed(request):
+        return redirect("/login")
+    ctx = {"csrf": csrf_token(request), "flash": request.session.pop("flash", None), "nav_path": "/admin-home",
+           "maintenance": await run(db.get_setting, "site_maintenance", "0") == "1"}
+    return templates.TemplateResponse(request=request, name="admin_home.html", context=ctx)
+
+
+async def tickets_panel_post(request):
+    """Website version of /ticketpanel: post the Open-a-ticket panel in the saved panel channel."""
+    import discord
+    import tickets
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    back = "/tickets" if "/tickets" in (request.headers.get("referer") or "") else "/dashboard"
+    b = discord_bot.bot
+    if not b.is_ready():
+        flash(request, "The bot isn't connected to Discord right now. Try again once it's Online.")
+        return redirect(back)
+    gid = _one_guild_id()
+    cid = await run(tickets.panel_ch, gid) if gid else 0
+    ch = b.get_channel(cid) if cid else None
+    if ch is None:
+        flash(request, "Save a ticket panel channel ID first (Ticket channel configuration), then post the panel.")
+        return redirect(back)
+    e, v = tickets.panel_message()
+    try:
+        await ch.send(embed=e, view=v)
+    except discord.Forbidden:
+        flash(request, f"The bot can't post in #{ch.name}. Give it View Channel, Send Messages and Embed Links there.")
+        return redirect(back)
+    except discord.HTTPException as ex:
+        flash(request, f"Discord refused the post ({ex.status}). If it says 429, Discord is limiting the bot; try later.")
+        return redirect(back)
+    flash(request, f"Ticket panel posted in #{ch.name}.")
+    return redirect(back)
 
 
 async def commands_toggle(request):
@@ -1039,7 +1165,20 @@ async def verify_panel_post(request):
         flash(request, f"The bot can't post in #{ch.name}. Give it Send Messages and Embed Links there.")
         return redirect(f"/verify?guild_id={gid}")
     await run(db.set_setting, f"vrf_panel_msg:{gid}", f"{ch.id}|{msg.id}")
-    flash(request, f"Verification panel posted in #{ch.name}.")
+    note = ""
+    # With the join gate on, new members wear "Pending approval", which hides every channel -
+    # including this one. Let that role see (not type in) the panel channel, like the Security panel.
+    if await run(security.gate_on_sync, ch.guild.id):
+        role = await security.find_role(ch.guild)
+        if role is not None:
+            try:
+                await ch.set_permissions(role, view_channel=True, read_message_history=True, send_messages=False,
+                                         reason="Verifier panel: members waiting for approval can see it")
+                note = " Members waiting for approval can see that channel."
+            except (discord.Forbidden, discord.HTTPException):
+                note = (" New members can't see it yet: give the bot Manage Channels in that channel, "
+                        "or let the Pending approval role view it.")
+    flash(request, f"Verification panel posted in #{ch.name}.{note}")
     return redirect(f"/verify?guild_id={gid}")
 
 
@@ -2499,11 +2638,27 @@ async def security_page_v2(request):
             "is_gateway": bool(await run(db.get_setting, f"vrf_gatecom:{s.guild_id}", "")),
         })
     ctx = await _security_lists(request)
+    import verify as _vrf
+    vrf_waiting = []
+    for w in await run(_vrf.waiting_codes):
+        g = b.get_guild(w["gid"]) if b.is_ready() else None
+        m = g.get_member(w["uid"]) if g else None
+        vrf_waiting.append({**w, "name": str(m) if m else str(w["uid"]),
+                            "server": g.name if g else str(w["gid"]),
+                            "left_min": max(0, int((w["expires"] - time.time()) // 60))})
     ctx.update({
         "flash": request.session.pop("flash", None),
         "servers": servers,
         "intent_ok": security.members_intent_ok(),
         "online": _bot_online(),
+        "vrf_waiting": vrf_waiting,
+        "notify": [{"id": s["id"], "name": s["name"], "joined": s.get("joined"),
+                    "options": s.get("options") or [],
+                    "gate": await run(db.get_setting, f"gate_log:{s['id']}", ""),
+                    "vrf": await run(db.get_setting, f"vrf_log_channel:{s['id']}", ""),
+                    "redeem": (await run(db.get_setting, f"redeem_log_ch:{s['id']}", "")
+                               if await run(db.get_setting, f"redeem_log_on:{s['id']}", "0") == "1" else "")}
+                   for s in servers],
     })
     return templates.TemplateResponse(request=request, name="security.html", context=ctx)
 
@@ -6434,7 +6589,7 @@ async def lifespan(app):
     await run(db.seed_niches, promptlib.PROMPT_NICHES)
     log.info("Startup: niche defaults seeded.")
     for gid in _env_server_ids():          # servers listed in .env are always approved
-        await run(db.add_server, gid, "")
+        await run(db.add_server, gid, "", False)   # automatic: never re-adds a server the owner removed
     log.info("Startup: approved server configuration loaded.")
     await run(upload_reports.load_settings_sync)
     log.info("Startup: upload settings loaded.")
@@ -6538,6 +6693,12 @@ app = Starlette(
         Route("/vyro-relay/test", vyro_relay_test, methods=["POST"]),
         Route("/commands/resync", commands_resync, methods=["POST"]),
         Route("/commands/toggle", commands_toggle, methods=["POST"]),
+        Route("/admin-home", admin_home),
+        Route("/tickets/panel", tickets_panel_post, methods=["POST"]),
+        Route("/security/devices/reset-all", security_devices_reset_all, methods=["POST"]),
+        Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
+        Route("/security/verifier/approve", security_verifier_approve, methods=["POST"]),
+        Route("/security/notify", security_notify_save, methods=["POST"]),
         Route("/redeem-kick/run", redeem_kick_run, methods=["POST"]),
         Route("/redeem-kick/cancel", redeem_kick_cancel, methods=["POST"]),
         Route("/partnership", partnership_dashboard),

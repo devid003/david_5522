@@ -66,7 +66,7 @@ async def main() -> None:
         if value.isdigit() and 15 <= len(value) <= 20
     }
     for guild_id in guild_ids:
-        await asyncio.to_thread(db.add_server, guild_id, "")
+        await asyncio.to_thread(db.add_server, guild_id, "", False)
 
     await asyncio.to_thread(upload_reports.load_settings_sync)
 

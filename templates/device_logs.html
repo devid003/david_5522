@@ -44,6 +44,10 @@
     <div class="dl-consent"><input id="diag-consent" type="checkbox" aria-label="Enable browser diagnostics"><div><b>I consent to sending browser diagnostic events from this device.</b><div class="dl-sub">Collects JavaScript errors, unhandled promise rejections, and failed fetch requests. Does not collect form contents or request bodies. IP address is recorded with submitted diagnostics and login events for admin security review. You can turn this off anytime.</div><p id="diag-state" class="dl-sub" aria-live="polite">Diagnostics are off.</p></div></div>
   </section>
   <section class="dl-card">
+    <form method="post" action="/security/devices/reset-all" style="float:right;margin:14px 16px 0" onsubmit="return confirm('Clear the whole verification history and reset every device link?')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn bad">Clear history &amp; reset devices</button>
+    </form>
     <div class="dl-card-head"><div><h2>Verification activity</h2><p>Website verification checks and Discord join-gate status. IP is available only when the member opens the verification link.</p></div><span class="dl-pill ok">{{ verification_rows|length }} checks</span></div>
     <div class="scroll"><table class="dl-table"><thead><tr><th>Member</th><th>Discord ID</th><th>Status</th><th>IP address</th><th>Device</th><th>Time</th><th>Check</th></tr></thead><tbody>
     {% for v in verification_rows %}

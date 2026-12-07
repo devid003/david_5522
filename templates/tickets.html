@@ -25,7 +25,11 @@
       <label class="field">Staff summary channel ID<input type="text" name="staff_channel" value="{{ ticket_config.staff_ch }}" placeholder="Where ticket summaries are sent" required inputmode="numeric"></label>
       <div style="grid-column:1/-1;display:flex;justify-content:flex-end"><button class="btn primary">Save ticket settings</button></div>
     </form>
-    <p class="muted small" style="margin:14px 0 0">After saving, run <b>/ticketpanel</b> in your Discord server to publish the panel. The bot needs Manage Channels, View Channel, Send Messages, and Embed Links permissions.</p>
+    <form method="post" action="/tickets/panel" style="margin:12px 0 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn">Post ticket panel in Discord</button>
+    </form>
+    <p class="muted small" style="margin:14px 0 0">After saving, click <b>Post ticket panel in Discord</b> to publish the panel (no command needed). The bot needs Manage Channels, View Channel, Send Messages, and Embed Links permissions.</p>
   </div>
 </section>
 <section class="panel">

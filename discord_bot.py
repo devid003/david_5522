@@ -577,14 +577,12 @@ async def redeem_id_enforcement():
                 continue
             # Redeemed IDs are guild-specific: redemption in another server must
             # not exempt a member from this server's configured enforcement.
-            redeemed = await run(db.redeemed_user_ids, guild.id)
+            holders = await run(db.members_with_id_anywhere)
             for member in list(guild.members):
-                if member.bot or member.id in OWNER_IDS:
+                if member.bot or member.id in OWNER_IDS or member.id == guild.owner_id:
                     continue
-                # A correctly tagged server nickname (e.g. "Alex ID0027") is
-                # accepted as an ID key even if historical redeem logs are absent.
-                has_id_tag = bool(__import__("re").search(r"\bID\s*0*\d+\b", member.display_name, __import__("re").IGNORECASE))
-                if member.id in redeemed or has_id_tag:
+                # Redeemed anywhere, website account, ID in nickname, or the verified role = keep.
+                if await member_has_id(member, guild, holders):
                     continue
                 joined = member.joined_at
                 if not joined:
@@ -617,7 +615,26 @@ async def _wait_redeem_enforcement():
 
 
 # ---------- manual "kick everyone without a redeemed ID" (dashboard button) ----------
-_ID_TAG_RE = re.compile(r"\bID\s*0*\d+\b", re.IGNORECASE)
+# "ID0027", "ID 27", "ID: 0027", "ID-27", "ID#27", "#0027" in the server nickname all count.
+_ID_TAG_RE = re.compile(r"(?:\bID\s*[:#\-]?\s*0*\d+\b|#0*\d{2,}\b)", re.IGNORECASE)
+
+
+async def member_has_id(member, guild, id_holders: set | None = None) -> bool:
+    """One rule for every kick: does this member hold an access ID?"""
+    if id_holders is None:
+        id_holders = await run(db.members_with_id_anywhere)
+    if member.id in id_holders:
+        return True
+    if _ID_TAG_RE.search(member.display_name or "") or _ID_TAG_RE.search(getattr(member, "nick", None) or ""):
+        return True
+    try:  # the verification role (e.g. Hustler) is only given after a redeemed code
+        import verify as _vrf
+        rid = await run(_vrf.role_id, guild.id)
+        if rid and any(r.id == rid for r in getattr(member, "roles", [])):
+            return True
+    except Exception:
+        pass
+    return False
 MANUAL_KICK_JOBS: dict[int, dict] = {}
 
 
@@ -630,13 +647,13 @@ def _is_protected_member(member, guild) -> bool:
 
 
 async def unredeemed_members(guild) -> list:
-    """Members with no numbered redemption and no ID tag (e.g. "Alex ID0027") in their nickname."""
-    redeemed = await run(db.redeemed_user_ids, guild.id)
+    """Members with no access ID by any route (see member_has_id)."""
+    holders = await run(db.members_with_id_anywhere)
     targets = []
     for member in list(guild.members):
         if _is_protected_member(member, guild):
             continue
-        if member.id in redeemed or _ID_TAG_RE.search(member.display_name or ""):
+        if await member_has_id(member, guild, holders):
             continue
         targets.append(member)
     return targets

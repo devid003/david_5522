@@ -88,9 +88,25 @@ async def ensure_role(guild: discord.Guild) -> discord.Role:
     return role
 
 
+async def _panel_channel_ids(gid: int) -> set[str]:
+    """Channels new members must still see: the Welcome panel's and the Verifier panel's."""
+    ids = {await run(db.get_setting, f"vpanel_ch:{gid}", ""), await run(db.get_setting, f"vrf_channel:{gid}", "")}
+    raw = await run(db.get_setting, f"vrf_panel_msg:{gid}", "")
+    if "|" in raw:
+        ids.add(raw.split("|", 1)[0])
+    return {i for i in ids if i}
+
+
 async def hide_channel(channel, role: discord.Role) -> bool:
-    if str(channel.id) == await run(db.get_setting, f"vpanel_ch:{channel.guild.id}", ""):
-        return True          # the verification panel channel stays visible to new members
+    if str(channel.id) in await _panel_channel_ids(channel.guild.id):
+        # Panel channels stay visible (read-only) to members waiting for approval.
+        if channel.overwrites_for(role).view_channel is not True:
+            try:
+                await channel.set_permissions(role, view_channel=True, read_message_history=True,
+                                              send_messages=False, reason="Join gate: panel channel stays visible")
+            except (discord.Forbidden, discord.HTTPException):
+                return False
+        return True
     if channel.overwrites_for(role).view_channel is False:
         return True
     try:
@@ -392,8 +408,13 @@ async def check_device(token: str, cookie_id: str, fp: dict, ip: str, ua: str) -
         cookie_hash=cookie_h, fp_hash=fp_h, ip_hash=ip_h, device=device, tz=tz,
         screen=str(fp.get("screen", ""))[:32], ip_address=(ip or "")[:64],
         user_agent=(ua or "")[:500], device_model=describe_device_model(ua or ""),
-        result="duplicate_blocked" if any(m["rank"] >= 2 for m in matches) else "checked"))
-    strong = [m for m in matches if m["rank"] >= 2]
+        result="flagged" if matches else "checked"))
+    # Never auto-block: matches are only FLAGS for the owner to review (Deny/Ban are one tap away).
+    # Fingerprints and carrier IPs are shared by many real people in the Philippines, and a
+    # relay bug once made different members share a browser cookie, so an automatic block
+    # kept honest members out. Set "vrf_dupe_block" to "1" to block on a reused browser again.
+    strong = ([m for m in matches if m["rank"] >= 3]
+              if db.get_setting("vrf_dupe_block", "0") == "1" else [])
     keep = [f for f in (req.flags or "").split(", ")
             if f and not f.startswith(("Same device as", "Same browser as", "Same network as"))]
     keep += [f"{m['kind'].capitalize()} as {m['username'] or m['user_id']}" for m in matches]
@@ -464,8 +485,13 @@ async def check_register_device(token: str, cookie_id: str, fp: dict, ip: str, u
         cookie_hash=cookie_h, fp_hash=fp_h, ip_hash=ip_h, device=device, tz=tz,
         screen=str(fp.get("screen", ""))[:32], ip_address=(ip or "")[:64],
         user_agent=(ua or "")[:500], device_model=describe_device_model(ua or ""),
-        result="duplicate_blocked" if any(m["rank"] >= 2 for m in matches) else "checked"))
-    strong = [m for m in matches if m["rank"] >= 2]
+        result="flagged" if matches else "checked"))
+    # Never auto-block: matches are only FLAGS for the owner to review (Deny/Ban are one tap away).
+    # Fingerprints and carrier IPs are shared by many real people in the Philippines, and a
+    # relay bug once made different members share a browser cookie, so an automatic block
+    # kept honest members out. Set "vrf_dupe_block" to "1" to block on a reused browser again.
+    strong = ([m for m in matches if m["rank"] >= 3]
+              if db.get_setting("vrf_dupe_block", "0") == "1" else [])
     guild = bot.get_guild(reg.guild_id)
     base = (reg.username or "").split("#")[0].split(" ID")[0] or str(reg.user_id)
     if strong:
@@ -604,6 +630,28 @@ async def verify_code(raw: str) -> str:
         if saved and _code_matches(saved, code):
             _TRIES["n"] = 0
             return await decide(j.id, "approve")
+    # Not in the waiting list: maybe the request was cleared ("Clear list") or closed recently while
+    # the member is still in the server. Re-open it and approve if the code matches.
+    cutoff = dt.datetime.utcnow() - dt.timedelta(days=2)
+    for j in await run(db.list_joins, None, False, 500):
+        if j.status not in ("left",) or (j.joined_at and j.joined_at < cutoff):
+            continue
+        saved = await run(db.get_setting, f"code:{j.id}", "")
+        if saved and _code_matches(saved, code):
+            _TRIES["n"] = 0
+            await run(db.set_join_status, j.id, "pending")
+            return await decide(j.id, "approve")
+    # Codes from the Welcome/Verifier panel's Verify button live in the Verifier, not here.
+    import verify as _vrf
+    hit = await run(_vrf.find_waiting_code, code)
+    if hit:
+        _TRIES["n"] = 0
+        gid, uid = hit
+        ok, detail = await _vrf.grant_and_clear(gid, uid)
+        if ok:
+            await run(db.set_setting, _vrf._pend_key(gid, uid), "")
+            return f"Approved (Verifier code): {detail}."
+        return f"That's a Verifier code, but approving failed: {detail}."
     if _TRIES["n"] >= MAX_TRIES:
         await asyncio.sleep(2)        # slow down repeated wrong guesses
     return "No one waiting has that code. Check it and try again."

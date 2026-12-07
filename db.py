@@ -629,14 +629,37 @@ def gateway_guild_ids() -> set[int]:
     return {int(k.split(":", 1)[1]) for k, v in vals.items() if k.split(":", 1)[1].isdigit() and (v or "").strip()}
 
 
-def add_server(guild_id: int, name: str = "") -> None:
+REMOVED_SERVERS_KEY = "removed_server_ids"   # servers the owner removed; startup lists can't re-add them
+
+
+def _removed_ids(s) -> set[str]:
+    row = s.get(Setting, REMOVED_SERVERS_KEY)
+    return {x for x in (row.value if row else "").split(",") if x.strip().isdigit()}
+
+
+def add_server(guild_id: int, name: str = "", manual: bool = True) -> None:
+    """manual=True: the owner clicked Add server (also lifts an earlier removal).
+    manual=False: an automatic source (ALLOWED_GUILD_IDS on startup); skipped if the owner removed it."""
     with Session.begin() as s:
+        removed = _removed_ids(s)
+        if str(guild_id) in removed:
+            if not manual:
+                return
+            removed.discard(str(guild_id))
+            row = s.get(Setting, REMOVED_SERVERS_KEY)
+            row.value = ",".join(sorted(removed))
         if s.get(Server, guild_id) is None:
             s.add(Server(guild_id=guild_id, name=name))
 
 
 def remove_server(guild_id: int) -> None:
     with Session.begin() as s:
+        removed = _removed_ids(s) | {str(guild_id)}
+        row = s.get(Setting, REMOVED_SERVERS_KEY)
+        if row is None:
+            s.add(Setting(key=REMOVED_SERVERS_KEY, value=",".join(sorted(removed))))
+        else:
+            row.value = ",".join(sorted(removed))
         s.execute(delete(Server).where(Server.guild_id == guild_id))
         s.execute(delete(Job).where(Job.guild_id == guild_id))
         s.execute(delete(UploadChannel).where(UploadChannel.guild_id == guild_id))
@@ -1014,6 +1037,16 @@ def redeemed_user_ids(guild_id: int) -> set[int]:
         return {int(u) for u in s.scalars(q)}
 
 
+def members_with_id_anywhere() -> set[int]:
+    """Discord IDs that hold an access ID by any route: a numbered redemption in ANY server, or an
+    active website account linked to Discord (website accounts are created with a redeemed key)."""
+    with Session() as s:
+        ids = {int(u) for u in s.scalars(select(RedeemLog.user_id).where(RedeemLog.member_number > 0).distinct())}
+        ids |= {int(u) for u in s.scalars(select(WebUser.discord_user_id).where(
+            WebUser.discord_user_id > 0, WebUser.active.is_(True)).distinct())}
+    return ids
+
+
 # ---------- prompt usage ----------
 def log_prompt_use(guild_id: int, user_id: int, niche: str) -> None:
     with Session.begin() as s:
@@ -1331,6 +1364,19 @@ def device_check(username: str, user_id: int, token_hash: str, label: str, mode:
         return "other"
 
 
+def reset_all_device_links() -> dict:
+    """One-press reset: forget every verification device record (duplicate-account check) and
+    clear every website member's device lock. Accounts, passwords and keys are untouched."""
+    with Session.begin() as s:
+        checks = s.query(DeviceCheck).delete(synchronize_session=False)
+        locks = 0
+        for d in s.scalars(select(MemberDevice)).all():
+            if d.token_hash or d.blocked:
+                locks += 1
+            d.token_hash, d.label, d.blocked, d.blocked_label, d.blocked_at = "", "", 0, "", None
+    return {"checks": int(checks or 0), "locks": locks}
+
+
 def device_reset(username: str) -> None:
     """Clear the device lock and ALWAYS start the 17-hour reset cooldown.
 
@@ -1530,6 +1576,13 @@ def add_pending_verification(guild_id: int, discord_id: int, discord_name: str, 
             r.status = "pending"
             r.created_at = utcnow()
         return r.id
+
+
+def settings_with_prefix(prefix: str) -> dict:
+    """{key: value} for every non-empty setting whose key starts with prefix."""
+    with Session() as s:
+        rows = s.scalars(select(Setting).where(Setting.key.like(prefix + "%"))).all()
+        return {r.key: r.value for r in rows if (r.value or "").strip()}
 
 
 def list_pending_verifications(guild_id: int = 0, limit: int = 200) -> list:
@@ -2087,6 +2140,18 @@ def was_approved_before(guild_id: int, user_id: int) -> bool:
         return s.scalar(select(func.count()).select_from(JoinRequest).where(
             JoinRequest.guild_id == guild_id, JoinRequest.user_id == user_id,
             JoinRequest.status == "approved")) > 0
+
+
+def clear_pending_joins() -> list:
+    """Remove every row from the Security 'Waiting for approval' list. Nobody is kicked and no
+    Discord roles change; the requests are just closed (status 'left')."""
+    with Session.begin() as s:
+        rows = s.scalars(select(JoinRequest).where(JoinRequest.status == "pending")).all()
+        cleared = []
+        for r in rows:
+            r.status = "left"
+            cleared.append({"guild_id": r.guild_id, "user_id": r.user_id, "username": r.username or ""})
+        return cleared
 
 
 def list_joins(guild_id: int | None = None, pending: bool = False, limit: int = 100) -> list:
