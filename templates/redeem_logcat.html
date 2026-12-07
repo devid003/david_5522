@@ -23,7 +23,7 @@
 <section class="panel">
   <div class="panel-head"><div><h2>Redeem activity</h2><p>Newest events first. Full access codes are never stored or displayed.</p></div></div>
   <div class="scroll"><table>
-    <thead><tr><th>Member</th><th>Discord ID</th><th>Masked key</th><th>Member ID</th><th>Date / time ({{ tz }})</th><th>Result</th></tr></thead>
+    <thead><tr><th>Member</th><th>Discord ID</th><th>Masked key</th><th>Member ID</th><th>IP address</th><th>Date / time ({{ tz }})</th><th>Result</th></tr></thead>
     <tbody>
     {% for row in rows %}
       <tr>
@@ -31,11 +31,12 @@
         <td class="mono">{{ row.user_id }}</td>
         <td><code>{{ row.masked_code }}</code></td>
         <td><b>ID{{ "%04d" % row.member_number }}</b></td>
+        <td class="mono">{{ row.ip_address or "—" }}</td>
         <td class="nowrap">{{ row.created_at | local }}</td>
         <td><span class="badge live">Successfully redeemed</span></td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">No successful redeem events yet.</td></tr>
+      <tr><td colspan="7" class="muted">No successful redeem events yet.</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
