@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Admin home{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Admin home</h1><p>Redeem keys, members, content and settings. Bot status, security approvals and the gateway are on Website 1.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Members website (Website 2)</h2><p>Maintenance blocks lessons, prompts, voiceover and verification for members. Admin pages keep working.</p></div>
+    <span class="badge {{ 'pending' if maintenance else 'live' }}">{{ 'Maintenance ON' if maintenance else 'Live' }}</span></div>
+  <div class="panel-body">
+    <form method="post" action="/maintenance/toggle" class="row" onsubmit="return confirm('{{ 'Turn OFF maintenance and open the members website again?' if maintenance else 'Turn ON maintenance and block the members website?' }}')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="enabled" value="{{ '0' if maintenance else '1' }}">
+      <button class="btn {{ 'primary' if maintenance else 'bad' }}">{{ 'Turn off maintenance' if maintenance else 'Turn on maintenance' }}</button>
+    </form>
+  </div>
+</section>
+
+<div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px">
+  {% for title, desc, url in [
+    ("Welcome panel", "Post the Welcome to $yndicate panel (Verify, prompts, tutorials).", "/security#verification-panel"),
+    ("Verifier panel", "Verify to get access (Verify + Redeem for Hustler).", "/verify"),
+    ("Access codes", "Create and manage redeem keys.", "/codes"),
+    ("Website accounts", "Member logins, devices and passwords.", "/website-accounts"),
+    ("Device resets", "Device-reset requests and panel.", "/device-resets"),
+    ("Videos", "Lessons and member resources.", "/videos"),
+    ("Prompts", "Prompt library for members.", "/prompts"),
+    ("Command center", "Slash commands on/off.", "/commands"),
+    ("Whop campaigns", "Whop and Vyro campaign alerts.", "/whop-campaigns"),
+    ("Tickets", "Support ticket settings.", "/tickets"),
+    ("Members", "Server members and warnings.", "/members")
+  ] %}
+  <section class="panel"><div class="panel-head"><div><h2>{{ title }}</h2><p>{{ desc }}</p></div></div>
+    <div class="panel-body"><a class="btn" href="{{ url }}">Open {{ title|lower }}</a></div></section>
+  {% endfor %}
+</div>
+{% endblock %}

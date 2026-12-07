@@ -1082,9 +1082,29 @@ async def _sleep_or_token_change(seconds: float) -> bool:
     return True
 
 
+def _reopen_client() -> None:
+    """After bot.close(), discord.py sets bot.loop to MISSING, and login() only re-creates it when
+    it is the original placeholder. Without this every retry fails with
+    "'_MissingSentinel' object has no attribute 'create_task'" and the bot never comes back."""
+    try:
+        from discord.client import _loop as _placeholder
+        from discord.utils import MISSING
+        if bot.loop is MISSING:
+            bot.loop = _placeholder
+            if getattr(bot.http, "loop", None) is MISSING:
+                bot.http.loop = _placeholder
+            if getattr(bot._connection, "loop", None) is MISSING:
+                bot._connection.loop = _placeholder
+        if bot.is_closed():
+            bot.clear()
+    except Exception:
+        log.exception("Could not reset the Discord client before reconnecting")
+
+
 async def _start_with_watchdog(tok: str) -> None:
     """bot.start(), but give up if Discord hasn't finished the login within LOGIN_TIMEOUT.
     Without this a connection that hangs (no error, no answer) stays "Connecting" forever."""
+    _reopen_client()
     start = asyncio.ensure_future(bot.start(tok, reconnect=True))
     deadline = time.monotonic() + LOGIN_TIMEOUT
     while not start.done() and not bot.is_ready():
