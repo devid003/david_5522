@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Verification{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Verification</h1><p>Members click <b>Verify</b> to receive a one-time code by DM, then click <b>Redeem</b> and enter it to receive the configured role. Every message shows as <b>David_5522 Verifier</b>.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Settings</h2><p>Configure the server's verification panel, role, and optional report channel.</p></div><span class="badge">Setup</span></div>
+  <div class="panel-body">
+    {% if servers %}
+    <form method="get" action="/verify" class="row" style="gap:10px;margin:0 0 14px">
+      <label class="field" style="margin:0">Community server
+        <select name="guild_id" onchange="this.form.submit()">
+          {% for s in servers %}<option value="{{ s.guild_id }}" {{ 'selected' if s.guild_id == gid }}>{{ s.name or s.guild_id }}</option>{% endfor %}
+        </select>
+      </label>
+    </form>
+    {% endif %}
+    <p class="muted small" style="margin:0 0 12px">Enable Developer Mode and copy the server/channel/role IDs. The bot needs View Channel, Send Messages, Embed Links, and Manage Roles. Its highest role must be above the role it grants.</p>
+    <form method="post" action="/verify/save" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="guild_id" value="{{ gid }}">
+      <label class="field" style="margin:0">Panel channel ID<input type="text" name="channel" value="{{ channel }}" placeholder="Where the Redeem panel is posted" inputmode="numeric"></label>
+      <label class="field" style="margin:0">Role to grant (ID)<input type="text" name="role" value="{{ role }}" placeholder="e.g. the @Hustler role ID" inputmode="numeric"></label>
+      
+      
+      <label class="field" style="margin:0">Verification report channel ID<input type="text" name="log_channel" value="{{ log_channel }}" placeholder="Channel where redeem/approval reports go" inputmode="numeric"></label>
+      <button class="btn primary" style="align-self:end;height:fit-content">Save</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Verify panel</h2><p>Post the panel with the <b>Verify</b> and <b>Redeem</b> buttons into the channel above.</p></div><span class="badge">Discord</span></div>
+  <div class="panel-body">
+    {% if panel_posted %}<p class="muted small" style="margin:0 0 12px">Panel is live in channel <code>{{ channel }}</code>.</p>{% endif %}
+    <form method="post" action="/verify/panel" class="row" style="gap:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="guild_id" value="{{ gid }}">
+      <button class="btn primary">{{ 'Move / repost panel' if panel_posted else 'Post panel' }}</button>
+      {% if panel_posted %}<button class="btn" formaction="/verify/panel/remove">Remove</button>{% endif %}
+    </form>
+    <p class="muted small" style="margin:14px 0 0">For the role to work, the bot needs <b>Manage Roles</b> and its own role must sit <b>above</b> the role you grant. The Verify button sends the code only when clicked. Codes expire after 10 minutes and are bound to the Discord account and this server.</p>
+  </div>
+</section>
+<section class="panel" style="margin-top:16px"><div class="panel-head"><div><h2>Verification Activity Log</h2><p>Recent code redemption and admin approval events with identity, avatar and timestamp.</p></div><span class="badge">{{ audit_rows|length }} records</span></div><div class="panel-body" style="overflow-x:auto">{% if audit_rows %}<table class="table"><thead><tr><th>Member</th><th>Discord ID</th><th>Status</th><th>Code</th><th>Details</th><th>Time UTC</th></tr></thead><tbody>{% for a in audit_rows %}<tr><td><div style="display:flex;align-items:center;gap:10px">{% if a.avatar_url %}<img src="{{ a.avatar_url }}" alt="Discord avatar" width="38" height="38" style="border-radius:50%;object-fit:cover">{% endif %}<div><b>{{ a.display_name or a.username }}</b><div class="muted small">{{ a.username }}</div><a class="small" href="https://discord.com/users/{{ a.discord_id }}" target="_blank" rel="noopener">Open profile</a></div></div></td><td><code>{{ a.discord_id }}</code></td><td><span class="badge">{{ a.status }}</span></td><td><code>{{ a.code or '—' }}</code></td><td>{{ a.details }}</td><td class="small">{{ a.created_at.strftime('%Y-%m-%d %H:%M:%S') if a.created_at else '—' }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">No verification events recorded yet. New redemptions and approvals will appear here.</p>{% endif %}</div></section>
+{% endblock %}

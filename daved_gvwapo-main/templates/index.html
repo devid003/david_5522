@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+
+<div class="head">
+  <div><h1>Overview</h1><p>Who can use the bot, and what it has been doing.</p></div>
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Website maintenance</h2><p>Temporarily block member-facing prompts, verification, and lessons while keeping this admin dashboard available.</p></div><span class="badge {{ 'pending' if maintenance else 'live' }}">{{ 'Maintenance ON' if maintenance else 'Website live' }}</span></div>
+  <div class="panel-body">
+    <p class="muted small" style="margin:0 0 14px">{{ 'Members currently see a maintenance notice. Admin dashboard remains accessible.' if maintenance else 'Member pages are currently available.' }}</p>
+    <form method="post" action="/maintenance/toggle" class="row" onsubmit="return confirm('{{ 'Turn OFF maintenance and restore member access?' if maintenance else 'Turn ON maintenance and block member access?' }}')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="enabled" value="{{ '0' if maintenance else '1' }}">
+      <button class="btn {{ 'primary' if maintenance else 'bad' }}">{{ 'Disable maintenance' if maintenance else 'Enable maintenance' }}</button>
+    </form>
+  </div>
+</section>
+
+
+
+<div class="strip">
+  <div><div class="v row" style="gap:8px"><span class="dot {{ 'on' if bot.online }}" id="ov-dot"></span><span id="ov-online">{{ 'Online' if bot.online else 'Offline' }}</span></div>
+       <div class="k" id="ov-sub">{% if bot.online %}{{ bot.guilds }} server{{ '' if bot.guilds == 1 else 's' }}{% if bot.ping is not none %}, {{ bot.ping }} ms{% endif %}{% else %}{{ bot.reason or 'Waiting to connect' }}{% endif %}</div></div>
+  <div><div class="v" id="ov-servers">{{ servers|length }}</div><div class="k">Approved servers</div></div>
+  <div><div class="v" id="ov-regs">{{ regs_total }}{% if regs_pending %} <span style="font-size:14px;color:var(--warn)">+{{ regs_pending }}</span>{% endif %}</div><div class="k">Registered users</div></div>
+  <div><div class="v" id="ov-prompts">{{ prompts_total }}</div><div class="k">Prompts sent</div></div>
+</div>
+
+{% if bot.remote %}
+<div class="flash" role="status">The bot is online in a separate process (another host or the bot worker), so this website shows its status from the shared database. Buttons that act in Discord from this dashboard, like the no-ID kick, only work where the bot runs. To use them here, run the bot in the same app as this website.</div>
+{% endif %}
+
+<section class="panel" id="bot-token">
+  <div class="panel-head"><div><h2>Discord bot token</h2><p>Paste the bot token here instead of in Render's environment. A token saved here is used first; Render's DISCORD_TOKEN is only the backup.</p></div><span class="badge {{ 'live' if bot.online else 'pending' }}">{{ 'Connected' if bot.online else 'Not connected' }}</span></div>
+  <div class="panel-body">
+    <p class="muted small" style="margin:0 0 12px">
+      {% if token_info.source == 'dashboard' %}Using the token saved here{% if token_info.tail %} (ends in <code>{{ token_info.tail }}</code>){% endif %}.
+      {% elif token_info.source == 'render' %}Using DISCORD_TOKEN from Render{% if token_info.tail %} (ends in <code>{{ token_info.tail }}</code>){% endif %}. Save one here to stop needing it.
+      {% else %}No token set yet, so the bot stays offline until you add one.{% endif %}
+    </p>
+    {% if token_info.rejected %}<p style="margin:0 0 12px;color:var(--bad,#e0524f);font-size:14px">Discord rejected this token. Paste a fresh one below; the bot will connect as soon as it's saved.</p>{% endif %}
+    <form method="post" action="/bot-token/save" style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="margin:0">New bot token<input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="Paste the token from the Developer Portal" required></label>
+      <button class="btn primary">Save &amp; reconnect</button>
+    </form>
+    {% if not bot.online and token_info.source != 'none' and not bot.discord_wait %}
+    <form method="post" action="/bot-token/save" style="margin:10px 0 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="retry">
+      <button class="btn">Try connecting now</button>
+      <span class="muted small">{{ bot.reason }}. Only retry if you think the block has lifted: each attempt during a block can make it last longer.</span>
+    </form>
+    {% endif %}
+    {% if bot.online %}
+    <form method="post" action="/commands/resync" style="margin:10px 0 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn">Resync slash commands</button>
+      <span class="muted small">Use this if commands are missing, show twice, or say the application didn't respond.</span>
+    </form>
+    {% endif %}
+    {% if token_info.source == 'dashboard' %}
+    <form method="post" action="/bot-token/save" style="margin:10px 0 0" onsubmit="return confirm('Remove the saved token? The bot will fall back to DISCORD_TOKEN on Render, if there is one.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove">
+      <button class="btn">Remove saved token</button>
+    </form>
+    {% endif %}
+    <p class="muted small" style="margin:12px 0 0">Get it from the Discord Developer Portal: your application → Bot → Reset Token. Anyone with this token can control your bot, so never share it or post it in chat.</p>
+  </div>
+</section>
+
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Global Live Logcat</h2><p>Shared persistent member-generation activity feed.</p></div><a class="btn" href="/logcat">Open Global Logcat</a></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Support tickets</h2><p>Ticket activity and Discord channel setup.</p></div><span class="badge">Ticket system</span></div>
+  <div class="strip" style="margin:16px 20px;grid-template-columns:repeat(5,minmax(0,1fr))">
+    <div><div class="v">{{ ticket_counts.open }}</div><div class="k">Open tickets</div></div>
+    <div><div class="v">{{ ticket_counts.closed }}</div><div class="k">Closed tickets</div></div>
+    <div><div class="v">{{ ticket_counts.total }}</div><div class="k">All tickets</div></div>
+    <div><div class="v">{{ ticket_counts.yta_open }}</div><div class="k">Open YTA</div></div>
+    <div><div class="v">{{ ticket_counts.fba_open }}</div><div class="k">Open FBA</div></div>
+  </div>
+  <div class="panel-body">
+    <h3 style="margin:0 0 6px">Ticket channel configuration</h3>
+    <p class="muted small" style="margin:0 0 16px">Paste Discord IDs below. Turn on Developer Mode in Discord, then right-click a server, channel, category, or role and choose Copy ID.</p>
+    <form method="post" action="/tickets/save" class="grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Server ID
+        <input type="text" name="guild_id" value="{{ ticket_config.guild_id or '' }}" placeholder="Discord Server ID" required inputmode="numeric">
+      </label>
+      <label>Ticket panel channel ID
+        <input type="text" name="panel_channel" value="{{ ticket_config.panel_ch }}" placeholder="Where members click Open a ticket" required inputmode="numeric">
+      </label>
+      <label>YTA ticket category ID
+        <input type="text" name="yta_category" value="{{ ticket_config.yta_cat }}" placeholder="Category for YTA tickets" required inputmode="numeric">
+      </label>
+      <label>FBA ticket category ID
+        <input type="text" name="fba_category" value="{{ ticket_config.fba_cat }}" placeholder="Category for FBA tickets" required inputmode="numeric">
+      </label>
+      <label>Moderator role ID
+        <input type="text" name="mod_role" value="{{ ticket_config.mod_role }}" placeholder="Role to notify" required inputmode="numeric">
+      </label>
+      <label>Staff summary channel ID
+        <input type="text" name="staff_channel" value="{{ ticket_config.staff_ch }}" placeholder="Where ticket summaries are sent" required inputmode="numeric">
+      </label>
+      <div style="grid-column:1/-1;display:flex;justify-content:flex-end">
+        <button class="btn primary">Save ticket settings</button>
+      </div>
+    </form>
+    <p class="muted small" style="margin:14px 0 0">After saving, use <b>/ticketpanel</b> in your Discord server to post the ticket panel. The bot needs Manage Channels, View Channel, Send Messages, and Embed Links permissions.</p>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Approved servers</h2><p>The bot works only here and leaves any other server.</p></div></div>
+  <div class="scroll"><table>
+    <tr><th>Server</th><th>Server ID</th><th>Added ({{ tz }})</th><th></th></tr>
+    {% for s in servers %}
+    <tr>
+      <td><b>{{ s.name or 'Unnamed server' }}</b></td>
+      <td class="mono">{{ s.guild_id }}</td>
+      <td class="nowrap">{{ s.added_at|local }}</td>
+      <td class="actions">
+        <form method="post" action="/servers/remove" class="inline" onsubmit="return confirm('Remove this server? The bot will leave it.')">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="guild_id" value="{{ s.guild_id }}">
+          <button class="btn sm bad">Remove</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No servers yet. Add your server ID below.</td></tr>
+    {% endfor %}
+  </table></div>
+  <div class="panel-foot">
+    <form method="post" action="/servers/add" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="text" name="guild_id" placeholder="Server ID" required inputmode="numeric" aria-label="Server ID">
+      <input type="text" name="name" placeholder="Label (optional)" aria-label="Label">
+      <button class="btn primary">Add server</button>
+    </form>
+    <p class="muted small" style="margin:8px 0 0">In Discord, turn on Developer Mode, then right-click the server icon and choose Copy Server ID.</p>
+  </div>
+</section>
+
+<script>
+(function(){
+  function refresh(){
+    fetch('/api/overview/live',{credentials:'same-origin',cache:'no-store'})
+      .then(function(r){if(r.status===401){location.href='/login';throw 0;}if(!r.ok)throw 0;return r.json();})
+      .then(function(j){
+        var dot=document.getElementById('ov-dot'); if(dot)dot.className='dot'+(j.online?' on':'');
+        var on=document.getElementById('ov-online'); if(on)on.textContent=j.online?'Online':'Offline';
+        var sub=document.getElementById('ov-sub'); if(sub)sub.textContent=j.online?(j.guilds+' server'+(j.guilds==1?'':'s')+(j.ping!=null?', '+j.ping+' ms':'')):(j.reason||'Waiting to connect');
+        var sv=document.getElementById('ov-servers'); if(sv)sv.textContent=j.servers;
+        var rg=document.getElementById('ov-regs'); if(rg)rg.innerHTML=j.regs_total+(j.regs_pending?' <span style="font-size:14px;color:var(--warn)">+'+j.regs_pending+'</span>':'');
+        var pr=document.getElementById('ov-prompts'); if(pr)pr.textContent=j.prompts_total;
+      }).catch(function(){});
+  }
+  setInterval(function(){if(!document.hidden)refresh();},3000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
+})();
+</script>
+{% endblock %}

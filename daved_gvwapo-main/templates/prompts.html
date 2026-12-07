@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Prompts{% endblock %}
+{% block head %}
+<style>
+.ntabs{display:flex;flex-wrap:wrap;gap:8px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.ntab{display:inline-flex;align-items:center;gap:8px;padding:7px 13px;border:1px solid var(--line);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:500}
+.ntab.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ntab .c{font-size:12px;color:var(--muted)}
+.ntab.on .c{color:var(--accent-ink);opacity:.85}
+.ptext{width:100%;min-height:70px;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px}
+.prow{border-top:1px solid var(--line);padding:14px 20px}
+.prow:first-of-type{border-top:0}
+.pmeta{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+</style>
+<style>
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-bottom:1px solid var(--line)}
+.kpi{padding:14px 20px;border-right:1px solid var(--line)}
+.kpi:last-child{border-right:0}
+.kpi .v{font-size:26px;font-weight:700;line-height:1.2}
+.kpi .k{font-size:13px;color:var(--muted)}
+.chartbox{padding:16px 20px}
+.barrow{display:grid;grid-template-columns:180px 1fr 48px;align-items:center;gap:12px;padding:5px 0}
+.barlabel{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bartrack{background:var(--sunk);border-radius:6px;height:16px;overflow:hidden}
+.bar{height:100%;background:var(--accent);border-radius:6px;transition:width .4s}
+.barval{text-align:right;font-weight:600;font-size:14px}
+.live-pill{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:4px 10px;border:1px solid var(--line);border-radius:999px}
+.live-pill.stale .dot{background:var(--warn);box-shadow:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.live-pill .dot{animation:pulse 2s ease-in-out infinite}
+@media (max-width:820px){.kpi{border-right:0;border-bottom:1px solid var(--line)}.barrow{grid-template-columns:120px 1fr 40px}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Prompts</h1><p>Manage the prompt collections used by the website Prompt Library. Members generate and download watermarked prompts directly from the site.</p></div>
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel"><div class="panel-head"><div><h2>🇺🇸 US Audience — Best Posting Time</h2><p>Broad cross-platform starting windows; audience analytics and platform can shift the ideal time.</p></div><span class="badge live">Auto-updated</span></div><div class="panel-body"><b>Next suggested window: {{ us_posting.label }}</b><p style="margin:6px 0">🇺🇸 {{ us_posting.start_et }} – {{ us_posting.end_et }}<br>🇵🇭 {{ us_posting.start_ph }} – {{ us_posting.end_ph }}</p><p class="muted small">General windows: {{ us_posting.window_et }}. Each prompt row also shows its saved/added timestamp and next recommendation.</p></div></section>
+<section class="panel">
+  <div class="panel-head" style="border-bottom:0">
+    <div><h2>Prompt overview</h2><p>Live counts and usage across all niches.</p></div>
+    <span class="live-pill" id="live-pill"><span class="dot on"></span>Live <span class="muted" id="live-age">just now</span></span>
+  </div>
+  <div id="stats-wrap">{% include "_prompts_stats.html" %}</div>
+</section>
+
+<section class="panel">
+  <div class="ntabs">
+    {% for n in niches %}
+    <a class="ntab {{ 'on' if n.key == sel }}" href="/prompts?n={{ n.key }}">{{ n.emoji }} {{ n.label }} <span class="c">{{ n.active }}/{{ n.total }} &middot; {{ n.uses }} sent{% if not n.active_niche %} &middot; hidden{% endif %}</span></a>
+    {% endfor %}
+  </div>
+  <div class="panel-body" style="border-bottom:1px solid var(--line)">
+    <form method="post" action="/prompts/niche/add" class="row" style="align-items:flex-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field">New niche name
+        <input type="text" name="label" placeholder="e.g. Horror" required></label>
+      <label class="field">Emoji (optional)
+        <input type="text" name="emoji" placeholder="(optional)" style="width:90px"></label>
+      <button class="btn primary">Add niche</button>
+    </form>
+  </div>
+  {% if sel %}
+  <div class="panel-body" style="border-bottom:1px solid var(--line)">
+    <div class="row" style="justify-content:space-between">
+      <form method="post" action="/prompts/niche/edit" class="row" style="align-items:flex-end">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ sel }}">
+        <label class="field">Rename this niche
+          <input type="text" name="label" value="{{ sel_label }}" required></label>
+        <label class="field">Emoji
+          <input type="text" name="emoji" value="{{ sel_emoji }}" style="width:90px"></label>
+        <button class="btn">Save niche</button>
+      </form>
+      <form method="post" action="/prompts/niche/delete" class="inline" style="align-self:flex-end" onsubmit="return confirm('Delete this niche AND all its prompts?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ sel }}">
+        <button class="btn bad">Delete niche</button>
+      </form>
+    </div>
+  </div>
+  <div class="panel-body">
+    <form method="post" action="/prompts/add">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="niche" value="{{ sel }}">
+      <label class="field">New {{ sel_label }} prompt
+        <textarea name="text" class="ptext" placeholder="Type the prompt here..." required></textarea></label>
+      <button class="btn primary" style="margin-top:10px">Add prompt</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="panel-body"><div class="muted">No niches yet. Add one above to create your first niche button.</div></div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>{{ sel_label }} prompts</h2><p>{{ rows|length }} total. Only active ones are sent when members tap {{ sel_label }}.</p></div></div>
+  {% if rows %}
+  {% for p in rows %}
+  <div class="prow">
+    <div class="pmeta">
+      <span class="badge {{ 'live' if p.active else 'off' }}">{{ 'Active' if p.active else 'Off' }}</span>
+      <span class="mono small">#{{ p.id }}</span><span class="muted small">Added {{ prompt_meta[p.id].created }} · Suggested {{ prompt_meta[p.id].best.start_et }} ({{ prompt_meta[p.id].best.start_ph }})</span>
+      <div style="margin-left:auto" class="row">
+        <form method="post" action="/prompts/toggle" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="niche" value="{{ sel }}">
+          <button class="btn sm">{{ 'Turn off' if p.active else 'Turn on' }}</button>
+        </form>
+        <form method="post" action="/prompts/delete" class="inline" onsubmit="return confirm('Delete this prompt?')">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="niche" value="{{ sel }}">
+          <button class="btn sm bad">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/prompts/edit" class="row" style="align-items:flex-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="niche" value="{{ sel }}">
+      <textarea name="text" class="ptext" style="flex:1;min-width:260px">{{ p.text }}</textarea>
+      <button class="btn">Save</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="empty">No {{ sel_label }} prompts yet. Add one above.</div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Registered users</h2><p>Members who tapped Get prompt access. Approve them before they can get prompts.</p></div></div>
+  <div id="regs-wrap">{% include "_prompts_regs.html" %}</div>
+</section>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var lastOk=Date.now(),busy=false; (function(){function fit(t){t.style.height='auto';t.style.height=Math.min(t.scrollHeight+2,Math.max(140,window.innerHeight*0.7))+'px';}Array.prototype.forEach.call(document.querySelectorAll('textarea.ptext'),function(t){fit(t);t.addEventListener('input',function(){fit(t);});});})();
+  function age(){var s=Math.round((Date.now()-lastOk)/1000);$('live-age').textContent=s<5?'just now':(s<60?'updated '+s+'s ago':'updated '+Math.round(s/60)+'m ago');}
+  function refresh(){
+    if(busy)return; var a=document.activeElement;
+    if(a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'))return;
+    busy=true;
+    fetch('/api/prompts/live',{credentials:'same-origin',cache:'no-store'})
+      .then(function(r){if(r.status===401){location.href='/login';throw 0;}if(!r.ok)throw 0;return r.json();})
+      .then(function(j){$('stats-wrap').innerHTML=j.stats_html;$('regs-wrap').innerHTML=j.regs_html;lastOk=Date.now();$('live-pill').classList.remove('stale');})
+      .catch(function(){$('live-pill').classList.add('stale');})
+      .then(function(){busy=false;age();});
+  }
+  age();setInterval(age,1000);
+  setInterval(function(){if(!document.hidden)refresh();},15000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
+})();
+</script>
+{% endblock %}

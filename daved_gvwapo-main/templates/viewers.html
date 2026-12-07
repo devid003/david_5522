@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Viewers{% endblock %}
+{% block content %}
+<style>
+.vgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.vgrid>.panel{min-width:0;margin-bottom:0}
+.vwrap td{vertical-align:middle}
+.vwrap .dot{margin-right:6px;vertical-align:middle}
+.lbar{display:inline-block;vertical-align:middle;width:110px;height:6px;border-radius:99px;background:var(--sunk);margin-right:10px;overflow:hidden}
+.lbar i{display:block;height:100%;background:var(--accent);border-radius:99px}
+@media (max-width:1000px){.vgrid{grid-template-columns:1fr}}
+@media (max-width:600px){.lbar{display:none}}
+</style>
+
+<div class="head">
+  <div><h1>Viewers</h1><p>Who is watching your tutorials, and how each lesson is doing. Updates every 10 seconds.</p></div>
+  <a class="btn ghost" href='/watch' target="_blank" rel="noopener">Open tutorials page</a>
+</div>
+
+<div class="vwrap" id="viewers-wrap">{% include "_watching.html" %}</div>
+
+{% set lf = lesson_feedback() %}
+<section class="panel" style="margin-top:18px">
+  <div class="panel-head"><div><h2>Lesson feedback</h2><p>What members say about each lesson, newest first.</p></div></div>
+  {% if lf.rows %}
+  <div class="scroll"><table>
+    <tr><th>Lesson</th><th>Member</th><th>Rating</th><th>Comment</th><th>When</th><th></th></tr>
+    {% for f in lf.rows %}
+    <tr>
+      <td><b>{{ f.title }}</b></td>
+      <td>{{ f.user }}</td>
+      <td class="nowrap">{% if f.rating > 0 %}<span class="badge live">Helpful</span>{% else %}<span class="badge pending">Not really</span>{% endif %}</td>
+      <td style="min-width:220px">{% if f.comment %}{{ f.comment }}{% else %}<span class="muted">No comment</span>{% endif %}</td>
+      <td class="nowrap muted">{{ f.when }}</td>
+      <td class="actions"><form method="post" action="/viewers/feedback/delete" class="inline" onsubmit="return confirm('Delete this feedback?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}"><button class="btn sm bad">Delete</button></form></td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<div class="empty">No feedback yet. Members can rate each lesson right under the video.</div>{% endif %}
+</section>
+
+<script>
+(function(){
+  function refresh(){
+    fetch('/api/viewers/live',{credentials:'same-origin',cache:'no-store'})
+      .then(function(r){if(r.status===401){location.href='/login';throw 0;}if(!r.ok)throw 0;return r.json();})
+      .then(function(j){var w=document.getElementById('viewers-wrap'); if(w&&j.html)w.innerHTML=j.html;})
+      .catch(function(){});
+  }
+  setInterval(function(){if(!document.hidden)refresh();},10000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
+})();
+</script>
+{% endblock %}

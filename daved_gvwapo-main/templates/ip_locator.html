@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}IP Locator{% endblock %}
+{% block head %}
+<style>
+.locator{max-width:1200px}.loc-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:18px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.045)}.loc-head{padding:18px 22px;border-bottom:1px solid var(--line)}.loc-body{padding:16px 22px}.loc-form{display:flex;gap:9px;flex-wrap:wrap}.loc-form input{flex:1;min-width:240px}.loc-result{display:none;margin-top:14px;padding:14px;background:var(--sunk);border:1px solid var(--line);border-radius:10px}.loc-map-note{margin-top:12px;padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:13px}.loc-table{min-width:1120px}.loc-table th{position:sticky;top:0;z-index:1;white-space:nowrap;text-transform:uppercase;letter-spacing:.045em;font-size:11px}.loc-table td{padding-top:13px;padding-bottom:13px}.loc-table tbody tr{transition:background .15s}.loc-table tbody tr:hover{background:var(--sunk)}.server-tag{display:inline-flex;align-items:center;padding:4px 9px;border-radius:999px;background:var(--sunk);border:1px solid var(--line);font-size:12px;font-weight:700;white-space:nowrap}.server-meta{display:block;font-size:11px;color:var(--muted);margin-top:4px}.loc-note{font-size:13px;color:var(--muted)}.loc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.loc-search{width:min(100%,440px);padding:10px 13px!important;border-radius:9px!important}.loc-live{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.loc-live:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px var(--live-soft)}.loc-date{display:inline-flex;padding:4px 8px;border-radius:6px;background:var(--sunk);font-size:12px;font-weight:600;white-space:nowrap}.loc-time{display:block;color:var(--muted);font-size:11px;margin-top:3px}.loc-ip{font-weight:700;letter-spacing:.01em}.loc-count{font-size:13px;color:var(--muted)}@media(max-width:700px){.loc-head,.loc-body{padding-left:14px;padding-right:14px}.loc-table{min-width:1000px}}
+</style>
+{% endblock %}
+{% macro verification_form() %}
+<section class="loc-card" id="public-verification">
+ <div class="loc-head"><h2>Submit your own IP verification</h2><p class="muted small">Optional verification for Discord users, including people outside the server. This form records the public IP address used to submit it.</p></div>
+ <div class="loc-body">
+  {% if error %}<div class="flash" style="color:var(--bad);margin-bottom:14px">{{ error }}</div>{% endif %}
+  {% if success %}<div class="flash" style="color:var(--live);margin-bottom:14px">{{ success }}</div>{% endif %}
+  <form method="post" action="/ip-locator">
+   <input type="hidden" name="csrf" value="{{ csrf }}">
+   <label class="field">Discord User ID <input type="text" name="discord_id" inputmode="numeric" minlength="15" maxlength="20" required placeholder="Your Discord User ID"></label>
+   <label class="field" style="margin-top:12px">Discord username (optional) <input type="text" name="username" maxlength="100" placeholder="Your username"></label>
+   <div class="panel" style="padding:14px;margin:16px 0">
+    <strong>What will be collected?</strong>
+    <p class="small muted">Your public IP address, the Discord ID/username you enter, browser user-agent, and submission time. The IP may be used to estimate your city/region/country and ISP. IP geolocation is approximate and does not reveal an exact home address.</p>
+    <p class="small muted">Entering a Discord ID does not verify that you own that account. Do not submit another person's ID without their permission.</p>
+   </div>
+   <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px"><input type="checkbox" name="consent" value="yes" required style="margin-top:4px"> I am submitting my own information, I have read the notice, and I consent to this site's collection and use of the data described above for security verification.</label>
+   <button class="btn primary" type="submit" style="margin-top:16px">Submit my IP verification</button>
+  </form>
+ </div>
+</section>
+{% endmacro %}
+{% block content %}
+{% if not is_admin %}
+<div class="locator">
+ <div class="head"><div><h1>IP Verification</h1><p>Submit only your own information, with your consent.</p></div></div>
+ {{ verification_form() }}
+ <p class="loc-note">This is not a live tracker. It only records the IP used when you voluntarily submit this form. You may close the page without submitting.</p>
+</div>
+{% else %}
+<div class="locator">
+ <div class="head"><div><h1>⌖ IP Address Locator</h1><p>Approximate public IP locations from member login, prompt activity, verification, and browser diagnostic events.</p></div><a class="btn" href="/ip-locator">↻ Refresh</a></div>
+ <section class="loc-card">
+  <div class="loc-head"><h2>Look up an IP address</h2><p class="muted small">Choose a recorded IP or enter a public IP manually. The lookup sends the IP to ipwho.is, with ipapi.co as a backup provider, for approximate geolocation.</p></div>
+  <div class="loc-body">
+   <form id="loc-form" class="loc-form"><input id="loc-ip" type="text" placeholder="Example: 8.8.8.8" autocomplete="off" required><button class="btn primary" type="submit">Locate IP</button></form>
+   <p id="loc-status" class="loc-note" aria-live="polite"></p>
+   <div id="loc-result" class="loc-result"><b id="loc-title"></b><p id="loc-details" class="loc-note"></p><div class="panel" style="padding:14px;margin:12px 0"><strong>Approximate coordinates</strong><div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px"><div><span class="small muted">Latitude</span><div><code id="loc-lat">—</code></div></div><div><span class="small muted">Longitude</span><div><code id="loc-lon">—</code></div></div></div><button id="loc-copy-coords" class="btn sm" type="button" style="margin-top:12px">Copy coordinates</button><span id="loc-copy-status" class="small muted" aria-live="polite"></span></div><a id="loc-open" class="btn primary" target="_blank" rel="noopener noreferrer">Open location in map ↗</a><div class="loc-map-note">Coordinates are approximate IP-geolocation centroid data, not a precise device GPS fix or street address. Nearby places are contextual map results around this approximate point, not proof the user is physically there.</div><section style="margin-top:16px"><h3>Nearby places & landmarks</h3><p class="loc-note">Places around the approximate IP location (OpenStreetMap data).</p><div id="loc-places" class="loc-note">Places will load after a successful lookup.</div></section></div>
+  </div>
+ </section>
+ <section class="loc-card">
+  <div class="loc-head"><div class="loc-toolbar"><div><h2>Recorded IP history</h2><p class="muted small">Live records from the database. Member access records are visible only to administrators.</p></div><span class="loc-live" id="loc-live-state">Live updates enabled</span></div></div>
+  <div class="loc-body"><div class="loc-toolbar"><input id="loc-filter" class="loc-search" type="search" placeholder="Search IP, member, Discord ID, server or source…"><span class="loc-count" id="loc-count">{{ records|length }} records</span></div></div>
+  <div class="scroll"><table class="loc-table"><thead><tr><th>IP address</th><th>Member</th><th>Browser / device</th><th>Discord ID</th><th>Discord server</th><th>Server ID</th><th>Source</th><th>Date / time</th><th>Action</th></tr></thead><tbody id="loc-rows">
+  {% for r in records %}<tr data-filter="{{ (r.ip ~ ' ' ~ r.member ~ ' ' ~ r.user_id ~ ' ' ~ r.server_name ~ ' ' ~ r.guild_id ~ ' ' ~ r.source)|lower }}"><td><code class="loc-ip">{{ r.ip }}</code></td><td>{{ r.member }}</td><td>{{ r.device or '—' }}</td><td>{{ r.user_id or '—' }}</td><td><span class="server-tag">{{ r.server_name }}</span></td><td><code>{{ r.guild_id or '—' }}</code></td><td>{{ r.source }}</td><td><span class="loc-date">{{ r.created_at|local }}</span></td><td><button class="btn sm loc-one" type="button" data-ip="{{ r.ip }}">Locate</button></td></tr>
+  {% else %}<tr><td colspan="9" class="empty">No IP records yet. New records will appear here when an authorized event is recorded.</td></tr>{% endfor %}
+  </tbody></table></div>
+ </section>
+ <p class="loc-note">IP location is approximate. It may identify an ISP gateway, mobile-network exit point, VPN, or proxy—not a person's exact home or street. Location is not proof of identity. Use only for legitimate, authorized security review.</p>
+ {{ verification_form() }}
+</div>
+<script>
+(function(){
+ const form=document.getElementById('loc-form'),input=document.getElementById('loc-ip'),status=document.getElementById('loc-status'),result=document.getElementById('loc-result');
+ const rows=document.getElementById('loc-rows'),filter=document.getElementById('loc-filter'),count=document.getElementById('loc-count'),live=document.getElementById('loc-live-state');
+ const dateFmt=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',year:'numeric',month:'short',day:'2-digit'});
+ const timeFmt=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
+ const dayFmt=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'});
+ function relativeDate(value){
+  if(!value)return 'Unknown date';
+  const d=new Date(value);if(Number.isNaN(d.getTime()))return 'Unknown date';
+  const now=new Date(), today=dayFmt.format(now), then=dayFmt.format(d);
+  const y=new Date(now);y.setDate(y.getDate()-1);
+  const yesterday=dayFmt.format(y);
+  return then===today?'Today':then===yesterday?'Yesterday':dateFmt.format(d);
+ }
+ function safe(value){return String(value??'—');}
+ function cell(text,cls){const td=document.createElement('td');if(cls)td.className=cls;td.textContent=safe(text);return td;}
+ function render(records){
+  const q=filter.value.trim().toLowerCase();rows.replaceChildren();
+  const shown=records.filter(r=>[r.ip,r.member,r.user_id,r.server_name,r.guild_id,r.source,r.device].join(' ').toLowerCase().includes(q));
+  count.textContent=shown.length+' of '+records.length+' records';
+  if(!shown.length){const tr=document.createElement('tr'),td=cell(records.length?'No matching records':'No IP records yet.');td.colSpan=9;td.className='empty';tr.append(td);rows.append(tr);return;}
+  for(const r of shown){
+   const tr=document.createElement('tr');
+   const ip=cell(r.ip);const code=document.createElement('code');code.className='loc-ip';code.textContent=safe(r.ip);ip.replaceChildren(code);tr.append(ip);
+   tr.append(cell(r.member),cell(r.device));
+   tr.append(cell(r.user_id||'—'));
+   const server=cell('');const tag=document.createElement('span');tag.className='server-tag';tag.textContent=safe(r.server_name);server.append(tag);tr.append(server);
+   tr.append(cell(r.guild_id||'—'),cell(r.source));
+   const date=cell('');const dateTag=document.createElement('span');dateTag.className='loc-date';dateTag.textContent=relativeDate(r.created_at);dateTag.title=r.created_at?dateFmt.format(new Date(r.created_at))+' '+timeFmt.format(new Date(r.created_at)):'';date.append(dateTag);
+   const time=document.createElement('span');time.className='loc-time';time.textContent=r.created_at?timeFmt.format(new Date(r.created_at)):'—';date.append(time);tr.append(date);
+   const action=cell('');const btn=document.createElement('button');btn.type='button';btn.className='btn sm loc-one';btn.textContent='Locate';btn.dataset.ip=safe(r.ip);btn.addEventListener('click',()=>locate(r.ip));action.append(btn);tr.append(action);
+   tr.dataset.filter=[r.ip,r.member,r.user_id,r.server_name,r.guild_id,r.source,r.device].join(' ').toLowerCase();rows.append(tr);
+  }
+ }
+ async function refresh(){
+  try{
+   const response=await fetch('/api/ip-locator/live',{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw new Error(response.status===401?'Session expired':'Live refresh unavailable');
+   const data=await response.json();if(!data.ok)throw new Error(data.error||'Live refresh unavailable');
+   render(data.records||[]);live.textContent='Live · updated '+timeFmt.format(new Date(data.updated_at));
+  }catch(err){live.textContent='Live refresh paused';}
+ }
+ async function locate(ip){
+  input.value=ip;status.textContent='Looking up approximate location…';result.style.display='none';
+  try{
+   const response=await fetch('/ip-locator/lookup?ip='+encodeURIComponent(ip),{credentials:'same-origin'});
+   const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Lookup failed');
+   document.getElementById('loc-title').textContent=data.ip;
+   document.getElementById('loc-lat').textContent=data.latitude==null?'Unavailable':String(data.latitude);
+   document.getElementById('loc-lon').textContent=data.longitude==null?'Unavailable':String(data.longitude);
+   document.getElementById('loc-copy-status').textContent='';
+   const places=document.getElementById('loc-places');places.textContent='Loading nearby map places…';
+   document.getElementById('loc-details').textContent=[data.city,data.region,data.country,data.postal?'Postal '+data.postal:'',data.isp?'ISP: '+data.isp:'',data.org?'Organization: '+data.org:'',data.provider?'Source: '+data.provider:'',data.latitude!=null?data.latitude+', '+data.longitude:''].filter(Boolean).join(' · ');
+   document.getElementById('loc-open').href=data.map_url||'#';
+   if(data.latitude!=null&&data.longitude!=null)document.getElementById('loc-open').href='https://www.openstreetmap.org/?mlat='+encodeURIComponent(data.latitude)+'&mlon='+encodeURIComponent(data.longitude)+'#map=12/'+encodeURIComponent(data.latitude)+'/'+encodeURIComponent(data.longitude);
+   result.style.display='block';status.textContent='Approximate location found. The map marker is not an exact address.';
+   places.textContent='';
+   if(data.latitude!=null&&data.longitude!=null){const link=document.createElement('a');link.href='https://www.openstreetmap.org/#map=14/'+encodeURIComponent(data.latitude)+'/'+encodeURIComponent(data.longitude);link.target='_blank';link.rel='noopener noreferrer';link.textContent='Explore nearby places and landmarks on OpenStreetMap ↗';places.append(link);const note=document.createElement('p');note.className='loc-note';note.textContent='Open the map to inspect place names, roads and landmarks around this approximate area.';places.append(note);}else{places.textContent='No coordinates returned; nearby places cannot be shown.'}
+  }catch(err){status.textContent=err.message||'Unable to locate this IP.';}
+ }
+ document.getElementById('loc-copy-coords').addEventListener('click',async()=>{const lat=document.getElementById('loc-lat').textContent,lon=document.getElementById('loc-lon').textContent;const msg=document.getElementById('loc-copy-status');if(lat==='Unavailable'||lon==='Unavailable'){msg.textContent=' Coordinates unavailable';return;}try{await navigator.clipboard.writeText(lat+', '+lon);msg.textContent=' Copied';}catch(e){msg.textContent=' Clipboard permission denied';}});
+ form.addEventListener('submit',e=>{e.preventDefault();locate(input.value.trim());});
+ filter.addEventListener('input',()=>refresh());
+ refresh();setInterval(refresh,15000);
+})();
+</script>>
+{% endif %}
+{% endblock %}

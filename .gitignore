@@ -1,0 +1,10 @@
+﻿.gradle/
+**/.gradle/
+build/
+**/build/
+.env
+__pycache__/
+*.pyc
+venv/
+.venv/
+node_modules/

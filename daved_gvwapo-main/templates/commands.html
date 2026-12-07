@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Commands{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Commands</h1><p>Every slash command the bot has in Discord. Turn one off to remove it from your server; turn it back on to restore it.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <div><h2>Slash commands</h2><p>{{ commands|selectattr('enabled')|list|length }} of {{ commands|length }} on{% if not bot_here %} · the bot isn't connected in this app, so changes apply when it connects{% endif %}</p></div>
+    {% if bot_here %}
+    <form method="post" action="/commands/resync" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn">Resync slash commands</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="scroll"><table>
+    <tr><th>Command</th><th>What it does</th><th>Options</th><th>Who</th><th>Status</th><th></th></tr>
+    {% for c in commands %}
+    <tr{% if not c.enabled %} style="opacity:.6"{% endif %}>
+      <td class="mono nowrap"><b>/{{ c.name }}</b></td>
+      <td>{{ c.description }}{% if c.subcommands %}<div class="small muted" style="margin-top:8px"><strong>Subcommands ({{ c.subcommands|length }})</strong>{% for child in c.subcommands %}<div style="margin:4px 0"><code>/{{ child.path }}</code>{% if child.description %} — {{ child.description }}{% endif %}{% if child.params %}<span class="muted"> · {% for p in child.params %}{{ p.name }}{% if not p.required %}?{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}</div>{% endfor %}<span class="muted">The switch above enables/disables this command group and all listed subcommands.</span></div>{% endif %}</td>
+      <td class="small">{% for p in c.params %}<code title="{{ p.description }}">{{ p.name }}{% if not p.required %}?{% endif %}</code>{% if not loop.last %} {% endif %}{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td class="nowrap">{{ 'Admins' if c.admin else 'Everyone' }}</td>
+      <td><span class="badge {{ 'live' if c.enabled else 'pending' }}">{{ 'On' if c.enabled else 'Off' }}</span></td>
+      <td class="actions">
+        <form method="post" action="/commands/toggle" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="name" value="{{ c.name }}">
+          <input type="hidden" name="enabled" value="{{ '0' if c.enabled else '1' }}">
+          <button class="btn sm {{ 'bad' if c.enabled else 'primary' }}">{{ 'Turn off' if c.enabled else 'Turn on' }}</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No commands loaded. The bot's command modules load with the bot, so start the bot in this app to see them here.</td></tr>
+    {% endfor %}
+  </table></div>
+  <p class="muted small" style="margin:0;padding:12px 20px">Options marked <code>?</code> are optional. Hover an option to see what it's for.</p>
+</section>
+
+<h2 style="margin:24px 0 12px">Command features</h2>
+<div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px">
+  {% for title,desc,url,tag in [
+    ("Prompt Library","Manage prompt categories, prompts, enable/disable, and access.","/prompts","Prompt management"),
+    ("Prompt Activity Log","Review prompt activity and usage records.","/prompt-log","Audit"),
+    ("Daily Word","Configure and manage daily-word content and delivery.","/daily","Schedule / content"),
+    ("Video Library","Manage video entries, resources, and member settings.","/videos","Video commands"),
+    ("Auto Edit","Open the website-based auto-edit workflow.","/autoedit","Media workflow"),
+    ("Viewers","Review viewer activity and feedback.","/viewers","Activity"),
+    ("Upload Times","Configure posting-time recommendations and reports.","/uploads","Publishing")
+  ] %}
+  <section class="panel"><div class="panel-head"><div><h2>{{ title }}</h2><p>{{ tag }}</p></div></div><div class="panel-body"><p class="muted">{{ desc }}</p><a class="btn primary" href="{{ url }}">Open settings</a></div></section>
+  {% endfor %}
+</div>
+{% endblock %}

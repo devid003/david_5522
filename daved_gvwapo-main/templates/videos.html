@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}Videos{% endblock %}
+{% block content %}
+{% macro post_to(kind, current) %}
+      <label class="field" style="margin-bottom:12px">Post to Discord
+        <select name="announce">
+          <option value="">Don't post</option>
+          {% for s in announce %}{% for cat, chans in s.groups %}
+          <optgroup label="{{ s.server ~ ' / ' if announce|length > 1 }}{{ cat }}">
+            {% for cid, name in chans %}<option value="{{ cid }}"{{ ' selected' if cid == current }}># {{ name }}</option>{% endfor %}
+          </optgroup>
+          {% endfor %}{% endfor %}
+        </select></label>
+      <div class="pic">
+        <label class="field" style="margin-bottom:6px">Picture for the post (optional)
+          <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+        <p class="muted small pic-hint" style="margin:0 0 12px">Shows big in the Discord post. PNG, JPG, GIF or WEBP, up to 8 MB.</p>
+        <img class="pic-prev" alt="Picture preview" hidden>
+      </div>
+      {% if not announce %}<p class="muted small" style="margin:-6px 0 12px">The bot is offline or can't post in any channel, so this {{ kind }} will only be added here.</p>{% endif %}
+{% endmacro %}
+<style>
+.pic input[type=file]{padding:7px;border:1px dashed var(--line);border-radius:var(--radius-sm);background:var(--surface);font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+.pic.off{opacity:.45}
+.pic.off input[type=file]{cursor:not-allowed}
+.pic-prev{display:block;max-width:280px;max-height:158px;border-radius:8px;border:1px solid var(--line);margin:0 0 12px;object-fit:cover}
+.pic-hint.err{color:var(--bad,#c0392b)}
+</style>
+<div class="head">
+  <div><h1>Tutorials</h1><p>Add Google Drive videos for your approved members. {{ vstats.views }} view{{ '' if vstats.views == 1 else 's' }} by {{ vstats.viewers }} member{{ '' if vstats.viewers == 1 else 's' }}, about {{ vstats.minutes }} min watched in total.</p></div>
+  <a class="btn ghost" href='/members/login' target="_blank" rel="noopener">Open members page</a>
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Add a video</h2><p>Share the Drive file as "Anyone with the link", then paste the link here. Pick a channel to announce it in your server.</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/videos/add" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="margin-bottom:12px">Title
+        <input type="text" name="title" placeholder="How to use the Ghibli prompt" required></label>
+      <label class="field" style="margin-bottom:12px">Google Drive link
+        <input type="text" name="link" placeholder="https://drive.google.com/file/d/.../view" required></label>
+      <label class="field" style="margin-bottom:12px">Description (optional)
+        <input type="text" name="description" placeholder="Short note about this tutorial"></label>
+      <label class="field" style="margin-bottom:12px">Thumbnail (optional)
+        <input type="text" name="thumb" placeholder="Image URL, or a Google Drive image link"></label>
+      {{ post_to('video', announce_video) }}
+      <button class="btn primary">Add video</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Protection</h2><p>Watermark on every video. Strict mode blocks the Drive "open in new window" button. Turn it off only if videos stop playing.</p></div>
+    <form method="post" action="/videos/strict" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="badge {{ 'live' if strict else 'off' }}" style="margin-right:8px">Strict mode {{ 'on' if strict else 'off' }}</span><button class="btn sm">{{ 'Turn off' if strict else 'Turn on' }}</button></form>
+  </div>
+  <div class="panel-body">
+    <form method="post" action="/videos/watermark" class="row" style="align-items:flex-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field">Watermark text<input type="text" name="watermark" value="{{ watermark }}"></label>
+      <button class="btn">Save</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Resources</h2><p>Tools and links for members, like CapCut. They pop up under <b>Resources</b> on the tutorials page. New ones open automatically the next time a member visits.</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/videos/resource/add" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="row">
+        <label class="field" style="flex:1;min-width:180px">Name<input type="text" name="name" maxlength="80" placeholder="CapCut" required></label>
+        <label class="field" style="flex:2;min-width:240px">Link<input type="text" name="url" maxlength="500" placeholder="https://www.capcut.com" required></label>
+      </div>
+      <label class="field" style="margin:8px 0 12px">Short description (optional)<input type="text" name="description" maxlength="300" placeholder="Free video editor we use for every tutorial"></label>
+      {{ post_to('resource', announce_resource) }}
+      <button class="btn primary">Add resource</button>
+    </form>
+  </div>
+  {% for r in resources %}
+  <div class="panel-body" style="border-top:1px solid var(--line)">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+      <span class="badge {{ 'live' if r.active else 'off' }}">{{ 'Shown' if r.active else 'Hidden' }}</span>
+      <b>{{ r.name }}</b>
+      <div style="margin-left:auto" class="row">
+        <form method="post" action="/videos/resource/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><button class="btn sm">{{ 'Hide' if r.active else 'Show' }}</button></form>
+        <form method="post" action="/videos/resource/delete" class="inline" onsubmit="return confirm('Delete this resource?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><button class="btn sm bad">Delete</button></form>
+      </div>
+    </div>
+    <form method="post" action="/videos/resource/edit">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+      <div class="row">
+        <label class="field" style="flex:1;min-width:180px">Name<input type="text" name="name" maxlength="80" value="{{ r.name }}"></label>
+        <label class="field" style="flex:2;min-width:240px">Link<input type="text" name="url" maxlength="500" value="{{ r.url }}"></label>
+      </div>
+      <label class="field" style="margin-top:8px">Description<input type="text" name="description" maxlength="300" value="{{ r.description }}"></label>
+      <button class="btn" style="margin-top:8px">Save changes</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="empty">No resources yet. Add CapCut or any tool your members need.</div>
+  {% endfor %}
+</section>
+
+{% set ia = imagine_admin() %}
+<style>.ig-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px;margin-top:4px}.ig-form .field{margin:0}
+.ig-chk{display:inline-flex;align-items:center;gap:8px;height:40px;font-size:14px;cursor:pointer}.ig-chk input{width:16px;height:16px;margin:0}
+.ig-note{border:1px solid var(--warn);background:var(--warn-soft);color:var(--ink);border-radius:10px;padding:12px 14px;font-size:13.5px;margin:0 0 14px}
+.ig-note code{font-weight:700}</style>
+<section class="panel" id="imagine">
+  <div class="panel-head"><div><h2>Image generator</h2><p>Members make 9:16 or 16:9 HD images under <b>Create images</b> on the tutorials page. {% if ia.provider == 'monid' %}Each member puts in their own Monid key, so the ChatGPT pictures are paid from their Monid balance (about $0.04 each). They can also add a picture for ChatGPT to copy or change.{% else %}It runs on your Pollinations account, so the images have no logo.{% endif %}</p></div>
+    {% if ia.provider != 'monid' and not ia.key %}<span class="badge pending">Needs key</span>{% elif ia.on %}<span class="badge live">On for members</span>{% else %}<span class="badge off">Off</span>{% endif %}
+  </div>
+  <div class="panel-body">
+    {% if ia.provider != 'monid' and not ia.key %}<div class="ig-note"><b>One step left:</b> make a free account at enter.pollinations.ai, create a <b>secret key</b> (starts with <code>sk_</code>), then on Render open your service, go to <b>Environment</b>, and add <code>POLLINATIONS_KEY</code> with that key. Members won't see the tab until the key is added.</div>{% endif %}
+    {% if ia.err %}<p class="small" style="color:var(--bad);margin:0 0 14px"><b>Last problem{{ ' (' ~ ia.err_when ~ ')' if ia.err_when }}:</b> {{ ia.err }}</p>{% endif %}
+    <div class="strip">
+      <div><div class="v">{{ ia.stats.day }}</div><div class="k">Images in the last 24 hours</div></div>
+      <div><div class="v">{{ ia.stats.week }}</div><div class="k">Images this week</div></div>
+      <div><div class="v">{{ ia.stats.people }}</div><div class="k">Members using it this week</div></div>
+    </div>
+    <form method="post" action="/videos/imagine" class="ig-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="ig-chk"><input type="checkbox" name="on" value="1"{{ ' checked' if ia.on }}> Show to members</label>
+      <label class="field">Who pays
+        <select name="provider">{% for k, label in ia.providers %}<option value="{{ k }}"{{ ' selected' if k == ia.provider }}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="field">ChatGPT model (Monid)
+        <select name="pic">{% for k, label in ia.pics %}<option value="{{ k }}"{{ ' selected' if k == ia.pic }}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="field">Pollinations model
+        <select name="model">{% for k, label in ia.models %}<option value="{{ k }}"{{ ' selected' if k == ia.model }}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="field">Images per member per day
+        <input type="number" name="limit" min="1" max="500" value="{{ ia.limit }}" style="width:120px"></label>
+      <button class="btn primary">Save</button>
+    </form>
+    {% if ia.rows %}
+    <h3 style="margin:22px 0 8px;font-size:14px">Latest images</h3>
+    <div class="scroll"><table>
+      <tr><th>Member</th><th>Prompt</th><th>Shape</th><th>Result</th><th>When</th></tr>
+      {% for r in ia.rows %}
+      <tr><td class="nowrap">{{ r.user }}</td><td style="min-width:240px">{{ r.prompt }}</td><td class="nowrap">{{ r.ratio }}</td>
+        <td class="nowrap">{% if r.ok %}<span class="badge live">Made</span>{% else %}<span class="badge off">Failed</span>{% endif %}</td>
+        <td class="nowrap muted">{{ r.when }}</td></tr>
+      {% endfor %}
+    </table></div>
+    {% endif %}
+  </div>
+</section>
+
+{% set ca = chat_admin() %}
+<section class="panel" id="aichat">
+  <div class="panel-head"><div><h2>AI chat</h2><p>A ChatGPT-style <b>Chat</b> tab on the tutorials page. It runs on each member's own Monid key (paid from their balance), so enter a chat model your Monid account supports.</p></div>
+    {% if ca.on and ca.model %}<span class="badge live">On for members</span>{% elif ca.on %}<span class="badge pending">Needs model</span>{% else %}<span class="badge off">Off</span>{% endif %}
+  </div>
+  <div class="panel-body">
+    <form method="post" action="/videos/chat" class="ig-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="ig-chk"><input type="checkbox" name="on" value="1"{{ ' checked' if ca.on }}> Show the Chat tab to members</label>
+      <label class="field">Chat model (Monid)
+        <input type="text" name="model" value="{{ ca.model }}" placeholder="e.g. gpt-5-mini" autocapitalize="off" autocomplete="off" spellcheck="false" style="width:200px"></label>
+      <button class="btn primary">Save</button>
+      <label class="field" style="flex-basis:100%">Instructions for the AI (optional)
+        <input type="text" name="system" value="{{ ca.system }}" placeholder="You are a helpful assistant for our members." style="width:100%;max-width:560px"></label>
+    </form>
+    <p class="small muted" style="margin:12px 0 0">Not sure of the model name? Open your Monid dashboard, copy a chat model id, and paste it here. If a model isn't accepted, members see a clear message and you can change it.</p>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Videos</h2><p>{{ videos|length }} total. Only active ones show to members.</p></div></div>
+  {% if videos %}
+  {% for v in videos %}
+  <div class="panel-body" style="border-top:1px solid var(--line)">
+    <div class="pmeta" style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+      <span class="badge {{ 'live' if v.active else 'off' }}">{{ 'Active' if v.active else 'Off' }}</span>
+      {% set vs = vstats.per_video.get(v.id) %}
+      <span class="muted small">{{ vs.views if vs else 0 }} view{{ '' if vs and vs.views == 1 else 's' }} &middot; {{ vs.viewers if vs else 0 }} member{{ '' if vs and vs.viewers == 1 else 's' }}</span>
+      <span class="mono small">{{ v.drive_id[:12] }}...</span>
+      <div style="margin-left:auto" class="row">
+        <form method="post" action="/videos/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}"><button class="btn sm">{{ 'Turn off' if v.active else 'Turn on' }}</button></form>
+        <form method="post" action="/videos/delete" class="inline" onsubmit="return confirm('Delete this video?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}"><button class="btn sm bad">Delete</button></form>
+      </div>
+    </div>
+    <form method="post" action="/videos/edit">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}">
+      <div class="row">
+        <label class="field" style="flex:1;min-width:200px">Title<input type="text" name="title" value="{{ v.title }}"></label>
+        <label class="field" style="flex:1;min-width:200px">Drive link or ID<input type="text" name="link" value="{{ v.drive_id }}"></label>
+      </div>
+      <label class="field" style="margin-top:8px">Description<input type="text" name="description" value="{{ v.description }}"></label>
+      <label class="field" style="margin-top:8px">Thumbnail (optional)<input type="text" name="thumb" value="{{ v.thumb }}" placeholder="Image URL, or a Google Drive image link"></label>
+      <button class="btn" style="margin-top:8px">Save changes</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}<div class="empty">No videos yet. Add one above.</div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Member accounts</h2><p>People who created a website account with Open tutorials. {{ members|length }} total.{% if one_device %} Each account works on one device only.{% endif %}</p></div>
+    <form method="post" action="/videos/one-device" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="badge {{ 'live' if one_device else 'off' }}" style="margin-right:8px">1 device per account {{ 'on' if one_device else 'off' }}</span><button class="btn sm">{{ 'Turn off' if one_device else 'Turn on' }}</button></form>
+  </div>
+  <div class="panel-body" style="border-top:1px solid var(--line)">
+    <form method="post" action="/videos/member-device-reset-all"
+          onsubmit="return confirm('Reset every member device? All members will need to log in again. A Discord DM will be attempted for each account.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="margin-bottom:10px">Reason for resetting all member devices
+        <textarea name="reason" maxlength="500" rows="2" required placeholder="Explain why all members need to log in again"></textarea>
+      </label>
+      <button class="btn bad" type="submit">Reset All Devices &amp; Notify Members</button>
+      <p class="muted small" style="margin:8px 0 0">Accounts and passwords stay active. The next successful login can link a device again. The bot will DM each member with the reason; delivery depends on Discord DM settings and bot availability.</p>
+    </form>
+  </div>
+  {% if members %}
+  <div class="scroll"><table>
+    <tr><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th>Created</th><th></th></tr>
+    {% for m in members %}
+    {% set d = devices.get(m.username) %}{% if d and d.user_id != m.id %}{% set d = none %}{% endif %}
+    <tr>
+      <td><b>{{ m.username }}</b></td>
+      <td>{{ m.discord_name or m.discord_user_id }}</td>
+      <td>{% if d and d.linked %}<b>{{ d.label }}</b><div class="muted small nowrap">since {{ (d.linked_at|local)[:10] }}, seen {{ (d.last_seen|local)[:16] }}</div>
+          {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
+      <td>{% if d and d.blocked %}<b style="color:var(--warn)">{{ d.blocked }}</b><div class="muted small nowrap">last: {{ d.blocked_label }}{% if d.blocked_at %}, {{ (d.blocked_at|local)[:16] }}{% endif %}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td class="nowrap">{{ (m.created_at|local)[:16] }}</td>
+      <td class="actions">
+        {% if d and d.linked %}<form method="post" action="/videos/member-device-reset" class="inline" onsubmit="return confirm('Reset the device for {{ m.username }}? The next device they log in on becomes their device.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">Reset device</button></form>{% endif %}
+        <form method="post" action="/videos/member-set-password" class="inline" onsubmit="return confirm('Set a new password for {{ m.username }}? Their old password stops working. You will see the new one, and it is sent to them by Discord DM.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">New password</button></form>
+        <form method="post" action="/videos/member-delete" class="inline" onsubmit="return confirm('Remove this account?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ m.id }}"><button class="btn sm bad">Remove</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<div class="empty">No member accounts yet.</div>{% endif %}
+</section>
+<script>
+(function(){
+  var HINT='Shows big in the Discord post. PNG, JPG, GIF or WEBP, up to 8 MB.';
+  document.querySelectorAll('form[enctype]').forEach(function(form){
+    var sel=form.querySelector('select[name=announce]'), box=form.querySelector('.pic');
+    if(!box)return;
+    var inp=box.querySelector('input[type=file]'), img=box.querySelector('.pic-prev'), hint=box.querySelector('.pic-hint');
+    function clear(){inp.value='';img.hidden=true;img.removeAttribute('src');}
+    function sync(){var off=!sel||!sel.value;box.classList.toggle('off',off);inp.disabled=off;
+      if(off){clear();hint.classList.remove('err');hint.textContent='Pick a channel above to add a picture to the post.';}
+      else if(!inp.files.length){hint.textContent=HINT;}}
+    if(sel)sel.addEventListener('change',sync);
+    inp.addEventListener('change',function(){
+      var f=inp.files&&inp.files[0]; hint.classList.remove('err'); hint.textContent=HINT;
+      if(!f){clear();return;}
+      if(f.size>8*1024*1024){clear();hint.classList.add('err');hint.textContent='That picture is bigger than 8 MB. Pick a smaller one.';return;}
+      var r=new FileReader(); r.onload=function(){img.src=r.result;img.hidden=false;}; r.readAsDataURL(f);
+    });
+    sync();
+  });
+})();
+</script>
+{% endblock %}

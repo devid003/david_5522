@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Site{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Landing page</h1><p>This is your public page. The live stats update on their own. Add your links below.</p></div>
+  <a class="btn" href="../" target="_blank" rel="noopener">View public page</a>
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Content</h2><p>Shown at the top of your public page.</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/site/save">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="margin-bottom:14px">Community name
+        <input type="text" name="site_title" value="{{ g.site_title }}" placeholder="{{ default_title }}"></label>
+      <label class="field" style="margin-bottom:14px">Description
+        <input type="text" name="site_desc" value="{{ g.site_desc }}" placeholder="A free creator community. Join us and start creating."></label>
+      <h2 style="margin:18px 0 10px;font-size:15px">Links (leave blank to hide a button)</h2>
+      <div class="grid">
+        <label class="field">Discord invite URL
+          <input type="text" name="link_discord" value="{{ g.link_discord }}" placeholder="https://discord.gg/..."></label>
+        <label class="field">TikTok URL
+          <input type="text" name="link_tiktok" value="{{ g.link_tiktok }}" placeholder="https://tiktok.com/@..."></label>
+        <label class="field">YouTube URL
+          <input type="text" name="link_youtube" value="{{ g.link_youtube }}" placeholder="https://youtube.com/@..."></label>
+        <label class="field">Facebook URL
+          <input type="text" name="link_facebook" value="{{ g.link_facebook }}" placeholder="https://facebook.com/..."></label>
+      </div>
+      <button class="btn primary" style="margin-top:16px">Save landing page</button>
+    </form>
+  </div>
+</section>
+
+{% set ci = contact_info() %}
+<style>.c-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.c-warn{color:var(--bad);font-size:12.5px;font-weight:600}</style>
+<section class="panel" id="contact">
+  <div class="panel-head"><div><h2>Contact the owner</h2><p>Shown on your public page under <b>Contact us</b>. Fill in only the ones you want people to use. Blank ones stay hidden.</p></div>
+    <a class="btn sm" href="../#contact" target="_blank" rel="noopener">View on public page</a></div>
+  <div class="panel-body">
+    <form method="post" action="/site/contact">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="margin-bottom:14px">Short message
+        <input type="text" name="contact_note" maxlength="200" value="{{ ci.vals.contact_note }}" placeholder="Have a question or need help with your access? Reach the owner here."></label>
+      <div class="c-grid">
+        {% for k, label, ph in [('contact_messenger', 'Messenger or Facebook link', 'https://m.me/yourpage'),
+                                ('contact_email', 'Email', 'you@gmail.com'),
+                                ('contact_telegram', 'Telegram username', '@yourname'),
+                                ('contact_discord', 'Discord username', 'yourname'),
+                                ('contact_other_label', 'Other link name', 'Instagram'),
+                                ('contact_other_url', 'Other link', 'https://instagram.com/yourname')] %}
+        <label class="field">{{ label }}
+          <input type="text" name="{{ k }}" maxlength="300" value="{{ ci.vals[k] }}" placeholder="{{ ph }}"{% if ci.problems[k] %} aria-invalid="true"{% endif %}>
+          {% if ci.problems[k] %}<span class="c-warn">{{ ci.problems[k] }}</span>{% endif %}</label>
+        {% endfor %}
+      </div>
+      <button class="btn primary" style="margin-top:16px">Save contact</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Install as an app</h2><p>Add the panel or the public page to your phone's home screen.</p></div></div>
+  <div class="panel-body">
+    <p class="small"><b>On iPhone (Safari):</b> open the page, tap the <b>Share</b> button (square with an up arrow), scroll down, tap <b>Add to Home Screen</b>, then <b>Add</b>. It opens full-screen like an app.</p>
+    <p class="small"><b>On Android (Chrome):</b> open the page, tap the <b>3-dot menu</b>, tap <b>Add to Home screen</b> (or <b>Install app</b>).</p>
+    <p class="muted small" style="margin-bottom:0">The admin panel installs from this address. The public page installs from your landing link.</p>
+  </div>
+</section>
+{% endblock %}

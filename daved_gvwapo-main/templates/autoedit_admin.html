@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}Auto edit{% endblock %}
+{% block head %}
+<style>
+.ae-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px}
+.ae-form .field{margin:0}
+.ae-chk{display:inline-flex;align-items:center;gap:8px;height:40px;font-size:14px;cursor:pointer}
+.ae-chk input{width:16px;height:16px;margin:0}
+.ae-note{border:1px solid var(--warn);background:var(--warn-soft);color:var(--ink);border-radius:10px;padding:12px 14px;font-size:13.5px;margin:0 0 14px}
+.ae-note code{font-weight:700}
+.ae-time{display:inline-flex;align-items:center;gap:6px}
+input[type=time]{padding:7px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:14px;min-height:38px}
+.ae-time input{width:118px}
+.ae-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ae-test{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.ae-test input[type=text]{flex:1;min-width:220px}
+.ae-test audio{height:36px}
+.ae-hint{color:var(--muted);font-size:13px;margin:10px 0 0;line-height:1.5}
+.ae-sub{margin:18px 0 8px;font-size:13.5px;color:var(--muted);font-weight:600}
+.bar-mini{display:inline-block;width:70px;height:6px;border-radius:99px;background:var(--sunk);vertical-align:middle;margin-right:8px;overflow:hidden}
+.bar-mini i{display:block;height:100%;background:var(--accent)}
+.ae-clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.ae-clip{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:14px}
+.ae-clip input{width:16px;height:16px;margin:2px 0 0;flex:0 0 auto}
+.ae-clip span{display:flex;flex-direction:column}
+.ae-clip small{color:var(--muted);font-size:12.5px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Auto edit</h1><p>Members you choose make whole videos from a niche: YouTube Shorts and Facebook Reels (up to 60 seconds) or long videos (5 to 10 minutes). In Manual, they write what happens (and can add a picture to start from), and a video model makes the clip. One video is made at a time.</p></div>
+  {% if not ae.on %}<span class="badge off">Off</span>{% elif not ae.key %}<span class="badge pending">Manual only</span>{% else %}<span class="badge live">On</span>{% endif %}
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if not ae.key %}<div class="ae-note"><b>Automatic videos need one more step:</b> add <code>POLLINATIONS_KEY</code> on Render (the same secret key the image generator uses). The story is always written with it, for free. Manual works without it.</div>{% endif %}
+{% if ae.err %}<div class="ae-note" style="border-color:var(--bad);background:var(--bad-soft)"><b>Last problem{{ ' (' ~ ae.err_when ~ ')' if ae.err_when }}:</b> {{ ae.err }}
+  <form method="post" action="/autoedit/save" class="inline" style="margin-left:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="clear-error"><button class="btn sm">Clear</button></form></div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Who can use it</h2><p>Only these members see the Auto edit tab. Each one can start videos only in their hours ({{ tz }}), so they don't all go at once.</p></div></div>
+  {% if ae.rows %}
+  <div class="scroll"><table>
+    <tr><th>Member</th><th>Hours</th><th>Today</th><th></th></tr>
+    {% for r in ae.rows %}
+    <tr>
+      <td><b>{{ r.user }}</b><div class="muted small">{{ r.window }}</div></td>
+      <td><form method="post" action="/autoedit/save" class="ae-row">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="access"><input type="hidden" name="username" value="{{ r.user }}">
+          <label class="ae-time">From <input type="time" name="start" value="{{ r.start }}" aria-label="From"></label>
+          <label class="ae-time">to <input type="time" name="end" value="{{ r.end }}" aria-label="To"></label>
+          <button class="btn sm">Save</button></form></td>
+      <td class="nowrap">{{ r.today }} of {{ ae.limit }}</td>
+      <td><form method="post" action="/autoedit/save" class="inline" onsubmit="return confirm('Remove Auto edit for {{ r.user }}?')">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="remove"><input type="hidden" name="username" value="{{ r.user }}">
+          <button class="btn sm bad">Remove</button></form></td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<div class="empty">Nobody yet. Give access to a member below.</div>{% endif %}
+  <div class="panel-body" style="border-top:1px solid var(--line)">
+    {% if ae.others %}
+    <form method="post" action="/autoedit/save" class="ae-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="add">
+      <label class="field">Member
+        <select name="username" required><option value="">Pick a member</option>{% for u in ae.others %}<option>{{ u }}</option>{% endfor %}</select></label>
+      <label class="field">From<input type="time" name="start"></label>
+      <label class="field">To<input type="time" name="end"></label>
+      <button class="btn primary">Give access</button>
+    </form>
+    <p class="ae-hint">Leave From and To empty to allow any time. Hours can go past midnight, like 10:00 PM to 2:00 AM.</p>
+    {% else %}<p class="muted small" style="margin:0">Every member with a website account already has access, or nobody has an account yet.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Videos</h2><p>The line and the latest videos. Files are kept for a day, then members can make them again from the same story.</p></div></div>
+  {% if ae.jobs %}
+  <div class="scroll"><table>
+    <tr><th>Member</th><th>Video</th><th>Status</th><th>Asked</th><th></th></tr>
+    {% for j in ae.jobs %}
+    <tr>
+      <td class="nowrap">{{ j.user }}</td>
+      <td style="min-width:220px"><b>{{ j.title }}</b><div class="muted small">{{ 'Manual, ' if j.manual }}{{ j.niche }}, {{ j.length }}, {{ j.ratio }}{{ ', ' ~ j.language if j.language }}</div></td>
+      <td class="nowrap">{% if j.active %}{% if j.total %}<span class="bar-mini"><i style="width:{{ (100 * j.done / j.total)|round|int }}%"></i></span>{% endif %}<span class="badge pending">{{ j.label }}{% if j.line > 1 %} (#{{ j.line }}){% endif %}</span>
+        {% elif j.status == 'ready' %}<span class="badge live">Ready</span>{% else %}<span class="badge off">{{ j.label }}</span>{% endif %}
+        {% if j.msg %}<div class="muted small" style="white-space:normal;max-width:320px">{{ j.msg }}</div>{% endif %}</td>
+      <td class="nowrap muted">{{ j.when }}</td>
+      <td>{% if j.active %}<form method="post" action="/autoedit/save" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="cancel"><input type="hidden" name="id" value="{{ j.id }}"><button class="btn sm bad">Cancel</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<div class="empty">No videos yet.</div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Settings</h2><p>{% if ae.provider == 'monid' %}Each member puts in their own Monid key, so the voice, pictures and music are paid from their Monid balance. The story uses your Pollinations key for free.{% else %}Each video uses your pollen: about one picture every 11 seconds (every 4 in a Short), the voice for the whole story, and one music track.{% endif %} Manual clips are always paid with the member's own Monid key.</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/autoedit/save">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="settings">
+      <div class="ae-form">
+        <label class="ae-chk"><input type="checkbox" name="on" value="1"{{ ' checked' if ae.on }}> Open for members with access</label>
+        <label class="field">Videos per member per day<input type="number" name="limit" min="1" max="50" value="{{ ae.limit }}" style="width:110px"></label>
+        <label class="field">Who pays for the voice, pictures and music
+          <select name="provider">{% for k, label in ae.providers %}<option value="{{ k }}"{{ ' selected' if k == ae.provider }}>{{ label }}</option>{% endfor %}</select></label>
+        <label class="ae-chk"><input type="checkbox" name="music" value="1"{{ ' checked' if ae.music }}> Background music</label>
+        <label class="field">Story model (Pollinations, free)<input type="text" name="text_model" value="{{ ae.text_model }}" style="width:150px"></label>
+      </div>
+      <h3 class="ae-sub">With members' Monid keys</h3>
+      <div class="ae-form">
+        <label class="field">Pictures
+          <select name="pic">{% for k, label in ae.pics %}<option value="{{ k }}"{{ ' selected' if k == ae.pic }}>{{ label }}</option>{% endfor %}</select></label>
+        <label class="field">Voice
+          <select name="monid_voice">{% for k, label in ae.monid_voices %}<option value="{{ k }}"{{ ' selected' if k == ae.monid_voice }}>{{ label }}</option>{% endfor %}</select></label>
+      </div>
+      <h3 class="ae-sub">Manual: video models members can pick</h3>
+      <div class="ae-clips">
+        {% for c in ae.clips %}<label class="ae-clip"><input type="checkbox" name="clips" value="{{ c.key }}"{{ ' checked' if c.on }}><span><b>{{ c.label }}</b><small>{{ c.note }}, {{ c.price }}</small></span></label>{% endfor %}
+      </div>
+      <p class="ae-hint">Grok and Dola aren't on Monid, so they can't be used with a Monid key.</p>
+      <h3 class="ae-sub">With your Pollinations key</h3>
+      <div class="ae-form">
+        <label class="field">Picture model
+          <select name="image_model">{% for k, label in img_models %}<option value="{{ k }}"{{ ' selected' if k == ae.image_model }}>{{ label }}</option>{% endfor %}</select></label>
+        <label class="field">Voice model<input type="text" name="voice_model" value="{{ ae.voice_model }}" style="width:170px"></label>
+        <label class="field">Music model<input type="text" name="music_model" value="{{ ae.music_model }}" style="width:150px"></label>
+      </div>
+      <button class="btn primary" style="margin-top:16px">Save</button>
+    </form>
+    <p class="ae-hint">Monid prices go to the member: ChatGPT pictures about $0.04 each (MiniMax about $0.004), MiniMax music about $0.15 a song, and the ElevenLabs voice by the character. Pollinations model names are the ones on enter.pollinations.ai.</p>
+  </div>
+</section>
+
+{% if ae.provider != 'monid' %}
+<section class="panel">
+  <div class="panel-head"><div><h2>Hear the voice</h2><p>Try the voice model before members use it. Each try uses a little pollen.</p></div></div>
+  <div class="panel-body">
+    <form class="ae-test" id="voice-test">
+      <input type="text" id="vt-text" value="Hello! This is how the narration of your videos will sound." maxlength="300" aria-label="Text to say">
+      <select id="vt-voice" aria-label="Voice">{% for v, label in ae.voices %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select>
+      <button class="btn" id="vt-go">Play</button>
+      <audio id="vt-audio" controls hidden></audio>
+    </form>
+    <p class="ae-hint" id="vt-msg" role="status"></p>
+  </div>
+</section>
+{% endif %}
+
+<script>
+(function () {
+  var f = document.getElementById('voice-test'); if (!f) return;
+  var go = document.getElementById('vt-go'), msg = document.getElementById('vt-msg'),
+      au = document.getElementById('vt-audio'), last = '';
+  f.addEventListener('submit', function (e) {
+    e.preventDefault(); go.disabled = true; msg.textContent = 'Making the sample...';
+    fetch('/autoedit/test-voice', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: document.getElementById('vt-text').value, voice: document.getElementById('vt-voice').value }) })
+      .then(function (r) {
+        var ct = r.headers.get('Content-Type') || '';
+        if (r.ok && ct.indexOf('audio/') === 0) return r.blob();
+        return r.json().then(function (j) { throw new Error(j.msg || 'That didn\'t work.'); }, function () { throw new Error('That didn\'t work.'); });
+      })
+      .then(function (b) {
+        if (last) URL.revokeObjectURL(last);
+        last = URL.createObjectURL(b); au.src = last; au.hidden = false; msg.textContent = '';
+        au.play().catch(function () {});
+      })
+      .catch(function (e) { msg.textContent = e.message; })
+      .then(function () { go.disabled = false; });
+  });
+})();
+</script>
+{% endblock %}

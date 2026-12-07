@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bot Panel">
+<meta name="theme-color" content="#161B26">
+<link rel="apple-touch-icon" href="/static/app-icon-admin.png">
+<link rel="icon" href="/static/app-icon-admin.png">
+<link rel="manifest" href="/manifest-admin.webmanifest">
+<title>{% block title %}Panel{% endblock %} · Dabid Bots</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#EEF1F5; --surface:#FFFFFF; --sunk:#F6F8FA; --ink:#1C2230; --muted:#5E6878; --faint:#8C95A4;
+  --line:#DDE2E9; --accent:#2747C7; --accent-ink:#FFFFFF; --accent-soft:#E7ECFB;
+  --live:#12805A; --live-soft:#E2F4EC; --warn:#A35C00; --warn-soft:#FBF0DE; --bad:#B42318; --bad-soft:#FCE9E7;
+  --yt:#D33A2C; --fb:#2E62D9; --side:#161B26; --side-ink:#C9D0DC; --side-hi:#FFFFFF;
+  --radius:10px; --radius-sm:6px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#10141B; --surface:#171C25; --sunk:#1D2330; --ink:#E6E9EF; --muted:#A0A9B8; --faint:#788293;
+  --line:#2A3241; --accent:#7D95F5; --accent-ink:#0F1420; --accent-soft:#232C47;
+  --live:#3CC48D; --live-soft:#173328; --warn:#F0B44C; --warn-soft:#352A16; --bad:#F2796E; --bad-soft:#3A1F1D;
+  --yt:#F0675A; --fb:#6F96F2; --side:#0C1016; --side-ink:#AEB6C4; --side-hi:#FFFFFF;
+  color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font:15px/1.5 "Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  font-variant-numeric:tabular-nums}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+/* ---------- shell / hidden navigation drawer ---------- */
+.shell{display:block;min-height:100vh}
+.side{background:var(--side);color:var(--side-ink);display:flex;flex-direction:column;padding:20px 14px;position:fixed;z-index:301;inset:0 auto 0 0;width:min(280px,86vw);height:100dvh;overflow:hidden;transform:translateX(-105%);visibility:hidden;transition:transform .28s ease,visibility .28s ease;box-shadow:0 18px 55px rgba(0,0,0,.38)}
+.side.is-open{transform:translateX(0);visibility:visible}
+.side-overlay{position:fixed;inset:0;z-index:300;background:rgba(3,7,16,.62);opacity:0;visibility:hidden;transition:opacity .24s ease,visibility .24s ease}
+.side-overlay.is-open{opacity:1;visibility:visible}
+.side-toggle{position:fixed;left:14px;top:14px;z-index:299;width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.side-toggle svg{width:21px;height:21px}
+body.nav-open{overflow:hidden}
+
+.brand{display:flex;align-items:center;gap:10px;color:var(--side-hi);text-decoration:none;font-weight:700;font-size:16px;padding:4px 8px 22px}
+.brand svg{flex:none}
+.nav{display:flex;flex:1 1 auto;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 4px 8px 0;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scroll-behavior:smooth;scroll-padding-block:10px;scrollbar-width:none;-ms-overflow-style:none}
+.nav::-webkit-scrollbar{display:none;width:0;height:0}
+.nav a{flex:0 0 auto}
+.nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--radius-sm);color:var(--side-ink);text-decoration:none;font-weight:500}
+.nav a svg{opacity:.7}
+.nav a:hover{background:rgba(255,255,255,.06);color:var(--side-hi)}
+.nav a.on{background:rgba(255,255,255,.1);color:var(--side-hi)}
+.nav a.on svg{opacity:1}
+.side-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.08);padding:14px 8px 0;font-size:13px}
+.side-foot .who{display:flex;align-items:center;gap:8px;color:var(--side-hi);font-weight:600;word-break:break-all}
+.side-foot .sub{color:var(--side-ink);opacity:.75;margin:2px 0 12px 16px}
+.side-foot button{width:100%;background:transparent;border:1px solid rgba(255,255,255,.14);color:var(--side-ink);padding:7px;border-radius:var(--radius-sm);font:inherit;cursor:pointer}
+.side-foot button:hover{color:var(--side-hi);border-color:rgba(255,255,255,.3)}
+.main{padding:76px clamp(16px,4vw,44px) 60px;max-width:none;width:100%}
+
+/* ---------- page header ---------- */
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:26px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.01em}
+.head p{margin:4px 0 0;color:var(--muted)}
+h2{font-size:16px;margin:0;font-weight:600}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:18px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--line)}
+.panel-head p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.panel-body{padding:16px 20px}
+.panel-foot{padding:12px 20px;border-top:1px solid var(--line);background:var(--sunk);border-radius:0 0 var(--radius) var(--radius)}
+
+/* ---------- status strip ---------- */
+.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:18px;overflow:hidden}
+.strip > div{padding:14px 18px;border-right:1px solid var(--line)}
+.strip > div:last-child{border-right:0}
+.strip .v{font-size:22px;font-weight:700;line-height:1.25}
+.strip .k{color:var(--muted);font-size:13px}
+
+/* ---------- elements ---------- */
+.muted{color:var(--muted)} .small{font-size:13px}
+.mono{font-variant-numeric:tabular-nums;letter-spacing:.01em;color:var(--muted)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:7px 13px;border-radius:var(--radius-sm);cursor:pointer;font:inherit;font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--sunk)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ok{background:var(--live);border-color:var(--live);color:#fff}
+.btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.btn.bad:hover{background:var(--bad-soft)}
+.btn.sm{padding:4px 10px;font-size:13px}
+form.inline{display:inline}
+input[type=text],input[type=password],input[type=number],select{padding:8px 11px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font:inherit;font-size:14px;min-width:0}
+input:focus,select:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+label.field{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted);font-weight:500}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--sunk);color:var(--muted);white-space:nowrap}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge.approved,.badge.ok,.badge.live{background:var(--live-soft);color:var(--live)}
+.badge.pending{background:var(--warn-soft);color:var(--warn)}
+.badge.denied,.badge.error,.badge.off{background:var(--bad-soft);color:var(--bad)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);flex:none}
+.dot.on{background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 25%,transparent)}
+.flash{display:flex;gap:10px;align-items:center;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));color:var(--ink);border-radius:var(--radius-sm);padding:10px 14px;margin-bottom:18px}
+.err{color:var(--bad);margin:10px 0 0;font-size:14px}
+.empty{padding:22px 20px;color:var(--muted)}
+
+/* ---------- tables ---------- */
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 20px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font-weight:500;font-size:13px;background:var(--sunk)}
+tr:last-child td{border-bottom:0}
+td.actions{text-align:right;white-space:nowrap}
+td.nowrap{white-space:nowrap}
+td.actions .btn{margin-left:4px}
+.prompt{max-width:380px;word-break:break-word}
+
+/* legacy helpers used by usage page */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;margin-bottom:18px}
+.card h2{margin-bottom:12px}
+.card table th,.card table td{padding:9px 12px}
+.tabs{display:inline-flex;gap:2px;padding:3px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);margin-bottom:18px;flex-wrap:wrap}
+.tab{padding:6px 12px;border-radius:4px;color:var(--muted);text-decoration:none;font-size:14px;font-weight:500}
+.tab:hover{color:var(--ink)}
+.tab.on{background:var(--accent);color:var(--accent-ink)}
+
+/* ---------- mobile ---------- */
+@media (max-width:820px){
+  .side,.main{min-width:0}
+  .side{flex-direction:column;align-items:stretch;flex-wrap:nowrap;padding:18px 14px;gap:10px}
+  .brand{order:1;padding:4px 8px 18px}
+  .side-foot{order:3;margin-top:auto;border-top:1px solid rgba(255,255,255,.08);padding:14px 8px 0;display:block}
+  .side-foot .who{max-width:none;white-space:normal;display:flex;font-weight:600}
+  .side-foot .sub{display:block}
+  .side-foot button{width:100%;padding:7px}
+  .nav{order:2;width:auto;flex:1;flex-direction:column;gap:2px;overflow-y:auto;overflow-x:hidden}
+  .nav a{white-space:normal;padding:9px 10px}
+  .main{padding:72px 14px 42px}
+  .strip > div{border-right:0;border-bottom:1px solid var(--line)}
+  th,td{padding:9px 12px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<link rel="stylesheet" href="/static/ui-refresh.css?v=2">
+{% block head %}{% endblock %}
+</head>
+<body>
+{% if request.session.get('auth') %}
+<button class="side-toggle" id="side-toggle" type="button" aria-label="Open navigation menu" aria-controls="admin-sidebar" aria-expanded="false">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+</button>
+<div class="side-overlay" id="side-overlay" hidden></div>
+<div class="shell">
+  <aside class="side" id="admin-sidebar" aria-hidden="true">
+    <a class="brand" href="/dashboard">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#2747C7"/><path d="M7 17.5V8.5h4.2c3 0 4.8 1.7 4.8 4.5s-1.8 4.5-4.8 4.5H7z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="19.5" cy="16.5" r="2" fill="#3CC48D"/></svg>
+      Dabid Bots
+    </a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="/dashboard" class="{{ 'on' if nav_path == '/' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</a>
+      <a href="/tickets" class="{{ 'on' if nav_path.startswith('/tickets') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>Tickets</a>
+      <a href="/feedback" class="{{ 'on' if nav_path.startswith('/feedback') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Feedback</a>
+      <a href="/partnership" class="{{ 'on' if nav_path.startswith('/partnership') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M16 11l2 2 4-4"/></svg>Partnership</a>
+      <a href="/device-resets" class="{{ 'on' if nav_path.startswith('/device-resets') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>Device Resets</a>
+      <a href="/codes" class="{{ 'on' if nav_path.startswith('/codes') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/><circle cx="12" cy="16" r="1.4"/></svg>Access codes</a>
+      <a href="/verify" class="{{ 'on' if nav_path.startswith('/verify') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 4v5c0 4.4-3 7.5-7 9-4-1.5-7-4.6-7-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Verification</a>
+      <a href="/bot-config" class="{{ 'on' if nav_path.startswith('/bot-config') }}">⚙ Bot Configuration</a>
+      <a href="/clipping-campaigns" class="{{ 'on' if nav_path.startswith('/clipping-campaigns') }}">CLIPPING.NET Campaigns</a>
+      <a href="/status" class="{{ 'on' if nav_path.startswith('/status') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h4l2 6 4-14 2 8h6"/></svg>Status</a>
+      <a href="/uploads" class="{{ 'on' if nav_path.startswith('/uploads') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Upload times</a>
+      <a href="/ip-locator" class="{{ 'on' if nav_path.startswith('/ip-locator') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></svg>IP Locator</a>
+      <a href="/device-logs" class="{{ 'on' if nav_path.startswith('/device-logs') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>Device Logs</a>
+      <a href="/security" class="{{ 'on' if nav_path.startswith('/security') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>Security</a>
+      <a href="/unsent" class="{{ 'on' if nav_path.startswith('/unsent') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg>Deleted messages</a>
+      <a href="/links" class="{{ 'on' if nav_path.startswith('/links') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 0 1 6 6l-1 1"/><path d="M13 18l-1 1a4 4 0 0 1-6-6l1-1"/></svg>Links</a>
+      <a href="/antinuke" class="{{ 'on' if nav_path.startswith('/antinuke') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M12 8v4M12 15.5v.5"/></svg>Anti-nuke</a>
+      <a href="/bans" class="{{ 'on' if nav_path.startswith('/bans') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Bans</a>
+      <a href="/members" class="{{ 'on' if nav_path.startswith('/member') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Members</a>
+      <a href="/website-accounts" class="{{ 'on' if nav_path.startswith('/website-accounts') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 13h5"/></svg>Website Accounts</a>
+      <a href="/member-trace" class="{{ 'on' if nav_path.startswith('/member-trace') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M19 5l2 2-2 2"/></svg>Member Trace</a>
+      <a href="/name-history" class="{{ 'on' if nav_path.startswith('/name-history') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h12"/><circle cx="19" cy="19" r="2.4"/></svg>Name history</a>
+      <div class="nav-section" style="margin:16px 10px 5px;padding-top:12px;border-top:1px solid rgba(255,255,255,.12);font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.65;font-weight:700">Commands</div>
+      <a href="/commands" class="{{ 'on' if nav_path.startswith('/commands') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>Command Center</a>
+      <a href="/prompts" class="{{ 'on' if nav_path.startswith('/prompts') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h7"/><path d="M15 16l2 2 4-4"/></svg>Prompts</a>
+      <a href="/prompt-log" class="{{ 'on' if nav_path.startswith('/prompt-log') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v12H5.2L4 17.3V4z"/><path d="M8 9h8M8 12h5"/></svg>Prompt log</a>
+      <a href="/daily" class="{{ 'on' if nav_path.startswith('/daily') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Daily word</a>
+      <a href="/site" class="{{ 'on' if nav_path.startswith('/site') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg>Site</a>
+      <a href="/videos" class="{{ 'on' if nav_path.startswith('/videos') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Videos</a>
+      <a href="/autoedit" class="{{ 'on' if nav_path.startswith('/autoedit') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h11a3 3 0 0 1 3 3v7H7a3 3 0 0 1-3-3V7z"/><path d="M18 11l3-2v8l-3-2"/></svg>Auto edit</a>
+      <a href="/viewers" class="{{ 'on' if nav_path.startswith('/viewers') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Viewers</a>
+      <a href="/denied" class="{{ 'on' if nav_path.startswith('/denied') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M17 8l5 5M22 8l-5 5"/></svg>Deny reasons</a>
+      <a href="/banned" class="{{ 'on' if nav_path.startswith('/banned') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Ban reasons</a>
+      <a href="/dashboard/whop-campaigns" class="{{ 'on' if nav_path.startswith('/whop-campaigns') or nav_path.startswith('/dashboard/whop-campaigns') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>Whop Campaigns</a>
+      <a href="/joins" class="{{ 'on' if nav_path.startswith('/joins') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>Recent joins</a>
+    </nav>
+    <div class="side-foot">
+      <div class="who"><span class="dot {{ 'on' if nav_bot_online }}" id="nav-bot-dot"></span><span id="nav-bot-name">{{ nav_bot_name }}</span></div>
+      <div class="sub" id="nav-bot-sub">{% if nav_bot_online %}Online{% if nav_bot_ping is not none %}, {{ nav_bot_ping }} ms{% endif %}{% else %}Offline{% endif %}</div>
+      <script>
+      (function(){ /* keep the sidebar bot status in step with the bot (every 3 s) */
+        function upd(){ if(document.hidden) return;
+          fetch('/api/bot/live',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+            if(!j) return;
+            var d=document.getElementById('nav-bot-dot'); if(d) d.className='dot'+(j.online?' on':'');
+            var s=document.getElementById('nav-bot-sub'); if(s) s.textContent=j.online?('Online'+(j.ping!=null?', '+j.ping+' ms':'')):'Offline';
+          }).catch(function(){});
+        }
+        setInterval(upd,3000);
+      })();
+      </script>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ request.session.get('csrf', '') }}">
+        <button>Log out</button>
+      </form>
+    </div>
+  </aside>
+  <main class="main">
+  {% block content %}{% endblock %}
+  </main>
+</div>
+<script>
+(function(){
+  var side=document.getElementById('admin-sidebar');
+  var toggle=document.getElementById('side-toggle');
+  var overlay=document.getElementById('side-overlay');
+  if(!side||!toggle||!overlay)return;
+  function openMenu(){
+    overlay.hidden=false;
+    requestAnimationFrame(function(){side.classList.add('is-open');overlay.classList.add('is-open');});
+    document.body.classList.add('nav-open');
+    side.setAttribute('aria-hidden','false');
+    toggle.setAttribute('aria-expanded','true');
+    toggle.setAttribute('aria-label','Close navigation menu');
+  }
+  function closeMenu(){
+    side.classList.remove('is-open');overlay.classList.remove('is-open');
+    document.body.classList.remove('nav-open');
+    side.setAttribute('aria-hidden','true');
+    toggle.setAttribute('aria-expanded','false');
+    toggle.setAttribute('aria-label','Open navigation menu');
+    window.setTimeout(function(){if(!overlay.classList.contains('is-open'))overlay.hidden=true;},260);
+  }
+  toggle.addEventListener('click',function(){side.classList.contains('is-open')?closeMenu():openMenu();});
+  overlay.addEventListener('click',closeMenu);
+  side.querySelectorAll('a').forEach(function(a){a.addEventListener('click',closeMenu);});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&side.classList.contains('is-open'))closeMenu();});
+})();
+</script>
+{% else %}
+{% block public %}{% endblock %}
+{% endif %}
+</body>
+</html>
