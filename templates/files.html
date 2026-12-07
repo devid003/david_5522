@@ -12,7 +12,7 @@
       <label class="field" style="margin:0">File<input type="file" id="upfile" required></label>
       <label class="field" style="margin:0">Title<input type="text" id="uptitle" maxlength="200" placeholder="Shown to members and in the Discord post"></label>
       <label class="field" style="margin:0">Category
-        <select id="upcat"><option value="">No category (not posted to Discord)</option>{% for name, cid in cats.items() %}<option value="{{ name|e }}">{{ name }}{{ ' → ' ~ chan_names.get(cid, '#' ~ cid) if cid else ' (no channel)' }}</option>{% endfor %}</select>
+        <select id="upcat"><option value="" {{ '' if cats else 'selected' }}>No category (not posted to Discord)</option>{% for name, cid in cats.items() %}<option value="{{ name|e }}" {{ 'selected' if loop.first }}>{{ name }}{{ ' → ' ~ chan_names.get(cid, '#' ~ cid) if cid else ' (no channel)' }}</option>{% endfor %}</select>
       </label>
       <label class="field" style="margin:0">Description<textarea id="updesc" rows="3" maxlength="3000" placeholder="Version, what it does, how to install"></textarea></label>
       <div class="row" style="gap:10px;align-items:center"><button class="btn primary" id="upbtn">Upload</button><span class="muted small" id="upstatus" role="status"></span></div>
@@ -45,8 +45,10 @@
   <div class="panel-body">
     {% if files %}<table><thead><tr><th>File</th><th>Category</th><th>Size</th><th>Downloads</th><th>Uploaded ({{ tz }})</th><th>Discord</th><th></th></tr></thead><tbody>
     {% for f in files %}<tr><td><b>{{ f.title }}</b><br><span class="muted small">{{ f.filename }}{{ '' if f.in_bucket else ' · on Render disk' }}</span></td><td>{{ f.category or '—' }}</td><td>{{ size(f.size) }}</td><td>{{ f.downloads }}</td><td>{{ f.created_at|local }}</td>
-      <td>{{ chan_names.get(f.channel_id, 'Posted') if f.message_id else 'Not posted' }}</td>
-      <td style="white-space:nowrap"><form method="post" action="/files/repost" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}"><button class="btn sm">{{ 'Repost' if f.message_id else 'Post' }}</button></form>
+      <td>{% if f.message_id %}{{ chan_names.get(f.channel_id, 'Posted') }}{% else %}<span style="color:#e0524f">Not posted</span>{% if post_errors.get(f.id) %}<br><span class="small">{{ post_errors.get(f.id) }}</span>{% endif %}{% endif %}</td>
+      <td style="white-space:nowrap"><form method="post" action="/files/repost" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}">
+        <select name="channel" style="max-width:170px"><option value="">{{ ('Category channel (' ~ f.category ~ ')') if cats.get(f.category) else 'Choose a channel' }}</option>{% for srv in servers %}{% for cat, chans in srv.groups %}<optgroup label="{{ srv.name }} · {{ cat }}">{% for cid, cname in chans %}<option value="{{ cid }}">#{{ cname }}</option>{% endfor %}</optgroup>{% endfor %}{% endfor %}</select>
+        <button class="btn sm">{{ 'Repost' if f.message_id else 'Post' }}</button></form>
         <form method="post" action="/files/delete" class="inline" onsubmit="return confirm('Delete {{ f.title|e }} for everyone? Its Discord post is deleted too.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ f.id }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="muted small">Nothing uploaded yet.</p>{% endif %}
   </div>

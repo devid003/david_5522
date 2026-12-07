@@ -521,7 +521,8 @@ async def files_admin_page(request):
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "files": files, "cats": cats, "history": history, "chan_names": names, "servers": info.get("servers", []),
         "total_downloads": await run(filehub.download_total), "bucket": filehub.bucket_ready(),
-        "size": filehub.human_size, "max_mb": filehub.MAX_BYTES // (1024 * 1024), "tz": TZ_LABEL})
+        "size": filehub.human_size, "max_mb": filehub.MAX_BYTES // (1024 * 1024), "tz": TZ_LABEL,
+        "post_errors": filehub.POST_ERRORS})
 
 
 async def files_upload(request):
@@ -579,6 +580,10 @@ async def files_upload(request):
         note = f" Not posted to Discord: {err}" if err else " Posted to Discord."
     elif category:
         note = " No channel is set for this category, so it wasn't posted to Discord."
+        filehub.POST_ERRORS[f.id] = "Its category has no channel. Pick one and press Post."
+    else:
+        note = " No category was chosen, so it wasn't posted to Discord. Pick a channel and press Post."
+        filehub.POST_ERRORS[f.id] = "No category chosen. Pick a channel and press Post."
     flash(request, f"Uploaded {f.title} ({filehub.human_size(f.size)}).{note}")
     return JSONResponse({"ok": True})
 
@@ -612,6 +617,8 @@ async def files_repost(request):
     cid = parse_id(form.get("channel")) or cats.get(f.category, 0)
     await filehub.delete_post(f)
     err = await filehub.post_to_discord(f, cid, _site_url(request))
+    if not cid:
+        err = "Choose a channel (this file's category has none)."
     flash(request, f"Couldn't post {f.title}: {err}" if err else f"Posted {f.title} to Discord.")
     return redirect("/files")
 

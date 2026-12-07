@@ -264,8 +264,21 @@ def human_size(n: int) -> str:
 
 # ---------- Discord post ----------
 
+POST_ERRORS: dict = {}   # file id -> why its last Discord post failed (shown on the Files page)
+
+
 async def post_to_discord(f: SharedFile, channel_id: int, site_url: str) -> str:
     """Post the file announcement with a Download button. Returns '' or an error message."""
+    err = await _post(f, channel_id, site_url)
+    if err:
+        POST_ERRORS[f.id] = err
+        log.warning("File %s not posted to Discord: %s", f.id, err)
+    else:
+        POST_ERRORS.pop(f.id, None)
+    return err
+
+
+async def _post(f: SharedFile, channel_id: int, site_url: str) -> str:
     import discord
     import discord_bot
     b = discord_bot.bot
