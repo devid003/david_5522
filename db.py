@@ -981,6 +981,13 @@ def redeem_access_code(code_hash: str, uid: int, name: str, max_age_seconds: int
         return "ok"
 
 
+def get_access_code_ip(code_hash: str) -> str:
+    """Read the stored request IP for a redeemed hashed access code."""
+    with Session() as s:
+        row = s.scalars(select(AccessCode).where(AccessCode.code_hash == code_hash)).first()
+        return (row.ip_address or "").strip() if row else ""
+
+
 def access_code_binding(code_hash: str):
     """Return only target Discord UID and guild for a hashed code; never expose the code."""
     with Session() as s:
