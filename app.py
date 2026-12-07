@@ -91,7 +91,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -5185,7 +5185,7 @@ _RESET_TAG_RE = re.compile(r"\s*(?:\bID\s*[:#\-]?\s*0*\d+\b|#0*\d{2,}\b)\s*", re
 RESET_NICK_RESULT: dict = {}
 
 
-async def _reset_aftermath(gid: int, uids: list, reason: str = "") -> None:
+async def _reset_aftermath(gid: int, uids: list, reason: str = "", everyone: bool = False) -> None:
     """After a reset: strip the ID tag ("Name ID0026") from the nickname of everyone who still has
     one in that server, and DM the members whose ID was cleared."""
     import discord
@@ -5207,8 +5207,11 @@ async def _reset_aftermath(gid: int, uids: list, reason: str = "") -> None:
     e = discord.Embed(title="Your access was reset", description=desc, color=0x2747C7)
     res = {"server": guild.name, "renamed": 0, "failed": 0, "at": time.time()}
     RESET_NICK_RESULT[gid] = res
-    # Everyone whose nickname still carries an ID tag, plus the cleared members we can find.
-    targets = {m.id: m for m in guild.members if m.nick and _RESET_TAG_RE.search(m.nick)}
+    # Only the members whose access was cleared. The whole server only when the admin reset
+    # everyone or pressed "Remove IDs from names" (everyone=True). Revoking one member must
+    # never touch anyone else's name.
+    targets = ({m.id: m for m in guild.members if m.nick and _RESET_TAG_RE.search(m.nick)}
+               if everyone else {})
     for uid in uids:
         uid = int(uid)
         if uid not in targets:
@@ -5240,6 +5243,46 @@ async def _reset_aftermath(gid: int, uids: list, reason: str = "") -> None:
     log.info("Access reset on %s: removed ID tags from %s nicknames, %s failed", guild.name, res["renamed"], res["failed"])
 
 
+async def _restore_id_names(gid: int) -> None:
+    """Put 'Name ID0027' back on every approved member who has a number but lost the tag."""
+    guild = discord_bot.bot.get_guild(gid)
+    if guild is None:
+        return
+    regs = await run(db.list_registrations, gid, "approved", 5000)
+    res = {"server": guild.name, "restored": 0, "failed": 0, "done": False, "kind": "restore", "at": time.time()}
+    RESET_NICK_RESULT[gid] = res
+    for r in regs:
+        if not r.number:
+            continue
+        m = guild.get_member(int(r.user_id))
+        if m is None or m.bot or m.id == guild.owner_id:
+            continue
+        if _RESET_TAG_RE.search(m.nick or ""):
+            continue
+        out = await security.set_member_number_nick(gid, m.id, m.display_name, r.number)
+        if "Renamed" in out:
+            res["restored"] += 1
+        elif out:
+            res["failed"] += 1
+        await asyncio.sleep(0.7)
+    res["done"] = True
+    log.info("Restored ID names on %s: %s renamed, %s failed", guild.name, res["restored"], res["failed"])
+
+
+async def security_restore_ids(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    if not discord_bot.bot.is_ready():
+        flash(request, "The bot is offline. Try again once the dashboard shows Online.")
+        return redirect("/security")
+    for g in ([gid] if gid else list(await run(db.allowed_guild_ids))):
+        asyncio.create_task(_restore_id_names(int(g)))
+    flash(request, "Putting the ID back on every approved member's name. Reload in a minute to see the count.")
+    return redirect("/security")
+
+
 async def security_strip_ids(request):
     """Remove leftover ID tags from nicknames without resetting anyone's ID or sending DMs."""
     form, resp = await guarded_post(request)
@@ -5250,7 +5293,7 @@ async def security_strip_ids(request):
         flash(request, "The bot is offline. Try again once the dashboard shows Online.")
         return redirect("/security")
     for g in ([gid] if gid else list(await run(db.allowed_guild_ids))):
-        asyncio.create_task(_reset_aftermath(int(g), [], ""))
+        asyncio.create_task(_reset_aftermath(int(g), [], "", everyone=True))
     flash(request, "Removing the ID from every nickname that still has one. No DMs are sent. Reload in a minute to see the count.")
     return redirect("/security")
 
@@ -5271,7 +5314,7 @@ async def security_reset(request):
     if discord_bot.bot.is_ready():
         gids = [gid] if gid else list(await run(db.allowed_guild_ids))
         for g in gids:
-            asyncio.create_task(_reset_aftermath(int(g), uids, reason))
+            asyncio.create_task(_reset_aftermath(int(g), uids, reason, everyone=True))
         note = " Removing the ID from every nickname that still has one and DMing the members. Reload this page to see how many were renamed."
     else:
         note = " The bot is offline, so nicknames still show the ID. Press reset again once the bot is Online."
@@ -7089,6 +7132,7 @@ app = Starlette(
         Route("/security/devices/reset-all", security_devices_reset_all, methods=["POST"]),
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
+        Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
         Route("/files", files_admin_page),
         Route("/files/upload", files_upload, methods=["POST"]),
         Route("/files/categories", files_categories_save, methods=["POST"]),

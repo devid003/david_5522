@@ -215,7 +215,11 @@
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <button class="btn">Remove IDs from names</button>
       </form>
-      {% set rr = reset_nick_result(s.id) %}{% if rr %}<p class="small muted" style="margin:6px 0 0;width:100%">ID removal: {{ rr.renamed }} nickname{{ '' if rr.renamed == 1 else 's' }} fixed{% if rr.failed %}, <b style="color:#e0524f">{{ rr.failed }} couldn't be changed: put the bot's role above the members' roles and give it Manage Nicknames</b>{% endif %}{{ '' if rr.done else ' (still working, reload in a moment)' }}.</p>{% endif %}
+      <form method="post" action="/security/restore-ids" class="inline" style="align-self:flex-end">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
+        <button class="btn primary">Restore ID names</button>
+      </form>
+      {% set rr = reset_nick_result(s.id) %}{% if rr and rr.kind == 'restore' %}<p class="small muted" style="margin:6px 0 0;width:100%">ID names restored: {{ rr.restored }}{% if rr.failed %}, <b style="color:#e0524f">{{ rr.failed }} couldn't be renamed: put the bot's role above the members' roles and give it Manage Nicknames</b>{% endif %}{{ '' if rr.done else ' (still working, reload in a moment)' }}.</p>{% elif rr %}<p class="small muted" style="margin:6px 0 0;width:100%">ID removal: {{ rr.renamed }} nickname{{ '' if rr.renamed == 1 else 's' }} fixed{% if rr.failed %}, <b style="color:#e0524f">{{ rr.failed }} couldn't be changed: put the bot's role above the members' roles and give it Manage Nicknames</b>{% endif %}{{ '' if rr.done else ' (still working, reload in a moment)' }}.</p>{% endif %}
     </div>
   </div>
   {% else %}
