@@ -6527,6 +6527,23 @@ async def _whop_campaign_monitor():
             raise
         except Exception as exc:
             _WHOP_MONITOR_STATUS.update(last_attempt=time.time(), last_attempt_error=f"{type(exc).__name__}: {str(exc)[:350]}", last_error=f"{type(exc).__name__}: {str(exc)[:350]}")
+            msg = str(exc)
+            if "quota_exceeded" in msg:
+                # Monthly scraper quota used up: wait until it renews instead of failing every cycle.
+                m = re.search(r'"renews_at"\s*:\s*"([^"]+)"', msg)
+                wait = 6 * 3600
+                if m:
+                    try:
+                        renew = dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+                        wait = max(600, int((renew - dt.datetime.now(dt.timezone.utc)).total_seconds()) + 60)
+                    except ValueError:
+                        pass
+                wait = min(wait, 24 * 3600)   # re-check at least daily in case the plan was upgraded
+                _WHOP_MONITOR_STATUS.update(last_error="Monthly scraper quota used up; paused until it renews"
+                                            + (f" ({m.group(1)[:10]})" if m else ""))
+                log.warning("Whop scraper quota used up; next try in %d min", wait // 60)
+                await asyncio.sleep(wait)
+                continue
             log.exception("Whop campaign monitor cycle failed")
         await asyncio.sleep(poll_seconds)
 
