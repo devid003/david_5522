@@ -89,7 +89,7 @@
 </section>
 
 <section class="panel print-codes-history">
-  <div class="panel-head"><div><h2>Codes &amp; redeem history</h2><p>Unused codes can still be handed out. Used codes show who redeemed them, with their ID and the time.</p></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="badge">{{ counts.total }}</span><button class="btn" type="button" onclick="window.print()">Print history</button></div></div>
+  <div class="panel-head"><div><h2>Codes &amp; redeem history</h2><p>Unused codes can still be handed out. Used codes show who redeemed them, with their ID, time, and recorded IP address. A dash means no IP was captured.</p></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="badge">{{ counts.total }}</span><button class="btn" type="button" onclick="window.print()">Print history</button></div></div>
   <div class="panel-body">
     {% if codes %}
     <div style="overflow-x:auto">
