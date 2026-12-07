@@ -94,7 +94,7 @@
     {% if codes %}
     <div style="overflow-x:auto">
       <table style="width:100%;border-collapse:collapse;font-size:14px">
-        <thead><tr style="text-align:left;color:var(--muted)"><th style="padding:8px">Note</th><th style="padding:8px">For (user ID)</th><th style="padding:8px">Status</th><th style="padding:8px">Redeemed by</th><th style="padding:8px">Redeemed at</th><th style="padding:8px">Created</th><th style="padding:8px"></th></tr></thead>
+        <thead><tr style="text-align:left;color:var(--muted)"><th style="padding:8px">Note</th><th style="padding:8px">For (user ID)</th><th style="padding:8px">Status</th><th style="padding:8px">Redeemed by</th><th style="padding:8px">Redeemed at</th><th style="padding:8px">IP Address</th><th style="padding:8px">Created</th><th style="padding:8px"></th></tr></thead>
         <tbody>
         {% for c in codes %}
           <tr style="border-top:1px solid var(--line)">
@@ -103,6 +103,7 @@
             <td style="padding:8px">{% if c.used_at %}<span class="badge off">Used</span>{% elif c.id in expired_ids %}<span class="badge off">Expired</span>{% else %}<span class="badge live">Unused</span>{% endif %}</td>
             <td style="padding:8px">{% if c.used_by_name %}{{ c.used_by_name }}{% if c.used_by_number %} <b>ID{{ '%04d' % c.used_by_number }}</b>{% endif %}{% else %}-{% endif %}</td>
             <td style="padding:8px">{{ (c.used_at | local) or '-' }}</td>
+            <td style="padding:8px"><code>{{ c.ip_address or 'Not captured (Discord redeem)' }}</code></td>
             <td style="padding:8px">{{ c.created_at.strftime('%b %d, %Y') }}</td>
             <td style="padding:8px;text-align:right">
               <form method="post" action="/codes/delete" onsubmit="return confirm('Delete this code?')" style="display:inline">
