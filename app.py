@@ -1127,13 +1127,18 @@ async def web_access_redeem(request):
         display_name = str(uid)
     ok, message, number = await run(security.redeem_access_code_sync, code, uid, display_name, gid, ip)
     if ok:
-        stored_ip = await run(db.get_access_code_ip, security._hash_code(norm))
-        if stored_ip:
-            flash(request, f"Redeemed successfully. IP recorded: {stored_ip}")
+        # Explicit second committed write/readback: catches ORM/schema/route regressions
+        # and avoids silently showing success while the audit field remains blank.
+        code_hash = security._hash_code(norm)
+        wrote = await run(db.set_access_code_ip, code_hash, ip)
+        stored_ip = await run(db.get_access_code_ip, code_hash)
+        if wrote and stored_ip:
+            flash(request, f"Redeemed successfully. Captured IP: {stored_ip}")
         else:
-            flash(request, "Redeemed successfully, but IP was NOT persisted. Please contact the owner; this event is flagged for investigation.")
-            log.error("Successful website redemption has blank IP persistence for uid=%s code_hash_prefix=%s request_ip_present=%s",
-                      uid, security._hash_code(norm)[:10], bool(ip))
+            flash(request, f"Redeemed successfully, but no client IP was captured (request_ip={ip or 'EMPTY'}).")
+            log.error("IP capture/persistence failed uid=%s hash_prefix=%s ip_value=%r headers_xff=%r client=%r",
+                      uid, code_hash[:10], ip, request.headers.get("x-forwarded-for"),
+                      request.client.host if request.client else None)
     else:
         flash(request, message)
     return redirect("/redeem")
