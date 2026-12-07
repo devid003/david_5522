@@ -2182,6 +2182,11 @@ async def member_global_logcat_page(request):
     """Shared, persistent activity feed for authenticated members."""
     if not member_authed(request):
         return redirect("/members/login")
+    why = await _member_access(request.session.get("member", ""))
+    if why:
+        request.session.pop("member", None)
+        flash(request, _ACCESS_MSG[why])
+        return redirect("/members/login")
     return _global_logcat_html("/watch/api/logcat", "GLOBAL LIVE LOGCAT")
 
 
@@ -2212,8 +2217,9 @@ refresh();setInterval(refresh,4000);
 
 async def global_logcat_api(request):
     """Return persistent shared member-generation events; owner activity is always hidden."""
-    if request.session.get("auth") is not True and not member_authed(request):
-        return JSONResponse({"error": "login"}, status_code=401)
+    if request.session.get("auth") is not True:
+        if not member_authed(request) or await _member_access(request.session.get("member", "")):
+            return JSONResponse({"error": "login"}, status_code=401)
     excluded = set(int(x) for x in getattr(discord_bot, "OWNER_IDS", set()) if str(x).isdigit())
     items = []
     usage = await run(db.recent_logs, None, None, 250)
@@ -4233,6 +4239,8 @@ _ACCESS_MSG = {
     "left": "You're no longer in the Discord server, so the tutorials are closed for you. "
             "Rejoin and get approved to watch again.",
     "pending": "You need to finish the verification in the Discord server first, then log in again.",
+    "nolink": "This account isn't linked to a Discord member who redeemed a key, so it can't open the "
+              "member area. Redeem your key in the Discord server and sign up again from there.",
 }
 
 
@@ -4244,8 +4252,14 @@ async def _member_access_check(username: str) -> str:
     if not u.active:
         return "off"
     uid = int(u.discord_user_id or 0)
-    if not uid or uid in discord_bot.OWNER_IDS:
+    if uid and uid in discord_bot.OWNER_IDS:
         return ""
+    if not uid:
+        # Accounts with no Discord link never went through a redeem key or verification:
+        # only allowed if the owner switched that on for this one account on the Members page.
+        if await run(db.get_setting, f"web_unlinked_ok:{u.username}", "") == "1":
+            return ""
+        return "nolink"
     gids = await run(lambda: [g for g in db.allowed_guild_ids() if db.is_registered_approved(g, uid)])
     if not gids:
         return "noreg"
