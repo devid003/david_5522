@@ -2372,6 +2372,19 @@ async def _build_ip_locator_records():
     logs = await run(db.list_device_logs, 400)
     overview = await run(db.overview)
     server_names = {int(s.guild_id): (s.name or "Discord server") for s in overview.get("servers", [])}
+
+    def _web_links():
+        """Website username -> (Discord ID, Discord name, server ID) so member activity rows show
+        the same Discord identity and server as the Website accounts page."""
+        out = {}
+        gids = sorted(db.allowed_guild_ids())
+        for u in db.list_web_users(2000):
+            uid = int(getattr(u, "discord_user_id", 0) or 0)
+            gid = next((g for g in gids if uid and db.is_registered_approved(g, uid)), 0)
+            out[(u.username or "").lower()] = (uid, getattr(u, "discord_name", "") or "", gid)
+        return out
+
+    web_links = await run(_web_links)
     records = []
     for item in checks:
         ip = (item.ip_address or "").strip()
@@ -2407,10 +2420,17 @@ async def _build_ip_locator_records():
                 "prompt_generate": "Prompt / image generation",
                 "prompt_chat": "Prompt workspace AI chat",
             }
-            records.append({"ip": ip, "member": member_name,
-                            "user_id": "", "source": source_labels.get(item.event_type, "Member activity"),
+            uid, dname, gid = web_links.get(member_name.lower(), (0, "", 0))
+            if not uid:
+                server_label = "Not linked to Discord"
+            elif gid:
+                server_label = server_names.get(gid, "Discord server")
+            else:
+                server_label = "No approved server"
+            records.append({"ip": ip, "member": member_name + (f" ({dname})" if dname and dname != member_name else ""),
+                            "user_id": str(uid) if uid else "", "source": source_labels.get(item.event_type, "Member activity"),
                             "device": " · ".join(x for x in (item.platform, item.browser, item.device) if x) or "Unknown device",
-                            "guild_id": "", "server_name": "Member accounts",
+                            "guild_id": str(gid) if gid else "", "server_name": server_label,
                             "created_at": item.created_at})
         else:
             records.append({"ip": ip, "member": "Browser diagnostics",
