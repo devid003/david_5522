@@ -982,6 +982,20 @@ def redeem_access_code(code_hash: str, uid: int, name: str, max_age_seconds: int
         return "ok"
 
 
+def set_access_code_ip(code_hash: str, ip_address: str) -> bool:
+    """Persist captured redemption IP in a separate committed transaction."""
+    value = (ip_address or "").strip()[:64]
+    if not value:
+        return False
+    with Session.begin() as s:
+        row = s.scalars(select(AccessCode).where(AccessCode.code_hash == code_hash)).first()
+        if row is None or row.used_at is None:
+            return False
+        row.ip_address = value
+        s.flush()
+        return True
+
+
 def get_access_code_ip(code_hash: str) -> str:
     """Read the stored request IP for a redeemed hashed access code."""
     with Session() as s:
