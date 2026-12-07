@@ -282,7 +282,7 @@ def new_access_code_sync(label: str, guild_id: int, for_uid: int = 0) -> str:
     return code
 
 
-def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int):
+def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int, ip_address: str = ""):
     """Redeem an unlock code: grant prompt access (approved) on this server. Returns (ok, message)."""
     norm = normalize_access_code(code)
     if len(norm) < 8:
@@ -291,7 +291,7 @@ def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int):
     if uid not in discord_bot.OWNER_IDS and db.is_registered_approved(guild_id, uid):
         return (False, "You already have access - you don't need to redeem another code.", 0)
     ch = _hash_code(norm)
-    status = db.redeem_access_code(ch, uid, name, max_age_seconds=ACCESS_CODE_TTL)
+    status = db.redeem_access_code(ch, uid, name, max_age_seconds=ACCESS_CODE_TTL, ip_address=ip_address)
     if status == "wrong_user":
         return (False, "This code isn't for your Discord account. Ask the admin for your own code.", 0)
     if status == "expired":
