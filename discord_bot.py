@@ -678,22 +678,31 @@ async def unredeemed_members(guild, stats: dict | None = None) -> list:
         rid = await run(_vrf.role_id, guild.id)
     except Exception:
         rid = 0
+    numbers = await run(db.member_id_numbers, guild.id)
     st = {"total": 0, "staff": 0, "redeemed": 0, "nick_id": 0, "role": 0,
           "member_list": bool(bot._connection._intents.members), "loaded": len(guild.members),
-          "server_size": guild.member_count or 0}
+          "server_size": guild.member_count or 0, "with_id": [], "without": [], "skipped": []}
     targets = []
-    for member in list(guild.members):
+    for member in sorted(guild.members, key=lambda m: (m.display_name or "").lower()):
         st["total"] += 1
+        num = numbers.get(member.id, 0)
+        row = {"name": member.display_name, "user": str(member), "id": str(member.id),
+               "number": f"ID{num:04d}" if num else ""}
         if _is_protected_member(member, guild):
             st["staff"] += 1
+            st["skipped"].append(dict(row, why="Bot" if member.bot else "Staff / owner"))
         elif member.id in holders:
             st["redeemed"] += 1
+            st["with_id"].append(dict(row, why="Redeemed a key"))
         elif _ID_TAG_RE.search(member.display_name or "") or _ID_TAG_RE.search(getattr(member, "nick", None) or ""):
             st["nick_id"] += 1
+            st["with_id"].append(dict(row, why="ID in nickname"))
         elif rid and any(r.id == rid for r in getattr(member, "roles", [])):
             st["role"] += 1
+            st["without"].append(dict(row, why="Verified role only, no key redeemed"))
         else:
             targets.append(member)
+            st["without"].append(dict(row, why="No ID, will be kicked"))
     if stats is not None:
         stats.update(st)
     return targets

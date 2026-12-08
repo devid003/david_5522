@@ -1106,7 +1106,21 @@ def members_with_id_anywhere() -> set[int]:
         ids = {int(u) for u in s.scalars(select(RedeemLog.user_id).where(RedeemLog.member_number > 0).distinct())}
         ids |= {int(u) for u in s.scalars(select(WebUser.discord_user_id).where(
             WebUser.discord_user_id > 0, WebUser.active.is_(True)).distinct())}
+        # Approved registrations (their member number) and used access codes count too: a member
+        # whose redeem log row was trimmed or whose code was redeemed on the website is still an ID holder.
+        ids |= {int(u) for u in s.scalars(select(Registration.user_id).where(
+            Registration.status == "approved").distinct())}
+        ids |= {int(u) for u in s.scalars(select(AccessCode.used_by_uid).where(
+            AccessCode.used_by_uid > 0).distinct())}
     return ids
+
+
+def member_id_numbers(guild_id: int) -> dict:
+    """user_id -> member number for approved registrations in one server (0 if none)."""
+    with Session() as s:
+        rows = s.execute(select(Registration.user_id, Registration.number).where(
+            Registration.guild_id == guild_id, Registration.status == "approved")).all()
+    return {int(u): int(n or 0) for u, n in rows}
 
 
 # ---------- prompt usage ----------
