@@ -1488,10 +1488,9 @@ async def web_access_redeem(request):
         code_hash = security._hash_code(norm)
         wrote = await run(db.set_access_code_ip, code_hash, ip)
         stored_ip = await run(db.get_access_code_ip, code_hash)
-        if wrote and stored_ip:
-            flash(request, f"Redeemed successfully. Captured IP: {stored_ip}")
-        else:
-            flash(request, f"Redeemed successfully, but no client IP was captured (request_ip={ip or 'EMPTY'}).")
+        # The IP is kept for the admin's Codes & redeem history; members don't see it.
+        flash(request, "Redeemed successfully. Your access is now active. Log in to the member area to start.")
+        if not (wrote and stored_ip):
             log.error("IP capture/persistence failed uid=%s hash_prefix=%s ip_value=%r headers_xff=%r client=%r",
                       uid, code_hash[:10], ip, request.headers.get("x-forwarded-for"),
                       request.client.host if request.client else None)
