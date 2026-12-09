@@ -241,23 +241,42 @@ async def on_voice_state_update(member: discord.Member, before, after):
         say(guild, GREETING.format(name=member.display_name), c["voice"])
 
 
+async def _react(message, emoji: str) -> None:
+    try:
+        await message.add_reaction(emoji)
+    except discord.HTTPException:
+        pass
+
+
 async def on_message(message: discord.Message):
-    if message.author.bot or message.guild is None or not (message.content or "").strip():
+    if message.author.bot or message.guild is None:
         return
     gid = message.guild.id
-    c = await run(cfg, gid)
     vc = message.guild.voice_client
     here = vc.channel.id if (vc and vc.is_connected() and vc.channel and gid in _active) else 0
-    if not c["on"] or message.channel.id not in {c["channel"], here} - {0}:
+    if not here or message.channel.id != here:
         return          # only questions typed in the chat of the voice channel the assistant is in
+    c = await run(cfg, gid)
+    if not c["on"]:
+        return
+    if not (message.content or "").strip():
+        if not message.attachments and not message.stickers:
+            # Discord hides message text from bots without the Message Content Intent.
+            LAST_ERROR.update(msg="The bot can't read messages: turn on Message Content Intent in the "
+                                  "Discord Developer Portal (Bot → Privileged Gateway Intents)", at=time.time())
+            await _react(message, "⚠️")
+        return
     now = time.time()
     if now - _last_ask.get(message.author.id, 0) < COOLDOWN:
+        await _react(message, "⏳")   # wait a few seconds between questions
         return
     _last_ask[message.author.id] = now
+    await _react(message, "👂")       # heard it, thinking (no text reply, voice only)
     answer = await ask_ai(gid, message.content, c["about"])
     if not answer:
-        # Stay quiet instead of posting an apology; the reason is shown on the dashboard's AI voice page.
+        # Stay quiet in the call; the reason is shown on the dashboard's AI voice page.
         log.warning("AI voice: no answer for %s in %s (%s)", message.author, gid, LAST_ERROR.get("msg"))
+        await _react(message, "⚠️")
         return
     # Voice only: no text messages in the call chat.
     if here and message.channel.id == here:
@@ -406,7 +425,7 @@ async def voicecheck_cmd(interaction: discord.Interaction):
     except Exception as ex:
         played = f"Playing the beep failed: {type(ex).__name__}: {ex}"
     await interaction.followup.send(f"**Voice check**\n{played}\n\nBefore:\n{before}\n\nAfter:\n{_voice_report(vc)}"
-                                    "\n\nDid you hear a beep?\n\nVoice log:\n```" + ("\n".join(list(DAVE_LOG)[-15:]) or "(empty)")[-1500:] + "```", ephemeral=True)
+                                    "\n\nLast AI problem: " + (LAST_ERROR.get("msg") or "none") + "\n\nDid you hear a beep?\n\nVoice log:\n```" + ("\n".join(list(DAVE_LOG)[-15:]) or "(empty)")[-1500:] + "```", ephemeral=True)
 
 
 @bot.tree.command(name="aileave", description="Send the AI assistant out of the voice channel")
