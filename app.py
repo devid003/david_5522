@@ -1017,14 +1017,18 @@ async def clipfinder_page(request):
         return redirect("/login")
     qp = request.query_params
     tag, q, sort = qp.get("tag", "")[:60], qp.get("q", "")[:80], qp.get("sort", "new")
-    starred, length = qp.get("starred") == "1", qp.get("len", "")
+    starred, length, state = qp.get("starred") == "1", qp.get("len", ""), qp.get("state", "")
+    info = await run(panel_info)
     return templates.TemplateResponse(request=request, name="clipfinder.html", context={
+        "servers": info.get("servers", []), "log_channel": await run(db.get_setting, "clipfinder_log_channel", ""),
+        "daily": await run(db.get_setting, "clipfinder_daily", "10") or "10",
+        "claimed": await run(clipfinder.claimed_count),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "topics": await run(clipfinder.topics), "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300),
+        "topics": await run(clipfinder.topics), "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300, state),
         "tags": await run(clipfinder.tags), "total": await run(clipfinder.total),
         "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
         "has_key": bool(clipfinder.api_key()), "status": clipfinder.STATUS,
-        "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length}})
+        "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length, "state": state}})
 
 
 async def clipfinder_topic(request):
@@ -1044,6 +1048,7 @@ async def clipfinder_topic(request):
             length=form.get("length") if form.get("length") in ("any", "short", "medium", "long") else "any",
             order=form.get("order") if form.get("order") in ("viewCount", "date", "relevance") else "viewCount",
             days=num("days", 30, 0, 3650), cc_only=1 if form.get("cc_only") else 0,
+            raw_only=1 if form.get("raw_only") else 0,
             every_hours=num("every_hours", 12, 1, 168)))
         topic = (await run(clipfinder.topics))[0]
         if clipfinder.api_key():
@@ -1067,6 +1072,11 @@ async def clipfinder_topic(request):
     elif action == "delete":
         await run(clipfinder.delete_topic, tid)
         flash(request, "Topic removed. The videos it found stay saved.")
+    elif action == "settings":
+        await run(db.set_setting, "clipfinder_log_channel", str(parse_id(form.get("channel")) or ""))
+        raw = str(form.get("daily") or "10")
+        await run(db.set_setting, "clipfinder_daily", str(max(1, min(200, int(raw)))) if raw.isdigit() else "10")
+        flash(request, "Saved the clip log channel and the daily limit.")
     return redirect("/clip-finder")
 
 
@@ -1082,8 +1092,56 @@ async def clipfinder_clip(request):
         await run(clipfinder.set_clip, cid, starred=0)
     elif action == "hide":
         await run(clipfinder.set_clip, cid, hidden=1)
+    elif action == "release":
+        await run(clipfinder.set_clip, cid, claimed_by="", claimed_uid=0, claimed_at=None)
     back = str(form.get("back", "/clip-finder"))
     return redirect(back if back.startswith("/clip-finder") else "/clip-finder")
+
+
+async def member_clips_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    username = request.session.get("member", "")
+    qp = request.query_params
+    tag, length, sort = qp.get("tag", "")[:60], qp.get("len", ""), qp.get("sort", "new")
+    mine = qp.get("view") == "mine"
+    rows = await run(clipfinder.clips, "" if mine else tag, "", "claimed" if mine else sort, False,
+                     "" if mine else length, 200, "" if mine else "free", username if mine else "")
+    resp = templates.TemplateResponse(request=request, name="member_clips.html", context={
+        "clips": rows, "tags": await run(clipfinder.tags), "mine": mine, "username": username,
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
+        "left": max(0, int(await run(db.get_setting, "clipfinder_daily", "10") or 10) - await run(clipfinder.taken_today, username)),
+        "f": {"tag": tag, "len": length, "sort": sort}, "fmt_len": clipfinder.fmt_len,
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_clip_take(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    limit = int(await run(db.get_setting, "clipfinder_daily", "10") or 10)
+    if await run(clipfinder.taken_today, username) >= limit:
+        flash(request, f"You already took {limit} clips in the last 24 hours. Come back later.")
+        return redirect("/watch/clips")
+    user = await run(db.get_web_user, username)
+    uid = int(getattr(user, "discord_user_id", 0) or 0)
+    clip, why = await run(clipfinder.claim, int(form.get("id") or 0), username, uid)
+    if clip is None:
+        flash(request, why)
+        return redirect("/watch/clips")
+    total = await run(clipfinder.claimed_count)
+    mine = await run(clipfinder.member_clip_count, username)
+    asyncio.create_task(clipfinder.post_claim_log(clip, username, uid, total, mine))
+    flash(request, f"It's yours: \"{clip.title[:80]}\". Nobody else can take it now. Find it under My clips.")
+    return redirect("/watch/clips?view=mine")
 
 
 async def index(request):
@@ -7468,6 +7526,7 @@ async def lifespan(app):
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32, thread_name_prefix="work"))
     log.info("Startup: initializing database schema...")
     await run(db.init)
+    await run(clipfinder.ensure_columns)
     log.info("Startup: database schema initialized.")
     await run(db.seed_niches, promptlib.PROMPT_NICHES)
     log.info("Startup: niche defaults seeded.")
@@ -7661,6 +7720,8 @@ app = Starlette(
         Route("/helpers/save", helpers_save, methods=["POST"]),
         Route("/ai-voice", ai_voice_page),
         Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
+        Route("/watch/clips", member_clips_page),
+        Route("/watch/clips/take", member_clip_take, methods=["POST"]),
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),

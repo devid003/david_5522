@@ -42,6 +42,7 @@ class ClipTopic(db.Base):
     days: Mapped[int] = mapped_column(Integer, default=30)               # only videos from the last N days (0 = any)
     cc_only: Mapped[int] = mapped_column(Integer, default=0)             # Creative Commons only
     every_hours: Mapped[int] = mapped_column(Integer, default=12)
+    raw_only: Mapped[int] = mapped_column(Integer, default=1)            # keep only clean, original clips
     active: Mapped[int] = mapped_column(Integer, default=1)
     found: Mapped[int] = mapped_column(Integer, default=0)
     last_run: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -67,11 +68,47 @@ class FoundClip(db.Base):
     starred: Mapped[int] = mapped_column(Integer, default=0)
     hidden: Mapped[int] = mapped_column(Integer, default=0)
     found_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow, index=True)
+    raw: Mapped[int] = mapped_column(Integer, default=1)                 # looks like an original, not a compilation
+    claimed_by: Mapped[str] = mapped_column(String(60), default="", index=True)   # website account that took it
+    claimed_uid: Mapped[int] = mapped_column(BigInteger, default=0)
+    claimed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
 
     @property
     def url(self) -> str:
         return (f"https://www.youtube.com/shorts/{self.video_id}" if 0 < self.seconds <= 60
                 else f"https://www.youtube.com/watch?v={self.video_id}")
+
+
+_NEW_COLUMNS = {"raw": "INTEGER NOT NULL DEFAULT 1", "claimed_by": "VARCHAR(60) NOT NULL DEFAULT ''",
+                "claimed_uid": "BIGINT NOT NULL DEFAULT 0", "claimed_at": "TIMESTAMP NULL"}
+_TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1"}
+
+
+def ensure_columns() -> None:
+    """Add columns that arrived after the tables were first created (create_all never alters tables)."""
+    from sqlalchemy import inspect, text
+    insp = inspect(db.engine)
+    for table, cols in (("found_clips", _NEW_COLUMNS), ("clip_topics", _TOPIC_COLUMNS)):
+        if table not in insp.get_table_names():
+            continue
+        have = {c["name"] for c in insp.get_columns(table)}
+        with db.engine.begin() as conn:
+            for name, sql in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql}"))
+
+
+# Words that usually mean a reupload, compilation or already-edited video rather than a raw clip.
+_USED_WORDS = re.compile(
+    r"compil|best of|top\s*\d+|try not to laugh|ttntl|reaction|react|reupload|re-upload|mashup|meme ?(edit|compil)|"
+    r"\bedit\b|edits|part\s*\d+|pt\.?\s*\d+|episode|ep\.?\s*\d+|tiktok compil|funniest .* of (the )?(week|month|year)|"
+    r"\d+\s*(hour|hr|minutes?|mins?)\b|you laugh you lose|ylyl|vines?\b|fails? of the",
+    re.IGNORECASE)
+
+
+def looks_raw(title: str, seconds: int) -> bool:
+    """A clean, original clip: short and not titled like a compilation/edit/reupload."""
+    return bool(0 < seconds <= 180 and not _USED_WORDS.search(title or ""))
 
 
 # ---------------- database helpers ----------------
@@ -108,9 +145,16 @@ def delete_topic(tid: int) -> None:
 
 
 def clips(tag: str = "", q: str = "", sort: str = "new", starred: bool = False, length: str = "",
-          limit: int = 300) -> list:
+          limit: int = 300, state: str = "", member: str = "") -> list:
+    """state: '' all, 'free' not taken yet, 'taken' already used. member: only that account's clips."""
     with db.Session() as s:
         stmt = select(FoundClip).where(FoundClip.hidden == 0)
+        if state == "free":
+            stmt = stmt.where(FoundClip.claimed_by == "")
+        elif state == "taken":
+            stmt = stmt.where(FoundClip.claimed_by != "")
+        if member:
+            stmt = stmt.where(FoundClip.claimed_by == member)
         if tag:
             stmt = stmt.where(FoundClip.tag == tag)
         if starred:
@@ -121,8 +165,8 @@ def clips(tag: str = "", q: str = "", sort: str = "new", starred: bool = False, 
             stmt = stmt.where(FoundClip.seconds > 60)
         for w in (q or "").lower().split()[:5]:
             stmt = stmt.where(func.lower(FoundClip.title + " " + FoundClip.channel).like(f"%{w}%"))
-        order = {"views": FoundClip.views.desc(), "published": FoundClip.published_at.desc()}.get(
-            sort, FoundClip.found_at.desc())
+        order = {"views": FoundClip.views.desc(), "published": FoundClip.published_at.desc(),
+                 "claimed": FoundClip.claimed_at.desc()}.get(sort, FoundClip.found_at.desc())
         return _detach(s, list(s.scalars(stmt.order_by(order).limit(limit))))
 
 
@@ -145,8 +189,12 @@ def set_clip(cid: int, **kw) -> None:
                 setattr(c, k, v)
 
 
-def _save(items: list, tag: str, topic: str) -> int:
+def _save(items: list, tag: str, topic: str, raw_only: bool = False) -> int:
     """Insert videos not seen before (hidden ones stay hidden). Returns how many were new."""
+    for i in items:
+        i["raw"] = 1 if looks_raw(i["title"], i["seconds"]) else 0
+    if raw_only:
+        items = [i for i in items if i["raw"]]
     if not items:
         return 0
     with db.Session.begin() as s:
@@ -256,7 +304,7 @@ def run_topic(t: ClipTopic) -> int:
     """Search one topic now and save what's new. Returns the number of new videos."""
     try:
         items = search(t.query, t.length, t.order, t.days, bool(t.cc_only))
-        new = _save(items, t.tag or t.query[:60], t.query)
+        new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
         update_topic(t.id, last_run=db.utcnow(), last_error="", found=(t.found or 0) + new)
         log.info("Clip finder: '%s' found %d new of %d", t.query, new, len(items))
         return new
@@ -292,3 +340,85 @@ async def monitor() -> None:
             log.exception("Clip finder loop failed")
             STATUS["running"] = False
         await asyncio.sleep(600)   # check every 10 minutes which topics are due
+
+
+# ---------------- members take clips ----------------
+
+def claim(cid: int, username: str, uid: int):
+    """Give one free clip to a member. Returns (clip, '') or (None, reason). A clip goes to one person only."""
+    with db.Session.begin() as s:
+        c = s.get(FoundClip, cid, with_for_update=True) if not db.IS_SQLITE else s.get(FoundClip, cid)
+        if c is None or c.hidden:
+            return None, "That clip was removed."
+        if c.claimed_by:
+            return None, "Someone already took that clip. Pick another one."
+        c.claimed_by, c.claimed_uid, c.claimed_at = username[:60], uid or 0, db.utcnow()
+        s.flush()
+        s.expunge(c)
+        return c, ""
+
+
+def claimed_count() -> int:
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(FoundClip).where(FoundClip.claimed_by != "")) or 0)
+
+
+def claimed_last_hour() -> int:
+    since = db.utcnow() - dt.timedelta(hours=1)
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(FoundClip).where(FoundClip.claimed_at >= since)) or 0)
+
+
+def member_clip_count(username: str) -> int:
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(FoundClip).where(FoundClip.claimed_by == username)) or 0)
+
+
+def taken_today(username: str) -> int:
+    since = db.utcnow() - dt.timedelta(hours=24)
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(FoundClip).where(
+            FoundClip.claimed_by == username, FoundClip.claimed_at >= since)) or 0)
+
+
+def fmt_len(seconds: int) -> str:
+    return f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s"
+
+
+async def post_claim_log(clip, username: str, uid: int, number: int, member_no: int) -> None:
+    """Live logcat in the channel the admin picked: who took which clip, with timestamps."""
+    import discord
+    import discord_bot
+    cid = int(db.get_setting("clipfinder_log_channel", "") or 0)
+    b = discord_bot.bot
+    if not cid or not b.is_ready():
+        return
+    ch = b.get_channel(cid)
+    if ch is None:
+        try:
+            ch = await b.fetch_channel(cid)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+    shape = "9:16" if 0 < clip.seconds <= 60 else "16:9"
+    found = int(clip.found_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.found_at else 0
+    taken = int(clip.claimed_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.claimed_at else 0
+    e = discord.Embed(title="\U0001f3ac Clip Finder \u2022 Raw Clip Claimed", color=0x7C6CFF,
+                      description=f"\U0001f7e2 LIVE \u2022 \u2728 CLEAN CLIP \u2022 \u2705 Claimed <t:{taken}:R>",
+                      timestamp=clip.claimed_at.replace(tzinfo=dt.timezone.utc) if clip.claimed_at else None)
+    e.add_field(name="Clip", value=f"\U0001f39e\ufe0f [{clip.title[:90]}]({clip.url})", inline=False)
+    e.add_field(name="Specs", value=f"`{fmt_len(clip.seconds)} \u00b7 {shape} \u00b7 {clip.tag or 'clip'}`", inline=True)
+    e.add_field(name="Found", value=f"\u23f1\ufe0f <t:{found}:R>" if found else "\u2014", inline=True)
+    e.add_field(name="Creator", value=f"\U0001f451 <@{uid}> | `{username}`" if uid else f"\U0001f451 `{username}`", inline=True)
+    e.add_field(name="Network", value=f"\U0001f7e2 `{await asyncio.to_thread(claimed_last_hour)}`/hr", inline=True)
+    e.add_field(name="Total Output", value=f"\U0001f3c6 {number}{_ordinal(number)} clip \u2022 their {member_no}{_ordinal(member_no)}", inline=True)
+    if clip.thumb:
+        e.set_thumbnail(url=clip.thumb)
+    e.set_footer(text="Clip Finder \u2022 Website members only")
+    try:
+        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+    except (discord.Forbidden, discord.HTTPException):
+        log.warning("Clip finder: could not post the claim log in %s", cid)
+
+
+def _ordinal(n: int) -> str:
+    return "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
