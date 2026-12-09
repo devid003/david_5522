@@ -5373,6 +5373,7 @@ async def security_strip_ids(request):
     return redirect("/security")
 
 
+templates.env.globals["now_ts"] = time.time
 templates.env.globals["reset_nick_result"] = lambda gid: RESET_NICK_RESULT.get(int(gid or 0))
 
 
