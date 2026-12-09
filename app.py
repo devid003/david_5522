@@ -7343,15 +7343,18 @@ async def member_downloader(request):
     from urllib.parse import urlparse
     from starlette.responses import FileResponse
     from starlette.background import BackgroundTask
+    if not member_authed(request):
+        return RedirectResponse("/members/login", status_code=303)
     ok, new_device = await _watch_device_ok(request)
     if not ok:
         return RedirectResponse("/members/login", status_code=303)
     page = """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>Media Downloader</title>
-    <style>body{background:#0b0d12;color:#f4f5f7;font:16px system-ui;margin:0;padding:24px}.wrap{max-width:720px;margin:5vh auto;background:#151922;border:1px solid #293140;border-radius:18px;padding:28px}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #343c4b;background:#0d1118;color:white}button{background:#7c5cff;border:0;font-weight:700;cursor:pointer}.muted{color:#aab3c2;font-size:14px}</style></head><body><main class='wrap'><h1>Video Downloader</h1><p class='muted'>TikTok · Instagram · YouTube · Facebook</p><form method='post' action='/watch/downloader'>
+    <style>body{background:#0b0d12;color:#f4f5f7;font:16px system-ui;margin:0;padding:24px}.wrap{max-width:720px;margin:5vh auto;background:#151922;border:1px solid #293140;border-radius:18px;padding:28px}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #343c4b;background:#0d1118;color:white}button{background:#7c5cff;border:0;font-weight:700;cursor:pointer}.muted{color:#aab3c2;font-size:14px}</style></head><body><main class='wrap'><h1>Video Downloader</h1><p class='muted'>TikTok · Instagram · YouTube · Facebook</p><form method='post' action='/watch/downloader'><input type='hidden' name='csrf' value='{{CSRF}}'>
     <label>Public video URL</label><input name='url' type='url' required placeholder='https://…'>
     <label>Maximum quality</label><select name='quality'><option value='1080'>1080p</option><option value='1440'>1440p / 2K</option><option value='2160'>2160p / 4K</option></select>
     <label>FPS preference</label><select name='fps'><option value='60'>Up to 60 FPS</option><option value='30'>Up to 30 FPS</option></select>
     <button type='submit'>Download video</button></form><p class='muted'>Only publicly accessible videos you own or have permission to download. No private/login-only content or DRM circumvention. Resolution and frame rate depend on source availability and platform restrictions.</p><a style='color:#b7a8ff' href='/watch'>Back to member area</a></main></body></html>"""
+    page = page.replace("{{CSRF}}", csrf_token(request))
     if request.method == "GET":
         response = HTMLResponse(page)
         _set_dev_cookie(response, new_device)
@@ -7363,6 +7366,8 @@ async def member_downloader(request):
         fps = int(form.get("fps",60))
     except Exception:
         return HTMLResponse("Invalid form submission.", status_code=400)
+    if not valid_csrf(request, form):
+        return HTMLResponse("Invalid or expired form token. Reload and try again.", status_code=403)
     if quality not in (1080,1440,2160) or fps not in (30,60) or len(url)>2048:
         return HTMLResponse("Invalid quality/FPS or URL.", status_code=400)
     parsed=urlparse(url)
