@@ -86,11 +86,9 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
                     return text.strip()
     except Exception:
         log.exception("AI voice: ticket AI call failed")
-    # 2) Free providers, in order. Each one is only tried when its key is set (the last two need none):
-    #    Google Gemini (free key from aistudio.google.com, no card), Groq (free key from console.groq.com),
-    #    Pollinations with its key, then Pollinations anonymous (free, no key, about 1 request / 15 s).
-    tok = (os.getenv("POLLINATIONS_KEY") or os.getenv("POLLINATIONS_TOKEN") or "").strip()
-    base = os.getenv("POLLINATIONS_URL", "https://gen.pollinations.ai").rstrip("/")
+    # 2) Free providers with your own key: Google Gemini (free key at aistudio.google.com) or
+    #    Groq (free key at console.groq.com). Pollinations is not used: its free service reads
+    #    its own notices and ads into the answer, so the bot spoke them out loud.
     gemini = (os.getenv("GEMINI_API_KEY") or "").strip()
     groq = (os.getenv("GROQ_API_KEY") or "").strip()
     attempts = []
@@ -100,9 +98,10 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
     if groq:
         attempts.append(("https://api.groq.com/openai/v1/chat/completions",
                          {"model": os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"), "messages": messages}, groq))
-    if tok:
-        attempts.append((f"{base}/v1/chat/completions", {"model": "openai", "messages": messages}, tok))
-    attempts.append(("https://text.pollinations.ai/openai", {"model": "openai", "messages": messages}, ""))
+    if not attempts:
+        LAST_ERROR["msg"] = ("No AI key set. Add a free GROQ_API_KEY (console.groq.com) or GEMINI_API_KEY "
+                             "(aistudio.google.com) on Render, then redeploy")
+        return None
     errors = []
     for url, body, key in attempts:
         try:
@@ -126,22 +125,9 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
         except Exception as ex:
             log.exception("AI voice: %s failed", url)
             errors.append(f"{url.split('/')[2]}: {type(ex).__name__}")
-    # Last resort: Pollinations' plain free GET endpoint (no key at all).
-    try:
-        from urllib.parse import quote
-        prompt = _system(about) + "\n\nQuestion: " + (question or "")[:600]
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as s:
-            async with s.get("https://text.pollinations.ai/" + quote(prompt[:1800], safe=""),
-                             params={"model": "openai"}) as r:
-                raw = (await r.text()).strip()
-                if r.status == 200 and raw and not raw.startswith("{"):
-                    return raw
-                errors.append(f"text.pollinations.ai GET HTTP {r.status}: {raw[:160]}")
-    except Exception as ex:
-        errors.append(f"text.pollinations.ai GET: {type(ex).__name__}")
     if errors:
         LAST_ERROR["msg"] = " | ".join(errors)[:600] + (
-            "  Free fix: add GEMINI_API_KEY (free at aistudio.google.com) on Render." if not gemini else "")
+            "" if (gemini and groq) else "  Tip: add the other free key too (GROQ_API_KEY or GEMINI_API_KEY) as a backup.")
     return None
 
 

@@ -5,7 +5,7 @@
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 {% if last_spoke.at %}<div class="flash" role="status">Last thing said out loud: "{{ last_spoke.text }}" ({{ ((now_ts() - last_spoke.at) // 60)|int }} min ago)</div>{% endif %}
 {% if voice_state.at %}<div class="flash" role="status">Voice encryption (DAVE): {{ 'version ' ~ voice_state.dave_version if voice_state.dave_version else 'not used' }} · {{ 'ready' if voice_state.can_encrypt else 'NOT ready (listeners drop the audio)' if voice_state.dave_version else 'n/a' }}</div>{% endif %}
-{% if ai_error %}<div class="flash" role="status" style="border-color:var(--bad,#e0524f)">Last AI error: {{ ai_error }}. If it says 401 or 402, check POLLINATIONS_KEY on Render (or top up pollen at enter.pollinations.ai), or set a Ticket AI key on the Tickets page.</div>{% endif %}
+{% if ai_error %}<div class="flash" role="status" style="border-color:var(--bad,#e0524f)">Last AI error: {{ ai_error }}. Free fix: add GROQ_API_KEY (console.groq.com) or GEMINI_API_KEY (aistudio.google.com) on Render, or set a Ticket AI key on the Tickets page.</div>{% endif %}
 
 {% for s in servers %}
 <section class="panel">
@@ -36,5 +36,5 @@
 {% else %}
 <div class="empty">No approved servers yet.</div>
 {% endfor %}
-<p class="muted small">Uses your Ticket AI key and model if set (Tickets page), otherwise a free AI. Each member can ask one question every 15 seconds. The bot needs Connect and Speak in the voice channel, and Send Messages there.</p>
+<p class="muted small">Uses your Ticket AI key and model if set (Tickets page), otherwise your free Groq or Gemini key (GROQ_API_KEY / GEMINI_API_KEY on Render). Each member can ask one question every 15 seconds. The bot needs Connect and Speak in the voice channel, and Send Messages there.</p>
 {% endblock %}
