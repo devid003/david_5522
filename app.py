@@ -7375,7 +7375,7 @@ async def member_downloader(request):
     tmp=tempfile.mkdtemp(prefix="member-video-")
     try:
         import yt_dlp
-        opts={"outtmpl":os.path.join(tmp,"%(title).100B-%(id)s.%(ext)s"),
+        opts={"outtmpl":os.path.join(tmp,"%(title).100s-%(id)s.%(ext)s"),
               "format":f"bestvideo[height<={quality}][fps<={fps}]+bestaudio/best[height<={quality}][fps<={fps}]/best[height<={quality}]/best",
               "merge_output_format":"mp4","noplaylist":True,"quiet":True,"no_warnings":True,
               "restrictfilenames":True,"socket_timeout":25,"retries":1,"fragment_retries":1,
@@ -7397,7 +7397,7 @@ async def member_downloader(request):
         return HTMLResponse("Download timed out. Try a shorter or lower-quality source.",status_code=504)
     except Exception as exc:
         shutil.rmtree(tmp,ignore_errors=True)
-        msg=str(exc).replace("<","&lt;").replace(">","&gt;")[:500]
+        import html\n        msg=html.escape(str(exc))[:500]
         return HTMLResponse("Could not download this URL: "+msg+"<p><a href='/watch/downloader'>Try again</a></p>",status_code=400)
 
 
