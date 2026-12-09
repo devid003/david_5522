@@ -47,6 +47,7 @@ import tickets  # noqa: E402,F401  (support tickets: panel, AI first reply, mod 
 import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> redeem -> role)
 import ai_voice  # noqa: E402,F401  (AI voice assistant: /ai, /aileave, /voicecheck)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
+import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
 import mailer  # noqa: E402  (sends feedback email via Resend HTTP API, SMTP fallback)
@@ -92,7 +93,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -778,6 +779,145 @@ async def helpers_save(request):
         await run(db.staff_delete, name)
         flash(request, f"Deleted helper {name}. Their codes and history stay.")
     return redirect("/helpers")
+
+
+# ---------------- SFX library ----------------
+
+async def sfx_admin_page(request):
+    if not authed(request):
+        return redirect("/login")
+    q = request.query_params.get("q", "")
+    cat = request.query_params.get("cat", "")
+    sounds = await run(sfx.search, q, cat, "new", 500)
+    return templates.TemplateResponse(request=request, name="sfx_admin.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "sounds": sounds,
+        "cats": await run(sfx.categories), "counts": await run(sfx.counts_by_category), "total": await run(sfx.total),
+        "q": q, "cat": cat, "bucket": filehub.bucket_ready(), "size": filehub.human_size,
+        "max_mb": sfx.MAX_BYTES // (1024 * 1024), "exts": ", ".join(sfx.AUDIO_EXT)})
+
+
+async def sfx_upload(request):
+    """One sound per request (the page sends a whole folder one file after another)."""
+    if not authed(request):
+        return JSONResponse({"ok": False, "message": "Log in again."}, status_code=401)
+    if not request.session.get("csrf") or request.headers.get("x-csrf", "") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Reload the page and try again."}, status_code=400)
+    from urllib.parse import unquote
+    hd = lambda k: unquote(request.headers.get(k, ""))[:300]
+    filename = hd("x-filename")
+    if not filename.lower().endswith(sfx.AUDIO_EXT):
+        return JSONResponse({"ok": False, "message": f"{filename}: not an audio file"}, status_code=400)
+    if int(request.headers.get("content-length") or 0) > sfx.MAX_BYTES:
+        return JSONResponse({"ok": False, "message": f"{filename}: over {sfx.MAX_BYTES // (1024 * 1024)} MB"}, status_code=413)
+    category = hd("x-category").strip()[:80]
+    title = hd("x-title").strip()[:160] or re.sub(r"[_-]+", " ", filename.rsplit(".", 1)[0]).strip()[:160]
+    tags = hd("x-tags").strip()[:300]
+    source = hd("x-source").strip()[:200]
+    try:
+        up = await run(filehub.Upload, filename)
+    except Exception as ex:
+        return JSONResponse({"ok": False, "message": f"Storage error: {type(ex).__name__}: {str(ex)[:200]}"}, status_code=500)
+    try:
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > sfx.MAX_BYTES:
+                raise ValueError("too_big")
+        if not data:
+            raise ValueError("empty")
+        await run(up.write, bytes(data))
+        await run(up.finish)
+    except ValueError as ex:
+        await run(up.abort)
+        return JSONResponse({"ok": False, "message": f"{filename}: {'too big' if str(ex) == 'too_big' else 'empty file'}"}, status_code=400)
+    except Exception as ex:
+        await run(up.abort)
+        log.exception("SFX upload failed")
+        return JSONResponse({"ok": False, "message": f"{filename}: upload failed ({type(ex).__name__})"}, status_code=500)
+    await run(lambda: sfx.add(title=title, category=category, tags=tags, filename=up.filename, size=up.size,
+                              storage_key=up.key, in_bucket=1 if up.in_bucket else 0, source=source))
+    return JSONResponse({"ok": True})
+
+
+async def sfx_edit(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    sid = int(form.get("id") or 0)
+    if form.get("action") == "delete":
+        row = await run(sfx.remove, sid)
+        if row is not None:
+            await run(filehub.delete_stored, row)
+            flash(request, f"Deleted {row.title}.")
+    else:
+        await run(sfx.update, sid, title=str(form.get("title", "")).strip()[:160] or "Untitled",
+                  category=str(form.get("category", "")).strip()[:80], tags=str(form.get("tags", "")).strip()[:300])
+        flash(request, "Saved.")
+    back = "/sfx"
+    if form.get("back_q") or form.get("back_cat"):
+        from urllib.parse import urlencode
+        back += "?" + urlencode({k: v for k, v in (("q", form.get("back_q", "")), ("cat", form.get("back_cat", ""))) if v})
+    return redirect(back)
+
+
+async def sfx_categories_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    cats = await run(sfx.categories)
+    name = str(form.get("name", "")).strip()[:80]
+    if form.get("action") == "remove":
+        cats = [c for c in cats if c[0] != name]
+        flash(request, f"Removed the category {name}. Its sounds keep their files; give them a new category.")
+    elif form.get("action") == "reset":
+        cats = list(sfx.DEFAULT_CATEGORIES)
+        flash(request, "Restored the suggested categories.")
+    elif name and name not in [c[0] for c in cats]:
+        cats.append((name, str(form.get("group", "")).strip()[:60] or "More"))
+        flash(request, f"Added the category {name}.")
+    await run(sfx.save_categories, cats)
+    return redirect("/sfx")
+
+
+async def member_sfx_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    q = request.query_params.get("q", "")[:80]
+    cat = request.query_params.get("cat", "")[:80]
+    sort = request.query_params.get("sort", "new")
+    sounds = await run(sfx.search, q, cat, sort, 400)
+    resp = templates.TemplateResponse(request=request, name="member_sfx.html", context={
+        "sounds": sounds, "cats": await run(sfx.categories), "counts": await run(sfx.counts_by_category),
+        "q": q, "cat": cat, "sort": sort, "size": filehub.human_size, "username": request.session.get("member"),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_sfx_file(request):
+    admin = authed(request)          # the admin previews sounds on the dashboard too
+    ok, new = (True, None) if admin else await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"error": "login"}, status_code=401)
+    s = await run(sfx.get, int(request.path_params.get("sid") or 0))
+    if s is None:
+        return JSONResponse({"error": "gone"}, status_code=404)
+    download = request.path_params.get("kind") == "download"
+    if not admin:
+        await run(sfx.bump, s.id, "downloads" if download else "plays")
+    if s.in_bucket:
+        resp = RedirectResponse(await run(sfx.url, s, download), status_code=302)
+    else:
+        from starlette.responses import FileResponse
+        p = filehub.LOCAL_DIR / s.storage_key
+        if not p.is_file():
+            return JSONResponse({"error": "missing"}, status_code=404)
+        resp = FileResponse(p, media_type=sfx.media_type(s.filename),
+                            filename=s.filename if download else None,
+                            content_disposition_type="attachment" if download else "inline")
+    _set_dev_cookie(resp, new)
+    return resp
 
 
 async def index(request):
@@ -7266,6 +7406,12 @@ app = Starlette(
         Route("/helpers/save", helpers_save, methods=["POST"]),
         Route("/ai-voice", ai_voice_page),
         Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
+        Route("/sfx", sfx_admin_page),
+        Route("/sfx/upload", sfx_upload, methods=["POST"]),
+        Route("/sfx/edit", sfx_edit, methods=["POST"]),
+        Route("/sfx/categories", sfx_categories_save, methods=["POST"]),
+        Route("/watch/sfx", member_sfx_page),
+        Route("/watch/sfx/{sid:int}/{kind:str}", member_sfx_file),
         Route("/files", files_admin_page),
         Route("/files/upload", files_upload, methods=["POST"]),
         Route("/files/categories", files_categories_save, methods=["POST"]),

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0d14"><title>SFX library · {{ public_name }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#090b12;--panel:#121725;--panel2:#171e2e;--line:#273149;--text:#f4f6fc;--muted:#9aa6bc;--violet:#7785ff;--cyan:#49c6d8;--orange:#f47742}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#20254b 0,transparent 34%),radial-gradient(ellipse at 90% 18%,#10303b 0,transparent 27%),var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,sans-serif;min-height:100vh}
+a{color:inherit;text-decoration:none}.top{height:72px;border-bottom:1px solid #ffffff12;background:#090b12c9;backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:space-between;padding:0 max(22px,calc((100vw - 1320px)/2));position:sticky;top:0;z-index:5}
+.brand{font-weight:800;letter-spacing:.02em;display:flex;align-items:center;gap:12px}.mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--violet),#4655c8);display:grid;place-items:center;box-shadow:0 8px 24px #5967e744}
+.topright{display:flex;align-items:center;gap:18px;color:var(--muted);font-size:13px}.back{border:1px solid var(--line);border-radius:10px;padding:9px 13px;color:#e7eaff}
+.wrap{max-width:1320px;margin:auto;padding:46px 24px 80px}.eyebrow{color:#a5adff;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.15em}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin:12px 0}.lead{color:var(--muted);max-width:680px;font-size:16px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0 34px}.stat{border:1px solid var(--line);background:#151b2aaf;border-radius:12px;padding:10px 14px;color:var(--muted);font-size:13px}.stat b{color:var(--text);margin-right:5px}
+.tools{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 18px}.tools h2{font-size:19px;margin:0}.search{width:min(360px,100%);height:44px;background:#111725;border:1px solid var(--line);border-radius:12px;padding:0 14px;color:var(--text);font:inherit;outline:none}.search:focus{border-color:var(--violet)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.card{position:relative;min-height:188px;padding:20px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,#171e2e,#101521);overflow:hidden;transition:.2s;display:flex;flex-direction:column;align-items:flex-start}
+.card:before{content:"";position:absolute;width:150px;height:150px;border-radius:50%;background:var(--glow,#7785ff);filter:blur(80px);opacity:.12;right:-65px;top:-70px;pointer-events:none}
+.card:hover{transform:translateY(-3px);border-color:#7785ff88;box-shadow:0 18px 40px #0005}
+.icon{width:44px;height:44px;border-radius:13px;background:#252d48;display:grid;place-items:center;font-size:22px;margin-bottom:16px;border:1px solid #ffffff10}
+.card h3{font-size:16px;margin:0 0 5px;line-height:1.3}.meta{color:var(--muted);font-size:12px}.generate{margin-top:auto;padding-top:18px;display:flex;width:100%;justify-content:space-between;align-items:center;color:#b9c1ff;font-size:13px;font-weight:700}
+.arrow{width:28px;height:28px;border-radius:9px;background:#6574f52a;display:grid;place-items:center}
+.empty{padding:30px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:16px;grid-column:1/-1}
+.result{display:none;margin-top:28px;border:1px solid #5867e777;border-radius:18px;background:linear-gradient(145deg,#171d32,#101521);overflow:hidden}
+.result.show{display:block}.result-head{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}.result-head h2{margin:0;font-size:17px}.result-body{padding:20px}.prompt{white-space:pre-wrap;overflow-wrap:anywhere;color:#e5e9f5;background:#0b101b;border:1px solid #273149;border-radius:13px;padding:18px;min-height:110px;font:14px/1.7 ui-monospace,monospace}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}.btn{border:1px solid var(--line);border-radius:10px;background:#1b2335;color:var(--text);padding:10px 15px;font:600 13px Inter;cursor:pointer}.btn.primary{background:linear-gradient(135deg,#6978f5,#5362dc);border:0}.btn:disabled{opacity:.5;cursor:wait}.status{color:var(--muted);font-size:13px;margin-top:12px;min-height:20px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:580px){.top{height:62px;padding:0 15px}.topright span{display:none}.wrap{padding:32px 15px 60px}.tools{align-items:stretch;flex-direction:column}.search{width:100%}.grid{grid-template-columns:1fr;gap:12px}.card{min-height:160px}.result-head{align-items:flex-start;flex-direction:column}}
+
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}.bar input{flex:1 1 260px;background:#121826;border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px 14px;font:inherit}
+.bar select{background:#121826;border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px;font:inherit}.bar button{background:#6574f5;color:#fff;border:0;border-radius:12px;padding:0 18px;font:700 14px Inter;cursor:pointer}
+.groups{display:grid;gap:10px;margin:0 0 20px}.grp b{display:block;font-size:12px;color:var(--muted);margin:0 0 6px}.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:#151b2a;border-radius:999px;padding:6px 12px;color:#c9d0e0;font-size:13px}.chip.on{background:#6574f5;border-color:#6574f5;color:#fff}.chip small{color:inherit;opacity:.7}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.snd{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#171e2e,#101521)}
+.play{flex:0 0 46px;height:46px;border-radius:50%;border:0;background:#6574f5;color:#fff;font-size:18px;cursor:pointer;display:grid;place-items:center}.play.on{background:#f0b44c;color:#1b1404}
+.meta{flex:1;min-width:0}.meta h3{margin:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta p{margin:2px 0 0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:#dfe5f2;font-size:13px;font-weight:700}.dl:hover{border-color:#6574f5}
+</style></head>
+<body>
+<header class="top"><a class="brand" href="/watch"><span class="mark">🔊</span><span>{{ public_name }} <span style="color:#9aa6bc;font-weight:500">/ SFX library</span></span></a><div class="topright"><span>Signed in as {{ username }}</span><a class="back" href="/watch">← Back to Lessons</a></div></header>
+<main class="wrap">
+<h1>SFX library</h1>
+<p class="lead">Sound effects and background music for your edits. Tap ▶ to preview, then download.</p>
+<form class="bar" method="get" action="/watch/sfx" role="search">
+  <input name="q" value="{{ q }}" placeholder="Search sounds, e.g. whoosh, boom, funny" aria-label="Search sounds">
+  {% if cat %}<input type="hidden" name="cat" value="{{ cat }}">{% endif %}
+  <select name="sort" aria-label="Sort"><option value="new" {{ 'selected' if sort == 'new' }}>Newest</option><option value="popular" {{ 'selected' if sort == 'popular' }}>Most used</option><option value="az" {{ 'selected' if sort == 'az' }}>A to Z</option></select>
+  <button>Search</button>
+</form>
+<div class="groups">
+  <div class="chips"><a class="chip {{ 'on' if not cat }}" href="/watch/sfx?{{ 'q=' ~ q|urlencode ~ '&' if q }}sort={{ sort }}">All</a></div>
+  {% for group, items in cats|groupby(1) %}<div class="grp"><b>{{ group }}</b><div class="chips">{% for name, g in items %}<a class="chip {{ 'on' if cat == name }}" href="/watch/sfx?cat={{ name|urlencode }}{{ '&q=' ~ q|urlencode if q }}&sort={{ sort }}">{{ name }} <small>{{ counts.get(name, 0) }}</small></a>{% endfor %}</div></div>{% endfor %}
+</div>
+<section class="grid" aria-live="polite">
+{% for s in sounds %}<div class="snd"><button class="play" type="button" data-src="/watch/sfx/{{ s.id }}/play" aria-label="Play {{ s.title }}">▶</button>
+<div class="meta"><h3 title="{{ s.title }}">{{ s.title }}</h3><p>{{ s.category or 'Sound' }} · {{ size(s.size) }}{{ ' · ' ~ s.tags if s.tags }}</p></div>
+<a class="dl" href="/watch/sfx/{{ s.id }}/download" download>⬇</a></div>
+{% else %}<div class="empty">No sounds{{ ' match your search' if q or cat else ' yet' }}.</div>{% endfor %}
+</section>
+</main>
+<script>
+(function(){const audio=new Audio();let cur=null;
+document.querySelectorAll('.play').forEach(b=>b.addEventListener('click',()=>{
+ if(cur===b&&!audio.paused){audio.pause();b.classList.remove('on');b.textContent='▶';return;}
+ if(cur){cur.classList.remove('on');cur.textContent='▶';}
+ cur=b;audio.src=b.dataset.src;audio.play().catch(()=>{});b.classList.add('on');b.textContent='❚❚';}));
+audio.addEventListener('ended',()=>{if(cur){cur.classList.remove('on');cur.textContent='▶';}});
+})();</script>
+</body></html>

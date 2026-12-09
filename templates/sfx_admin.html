@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}SFX library{% endblock %}
+{% block content %}
+<div class="head"><div><h1>SFX library</h1><p>{{ total }} sound{{ '' if total == 1 else 's' }}. Members search, preview and download them in the member area.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if not bucket %}<div class="flash" role="alert" style="border-color:#e0524f"><b>Sounds are saved on Render's disk, which is wiped on every redeploy.</b> Connect the Backblaze bucket (FILES_S3_* settings) so they stay.</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Upload sounds</h2><p>Pick one file or many at once ({{ exts }}, up to {{ max_mb }} MB each). Only upload sounds you made or that are free to share, such as Freesound CC0 or Pixabay sounds.</p></div></div>
+  <div class="panel-body">
+    <form id="sfxform" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;align-items:end">
+      <label class="field" style="margin:0">Sound files<input type="file" id="sfxfiles" accept="audio/*,{{ exts }}" multiple required></label>
+      <label class="field" style="margin:0">Category
+        <select id="sfxcat">{% for name, group in cats %}<option value="{{ name|e }}">{{ name }}</option>{% endfor %}</select></label>
+      <label class="field" style="margin:0">Tags <small class="muted">(for search)</small><input id="sfxtags" maxlength="300" placeholder="e.g. boom, bass, intro"></label>
+      <label class="field" style="margin:0">Source / license <small class="muted">(optional)</small><input id="sfxsrc" maxlength="200" placeholder="e.g. Freesound CC0"></label>
+      <button class="btn primary" id="sfxbtn">Upload</button>
+    </form>
+    <p class="muted small" id="sfxstatus" role="status" style="margin:10px 0 0">The file name becomes the sound's title; you can rename it below.</p>
+    <progress id="sfxbar" max="100" value="0" hidden style="width:100%"></progress>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Sounds</h2></div>
+    <form method="get" action="/sfx" class="inline" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input name="q" value="{{ q }}" placeholder="Search" style="width:160px">
+      <select name="cat"><option value="">All categories</option>{% for name, group in cats %}<option value="{{ name|e }}" {{ 'selected' if cat == name }}>{{ name }} ({{ counts.get(name, 0) }})</option>{% endfor %}</select>
+      <button class="btn sm">Filter</button></form></div>
+  <div class="panel-body">
+  {% if sounds %}<table><thead><tr><th>Sound</th><th>Title, category, tags</th><th>Size</th><th>Plays</th><th>Downloads</th><th></th></tr></thead><tbody>
+  {% for s in sounds %}<tr>
+    <td><audio controls preload="none" src="/watch/sfx/{{ s.id }}/play" style="width:190px;height:34px"></audio></td>
+    <td><form method="post" action="/sfx/edit" style="display:grid;gap:6px;grid-template-columns:1fr 1fr;min-width:340px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="back_q" value="{{ q }}"><input type="hidden" name="back_cat" value="{{ cat }}">
+      <input name="title" value="{{ s.title }}" maxlength="160" aria-label="Title">
+      <select name="category" aria-label="Category"><option value="">No category</option>{% for name, group in cats %}<option value="{{ name|e }}" {{ 'selected' if s.category == name }}>{{ name }}</option>{% endfor %}{% if s.category and s.category not in cats|map('first')|list %}<option selected>{{ s.category }}</option>{% endif %}</select>
+      <input name="tags" value="{{ s.tags }}" maxlength="300" placeholder="Tags" aria-label="Tags">
+      <button class="btn sm">Save</button></form>
+      {% if s.source %}<span class="muted small">Source: {{ s.source }}</span>{% endif %}</td>
+    <td>{{ size(s.size) }}</td><td>{{ s.plays }}</td><td>{{ s.downloads }}</td>
+    <td><form method="post" action="/sfx/edit" class="inline" onsubmit="return confirm('Delete {{ s.title|e }}?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="action" value="delete"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted small">No sounds{{ ' match' if q or cat else ' yet' }}.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Categories</h2><p>Shown to members in this order.</p></div>
+    <form method="post" action="/sfx/categories" class="inline" onsubmit="return confirm('Replace the list with the suggested categories?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reset"><button class="btn sm">Restore suggested</button></form></div>
+  <div class="panel-body">
+    <table><thead><tr><th>Category</th><th>Group</th><th>Sounds</th><th></th></tr></thead><tbody>
+    {% for name, group in cats %}<tr><td>{{ name }}</td><td class="muted">{{ group }}</td><td>{{ counts.get(name, 0) }}</td>
+      <td><form method="post" action="/sfx/categories" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ name|e }}"><button class="btn sm">Remove</button></form></td></tr>{% endfor %}
+    </tbody></table>
+    <form method="post" action="/sfx/categories" style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <label class="field" style="margin:0">New category<input name="name" maxlength="80" required></label>
+      <label class="field" style="margin:0">Group<input name="group" maxlength="60" placeholder="e.g. Mood and background"></label>
+      <button class="btn primary">Add</button>
+    </form>
+  </div>
+</section>
+
+<script>
+(function(){
+const form=document.getElementById('sfxform'),btn=document.getElementById('sfxbtn'),st=document.getElementById('sfxstatus'),bar=document.getElementById('sfxbar');
+const enc=s=>encodeURIComponent(s||'');
+function send(file){return new Promise(res=>{const x=new XMLHttpRequest();x.open('POST','/sfx/upload');
+ x.setRequestHeader('X-CSRF','{{ csrf }}');x.setRequestHeader('X-Filename',enc(file.name));
+ x.setRequestHeader('X-Category',enc(document.getElementById('sfxcat').value));x.setRequestHeader('X-Tags',enc(document.getElementById('sfxtags').value));
+ x.setRequestHeader('X-Source',enc(document.getElementById('sfxsrc').value));x.setRequestHeader('Content-Type','application/octet-stream');
+ x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(_){}res(x.status===200&&d.ok?'':(d.message||`${file.name}: HTTP ${x.status}`))};
+ x.onerror=()=>res(`${file.name}: connection lost`);x.send(file);});}
+form.addEventListener('submit',async e=>{e.preventDefault();const files=[...document.getElementById('sfxfiles').files];if(!files.length)return;
+ btn.disabled=true;bar.hidden=false;const errs=[];
+ for(let i=0;i<files.length;i++){st.textContent=`Uploading ${i+1} of ${files.length}: ${files[i].name}`;bar.value=Math.round(i/files.length*100);const err=await send(files[i]);if(err)errs.push(err);}
+ bar.value=100;if(errs.length){st.textContent=`Uploaded ${files.length-errs.length} of ${files.length}. Problems: ${errs.join(' · ')}`;btn.disabled=false;}else{location.reload();}});
+})();
+</script>
+{% endblock %}
