@@ -24,6 +24,31 @@
 </section>
 
 <section class="panel">
+  <div class="panel-head"><div><h2>Who can use Raw clips</h2><p>Only members you add here can open Raw clips. Enter their Discord user ID: they get a key by DM, redeem it on the website, and receive the role below.</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/clip-finder/topic" style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="grant">
+      <label class="field" style="margin:0">Member's Discord user ID<input name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" required placeholder="e.g. 730765929117515918"></label>
+      <label class="field" style="margin:0">Note <small class="muted">(optional)</small><input name="note" maxlength="100" placeholder="e.g. paid"></label>
+      <button class="btn primary">Give access</button>
+    </form>
+    <form method="post" action="/clip-finder/topic" style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end;margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="role">
+      <label class="field" style="margin:0">Role they get when they redeem
+        <select name="role"><option value="">No role</option>{% for sname, roles in role_opts %}<optgroup label="{{ sname }}">{% for val, rname in roles %}<option value="{{ val }}" {{ 'selected' if chosen_role == val }}>{{ rname }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+      <button class="btn">Save role</button>
+    </form>
+    {% if not role_opts %}<p class="muted small" style="margin:8px 0 0">The role list appears when the bot is online.</p>{% endif %}
+    {% if access %}<table style="margin-top:14px"><thead><tr><th>Discord ID</th><th>Website account</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
+    {% for a in access %}<tr><td><code>{{ a.discord_user_id }}</code></td><td>{{ a.username or '—' }}</td>
+      <td>{% if a.redeemed_at %}<span class="badge live">Active</span> <span class="small muted">since {{ a.redeemed_at|local }}{{ ' · ' ~ a.role_note if a.role_note }}</span>{% else %}<span class="badge pending">Key sent, not redeemed</span> <span class="small muted">{{ a.created_at|local }}</span>{% endif %}</td>
+      <td>{{ a.note }}</td>
+      <td><form method="post" action="/clip-finder/topic" class="inline" onsubmit="return confirm('Remove Raw clips access for {{ a.discord_user_id }}? Their role is removed too.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{ a.id }}"><button class="btn sm bad">Remove</button></form></td></tr>{% endfor %}
+    </tbody></table>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
   <div class="panel-head"><div><h2>Members and clip log</h2><p>Members with a website account take clips on the member site (Raw clips). Each clip goes to one member only. {{ claimed }} taken so far.</p></div></div>
   <div class="panel-body">
     <form method="post" action="/clip-finder/topic" style="display:grid;grid-template-columns:1fr 160px auto;gap:12px;align-items:end">

@@ -48,6 +48,19 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <header class="top"><a class="brand" href="/watch"><span class="mark">🎬</span><span>{{ public_name }} <span style="color:#9aa6bc;font-weight:500">/ Raw clips</span></span></a><div class="topright"><span>Signed in as {{ username }}</span><a class="back" href="/watch">← Back to Lessons</a></div></header>
 <main class="wrap">
 <h1>Raw clips</h1>
+{% if locked %}
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="card" style="max-width:520px;padding:20px">
+  <h3 style="margin:0 0 6px">Unlock Raw clips</h3>
+  <p class="meta2" style="margin:0 0 14px">Raw clips is for members the owner added. Enter the key you got from the bot by DM. It only works for your own account.</p>
+  <form method="post" action="/watch/clips/redeem" class="bar" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="key" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CLIP-XXXX-XXXX" aria-label="Clip finder key">
+    <button>Unlock</button>
+  </form>
+  <p class="meta2" style="margin:12px 0 0">No key? Ask the owner for Clip finder access.</p>
+</section>
+{% else %}
 <p class="lead">Clean, original clips nobody here has used yet. Tap <b>Take this clip</b> and it's yours: it disappears for everyone else. You can take {{ left }} more today.</p>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 <nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a></nav>
@@ -67,5 +80,6 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
   </div></article>
 {% else %}<div class="empty">{{ "You haven't taken any clips yet." if mine else 'No free clips right now. New ones are added automatically, so check back soon.' }}</div>{% endfor %}
 </section>
+{% endif %}
 </main>
 </body></html>

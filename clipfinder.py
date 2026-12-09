@@ -420,3 +420,125 @@ async def post_claim_log(clip, username: str, uid: int, number: int, member_no: 
         await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException):
         log.warning("Clip finder: could not post the claim log in %s", cid)
+
+
+
+# ---------------- access: the owner decides who may use the clip finder ----------------
+
+class ClipAccess(db.Base):
+    """One member's access to Raw clips. The owner creates it for a Discord user ID; the member
+    redeems the key on the website, which unlocks the page and gives them the Discord role."""
+    __tablename__ = "clip_access"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(String(100), default="")
+    username: Mapped[str] = mapped_column(String(60), default="")      # website account that redeemed it
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+    redeemed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    role_note: Mapped[str] = mapped_column(String(200), default="")
+    revoked: Mapped[int] = mapped_column(Integer, default=0)
+
+
+def _key_hash(key: str) -> str:
+    import hashlib
+    import hmac
+    norm = "".join(ch for ch in (key or "").upper() if ch.isalnum())
+    secret = (os.getenv("SECRET_KEY") or "clip-access").encode()
+    return hmac.new(secret, ("clip:" + norm).encode(), hashlib.sha256).hexdigest()
+
+
+def new_key() -> str:
+    import secrets
+    abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    return "CLIP-" + "".join(secrets.choice(abc) for _ in range(4)) + "-" + "".join(secrets.choice(abc) for _ in range(4))
+
+
+def grant(uid: int, note: str = "") -> str:
+    """Create (or replace) a waiting key for this Discord user. Returns the key (shown once)."""
+    key = new_key()
+    with db.Session.begin() as s:
+        for old in s.scalars(select(ClipAccess).where(ClipAccess.discord_user_id == uid, ClipAccess.redeemed_at.is_(None),
+                                                      ClipAccess.revoked == 0)):
+            old.revoked = 1
+        s.add(ClipAccess(discord_user_id=uid, key_hash=_key_hash(key), note=note[:100]))
+    return key
+
+
+def access_list() -> list:
+    with db.Session() as s:
+        return _detach(s, list(s.scalars(select(ClipAccess).where(ClipAccess.revoked == 0)
+                                         .order_by(ClipAccess.created_at.desc()))))
+
+
+def has_access(uid: int) -> bool:
+    if not uid:
+        return False
+    with db.Session() as s:
+        return s.scalar(select(ClipAccess.id).where(ClipAccess.discord_user_id == uid, ClipAccess.revoked == 0,
+                                                    ClipAccess.redeemed_at.is_not(None)).limit(1)) is not None
+
+
+def redeem(uid: int, key: str, username: str):
+    """Returns (row, '') or (None, reason). The key only works for the Discord ID it was made for."""
+    with db.Session.begin() as s:
+        row = s.scalar(select(ClipAccess).where(ClipAccess.discord_user_id == uid, ClipAccess.revoked == 0,
+                                                ClipAccess.key_hash == _key_hash(key)))
+        if row is None:
+            return None, "That key isn't valid for your account. Check it, or ask the owner for a new one."
+        if row.redeemed_at:
+            return None, "This key was already used."
+        row.redeemed_at, row.username = db.utcnow(), username[:60]
+        s.flush()
+        s.expunge(row)
+        return row, ""
+
+
+def revoke(aid: int):
+    with db.Session.begin() as s:
+        row = s.get(ClipAccess, aid)
+        if row:
+            row.revoked = 1
+            s.flush()
+            s.expunge(row)
+        return row
+
+
+def set_role_note(aid: int, note: str) -> None:
+    with db.Session.begin() as s:
+        row = s.get(ClipAccess, aid)
+        if row:
+            row.role_note = note[:200]
+
+
+async def set_role(uid: int, give: bool) -> str:
+    """Give or remove the clip-finder role in the configured server. Returns a short result."""
+    import discord
+    import discord_bot
+    gid = int(db.get_setting("clipfinder_role_guild", "") or 0)
+    rid = int(db.get_setting("clipfinder_role", "") or 0)
+    b = discord_bot.bot
+    if not (gid and rid):
+        return "no role set"
+    if not b.is_ready():
+        return "bot offline"
+    g = b.get_guild(gid)
+    role = g.get_role(rid) if g else None
+    if role is None:
+        return "role not found"
+    m = g.get_member(uid)
+    if m is None:
+        try:
+            m = await g.fetch_member(uid)
+        except (discord.NotFound, discord.HTTPException):
+            return "not in the server"
+    try:
+        if give:
+            await m.add_roles(role, reason="Clip finder access redeemed")
+        else:
+            await m.remove_roles(role, reason="Clip finder access removed")
+        return f"role {'given' if give else 'removed'}"
+    except discord.Forbidden:
+        return "bot can't manage that role (move the bot's role above it)"
+    except discord.HTTPException as ex:
+        return f"Discord error {ex.status}"

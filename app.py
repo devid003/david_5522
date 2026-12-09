@@ -1019,7 +1019,18 @@ async def clipfinder_page(request):
     tag, q, sort = qp.get("tag", "")[:60], qp.get("q", "")[:80], qp.get("sort", "new")
     starred, length, state = qp.get("starred") == "1", qp.get("len", ""), qp.get("state", "")
     info = await run(panel_info)
+    role_opts = []
+    if discord_bot.bot.is_ready():
+        for gid in await run(db.allowed_guild_ids):
+            g = discord_bot.bot.get_guild(int(gid))
+            if g is None:
+                continue
+            top = g.me.top_role if g.me else None
+            role_opts.append((g.name, [(f"{g.id}:{r.id}", r.name) for r in reversed(g.roles)
+                                       if not r.is_default() and not r.managed and (top is None or r < top)]))
+    chosen_role = f"{await run(db.get_setting, 'clipfinder_role_guild', '')}:{await run(db.get_setting, 'clipfinder_role', '')}"
     return templates.TemplateResponse(request=request, name="clipfinder.html", context={
+        "access": await run(clipfinder.access_list), "role_opts": role_opts, "chosen_role": chosen_role,
         "servers": info.get("servers", []), "log_channel": await run(db.get_setting, "clipfinder_log_channel", ""),
         "daily": await run(db.get_setting, "clipfinder_daily", "10") or "10",
         "claimed": await run(clipfinder.claimed_count),
@@ -1072,6 +1083,31 @@ async def clipfinder_topic(request):
     elif action == "delete":
         await run(clipfinder.delete_topic, tid)
         flash(request, "Topic removed. The videos it found stay saved.")
+    elif action == "grant":
+        raw = str(form.get("discord_id", "")).strip()
+        if not (raw.isdigit() and 15 <= len(raw) <= 22):
+            flash(request, "Enter the member's Discord user ID (a 17 to 20 digit number).")
+            return redirect("/clip-finder")
+        uid = int(raw)
+        if await run(clipfinder.has_access, uid):
+            flash(request, f"{uid} already has Clip finder access.")
+            return redirect("/clip-finder")
+        key = await run(clipfinder.grant, uid, str(form.get("note", "")).strip())
+        dm_ok = await _notify_member_action(
+            uid, "Clip finder access",
+            f"The owner gave you access to the Raw clips finder.\n\nYour key: {key}\n\n"
+            "Log in to the member website, open Raw clips, and enter this key. It only works for your account.")
+        flash(request, f"Access key for {uid}: {key}  ({'Sent to them by Discord DM.' if dm_ok else 'The DM could not be sent, so give it to them yourself.'})")
+    elif action == "revoke":
+        row = await run(clipfinder.revoke, tid)
+        if row is not None:
+            res = await clipfinder.set_role(int(row.discord_user_id), False) if row.redeemed_at else ""
+            flash(request, f"Removed Clip finder access for {row.username or row.discord_user_id}" + (f" ({res})." if res else "."))
+    elif action == "role":
+        gid, _, rid = str(form.get("role", "")).partition(":")
+        await run(db.set_setting, "clipfinder_role_guild", gid if gid.isdigit() else "")
+        await run(db.set_setting, "clipfinder_role", rid if rid.isdigit() else "")
+        flash(request, "Saved the role members get when they redeem Clip finder access." if rid else "No role will be given.")
     elif action == "settings":
         await run(db.set_setting, "clipfinder_log_channel", str(parse_id(form.get("channel")) or ""))
         raw = str(form.get("daily") or "10")
@@ -1103,6 +1139,15 @@ async def member_clips_page(request):
     if not ok:
         return redirect("/members/login")
     username = request.session.get("member", "")
+    user = await run(db.get_web_user, username)
+    uid = int(getattr(user, "discord_user_id", 0) or 0)
+    if not await run(clipfinder.has_access, uid):
+        resp = templates.TemplateResponse(request=request, name="member_clips.html", context={
+            "locked": True, "username": username, "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
+            "clips": [], "tags": [], "mine": False, "left": 0, "f": {}, "fmt_len": clipfinder.fmt_len,
+            "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+        _set_dev_cookie(resp, new)
+        return resp
     qp = request.query_params
     tag, length, sort = qp.get("tag", "")[:60], qp.get("len", ""), qp.get("sort", "new")
     mine = qp.get("view") == "mine"
@@ -1127,6 +1172,10 @@ async def member_clip_take(request):
         flash(request, "The page expired. Try again.")
         return redirect("/watch/clips")
     username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Redeem your Clip finder key first.")
+        return redirect("/watch/clips")
     limit = int(await run(db.get_setting, "clipfinder_daily", "10") or 10)
     if await run(clipfinder.taken_today, username) >= limit:
         flash(request, f"You already took {limit} clips in the last 24 hours. Come back later.")
@@ -1142,6 +1191,37 @@ async def member_clip_take(request):
     asyncio.create_task(clipfinder.post_claim_log(clip, username, uid, total, mine))
     flash(request, f"It's yours: \"{clip.title[:80]}\". Nobody else can take it now. Find it under My clips.")
     return redirect("/watch/clips?view=mine")
+
+
+_CLIP_REDEEM_FAILS: dict = {}
+
+
+async def member_clip_redeem(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    recent = [t for t in _CLIP_REDEEM_FAILS.get(username, []) if time.time() - t < 900]
+    if len(recent) >= 5:
+        flash(request, "Too many wrong keys. Wait 15 minutes and try again.")
+        return redirect("/watch/clips")
+    user = await run(db.get_web_user, username)
+    uid = int(getattr(user, "discord_user_id", 0) or 0)
+    row, why = await run(clipfinder.redeem, uid, str(form.get("key", "")), username)
+    if row is None:
+        recent.append(time.time())
+        _CLIP_REDEEM_FAILS[username] = recent
+        flash(request, why)
+        return redirect("/watch/clips")
+    res = await clipfinder.set_role(uid, True)
+    await run(clipfinder.set_role_note, row.id, res)
+    log.info("Clip finder access redeemed by %s (%s): %s", username, uid, res)
+    flash(request, "Access unlocked. Welcome to Raw clips!" + (" Your Discord role was added." if res == "role given" else ""))
+    return redirect("/watch/clips")
 
 
 async def index(request):
@@ -7722,6 +7802,7 @@ app = Starlette(
         Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
         Route("/watch/clips", member_clips_page),
         Route("/watch/clips/take", member_clip_take, methods=["POST"]),
+        Route("/watch/clips/redeem", member_clip_redeem, methods=["POST"]),
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),
