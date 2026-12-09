@@ -195,8 +195,9 @@ async def _send_redeem_log(interaction: discord.Interaction, raw_code: str, numb
                     f"Discord Name: {interaction.user}\nDiscord ID: {interaction.user.id}"), inline=False)
     embed.add_field(name="Key Information", value=(f"Key: `{masked}`\nStatus: `USED`\n" +
                     f"Member ID: `ID{number:04d}`"), inline=False)
-    ip = getattr(interaction, "redeem_ip", "")
-    embed.add_field(name="Result", value="Successfully redeemed" + (f" on the website\nIP address: `{ip}`" if ip else " in Discord (no IP: Discord doesn't share it)"), inline=False)
+    # The member's IP is only shown to the owner on the dashboard (Codes & redeem history), never in Discord.
+    web = bool(getattr(interaction, "redeem_ip", ""))
+    embed.add_field(name="Result", value="Successfully redeemed" + (" on the website" if web else " in Discord"), inline=False)
     embed.set_footer(text="$yndicate Security Logs")
     try:
         await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())

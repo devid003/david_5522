@@ -46,7 +46,7 @@
 {% if rows %}<div class="wrap"><table><thead><tr><th>Made ({{ 'PHT' }})</th><th>Server</th><th>For</th><th>Status</th><th>Redeemed by</th><th></th></tr></thead><tbody>
 {% for r in rows %}<tr data-id="{{ r.c.id }}"><td>{{ r.c.created_at|local }}<div class="muted" style="font-size:12px">{{ r.c.label }}</div></td><td>{{ r.server }}</td><td class="mono">{{ r.c.for_uid or 'anyone' }}</td>
 <td><span class="tag {{ r.status }}">{{ {'used':'Redeemed','waiting':'Waiting','expired':'Expired'}[r.status] }}</span></td>
-<td>{% if r.c.used_at %}{{ r.c.used_by_name or r.c.used_by_uid }}{% if r.c.used_by_number %} · <span class="mono">ID{{ '%04d' % r.c.used_by_number }}</span>{% endif %}<div class="muted" style="font-size:12px">{{ r.c.used_at|local }}{% if r.c.ip_address %} · IP {{ r.c.ip_address }}{% endif %}</div>{% else %}—{% endif %}</td>
+<td>{% if r.c.used_at %}{{ r.c.used_by_name or r.c.used_by_uid }}{% if r.c.used_by_number %} · <span class="mono">ID{{ '%04d' % r.c.used_by_number }}</span>{% endif %}<div class="muted" style="font-size:12px">{{ r.c.used_at|local }}</div>{% else %}—{% endif %}</td>
 <td>{% if not r.c.used_at %}<form method="post" action="/codes/delete" onsubmit="return confirm('Delete this unused code?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.c.id }}"><button class="bad">Delete</button></form>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="muted" style="margin:0">You haven't made any codes yet.</p>{% endif %}
 </section>
