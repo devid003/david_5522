@@ -49,6 +49,7 @@ import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> red
 import ai_voice  # noqa: E402,F401  (AI voice assistant: /ai, /aileave, /voicecheck)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
+import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
 import mailer  # noqa: E402  (sends feedback email via Resend HTTP API, SMTP fallback)
@@ -94,7 +95,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -1007,6 +1008,82 @@ async def member_reset_password(request):
         ctx.update(ok=True, msg="Your password was changed. Log in with your new password on your usual device.")
         log.info("Member %s reset their password with a reset key", member.username)
     return templates.TemplateResponse(request=request, name="member_reset_password.html", context=ctx)
+
+
+# ---------------- Auto clip finder ----------------
+
+async def clipfinder_page(request):
+    if not authed(request):
+        return redirect("/login")
+    qp = request.query_params
+    tag, q, sort = qp.get("tag", "")[:60], qp.get("q", "")[:80], qp.get("sort", "new")
+    starred, length = qp.get("starred") == "1", qp.get("len", "")
+    return templates.TemplateResponse(request=request, name="clipfinder.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
+        "topics": await run(clipfinder.topics), "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300),
+        "tags": await run(clipfinder.tags), "total": await run(clipfinder.total),
+        "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
+        "has_key": bool(clipfinder.api_key()), "status": clipfinder.STATUS,
+        "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length}})
+
+
+async def clipfinder_topic(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    action = form.get("action", "add")
+    tid = int(form.get("id") or 0)
+    if action == "add":
+        query = str(form.get("query", "")).strip()[:200]
+        if not query:
+            flash(request, "Type what to look for, for example: funny cat moments.")
+            return redirect("/clip-finder")
+        num = lambda k, d, lo, hi: max(lo, min(hi, int(form.get(k)))) if str(form.get(k) or "").isdigit() else d
+        await run(lambda: clipfinder.add_topic(
+            query=query, tag=str(form.get("tag", "")).strip()[:60] or query[:60],
+            length=form.get("length") if form.get("length") in ("any", "short", "medium", "long") else "any",
+            order=form.get("order") if form.get("order") in ("viewCount", "date", "relevance") else "viewCount",
+            days=num("days", 30, 0, 3650), cc_only=1 if form.get("cc_only") else 0,
+            every_hours=num("every_hours", 12, 1, 168)))
+        topic = (await run(clipfinder.topics))[0]
+        if clipfinder.api_key():
+            try:
+                new = await run(clipfinder.run_topic, topic)
+                flash(request, f"Added \"{query}\" and searched it now: {new} video(s) saved. It searches again every {topic.every_hours} hours.")
+            except Exception as ex:
+                flash(request, f"Added \"{query}\", but the first search failed: {ex}")
+        else:
+            flash(request, f"Added \"{query}\". Add YOUTUBE_API_KEY on Render so it can start searching.")
+    elif action == "run":
+        t = next((x for x in await run(clipfinder.topics) if x.id == tid), None)
+        if t:
+            try:
+                new = await run(clipfinder.run_topic, t)
+                flash(request, f"Searched \"{t.query}\": {new} new video(s) saved.")
+            except Exception as ex:
+                flash(request, f"Search failed: {ex}")
+    elif action in ("pause", "resume"):
+        await run(clipfinder.update_topic, tid, active=0 if action == "pause" else 1)
+    elif action == "delete":
+        await run(clipfinder.delete_topic, tid)
+        flash(request, "Topic removed. The videos it found stay saved.")
+    return redirect("/clip-finder")
+
+
+async def clipfinder_clip(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    cid = int(form.get("id") or 0)
+    action = form.get("action", "")
+    if action == "star":
+        await run(clipfinder.set_clip, cid, starred=1)
+    elif action == "unstar":
+        await run(clipfinder.set_clip, cid, starred=0)
+    elif action == "hide":
+        await run(clipfinder.set_clip, cid, hidden=1)
+    back = str(form.get("back", "/clip-finder"))
+    return redirect(back if back.startswith("/clip-finder") else "/clip-finder")
 
 
 async def index(request):
@@ -7411,6 +7488,7 @@ async def lifespan(app):
     whop_task = asyncio.create_task(_whop_campaign_monitor()) if run_discord_bot else None
     clipping_task = asyncio.create_task(clipping_monitor.monitor(db, discord_bot.bot)) if run_discord_bot else None
     rules_task = asyncio.create_task(_whop_rules_auto_poster()) if run_discord_bot else None
+    clipfinder_task = asyncio.create_task(clipfinder.monitor()) if run_discord_bot else None
     if run_discord_bot:
         task = asyncio.create_task(discord_bot.start_with_backoff())
         task.add_done_callback(lambda t: t.cancelled() or (t.exception() and log.error("Bot stopped: %r", t.exception())))
@@ -7419,6 +7497,8 @@ async def lifespan(app):
     else:
         log.info("Discord bot startup is disabled in this web process; use bot_worker.py for the bot.")
     yield
+    if clipfinder_task is not None:
+        clipfinder_task.cancel()
     if rules_task is not None:
         rules_task.cancel()
         try: await rules_task
@@ -7581,6 +7661,9 @@ app = Starlette(
         Route("/helpers/save", helpers_save, methods=["POST"]),
         Route("/ai-voice", ai_voice_page),
         Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
+        Route("/clip-finder", clipfinder_page),
+        Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
+        Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),
         Route("/sfx", sfx_admin_page),
         Route("/sfx/upload", sfx_upload, methods=["POST"]),
         Route("/sfx/edit", sfx_edit, methods=["POST"]),

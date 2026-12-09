@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Clip finder{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Clip finder</h1><p>Type a topic once. The site keeps searching YouTube for it and saves every new video to your database: {{ total }} saved so far.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if not has_key %}<div class="flash" role="alert" style="border-color:#e0524f"><b>Add a free YouTube API key to start.</b> Google Cloud Console → create a project → enable <b>YouTube Data API v3</b> → Credentials → Create API key. Put it on Render as <code>YOUTUBE_API_KEY</code> and redeploy.</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Add a topic</h2><p>Free quota today: {{ units }} of {{ unit_limit }} used (about {{ ((unit_limit - units) // 101) }} searches left; resets daily).</p></div></div>
+  <div class="panel-body">
+    <form method="post" action="/clip-finder/topic" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <label class="field" style="margin:0;grid-column:span 2">What to find<input name="query" maxlength="200" required placeholder="funny cat moments"></label>
+      <label class="field" style="margin:0">Tag<input name="tag" maxlength="60" placeholder="Cats"></label>
+      <label class="field" style="margin:0">Length<select name="length"><option value="any">Any</option><option value="short">Short (under 4 min, Shorts)</option><option value="medium">4 to 20 min</option><option value="long">Over 20 min</option></select></label>
+      <label class="field" style="margin:0">Sort<select name="order"><option value="viewCount">Most viewed</option><option value="date">Newest</option><option value="relevance">Best match</option></select></label>
+      <label class="field" style="margin:0">Uploaded within<select name="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="0">Any time</option></select></label>
+      <label class="field" style="margin:0">Search again every<select name="every_hours"><option value="6">6 hours</option><option value="12" selected>12 hours</option><option value="24">24 hours</option><option value="72">3 days</option></select></label>
+      <label class="small" style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" name="cc_only" value="1"> Creative Commons only (reuse allowed)</label>
+      <button class="btn primary">Add and search now</button>
+    </form>
+  </div>
+</section>
+
+{% if topics %}<section class="panel">
+  <div class="panel-head"><div><h2>Topics</h2><p>Each active topic searches on its own schedule.{% if status.last_error %} Last problem: {{ status.last_error }}{% endif %}</p></div></div>
+  <div class="panel-body"><table><thead><tr><th>Topic</th><th>Tag</th><th>Filters</th><th>Saved</th><th>Last search</th><th></th></tr></thead><tbody>
+  {% for t in topics %}<tr><td><b>{{ t.query }}</b>{% if not t.active %} <span class="badge pending">Paused</span>{% endif %}{% if t.last_error %}<div class="small" style="color:#e0524f">{{ t.last_error }}</div>{% endif %}</td>
+    <td>{{ t.tag }}</td><td class="small muted">{{ {'any':'Any length','short':'Short','medium':'4-20 min','long':'Long'}[t.length] }} · {{ {'viewCount':'Most viewed','date':'Newest','relevance':'Best match'}[t.order] }} · {{ ('last ' ~ t.days ~ ' days') if t.days else 'any time' }}{{ ' · CC only' if t.cc_only }} · every {{ t.every_hours }}h</td>
+    <td>{{ t.found }}</td><td>{{ t.last_run|local if t.last_run else 'Not yet' }}</td>
+    <td style="white-space:nowrap">{% for act, label in [('run','Search now'), ('resume' if not t.active else 'pause', 'Resume' if not t.active else 'Pause'), ('delete','Remove')] %}<form method="post" action="/clip-finder/topic" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ t.id }}"><input type="hidden" name="action" value="{{ act }}"><button class="btn sm{{ ' bad' if act == 'delete' }}">{{ label }}</button></form> {% endfor %}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Saved videos</h2></div>
+    <form method="get" action="/clip-finder" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input name="q" value="{{ f.q }}" placeholder="Search saved" style="width:150px">
+      <select name="tag"><option value="">All tags</option>{% for t, n in tags %}<option value="{{ t|e }}" {{ 'selected' if f.tag == t }}>{{ t }} ({{ n }})</option>{% endfor %}</select>
+      <select name="len"><option value="">Any length</option><option value="short" {{ 'selected' if f.len == 'short' }}>Shorts (≤60s)</option><option value="long" {{ 'selected' if f.len == 'long' }}>Longer</option></select>
+      <select name="sort"><option value="new" {{ 'selected' if f.sort == 'new' }}>Newest found</option><option value="views" {{ 'selected' if f.sort == 'views' }}>Most viewed</option><option value="published" {{ 'selected' if f.sort == 'published' }}>Newest upload</option></select>
+      <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="starred" value="1" {{ 'checked' if f.starred }}> ★ only</label>
+      <button class="btn sm">Filter</button></form></div>
+  <div class="panel-body">
+  {% if clips %}<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px">
+  {% for c in clips %}<article style="border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column">
+    <a href="{{ c.url }}" target="_blank" rel="noopener" style="position:relative;display:block;aspect-ratio:16/9;background:#000"><img src="{{ c.thumb }}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover">
+      <span style="position:absolute;right:6px;bottom:6px;background:#000c;color:#fff;font-size:11px;padding:2px 6px;border-radius:5px">{{ '%d:%02d' % (c.seconds // 60, c.seconds % 60) if c.seconds else '' }}</span></a>
+    <div style="padding:10px 12px;display:grid;gap:4px;flex:1">
+      <a href="{{ c.url }}" target="_blank" rel="noopener" style="font-weight:650;font-size:13.5px;line-height:1.3;color:inherit;text-decoration:none">{{ c.title }}</a>
+      <span class="small muted">{{ c.channel }} · {{ '{:,}'.format(c.views) }} views{{ ' · ' ~ (c.published_at|local)[:10] if c.published_at }}</span>
+      <span class="small"><span class="badge">{{ c.tag }}</span>{% if c.license == 'creativeCommon' %} <span class="badge live">CC: reuse allowed</span>{% endif %}</span>
+      <div style="display:flex;gap:6px;margin-top:auto;padding-top:6px">
+        <button class="btn sm" type="button" onclick="navigator.clipboard.writeText('{{ c.url }}');this.textContent='Copied'">Copy link</button>
+        <form method="post" action="/clip-finder/clip" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="back" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}"><input type="hidden" name="action" value="{{ 'unstar' if c.starred else 'star' }}"><button class="btn sm" aria-label="{{ 'Remove star' if c.starred else 'Star' }}">{{ '★' if c.starred else '☆' }}</button></form>
+        <form method="post" action="/clip-finder/clip" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="back" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}"><input type="hidden" name="action" value="hide"><button class="btn sm bad">Hide</button></form>
+      </div></div></article>{% endfor %}
+  </div>{% else %}<p class="muted small">No videos saved{{ ' that match' if f.q or f.tag or f.starred or f.len else ' yet. Add a topic above' }}.</p>{% endif %}
+  </div>
+</section>
+{% endblock %}
