@@ -86,17 +86,29 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
                     return text.strip()
     except Exception:
         log.exception("AI voice: ticket AI call failed")
-    # 2) Pollinations (the same key the app uses for images): new API first, old one as last resort
+    # 2) Free providers, in order. Each one is only tried when its key is set (the last two need none):
+    #    Google Gemini (free key from aistudio.google.com, no card), Groq (free key from console.groq.com),
+    #    Pollinations with its key, then Pollinations anonymous (free, no key, about 1 request / 15 s).
     tok = (os.getenv("POLLINATIONS_KEY") or os.getenv("POLLINATIONS_TOKEN") or "").strip()
     base = os.getenv("POLLINATIONS_URL", "https://gen.pollinations.ai").rstrip("/")
-    attempts = [(f"{base}/v1/chat/completions", {"model": "openai", "messages": messages}),
-                ("https://text.pollinations.ai/openai", {"model": "openai", "messages": messages})]
+    gemini = (os.getenv("GEMINI_API_KEY") or "").strip()
+    groq = (os.getenv("GROQ_API_KEY") or "").strip()
+    attempts = []
+    if gemini:
+        attempts.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                         {"model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "messages": messages}, gemini))
+    if groq:
+        attempts.append(("https://api.groq.com/openai/v1/chat/completions",
+                         {"model": os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"), "messages": messages}, groq))
+    if tok:
+        attempts.append((f"{base}/v1/chat/completions", {"model": "openai", "messages": messages}, tok))
+    attempts.append(("https://text.pollinations.ai/openai", {"model": "openai", "messages": messages}, ""))
     errors = []
-    for url, body in attempts:
+    for url, body, key in attempts:
         try:
             headers = {"Content-Type": "application/json"}
-            if tok:
-                headers["Authorization"] = f"Bearer {tok}"
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as s:
                 async with s.post(url, headers=headers, json=body) as r:
                     raw = await r.text()
@@ -114,8 +126,22 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
         except Exception as ex:
             log.exception("AI voice: %s failed", url)
             errors.append(f"{url.split('/')[2]}: {type(ex).__name__}")
+    # Last resort: Pollinations' plain free GET endpoint (no key at all).
+    try:
+        from urllib.parse import quote
+        prompt = _system(about) + "\n\nQuestion: " + (question or "")[:600]
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as s:
+            async with s.get("https://text.pollinations.ai/" + quote(prompt[:1800], safe=""),
+                             params={"model": "openai"}) as r:
+                raw = (await r.text()).strip()
+                if r.status == 200 and raw and not raw.startswith("{"):
+                    return raw
+                errors.append(f"text.pollinations.ai GET HTTP {r.status}: {raw[:160]}")
+    except Exception as ex:
+        errors.append(f"text.pollinations.ai GET: {type(ex).__name__}")
     if errors:
-        LAST_ERROR["msg"] = errors[0]   # the new API's answer is the one that explains the problem
+        LAST_ERROR["msg"] = " | ".join(errors)[:600] + (
+            "  Free fix: add GEMINI_API_KEY (free at aistudio.google.com) on Render." if not gemini else "")
     return None
 
 
@@ -278,6 +304,7 @@ async def on_message(message: discord.Message):
         log.warning("AI voice: no answer for %s in %s (%s)", message.author, gid, LAST_ERROR.get("msg"))
         await _react(message, "⚠️")
         return
+    LAST_ERROR["msg"] = ""
     # Voice only: no text messages in the call chat.
     if here and message.channel.id == here:
         say(message.guild, answer, c["voice"])
