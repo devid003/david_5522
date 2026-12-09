@@ -215,6 +215,30 @@ class AccessCode(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class StaffUser(Base):
+    """A helper who may hand out access codes on the separate code-giver website."""
+    __tablename__ = "staff_users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    active: Mapped[int] = mapped_column(Integer, default=1)
+    daily_limit: Mapped[int] = mapped_column(Integer, default=0)   # 0 = no limit
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class StaffAction(Base):
+    """What each helper did on the code-giver website (codes made/deleted, lookups, logins)."""
+    __tablename__ = "staff_actions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    staff: Mapped[str] = mapped_column(String(60), index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    code_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 class RedeemLog(Base):
     """Successful access-code redemptions for the admin web Logcat and Discord notifications."""
     __tablename__ = "redeem_logs"
@@ -2432,3 +2456,89 @@ def migrate_member_device_reset_time_column() -> None:
 
 
 migrate_member_device_reset_time_column()
+
+
+# ---------------- Code-giver helpers ----------------
+
+def staff_get(username: str):
+    with Session() as s:
+        row = s.scalar(select(StaffUser).where(func.lower(StaffUser.username) == (username or "").strip().lower()))
+        if row is not None:
+            s.expunge(row)
+        return row
+
+
+def staff_list() -> list:
+    with Session() as s:
+        rows = list(s.scalars(select(StaffUser).order_by(StaffUser.username)))
+        for r in rows:
+            s.expunge(r)
+        return rows
+
+
+def staff_add(username: str, password_hash: str, daily_limit: int = 0) -> None:
+    with Session.begin() as s:
+        s.add(StaffUser(username=username.strip()[:60], password_hash=password_hash, daily_limit=max(0, daily_limit)))
+
+
+def staff_update(username: str, **fields) -> None:
+    with Session.begin() as s:
+        row = s.scalar(select(StaffUser).where(StaffUser.username == username))
+        if row:
+            for k, v in fields.items():
+                setattr(row, k, v)
+
+
+def staff_delete(username: str) -> None:
+    with Session.begin() as s:
+        row = s.scalar(select(StaffUser).where(StaffUser.username == username))
+        if row:
+            s.delete(row)
+
+
+def staff_log(staff: str, action: str, detail: str = "", code_id: int = 0, ip: str = "") -> None:
+    with Session.begin() as s:
+        s.add(StaffAction(staff=(staff or "")[:60], action=action[:40], detail=(detail or "")[:300],
+                          code_id=code_id or 0, ip_address=(ip or "")[:64]))
+
+
+def staff_actions(staff: str | None = None, limit: int = 300) -> list:
+    with Session() as s:
+        q = select(StaffAction)
+        if staff:
+            q = q.where(StaffAction.staff == staff)
+        rows = list(s.scalars(q.order_by(StaffAction.created_at.desc()).limit(limit)))
+        for r in rows:
+            s.expunge(r)
+        return rows
+
+
+def staff_code_ids(staff: str) -> list:
+    """IDs of the access codes this helper created (newest first)."""
+    with Session() as s:
+        return [int(i) for i in s.scalars(select(StaffAction.code_id).where(
+            StaffAction.staff == staff, StaffAction.action == "code_created", StaffAction.code_id > 0)
+            .order_by(StaffAction.created_at.desc()).limit(500))]
+
+
+def staff_codes_today(staff: str) -> int:
+    start = utcnow() - dt.timedelta(hours=24)
+    with Session() as s:
+        return int(s.scalar(select(func.count()).select_from(StaffAction).where(
+            StaffAction.staff == staff, StaffAction.action == "code_created",
+            StaffAction.created_at >= start)) or 0)
+
+
+def access_codes_by_ids(ids: list) -> list:
+    if not ids:
+        return []
+    with Session() as s:
+        rows = list(s.scalars(select(AccessCode).where(AccessCode.id.in_(ids)).order_by(AccessCode.created_at.desc())))
+        for r in rows:
+            s.expunge(r)
+        return rows
+
+
+def server_names() -> dict:
+    with Session() as s:
+        return {int(r.guild_id): (r.name or "") for r in s.scalars(select(Server))}

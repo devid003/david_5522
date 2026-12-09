@@ -1,0 +1,62 @@
+{% extends "_base.html" %}
+{% block body %}
+<header><div class="brand">{{ site_name }}</div><div class="muted">Logged in as <b style="color:var(--ink)">{{ me.username }}</b> · <a href="/logout">Log out</a></div></header>
+<main>
+<h1>Give an access code</h1>
+<p class="sub">Each code works once, for one member, and must be redeemed within {{ ttl }} minutes. Make it while the member is ready.{% if me.daily_limit %} Your limit: {{ today }} of {{ me.daily_limit }} codes in the last 24 hours.{% else %} You made {{ today }} code{{ '' if today == 1 else 's' }} in the last 24 hours.{% endif %}</p>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+{% if new %}
+<div class="newcode" role="status">
+  <div><div class="muted" style="font-size:13px;font-weight:600">New code{{ ' for Discord ID ' ~ new.uid if new.uid else '' }} · shown only once</div>
+  <div class="code" id="newcode">{{ new.code }}</div>
+  <div class="muted" style="font-size:13px">Expires in <b id="left" data-at="{{ new.at }}" data-ttl="{{ ttl * 60 }}">{{ ttl }}:00</b>. The member taps <b>Redeem code</b> in Discord and enters it.</div></div>
+  <button type="button" id="copy">Copy code</button>
+</div>
+{% endif %}
+
+<section>
+<h2>New code</h2>
+<form method="post" action="/codes/new" class="grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div><label for="g">Server</label><select id="g" name="guild_id" required>{% for gid, name in servers %}<option value="{{ gid }}">{{ name }}</option>{% else %}<option value="">No servers yet</option>{% endfor %}</select></div>
+  <div><label for="d">Member's Discord ID <span style="font-weight:400">(recommended)</span></label><input id="d" name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" placeholder="Only this member can use it"></div>
+  <div><label for="n">Note <span style="font-weight:400">(optional)</span></label><input id="n" name="note" maxlength="50" placeholder="e.g. paid via GCash"></div>
+  <div><button style="width:100%">Make code</button></div>
+</form>
+</section>
+
+<section id="lookup">
+<h2>Look up a member</h2>
+<form method="post" action="/lookup" class="grid" style="grid-template-columns:1fr auto">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div><label for="l">Discord ID</label><input id="l" name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" required></div>
+  <div><button class="ghost">Check access</button></div>
+</form>
+{% if lookup %}
+<div class="wrap" style="margin-top:14px"><p class="muted" style="margin:0 0 6px">Discord ID <span class="mono">{{ lookup.uid }}</span>{% if lookup.website %} · website account <b style="color:var(--ink)">{{ lookup.website }}</b>{% else %} · no website account{% endif %}</p>
+<table><thead><tr><th>Server</th><th>Access</th><th>ID</th><th>Unused code waiting</th></tr></thead><tbody>
+{% for s in lookup.servers %}<tr><td>{{ s.server }}</td><td>{% if s.access %}<span class="tag used">Has access</span>{% else %}<span class="tag expired">{{ 'No access' if s.status == 'none' else s.status|capitalize }}</span>{% endif %}</td><td class="mono">{{ s.number or '—' }}</td><td>{{ 'Yes' if s.unused_code else 'No' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+
+<section>
+<h2>Codes you made</h2>
+{% if rows %}<div class="wrap"><table><thead><tr><th>Made ({{ 'PHT' }})</th><th>Server</th><th>For</th><th>Status</th><th>Redeemed by</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr data-id="{{ r.c.id }}"><td>{{ r.c.created_at|local }}<div class="muted" style="font-size:12px">{{ r.c.label }}</div></td><td>{{ r.server }}</td><td class="mono">{{ r.c.for_uid or 'anyone' }}</td>
+<td><span class="tag {{ r.status }}">{{ {'used':'Redeemed','waiting':'Waiting','expired':'Expired'}[r.status] }}</span></td>
+<td>{% if r.c.used_at %}{{ r.c.used_by_name or r.c.used_by_uid }}{% if r.c.used_by_number %} · <span class="mono">ID{{ '%04d' % r.c.used_by_number }}</span>{% endif %}<div class="muted" style="font-size:12px">{{ r.c.used_at|local }}{% if r.c.ip_address %} · IP {{ r.c.ip_address }}{% endif %}</div>{% else %}—{% endif %}</td>
+<td>{% if not r.c.used_at %}<form method="post" action="/codes/delete" onsubmit="return confirm('Delete this unused code?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.c.id }}"><button class="bad">Delete</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted" style="margin:0">You haven't made any codes yet.</p>{% endif %}
+</section>
+</main>
+<script>
+(function(){
+const left=document.getElementById('left');
+if(left){const end=parseFloat(left.dataset.at)+parseFloat(left.dataset.ttl);const tick=()=>{const s=Math.max(0,Math.round(end-Date.now()/1000));left.textContent=s?`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`:'expired';if(s)setTimeout(tick,1000)};tick();}
+const b=document.getElementById('copy');if(b)b.addEventListener('click',()=>{navigator.clipboard.writeText(document.getElementById('newcode').textContent.trim()).then(()=>{b.textContent='Copied'})});
+if(document.querySelector('.tag.waiting'))setInterval(()=>fetch('/codes/status').then(r=>r.ok?r.json():{}).then(d=>{for(const[id,used] of Object.entries(d)){if(used){const row=document.querySelector(`tr[data-id="${id}"] .tag.waiting`);if(row){location.reload();return}}}}).catch(()=>{}),10000);
+})();
+</script>
+{% endblock %}

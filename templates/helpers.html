@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Code helpers{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Code helpers</h1><p>People who hand out access codes on the separate code-giver website. Each helper has their own login, and every code they make is logged here.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel"><div class="panel-body">
+{% if staff_url %}<p style="margin:0">Code-giver website: <a href="{{ staff_url }}" target="_blank" rel="noopener">{{ staff_url }}</a></p>
+{% else %}<p class="muted small" style="margin:0">After you create the code-giver service on Render, add <code>STAFF_SITE_URL</code> here (on this service) with its address to show the link.</p>{% endif %}
+</div></section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Add a helper</h2></div></div>
+  <div class="panel-body">
+    <form method="post" action="/helpers/save" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <label class="field" style="margin:0">Username<input name="username" required pattern="[A-Za-z0-9_.\-]{3,40}" autocomplete="off"></label>
+      <label class="field" style="margin:0">Password<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label class="field" style="margin:0">Codes per 24 h <small class="muted">(0 = no limit)</small><input name="daily_limit" type="number" min="0" value="0"></label>
+      <button class="btn primary">Add helper</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Helpers</h2><p>{{ helpers|length }} helper{{ '' if helpers|length == 1 else 's' }}</p></div></div>
+  <div class="panel-body">
+  {% if helpers %}<table><thead><tr><th>Helper</th><th>Status</th><th>Codes (24 h)</th><th>Last login ({{ tz }})</th><th>Limit</th><th>Password</th><th></th></tr></thead><tbody>
+  {% for h in helpers %}<tr><td><b>{{ h.username }}</b></td><td><span class="badge {{ 'live' if h.active else 'pending' }}">{{ 'Active' if h.active else 'Disabled' }}</span></td>
+    <td>{{ today[h.username] }}</td><td>{{ h.last_login_at|local if h.last_login_at else 'Never' }}</td>
+    <td><form method="post" action="/helpers/save" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="limit"><input type="hidden" name="username" value="{{ h.username }}"><input name="daily_limit" type="number" min="0" value="{{ h.daily_limit }}" style="width:80px"> <button class="btn sm">Save</button></form></td>
+    <td><form method="post" action="/helpers/save" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="password"><input type="hidden" name="username" value="{{ h.username }}"><input name="password" type="password" minlength="8" placeholder="New password" style="width:130px" autocomplete="new-password"> <button class="btn sm">Change</button></form></td>
+    <td style="white-space:nowrap"><form method="post" action="/helpers/save" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ 'disable' if h.active else 'enable' }}"><input type="hidden" name="username" value="{{ h.username }}"><button class="btn sm">{{ 'Disable' if h.active else 'Enable' }}</button></form>
+      <form method="post" action="/helpers/save" class="inline" onsubmit="return confirm('Delete helper {{ h.username }}? Their codes and history stay.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="username" value="{{ h.username }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted small">No helpers yet.</p>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><h2>Helper activity</h2><p>Logins, codes made and deleted, member lookups. Newest first.</p></div></div>
+  <div class="panel-body">
+  {% if actions %}<table><thead><tr><th>Date / time ({{ tz }})</th><th>Helper</th><th>What</th><th>Details</th><th>IP address</th></tr></thead><tbody>
+  {% for a in actions %}<tr><td>{{ a.created_at|local }}</td><td>{{ a.staff }}</td><td>{{ {'login':'Logged in','code_created':'Made a code','code_deleted':'Deleted a code','lookup':'Looked up a member'}.get(a.action, a.action) }}</td><td>{{ a.detail }}{% if a.code_id %} <span class="muted small">(code #{{ a.code_id }})</span>{% endif %}</td><td><code>{{ a.ip_address }}</code></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted small">Nothing yet.</p>{% endif %}
+  </div>
+</section>
+{% endblock %}

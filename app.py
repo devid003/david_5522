@@ -92,7 +92,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/ai-voice", "/ai-voice/save", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -726,6 +726,58 @@ async def ai_voice_save(request):
         ("It joins by itself when someone enters that voice channel; /ai works too." if auto else
          "Members call it with /ai in any voice channel and send it away with /aileave.") if on else "It's off."))
     return redirect("/ai-voice")
+
+
+# ---------------- Code helpers (separate code-giver website) ----------------
+
+async def helpers_page(request):
+    if not authed(request):
+        return redirect("/login")
+    helpers = await run(db.staff_list)
+    actions = await run(db.staff_actions, None, 300)
+    today = {h.username: await run(db.staff_codes_today, h.username) for h in helpers}
+    return templates.TemplateResponse(request=request, name="helpers.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "helpers": helpers,
+        "actions": actions, "today": today, "tz": TZ_LABEL,
+        "staff_url": os.getenv("STAFF_SITE_URL", "").rstrip("/")})
+
+
+async def helpers_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    action = form.get("action", "")
+    name = str(form.get("username", "")).strip()
+    if action == "add":
+        pw = str(form.get("password", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}", name):
+            flash(request, "Username: 3 to 40 letters, numbers, dot, dash or underscore.")
+        elif len(pw) < 8:
+            flash(request, "Password: at least 8 characters.")
+        elif await run(db.staff_get, name):
+            flash(request, f"{name} already exists.")
+        else:
+            limit = int(form.get("daily_limit") or 0) if str(form.get("daily_limit") or "0").isdigit() else 0
+            await run(db.staff_add, name, _hash_pw(pw), limit)
+            flash(request, f"Added helper {name}. Send them the code-giver website link with their username and password.")
+    elif action == "password":
+        pw = str(form.get("password", ""))
+        if len(pw) < 8:
+            flash(request, "Password: at least 8 characters.")
+        else:
+            await run(db.staff_update, name, password_hash=_hash_pw(pw))
+            flash(request, f"Changed {name}'s password.")
+    elif action == "limit":
+        raw = str(form.get("daily_limit") or "0")
+        await run(db.staff_update, name, daily_limit=int(raw) if raw.isdigit() else 0)
+        flash(request, f"Saved {name}'s daily limit.")
+    elif action in ("disable", "enable"):
+        await run(db.staff_update, name, active=1 if action == "enable" else 0)
+        flash(request, f"{'Enabled' if action == 'enable' else 'Disabled'} {name}." + ("" if action == "enable" else " They are logged out right away."))
+    elif action == "delete":
+        await run(db.staff_delete, name)
+        flash(request, f"Deleted helper {name}. Their codes and history stay.")
+    return redirect("/helpers")
 
 
 async def index(request):
@@ -7210,6 +7262,8 @@ app = Starlette(
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
+        Route("/helpers", helpers_page),
+        Route("/helpers/save", helpers_save, methods=["POST"]),
         Route("/ai-voice", ai_voice_page),
         Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
         Route("/files", files_admin_page),

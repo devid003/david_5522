@@ -1,0 +1,14 @@
+{% extends "_base.html" %}{% block title %}Log in · {{ site_name }}{% endblock %}
+{% block body %}
+<main style="max-width:400px;padding-top:12vh">
+<div class="brand" style="font-size:20px;margin-bottom:6px">{{ site_name }}</div>
+<p class="sub">Helpers log in here to give access codes.</p>
+{% if flash %}<div class="flash" role="alert">{{ flash }}</div>{% endif %}
+<section><form method="post" action="/login" style="display:grid;gap:14px">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div><label for="u">Username</label><input id="u" name="username" autocomplete="username" required autofocus></div>
+<div><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
+<button>Log in</button></form></section>
+<p class="muted" style="font-size:13px">No account? Ask the admin to add you on the Code helpers page.</p>
+</main>
+{% endblock %}
