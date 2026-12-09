@@ -96,8 +96,12 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
         attempts.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                          {"model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "messages": messages}, gemini))
     if groq:
-        attempts.append(("https://api.groq.com/openai/v1/chat/completions",
-                         {"model": os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"), "messages": messages}, groq))
+        # Several models, in case Groq retired one (it answers 400/404 "model_decommissioned").
+        models = [m for m in dict.fromkeys([os.getenv("GROQ_MODEL", "").strip(), "llama-3.1-8b-instant",
+                                            "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]) if m]
+        for m in models:
+            attempts.append(("https://api.groq.com/openai/v1/chat/completions",
+                             {"model": m, "messages": messages, "max_tokens": 200}, groq))
     if not attempts:
         LAST_ERROR["msg"] = ("No AI key set. Add a free GROQ_API_KEY (console.groq.com) or GEMINI_API_KEY "
                              "(aistudio.google.com) on Render, then redeploy")
@@ -121,7 +125,7 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
                         if isinstance(text, str) and text.strip():
                             return text.strip()
                     log.warning("AI voice: %s answered HTTP %s: %s", url, r.status, raw[:300])
-                    errors.append(f"{url.split('/')[2]} HTTP {r.status}: {raw[:160]}")
+                    errors.append(f"{url.split('/')[2]} ({body.get('model')}) HTTP {r.status}: {raw[:200]}")
         except Exception as ex:
             log.exception("AI voice: %s failed", url)
             errors.append(f"{url.split('/')[2]}: {type(ex).__name__}")
