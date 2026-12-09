@@ -399,26 +399,24 @@ async def post_claim_log(clip, username: str, uid: int, number: int, member_no: 
             ch = await b.fetch_channel(cid)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return
-    shape = "9:16" if 0 < clip.seconds <= 60 else "16:9"
     found = int(clip.found_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.found_at else 0
     taken = int(clip.claimed_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.claimed_at else 0
-    e = discord.Embed(title="\U0001f3ac Clip Finder \u2022 Raw Clip Claimed", color=0x7C6CFF,
-                      description=f"\U0001f7e2 LIVE \u2022 \u2728 CLEAN CLIP \u2022 \u2705 Claimed <t:{taken}:R>",
-                      timestamp=clip.claimed_at.replace(tzinfo=dt.timezone.utc) if clip.claimed_at else None)
-    e.add_field(name="Clip", value=f"\U0001f39e\ufe0f [{clip.title[:90]}]({clip.url})", inline=False)
-    e.add_field(name="Specs", value=f"`{fmt_len(clip.seconds)} \u00b7 {shape} \u00b7 {clip.tag or 'clip'}`", inline=True)
-    e.add_field(name="Found", value=f"\u23f1\ufe0f <t:{found}:R>" if found else "\u2014", inline=True)
-    e.add_field(name="Creator", value=f"\U0001f451 <@{uid}> | `{username}`" if uid else f"\U0001f451 `{username}`", inline=True)
-    e.add_field(name="Network", value=f"\U0001f7e2 `{await asyncio.to_thread(claimed_last_hour)}`/hr", inline=True)
-    e.add_field(name="Total Output", value=f"\U0001f3c6 {number}{_ordinal(number)} clip \u2022 their {member_no}{_ordinal(member_no)}", inline=True)
+    kind = "Short" if 0 < clip.seconds <= 60 else "Video"
+    e = discord.Embed(
+        title=f"\U0001f4e5 {clip.title[:200]}", url=clip.url, color=0x2FA37C,
+        description=(f"**{username}** picked this clip" + (f" (<@{uid}>)" if uid else "") +
+                     (f" <t:{taken}:R>." if taken else ".") + " It's theirs now and hidden from other members."))
+    e.add_field(name="Details", value=f"{kind} \u2022 {fmt_len(clip.seconds)} \u2022 {clip.views:,} views", inline=True)
+    e.add_field(name="Topic", value=clip.tag or "\u2014", inline=True)
+    e.add_field(name="Channel", value=clip.channel[:100] or "\u2014", inline=True)
+    e.add_field(name="Timeline", value=(f"Found <t:{found}:f>\n" if found else "") + (f"Picked <t:{taken}:f>" if taken else ""),
+                inline=False)
+    e.add_field(name="Counts", value=f"Picked in the last hour: {await asyncio.to_thread(claimed_last_hour)}\n"
+                                     f"All clips picked: {number:,}\n{username}'s clips: {member_no}", inline=False)
     if clip.thumb:
         e.set_thumbnail(url=clip.thumb)
-    e.set_footer(text="Clip Finder \u2022 Website members only")
+    e.set_footer(text="$yndicate clip log")
     try:
         await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException):
         log.warning("Clip finder: could not post the claim log in %s", cid)
-
-
-def _ordinal(n: int) -> str:
-    return "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
