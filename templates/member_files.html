@@ -49,10 +49,11 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <span class="ficon" aria-hidden="true">{{ '📱' if f.filename.lower().endswith('.apk') else '📦' }}</span>
 <div><h3>{{ f.title }}</h3>{% if f.description %}<p class="desc">{{ f.description }}</p>{% endif %}
 <div class="chips">{% if f.category %}<span class="chip">{{ f.category }}</span>{% endif %}<span class="chip">{{ f.filename }}</span><span class="chip">{{ size(f.size) }}</span></div></div>
-<a class="dl" href="/watch/files/{{ f.id }}/download" rel="nofollow">⬇ Download</a>
+<a class="dl" href="/watch/files/{{ f.id }}/download" rel="nofollow" data-progress data-name="{{ f.filename }}" data-size="{{ f.size }}">⬇ Download</a>
 </article>{% else %}<div class="empty">No files yet. Check back later.</div>{% endfor %}
 </section>
 </main>
 <script>
 document.querySelectorAll('.cat').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.cat').forEach(x=>x.setAttribute('aria-pressed',x===b));const c=b.dataset.cat;document.querySelectorAll('.file').forEach(f=>f.hidden=!!c&&f.dataset.cat!==c);}));
-</script></body></html>
+</script>{% include '_download_progress.html' %}
+</body></html>

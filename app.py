@@ -669,8 +669,9 @@ async def member_file_download(request):
     username = request.session.get("member", "")
     user = await run(db.get_web_user, username)
     platform, browser, device, _ua = _login_device_details(request)
-    await run(filehub.record_download, f, username, int(getattr(user, "discord_user_id", 0) or 0),
-              _client_ip(request), " · ".join(x for x in (platform, browser, device) if x))
+    if request.query_params.get("nc") != "1":   # nc=1: the progress-bar fallback, already counted
+        await run(filehub.record_download, f, username, int(getattr(user, "discord_user_id", 0) or 0),
+                  _client_ip(request), " · ".join(x for x in (platform, browser, device) if x))
     if f.in_bucket:
         url = await run(filehub.download_url, f)
         resp = RedirectResponse(url, status_code=302)
@@ -904,7 +905,7 @@ async def member_sfx_file(request):
     if s is None:
         return JSONResponse({"error": "gone"}, status_code=404)
     download = request.path_params.get("kind") == "download"
-    if not admin:
+    if not admin and request.query_params.get("nc") != "1":
         await run(sfx.bump, s.id, "downloads" if download else "plays")
     if s.in_bucket:
         resp = RedirectResponse(await run(sfx.url, s, download), status_code=302)

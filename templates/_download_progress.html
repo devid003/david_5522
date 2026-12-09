@@ -1,0 +1,25 @@
+<div id="dlbox" hidden role="status" aria-live="polite" style="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(440px,calc(100% - 32px));background:#141a28;border:1px solid #2b3550;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px #0008;z-index:50;font-size:13px">
+<div style="display:flex;justify-content:space-between;gap:10px"><b id="dlname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Downloading…</b><span id="dlpct">0%</span></div>
+<div style="height:8px;background:#232c42;border-radius:99px;margin:8px 0 4px;overflow:hidden"><div id="dlfill" style="height:100%;width:0;background:linear-gradient(90deg,#6978f5,#8f9bff);transition:width .2s"></div></div>
+<div id="dlinfo" style="color:#9aa6bc">Starting…</div></div>
+<script>
+(function(){
+const box=document.getElementById('dlbox'),fill=document.getElementById('dlfill'),pct=document.getElementById('dlpct'),info=document.getElementById('dlinfo'),nm=document.getElementById('dlname');
+const mb=n=>(n/1048576).toFixed(n<10485760?1:0)+' MB';let busy=false;
+function fallback(href,why){info.textContent=why||'Your browser is downloading it; check its download bar.';window.location.href=href+(href.includes('?')?'&':'?')+'nc=1';setTimeout(()=>{box.hidden=true},5000);}
+document.addEventListener('click',async e=>{const a=e.target.closest('a[data-progress]');if(!a||e.ctrlKey||e.metaKey)return;e.preventDefault();if(busy)return;
+ busy=true;box.hidden=false;fill.style.width='0';pct.textContent='0%';nm.textContent=a.dataset.name||'Downloading…';info.textContent='Starting…';
+ let res;try{res=await fetch(a.href,{credentials:'same-origin'});}catch(_){busy=false;return fallback(a.href);}
+ if(res.status===401){busy=false;info.textContent='Log in again to download.';return;}
+ if(!res.ok||!res.body){busy=false;return fallback(a.href);}
+ const total=+res.headers.get('content-length')||+a.dataset.size||0;const reader=res.body.getReader();const parts=[];let got=0;const t0=Date.now();
+ try{for(;;){const{done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;
+   const sec=(Date.now()-t0)/1000||1,speed=got/sec;
+   if(total){const p=Math.min(100,Math.round(got/total*100));fill.style.width=p+'%';pct.textContent=p+'%';info.textContent=`${mb(got)} of ${mb(total)} · ${mb(speed)}/s · ${Math.max(0,Math.round((total-got)/speed))}s left`;}
+   else{pct.textContent=mb(got);info.textContent=`${mb(speed)}/s`;}}}
+ catch(_){busy=false;info.textContent='The connection dropped. Tap Download to try again.';return;}
+ const blob=new Blob(parts);const u=URL.createObjectURL(blob);const t=document.createElement('a');t.href=u;t.download=a.dataset.name||'download';document.body.appendChild(t);t.click();t.remove();
+ setTimeout(()=>URL.revokeObjectURL(u),60000);fill.style.width='100%';pct.textContent='100%';info.textContent='Done. Saved to your Downloads.';busy=false;setTimeout(()=>{box.hidden=true},4000);
+});
+})();
+</script>

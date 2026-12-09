@@ -54,7 +54,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <section class="grid" aria-live="polite">
 {% for s in sounds %}<div class="snd"><button class="play" type="button" data-src="/watch/sfx/{{ s.id }}/play" aria-label="Play {{ s.title }}">▶</button>
 <div class="meta"><h3 title="{{ s.title }}">{{ s.title }}</h3><p>{{ s.category or 'Sound' }} · {{ size(s.size) }}{{ ' · ' ~ s.tags if s.tags }}</p></div>
-<a class="dl" href="/watch/sfx/{{ s.id }}/download" download>⬇</a></div>
+<a class="dl" href="/watch/sfx/{{ s.id }}/download" data-progress data-name="{{ s.filename }}" data-size="{{ s.size }}" aria-label="Download {{ s.title }}">⬇</a></div>
 {% else %}<div class="empty">No sounds{{ ' match your search' if q or cat else ' yet' }}.</div>{% endfor %}
 </section>
 </main>
@@ -66,4 +66,5 @@ document.querySelectorAll('.play').forEach(b=>b.addEventListener('click',()=>{
  cur=b;audio.src=b.dataset.src;audio.play().catch(()=>{});b.classList.add('on');b.textContent='❚❚';}));
 audio.addEventListener('ended',()=>{if(cur){cur.classList.remove('on');cur.textContent='▶';}});
 })();</script>
+{% include '_download_progress.html' %}
 </body></html>
