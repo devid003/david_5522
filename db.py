@@ -2542,3 +2542,15 @@ def access_codes_by_ids(ids: list) -> list:
 def server_names() -> dict:
     with Session() as s:
         return {int(r.guild_id): (r.name or "") for r in s.scalars(select(Server))}
+
+
+def recent_unapproved_join(guild_id: int, user_id: int, hours: float = 24):
+    """When this member last joined within `hours` without being approved (None if they didn't).
+    Used to stop people who leave and rejoin over and over while waiting for approval."""
+    since = utcnow() - dt.timedelta(hours=hours)
+    with Session() as s:
+        return s.scalar(select(JoinRequest.joined_at).where(
+            JoinRequest.guild_id == guild_id, JoinRequest.user_id == user_id,
+            JoinRequest.joined_at >= since,
+            JoinRequest.status.in_(("pending", "left", "denied", "rejoin_blocked")))
+            .order_by(JoinRequest.joined_at.desc()).limit(1))

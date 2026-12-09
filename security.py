@@ -1135,6 +1135,48 @@ async def on_member_join(member: discord.Member):
         await sync_join_report(join_id)
         return
 
+    # REJOIN LIMIT: someone who joined, wasn't approved yet, and comes back within the cooldown is
+    # spamming the join queue. Tell them to wait, then remove them again.
+    if await run(db.get_setting, f"rejoin_limit_on:{guild.id}", "1") == "1" \
+            and not await run(db.was_approved_before, guild.id, member.id):
+        try:
+            hours = max(1, min(168, int(await run(db.get_setting, f"rejoin_limit_hours:{guild.id}", "24") or 24)))
+        except ValueError:
+            hours = 24
+        last = await run(db.recent_unapproved_join, guild.id, member.id, hours)
+        if last is not None:
+            wait_until = last + dt.timedelta(hours=hours)
+            until_ts = int(wait_until.replace(tzinfo=dt.timezone.utc).timestamp())
+            note = (f"Hi {member.display_name}, you already joined **{guild.name}** recently and your account is "
+                    f"still waiting for approval.\n\nSince you are rejoining again and again (spamming the join "
+                    f"queue), please wait **{hours} hours** before you rejoin: you can join again <t:{until_ts}:R> "
+                    f"(<t:{until_ts}:f>).\n\nWhen you rejoin, please wait for the admin to approve your account. "
+                    "Leaving and rejoining does not make it faster.")
+            try:
+                await member.send(note)
+                dm = "DM sent"
+            except (discord.Forbidden, discord.HTTPException):
+                dm = "DMs closed"
+            try:
+                await member.kick(reason=f"Rejoined within {hours}h while waiting for approval")
+                kicked = True
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                kicked = False
+                log.warning("Rejoin limit: could not kick %s in %s: %s", member, guild.name, exc)
+            if kicked:
+                join_id = await run(db.add_join, guild.id, member.id, str(member), avatar, created,
+                                    ", ".join(flags + [f"Rejoined within {hours}h", dm]), "rejoin_blocked")
+                await sync_join_report(join_id)
+                e = discord.Embed(title="\u23f3 Rejoin blocked: wait 24 hours" if hours == 24 else f"\u23f3 Rejoin blocked: wait {hours} hours",
+                                  color=0x8A6D00)
+                e.add_field(name="Member", value=f"{member.mention}\n`{member}`", inline=True)
+                e.add_field(name="Last join", value=discord.utils.format_dt(last.replace(tzinfo=dt.timezone.utc), "R"), inline=True)
+                e.add_field(name="Can rejoin", value=f"<t:{until_ts}:R>", inline=True)
+                e.set_footer(text=f"They were told to wait and to let the admin approve them ({dm}).")
+                await notify(guild, e)
+                log.info("Rejoin limit: removed %s from %s (last join %s)", member, guild.name, last)
+                return
+
     if await run(db.was_approved_before, guild.id, member.id):
         flags.append("Approved before")
     role = None

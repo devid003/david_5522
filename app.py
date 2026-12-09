@@ -94,7 +94,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -2514,6 +2514,8 @@ async def security_page(request):
             "role_ok": bool(role and me and me.top_role > role),
             "phone": security.phone_required(guild) if guild else False,
             "options": [(c.id, c.name) for c in guild.text_channels] if guild else [],
+            "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
+            "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
         })
     pending = await run(db.list_joins, None, True, 200)
     history = [j for j in await run(db.list_joins, None, False, 80) if j.status != "pending"][:50]
@@ -5639,6 +5641,20 @@ async def security_restore_ids(request):
     return redirect("/security")
 
 
+async def security_rejoin_limit(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    on = form.get("on") == "1"
+    raw = str(form.get("hours") or "24")
+    hours = max(1, min(168, int(raw))) if raw.isdigit() else 24
+    await run(db.set_setting, f"rejoin_limit_on:{gid}", "1" if on else "0")
+    await run(db.set_setting, f"rejoin_limit_hours:{gid}", str(hours))
+    flash(request, f"Rejoin limit {'on' if on else 'off'}: members waiting for approval who leave and rejoin within {hours} hours are told to wait and removed." if on else "Rejoin limit off.")
+    return redirect("/security")
+
+
 async def security_strip_ids(request):
     """Remove leftover ID tags from nicknames without resetting anyone's ID or sending DMs."""
     form, resp = await guarded_post(request)
@@ -7560,6 +7576,7 @@ app = Starlette(
         Route("/security/devices/reset-all", security_devices_reset_all, methods=["POST"]),
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
+        Route("/security/rejoin-limit", security_rejoin_limit, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
         Route("/helpers", helpers_page),
         Route("/helpers/save", helpers_save, methods=["POST"]),

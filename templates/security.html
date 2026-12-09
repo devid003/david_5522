@@ -198,6 +198,12 @@
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <input type="hidden" name="on" value="{{ '0' if s.phone else '1' }}"><button class="btn">{{ 'Stop requiring phone' if s.phone else 'Require verified phone' }}</button>
       </form>{% endif %}
+      <form method="post" action="/security/rejoin-limit" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center" title="Members still waiting for approval who leave and rejoin within this time get a DM asking them to wait, and are removed">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
+        <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.rejoin_on }}> Rejoin limit</label>
+        <input type="number" name="hours" min="1" max="168" value="{{ s.rejoin_hours }}" style="width:64px" aria-label="Hours to wait before rejoining"><span class="small muted">h</span>
+        <button class="btn sm">Save</button>
+      </form>
       <form method="post" action="/security/gate" class="inline" style="align-self:flex-end">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         {% if s.gate %}
