@@ -7337,6 +7337,70 @@ async def lifespan(app):
         await discord_bot.bot.close()
 
 
+
+async def member_downloader(request):
+    import tempfile, shutil, asyncio, socket
+    from urllib.parse import urlparse
+    from starlette.responses import FileResponse
+    from starlette.background import BackgroundTask
+    ok, new_device = await _watch_device_ok(request)
+    if not ok:
+        return RedirectResponse("/members/login", status_code=303)
+    page = """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>Media Downloader</title>
+    <style>body{background:#0b0d12;color:#f4f5f7;font:16px system-ui;margin:0;padding:24px}.wrap{max-width:720px;margin:5vh auto;background:#151922;border:1px solid #293140;border-radius:18px;padding:28px}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #343c4b;background:#0d1118;color:white}button{background:#7c5cff;border:0;font-weight:700;cursor:pointer}.muted{color:#aab3c2;font-size:14px}</style></head><body><main class='wrap'><h1>Video Downloader</h1><p class='muted'>TikTok · Instagram · YouTube · Facebook</p><form method='post' action='/watch/downloader'>
+    <label>Public video URL</label><input name='url' type='url' required placeholder='https://…'>
+    <label>Maximum quality</label><select name='quality'><option value='1080'>1080p</option><option value='1440'>1440p / 2K</option><option value='2160'>2160p / 4K</option></select>
+    <label>FPS preference</label><select name='fps'><option value='60'>Up to 60 FPS</option><option value='30'>Up to 30 FPS</option></select>
+    <button type='submit'>Download video</button></form><p class='muted'>Only publicly accessible videos you own or have permission to download. No private/login-only content or DRM circumvention. Resolution and frame rate depend on source availability and platform restrictions.</p><a style='color:#b7a8ff' href='/watch'>Back to member area</a></main></body></html>"""
+    if request.method == "GET":
+        response = HTMLResponse(page)
+        _set_dev_cookie(response, new_device)
+        return response
+    try:
+        form = await request.form()
+        url = str(form.get("url","")).strip()
+        quality = int(form.get("quality",1080))
+        fps = int(form.get("fps",60))
+    except Exception:
+        return HTMLResponse("Invalid form submission.", status_code=400)
+    if quality not in (1080,1440,2160) or fps not in (30,60) or len(url)>2048:
+        return HTMLResponse("Invalid quality/FPS or URL.", status_code=400)
+    parsed=urlparse(url)
+    host=(parsed.hostname or "").lower().rstrip(".")
+    allowed=("youtube.com","youtu.be","youtube-nocookie.com","tiktok.com","instagram.com","facebook.com","fb.watch")
+    if parsed.scheme!="https" or not any(host==d or host.endswith("."+d) for d in allowed):
+        return HTMLResponse("Supported HTTPS URLs: TikTok, Instagram, YouTube, Facebook.", status_code=400)
+    if _too_many("member-downloader:"+str(_client_ip(request)), limit=3, window=300):
+        return HTMLResponse("Rate limit reached. Try again in five minutes.", status_code=429)
+    tmp=tempfile.mkdtemp(prefix="member-video-")
+    try:
+        import yt_dlp
+        opts={"outtmpl":os.path.join(tmp,"%(title).100B-%(id)s.%(ext)s"),
+              "format":f"bestvideo[height<={quality}][fps<={fps}]+bestaudio/best[height<={quality}][fps<={fps}]/best[height<={quality}]/best",
+              "merge_output_format":"mp4","noplaylist":True,"quiet":True,"no_warnings":True,
+              "restrictfilenames":True,"socket_timeout":25,"retries":1,"fragment_retries":1,
+              "max_filesize":500*1024*1024}
+        def grab():
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        await asyncio.wait_for(asyncio.to_thread(grab),timeout=240)
+        files=[os.path.join(tmp,f) for f in os.listdir(tmp) if os.path.isfile(os.path.join(tmp,f))]
+        if not files:
+            raise RuntimeError("No downloadable media file was produced.")
+        target=max(files,key=os.path.getsize)
+        response=FileResponse(target,filename=os.path.basename(target),media_type="application/octet-stream",
+                              background=BackgroundTask(shutil.rmtree,tmp,ignore_errors=True))
+        _set_dev_cookie(response,new_device)
+        return response
+    except asyncio.TimeoutError:
+        shutil.rmtree(tmp,ignore_errors=True)
+        return HTMLResponse("Download timed out. Try a shorter or lower-quality source.",status_code=504)
+    except Exception as exc:
+        shutil.rmtree(tmp,ignore_errors=True)
+        msg=str(exc).replace("<","&lt;").replace(">","&gt;")[:500]
+        return HTMLResponse("Could not download this URL: "+msg+"<p><a href='/watch/downloader'>Try again</a></p>",status_code=400)
+
+
 app = Starlette(
     routes=[
         Route("/", index),
@@ -7506,6 +7570,7 @@ app = Starlette(
         Route("/members/login", member_login_submit_1dev, methods=["POST"]),
         Route("/members/logout", member_logout, methods=["POST"]),
         Route("/watch", watch_page_1dev),
+        Route("/watch/downloader", member_downloader, methods=["GET","POST"]),
         Route("/watch/logcat", member_global_logcat_page),
         Route("/watch/api/logcat", global_logcat_api),
         Route("/voiceover", voiceover_page_1dev),
