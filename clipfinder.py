@@ -415,7 +415,7 @@ async def post_claim_log(clip, username: str, uid: int, number: int, member_no: 
                                      f"All clips picked: {number:,}\n{username}'s clips: {member_no}", inline=False)
     if clip.thumb:
         e.set_thumbnail(url=clip.thumb)
-    e.set_footer(text="$yndicate clip log")
+    e.set_footer(text="$yndicate clip log \u2022 Owner: David")
     try:
         await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException):
