@@ -632,6 +632,57 @@ button:not(:disabled):active,a:active{transform:scale(.975)}
 .fb:focus-within,.gen-ctl:focus-within{border-color:rgba(122,133,255,.55);box-shadow:0 12px 34px rgba(0,0,0,.18)}
 body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease,transform .14s ease}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}body.page-leave{opacity:1;transform:none}}
+
+/* ===== Course player layout (video left, lesson list right) ===== */
+#lessons-view.cp.page{max-width:1440px !important}
+#lessons-view.cp .cp-grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:24px;align-items:start}
+#lessons-view.cp .cp-main{min-width:0}
+#lessons-view.cp .frame{border-radius:14px;overflow:hidden;background:#000;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+#lessons-view.cp .about{padding:20px 2px 0}
+#lessons-view.cp .count{display:inline-flex;padding:4px 10px;border-radius:999px;background:rgba(124,108,255,.14);border:1px solid rgba(124,108,255,.3);color:#c3bbff;font-size:12px;font-weight:700;margin:0}
+#lessons-view.cp .about h1{font-size:clamp(22px,2.2vw,30px);letter-spacing:-.02em;margin:10px 0 8px;max-width:none}
+#lessons-view.cp .ctl{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.07)}
+#lessons-view.cp .btn.go{background:linear-gradient(135deg,#7c6cff,#9a8cff) !important;border-color:transparent !important;color:#fff !important}
+#lessons-view.cp .fb{margin-top:18px}
+#lessons-view.cp .cp-side{position:sticky;top:84px;background:#121726;border:1px solid rgba(255,255,255,.08);border-radius:16px;overflow:hidden;max-height:calc(100vh - 104px);display:flex;flex-direction:column}
+#lessons-view.cp .cp-head{padding:16px 16px 12px;border-bottom:1px solid rgba(255,255,255,.07);background:#141a2b}
+#lessons-view.cp .cp-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#lessons-view.cp .cp-top h2{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em}
+#lessons-view.cp .cp-pct{font-weight:800;color:#b9b0ff;font-size:15px}
+#lessons-view.cp .meter{height:6px;margin:10px 0 6px !important}
+#lessons-view.cp .lsub{margin:0 0 12px;font-size:12.5px;color:#93a0b8}
+#lessons-view.cp .lsearch{width:100% !important;max-width:none !important;margin:0 !important}
+#lessons-view.cp .rail{display:block !important;grid-template-columns:none !important;overflow:auto !important;max-height:none !important;flex:1;padding:6px 0 !important;margin:0;list-style:none;gap:0 !important}
+#lessons-view.cp .rail .step{margin:0;border:0;background:none;box-shadow:none;transform:none !important}
+#lessons-view.cp .rail .step::before,#lessons-view.cp .rail .step::after{display:none !important}
+#lessons-view.cp .rail .step button{box-sizing:border-box;display:grid !important;grid-template-columns:28px 74px minmax(0,1fr);gap:10px;align-items:center;width:100%;padding:10px 14px 10px 11px !important;cursor:pointer;border:0 !important;border-left:3px solid transparent !important;border-radius:0 !important;background:transparent !important;box-shadow:none !important;transform:none !important;overflow:visible}
+#lessons-view.cp .rail .step button:hover{background:rgba(255,255,255,.035) !important;transform:none !important;box-shadow:none !important}
+#lessons-view.cp .rail .step button:focus-visible{outline:2px solid #9a8cff;outline-offset:-2px}
+#lessons-view.cp .rail .step.on button{background:rgba(124,108,255,.12) !important;border-left-color:#8f80ff !important;box-shadow:none !important}
+#lessons-view.cp .cp-state{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;border:1.5px solid rgba(255,255,255,.22);font-size:11.5px;font-weight:700;color:#aab4c8}
+#lessons-view.cp .cp-state .ok,#lessons-view.cp .cp-state .pl{display:none}
+#lessons-view.cp .step.seen .cp-state{background:#2f9e6d;border-color:#2f9e6d;color:#fff}
+#lessons-view.cp .step.seen .cp-state .n{display:none}#lessons-view.cp .step.seen .cp-state .ok{display:block}
+#lessons-view.cp .step.on .cp-state{background:#7c6cff;border-color:#7c6cff;color:#fff}
+#lessons-view.cp .step.on .cp-state .n,#lessons-view.cp .step.on .cp-state .ok{display:none}#lessons-view.cp .step.on .cp-state .pl{display:block}
+#lessons-view.cp .rail .lc-thumb{position:relative;width:74px;aspect-ratio:16/9;height:auto;border-radius:7px;overflow:hidden;display:block;margin:0}
+#lessons-view.cp .rail .lc-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+#lessons-view.cp .rail .lc-num,#lessons-view.cp .rail .lc-done,#lessons-view.cp .rail .lc-play,#lessons-view.cp .rail .lc-tag{display:none !important}
+#lessons-view.cp .rail .txt{display:block;min-width:0;padding:0}
+#lessons-view.cp .rail .txt b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13.5px;line-height:1.35;font-weight:600;color:#e6eaf3}
+#lessons-view.cp .rail .playing{display:none;text-transform:none;letter-spacing:0;font-size:11.5px;color:#b9b0ff;font-weight:700;margin-top:3px}
+#lessons-view.cp .rail .step.on .playing{display:block}
+#lessons-view.cp .none{padding:14px 16px;margin:0}
+@media(max-width:980px){
+  #lessons-view.cp .cp-grid{grid-template-columns:1fr;gap:18px}
+  #lessons-view.cp .cp-side{position:static;max-height:none}
+  #lessons-view.cp .rail{max-height:460px !important}
+}
+@media(max-width:600px){
+  #lessons-view.cp .rail .step button{grid-template-columns:26px 62px minmax(0,1fr);padding:9px 12px}
+  #lessons-view.cp .rail .lc-thumb{width:62px}
+  #lessons-view.cp .ctl .grow{display:none}
+}
 </style>
 </head>
 <body oncontextmenu="return false">
@@ -694,33 +745,10 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 </script>
 {% endif %}
 
-<div class="page lgal" id="lessons-view">
+<div class="page lgal cp" id="lessons-view">
 {% if vids %}
-  <div class="lhead">
-    <div><h1>Lessons</h1><p class="lsub" id="prog-txt">0 of {{ vids|length }} watched</p></div>
-    <label class="lsearch"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" id="find" placeholder="Search lessons" aria-label="Search lessons"></label>
-  </div>
-  <div class="meter" role="progressbar" aria-label="Lessons watched" aria-valuemin="0" aria-valuemax="{{ vids|length }}" aria-valuenow="0" id="meter"><i id="meter-fill"></i></div>
-  <ol class="rail" id="rail">
-    {% for v in vids %}
-    <li class="step{{ ' on' if loop.first }}" data-i="{{ loop.index0 }}">
-      <button type="button" data-vid="{{ v.id }}" data-drive="{{ v.drive_id }}" data-title="{{ v.title }}" data-desc="{{ v.description }}"{% if loop.first %} aria-current="true"{% endif %}>
-        <span class="lc-thumb c{{ loop.index0 % 8 }}{% if not v.thumb %} no{% endif %}">
-          {% if v.thumb %}<img src="{{ v.thumb }}" alt="" loading="lazy" decoding="async" onerror="this.closest('.lc-thumb').classList.add('no')">{% endif %}
-          <span class="lc-num">{{ loop.index }}</span>
-          <span class="lc-done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-          <span class="lc-play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
-        </span>
-        <span class="txt"><b>{{ v.title }}</b>{% if v.description %}<small>{{ v.description }}</small>{% endif %}<span class="lc-tag">Tutorial</span><span class="playing">Playing now</span></span>
-      </button>
-    </li>
-    {% endfor %}
-  </ol>
-  <p class="none" id="none">No lesson matches that search.</p>
-  <div class="lmodal" id="player-modal" hidden>
-    <div class="lmodal-back" data-close></div>
-    <button class="lmodal-x" type="button" data-close aria-label="Close lesson player" title="Close">&times;</button>
-    <div class="lmodal-box" role="dialog" aria-modal="true" aria-label="Lesson player">
+  <div class="cp-grid">
+    <div class="cp-main">
       <main class="stage">
         <div class="frame" id="frame">
           <iframe id="vid" title="Tutorial video" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>
@@ -728,7 +756,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
         </div>
         <section class="about" aria-live="polite">
           <p class="count" id="count">Lesson 1 of {{ vids|length }}</p><h1 id="title">{{ vids[0].title }}</h1><p id="desc">{{ vids[0].description }}</p>
-          <div class="ctl"><button class="btn" type="button" id="prev">Previous</button><button class="btn go" type="button" id="next">Next lesson</button><span class="grow"></span><button class="btn" type="button" id="fs">Fullscreen</button></div>
+          <div class="ctl"><button class="btn" type="button" id="prev">&larr; Previous</button><button class="btn go" type="button" id="next">Next lesson &rarr;</button><span class="grow"></span><button class="btn" type="button" id="fs">Fullscreen</button></div>
         </section>
         <section class="fb" id="fb" aria-labelledby="fb-q">
           <p class="fb-q" id="fb-q">Was this lesson helpful?</p>
@@ -738,6 +766,26 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
         </section>
       </main>
     </div>
+    <aside class="cp-side" aria-label="Course lessons">
+      <div class="cp-head">
+        <div class="cp-top"><h2>Course content</h2><span class="cp-pct" id="cp-pct">0%</span></div>
+        <div class="meter" role="progressbar" aria-label="Lessons watched" aria-valuemin="0" aria-valuemax="{{ vids|length }}" aria-valuenow="0" id="meter"><i id="meter-fill"></i></div>
+        <p class="lsub" id="prog-txt">0 of {{ vids|length }} watched</p>
+        <label class="lsearch"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" id="find" placeholder="Search lessons" aria-label="Search lessons"></label>
+      </div>
+      <ol class="rail" id="rail">
+        {% for v in vids %}
+        <li class="step{{ ' on' if loop.first }}" data-i="{{ loop.index0 }}">
+          <button type="button" data-vid="{{ v.id }}" data-drive="{{ v.drive_id }}" data-title="{{ v.title }}" data-desc="{{ v.description }}"{% if loop.first %} aria-current="true"{% endif %}>
+            <span class="cp-state" aria-hidden="true"><span class="n">{{ loop.index }}</span><svg class="ok" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="pl" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+            <span class="lc-thumb c{{ loop.index0 % 8 }}{% if not v.thumb %} no{% endif %}">{% if v.thumb %}<img src="{{ v.thumb }}" alt="" loading="lazy" decoding="async" onerror="this.closest('.lc-thumb').classList.add('no')">{% endif %}</span>
+            <span class="txt"><b>{{ v.title }}</b><span class="playing">Playing now</span></span>
+          </button>
+        </li>
+        {% endfor %}
+      </ol>
+      <p class="none" id="none">No lesson matches that search.</p>
+    </aside>
   </div>
 {% else %}
   <div class="empty-page"><h1>No tutorials yet</h1><p>New lessons will appear here as soon as they are added.</p></div>
@@ -1218,6 +1266,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     $('prog-txt').textContent=n+' of '+steps.length+' watched';
     $('meter-fill').style.width=(steps.length?Math.round(n/steps.length*100):0)+'%';
     $('meter').setAttribute('aria-valuenow',n);
+    var pc=$('cp-pct'); if(pc)pc.textContent=(steps.length?Math.round(n/steps.length*100):0)+'%';
   }
   function markSeenLater(vid){
     clearTimeout(timer);
@@ -1241,7 +1290,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     store('lastLesson',b.getAttribute('data-vid'));
     markSeenLater(b.getAttribute('data-vid')); ping();
   }
-  steps.forEach(function(s,i){btn(i).addEventListener('click',function(){show(i,true);if(window.innerWidth<=1020)window.scrollTo({top:0,behavior:'smooth'});});});
+  steps.forEach(function(s,i){btn(i).addEventListener('click',function(){show(i,true);if(window.innerWidth<=980){var fr=$('frame');if(fr)fr.scrollIntoView({behavior:'smooth',block:'start'});}});});
   $('prev').addEventListener('click',function(){show(cur-1,true);});
   $('next').addEventListener('click',function(){show(cur+1,true);});
   $('fs').addEventListener('click',function(){
@@ -1290,7 +1339,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   }
   var start=0,last=store('lastLesson');
   steps.forEach(function(s,i){if(btn(i).getAttribute('data-vid')===last)start=i;});
-  paintProgress(); show(start,start!==0);
+  paintProgress(); show(start,true);
   setInterval(ping,20000);
   document.addEventListener('visibilitychange',function(){if(!document.hidden)ping();});
 })();
@@ -1657,34 +1706,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 })();
 </script>
 
-<script>
-/* Lesson gallery modal: card clicks select the lesson and open its player. */
-(function(){
-  var modal=document.getElementById('player-modal'), rail=document.getElementById('rail');
-  if(!modal||!rail)return;
-  var vid=document.getElementById('vid'), body=document.body, modalHistory=false;
-  function openM(){
-    if(!modal.hidden)return;
-    modal.hidden=false;body.classList.add('lmodal-open');
-    try{history.pushState({lessonPlayer:true},'',location.pathname+location.search+'#lesson-player');modalHistory=true;}catch(e){}
-    var x=modal.querySelector('.lmodal-x');if(x)x.focus();
-  }
-  function closeM(fromPop){
-    if(modal.hidden)return;
-    modal.hidden=true;body.classList.remove('lmodal-open');
-    if(vid){vid.removeAttribute('src');}
-    if(modalHistory&&!fromPop){
-      modalHistory=false;
-      if(history.state&&history.state.lessonPlayer){history.back();}
-    }else{modalHistory=false;}
-  }
-  rail.addEventListener('click',function(e){if(e.target.closest('.step button'))openM();});
-  Array.prototype.forEach.call(modal.querySelectorAll('[data-close]'),function(el){el.addEventListener('click',function(){closeM(false);});});
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!modal.hidden){e.preventDefault();closeM(false);}});
-  window.addEventListener('popstate',function(){if(!modal.hidden)closeM(true);});
-  document.addEventListener('viewchange',function(){if(!modal.hidden)closeM(false);});
-})();
-</script>
+
 
 <script>
 (() => {
