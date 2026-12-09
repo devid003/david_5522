@@ -1,6 +1,5 @@
 {% extends "_auth_base.html" %}
-{% block title %}Log in - {{ public_name }}<p class="alt">Have a Discord access key? <a href="/redeem">Redeem it on the website</a> to record the request IP.</p>
-{% endblock %}
+{% block title %}Log in - {{ public_name }}{% endblock %}
 {% block body %}
 <h1>Welcome back</h1>
 <p class="sub">Log in to watch the member tutorials.</p>
@@ -16,5 +15,7 @@
   </div>
   <button class="btn">Log in</button>
 </form>
+<p class="alt">Forgot your password? <a href="/members/reset-password">Reset it with a key from the admin</a>.</p>
+<p class="alt">Have a Discord access key? <a href="/redeem">Redeem it on the website</a>.</p>
 <p class="alt">Easiest way: tap <b>Open tutorials</b> on the welcome panel in Discord. No password needed.</p>
 {% endblock %}

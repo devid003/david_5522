@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import datetime as dt
+import hashlib
 import hmac
 import io
 import logging
@@ -122,7 +123,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -919,6 +920,93 @@ async def member_sfx_file(request):
                             content_disposition_type="attachment" if download else "inline")
     _set_dev_cookie(resp, new)
     return resp
+
+
+# ---------------- Member accounts page + password reset keys ----------------
+
+def _reset_key_hash(key: str) -> str:
+    norm = "".join(ch for ch in (key or "").upper() if ch.isalnum())
+    return hmac.new((SECRET_KEY or "reset").encode(), ("pwreset:" + norm).encode(), hashlib.sha256).hexdigest()
+
+
+async def member_accounts_page(request):
+    if not authed(request):
+        return redirect("/login")
+    return templates.TemplateResponse(request=request, name="member_accounts.html", context={
+        "devices": await run(db.device_map),
+        "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
+        "members": await run(db.list_web_users),
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None)})
+
+
+async def member_reset_key(request):
+    """Admin makes a one-time password reset key (24 h) for a member; the bot DMs it to them."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    name = str(form.get("username", "")).strip()[:40]
+    member = await run(db.get_web_user, name) if name else None
+    if member is None:
+        flash(request, "That account wasn't found.")
+        return redirect("/member-accounts")
+    alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    key = "RST-" + "".join(secrets.choice(alphabet) for _ in range(4)) + "-" + "".join(secrets.choice(alphabet) for _ in range(4))
+    await run(db.set_setting, f"pwreset:{member.username.lower()}",
+              json.dumps({"h": _reset_key_hash(key), "exp": time.time() + 86400}))
+    dm_ok = await _notify_member_action(
+        int(member.discord_user_id or 0), "Password reset key",
+        f"Here is your password reset key for the lesson website.\n\nUsername: {member.username}\nReset key: {key}\n\n"
+        "Open the member login page, tap 'Reset it with a key from the admin', and choose a new password. "
+        "The key works once, for 24 hours.")
+    sent = "It was sent to them by Discord DM." if dm_ok else "The Discord DM couldn't be sent, so give it to them yourself."
+    flash(request, f"Reset key for {member.username}: {key}  (works once, for 24 hours. {sent})")
+    return redirect("/member-accounts")
+
+
+_RESET_FAILS: dict = {}
+
+
+async def member_reset_password(request):
+    """Member chooses a new password with a reset key from the admin. The device link is kept."""
+    ctx = {"csrf": csrf_token(request), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
+           "msg": "", "ok": False, "username": ""}
+    if request.method == "GET":
+        return templates.TemplateResponse(request=request, name="member_reset_password.html", context=ctx)
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        ctx["msg"] = "The page expired. Try again."
+        return templates.TemplateResponse(request=request, name="member_reset_password.html", context=ctx)
+    ip = _client_ip(request)
+    recent = [t for t in _RESET_FAILS.get(ip, []) if time.time() - t < 900]
+    name = str(form.get("username", "")).strip()[:40]
+    ctx["username"] = name
+    if len(recent) >= 5:
+        ctx["msg"] = "Too many wrong tries. Wait 15 minutes and try again."
+        return templates.TemplateResponse(request=request, name="member_reset_password.html", context=ctx)
+    pw, pw2 = str(form.get("password", "")), str(form.get("password2", ""))
+    member = await run(db.get_web_user, name) if name else None
+    raw = await run(db.get_setting, f"pwreset:{member.username.lower()}", "") if member else ""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        data = {}
+    good = bool(member and data and time.time() < float(data.get("exp", 0))
+                and hmac.compare_digest(data.get("h", ""), _reset_key_hash(str(form.get("key", "")))))
+    if not good:
+        recent.append(time.time())
+        _RESET_FAILS[ip] = recent
+        ctx["msg"] = "That username and reset key don't match, or the key expired. Ask the admin for a new key."
+    elif len(pw) < 8:
+        ctx["msg"] = "Choose a password with at least 8 characters."
+    elif pw != pw2:
+        ctx["msg"] = "The two passwords don't match."
+    else:
+        await run(db.set_web_password, member.username, _hash_pw(pw))
+        await run(db.set_setting, f"pwreset:{member.username.lower()}", "")
+        _RESET_FAILS.pop(ip, None)
+        ctx.update(ok=True, msg="Your password was changed. Log in with your new password on your usual device.")
+        log.info("Member %s reset their password with a reset key", member.username)
+    return templates.TemplateResponse(request=request, name="member_reset_password.html", context=ctx)
 
 
 async def index(request):
@@ -3282,7 +3370,7 @@ def _plain_page(title: str, text: str) -> bytes:
             f"<p>{html_escape(text)}</p></div></body></html>").encode()
 
 
-_MEMBER_EXACT = {"/members/login", "/members/logout", "/join", "/manifest.webmanifest", "/voiceover"}
+_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover"}
 _MEMBER_PREFIX = ("/watch", "/v/")
 
 
@@ -5111,7 +5199,7 @@ async def member_set_password(request):
     member = await run(db.get_web_user, name) if name else None
     if member is None:
         flash(request, "That account wasn't found.")
-        return redirect("/videos")
+        return redirect("/member-accounts")
     alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
     new_password = "".join(secrets.choice(alphabet) for _ in range(10))
     await run(db.set_web_password, name, _hash_pw(new_password))
@@ -5123,7 +5211,7 @@ async def member_set_password(request):
     )
     sent = "It was also sent to them by Discord DM." if dm_ok else "The Discord DM couldn't be sent, so give it to them yourself."
     flash(request, f"New password for {name}: {new_password}  ({sent})")
-    return redirect("/videos")
+    return redirect("/member-accounts")
 
 
 async def member_device_reset(request):
@@ -5143,7 +5231,7 @@ async def member_device_reset(request):
         if not dm_ok:
             note += " Discord DM was not sent (the bot may be offline or the member's DMs may be closed)."
         flash(request, note)
-    return redirect("/videos")
+    return redirect("/member-accounts")
 async def member_device_reset_all(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -5151,7 +5239,7 @@ async def member_device_reset_all(request):
     reason = str(form.get("reason", "")).strip()[:500]
     if len(reason) < 3:
         flash(request, "Please enter a reason (at least 3 characters) before resetting all devices.")
-        return redirect("/videos")
+        return redirect("/member-accounts")
     members = await run(db.list_web_users, 500)
     reset_count = 0
     dm_sent = 0
@@ -5171,7 +5259,7 @@ async def member_device_reset_all(request):
         else:
             dm_failed += 1
     flash(request, f"Reset {reset_count} member device(s). Discord DMs sent: {dm_sent}; not sent: {dm_failed}. Reason: {reason}")
-    return redirect("/videos")
+    return redirect("/member-accounts")
 
 
 async def one_device_toggle(request):
@@ -5182,7 +5270,7 @@ async def one_device_toggle(request):
     await run(db.set_setting, "member_one_device", "0" if on else "1")
     flash(request, "1 device per account is now off." if on else
           "1 device per account is on. Each account works only on the device it logs in on first.")
-    return redirect("/videos")
+    return redirect("/member-accounts")
 
 
 # ---------- members send their verification code from the website ----------
@@ -6731,7 +6819,7 @@ async def member_delete(request):
         if not dm_ok:
             note += " Discord DM was not sent (the bot may be offline or the member's DMs may be closed)."
         flash(request, note)
-    return redirect("/videos")
+    return redirect("/member-accounts")
 
 
 
@@ -7622,6 +7710,9 @@ app = Starlette(
         Route("/videos/resource/edit", resource_edit, methods=["POST"]),
         Route("/videos/resource/toggle", resource_toggle, methods=["POST"]),
         Route("/videos/resource/delete", resource_delete, methods=["POST"]),
+        Route("/member-accounts", member_accounts_page),
+        Route("/member-accounts/reset-key", member_reset_key, methods=["POST"]),
+        Route("/members/reset-password", member_reset_password, methods=["GET", "POST"]),
         Route("/videos/member-device-reset", member_device_reset, methods=["POST"]),
         Route("/videos/member-set-password", member_set_password, methods=["POST"]),
         Route("/videos/member-device-reset-all", member_device_reset_all, methods=["POST"]),
