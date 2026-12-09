@@ -45,6 +45,7 @@ import antinuke  # noqa: E402  (stops someone from wrecking the server fast)
 import prompt_commands  # noqa: E402,F401  (adds /ghibli, /cooking, ... commands)
 import tickets  # noqa: E402,F401  (support tickets: panel, AI first reply, mod notify)
 import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> redeem -> role)
+import ai_voice  # noqa: E402,F401  (AI voice assistant: /ai, /aileave, /voicecheck)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
@@ -91,7 +92,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/ai-voice", "/ai-voice/save", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -681,6 +682,50 @@ async def member_file_download(request):
         resp = FileResponse(p, filename=f.filename, media_type="application/octet-stream")
     _set_dev_cookie(resp, new)
     return resp
+
+
+async def ai_voice_page(request):
+    if not authed(request):
+        return redirect("/login")
+    import ai_voice
+    b = discord_bot.bot
+    servers = []
+    for gid in sorted(await run(db.allowed_guild_ids)):
+        g = b.get_guild(gid) if b.is_ready() else None
+        c = await run(ai_voice.cfg, gid)
+        servers.append({"id": gid, "name": g.name if g else str(gid), "joined": g is not None, **c,
+                        "voice_channels": [(v.id, v.name) for v in g.voice_channels] if g else []})
+    ctx = {"csrf": csrf_token(request), "flash": request.session.pop("flash", None), "nav_path": "/ai-voice",
+           "servers": servers, "voices": ai_voice.VOICES, "ai_error": ai_voice.LAST_ERROR.get("msg", ""),
+           "last_spoke": ai_voice.LAST_SPOKE, "voice_state": ai_voice.VOICE_STATE}
+    return templates.TemplateResponse(request=request, name="ai_voice.html", context=ctx)
+
+
+async def ai_voice_save(request):
+    import ai_voice
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id"))
+    if not gid or gid not in await run(db.allowed_guild_ids):
+        flash(request, "Pick an approved server.")
+        return redirect("/ai-voice")
+    ch = str(form.get("channel", "")).strip()
+    voice = str(form.get("voice", "")).strip()
+    on = form.get("enabled") == "1"
+    auto = form.get("auto") == "1"
+    if on and auto and not ch.isdigit():
+        flash(request, "Pick the voice channel to join automatically, or turn off 'Join automatically'.")
+        return redirect("/ai-voice")
+    await run(db.set_setting, f"aiv_on:{gid}", "1" if on else "0")
+    await run(db.set_setting, f"aiv_auto:{gid}", "1" if auto else "0")
+    await run(db.set_setting, f"aiv_channel:{gid}", ch if ch.isdigit() else "")
+    await run(db.set_setting, f"aiv_voice:{gid}", voice if voice in ai_voice.VOICES else ai_voice.DEFAULT_VOICE)
+    await run(db.set_setting, f"aiv_about:{gid}", str(form.get("about", ""))[:4000])
+    flash(request, "AI voice assistant saved. " + (
+        ("It joins by itself when someone enters that voice channel; /ai works too." if auto else
+         "Members call it with /ai in any voice channel and send it away with /aileave.") if on else "It's off."))
+    return redirect("/ai-voice")
 
 
 async def index(request):
@@ -7164,6 +7209,8 @@ app = Starlette(
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
+        Route("/ai-voice", ai_voice_page),
+        Route("/ai-voice/save", ai_voice_save, methods=["POST"]),
         Route("/files", files_admin_page),
         Route("/files/upload", files_upload, methods=["POST"]),
         Route("/files/categories", files_categories_save, methods=["POST"]),

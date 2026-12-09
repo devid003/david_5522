@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}AI voice assistant{% endblock %}
+{% block content %}
+<div class="head"><div><h1>AI voice assistant</h1><p>Members join a voice channel and type <b>/ai</b>: the bot joins, greets them out loud, and answers questions typed in that voice channel's chat, by voice and in text. <b>/aileave</b> sends it away, and it leaves by itself a minute after the channel empties.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if last_spoke.at %}<div class="flash" role="status">Last thing said out loud: "{{ last_spoke.text }}" ({{ ((now_ts() - last_spoke.at) // 60)|int }} min ago)</div>{% endif %}
+{% if voice_state.at %}<div class="flash" role="status">Voice encryption (DAVE): {{ 'version ' ~ voice_state.dave_version if voice_state.dave_version else 'not used' }} · {{ 'ready' if voice_state.can_encrypt else 'NOT ready (listeners drop the audio)' if voice_state.dave_version else 'n/a' }}</div>{% endif %}
+{% if ai_error %}<div class="flash" role="status" style="border-color:var(--bad,#e0524f)">Last AI error: {{ ai_error }}. If it says 401 or 402, check POLLINATIONS_KEY on Render (or top up pollen at enter.pollinations.ai), or set a Ticket AI key on the Tickets page.</div>{% endif %}
+
+{% for s in servers %}
+<section class="panel">
+  <div class="panel-head"><div><h2>{{ s.name }}</h2><p class="mono small">{{ s.id }}</p></div>
+    <span class="badge {{ 'live' if s.on else 'pending' }}">{{ 'On' if s.on else 'Off' }}</span></div>
+  <div class="panel-body">
+    {% if not s.joined %}<p class="muted">The bot isn't in this server (or isn't connected right now).</p>{% else %}
+    <form method="post" action="/ai-voice/save" style="display:grid;gap:14px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
+      <label class="row" style="gap:8px"><input type="checkbox" name="enabled" value="1" {{ 'checked' if s.on }}> Turn the assistant on (members use <b>/ai</b>)</label>
+      <label class="row" style="gap:8px"><input type="checkbox" name="auto" value="1" {{ 'checked' if s.auto }}> Also join automatically when someone enters the voice channel below</label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
+        <label class="field" style="margin:0">Voice channel
+          <select name="channel"><option value="">Pick a voice channel</option>
+            {% for cid, cname in s.voice_channels %}<option value="{{ cid }}" {{ 'selected' if s.channel == cid }}>🔊 {{ cname }}</option>{% endfor %}
+          </select><small class="muted">Only needed for "join automatically". With /ai the bot joins whichever voice channel the member is in.</small></label>
+        <label class="field" style="margin:0">Voice
+          <select name="voice">{% for v, label in voices.items() %}<option value="{{ v }}" {{ 'selected' if s.voice == v }}>{{ label }}</option>{% endfor %}</select></label>
+      </div>
+      <label class="field" style="margin:0">What should the assistant know?
+        <textarea name="about" rows="8" placeholder="e.g. How to redeem an ID, where the tutorials are, server rules, who to contact...">{{ s.about }}</textarea>
+        <small class="muted">It only states facts written here. Leave out passwords and private info.</small></label>
+      <div style="display:flex;justify-content:flex-end"><button class="btn primary">Save</button></div>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<div class="empty">No approved servers yet.</div>
+{% endfor %}
+<p class="muted small">Uses your Ticket AI key and model if set (Tickets page), otherwise a free AI. Each member can ask one question every 15 seconds. The bot needs Connect and Speak in the voice channel, and Send Messages there.</p>
+{% endblock %}
