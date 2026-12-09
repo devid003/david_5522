@@ -68,6 +68,37 @@ def _system(about: str) -> str:
             "Notes about $yndicate:\n" + (about.strip() or "(no notes yet)"))
 
 
+_GROQ_MODELS: dict = {"at": 0.0, "list": []}
+_GROQ_PREFER = ("llama-3.3-70b", "gpt-oss-120b", "gpt-oss-20b", "llama-4", "llama", "qwen", "gemma", "mixtral")
+_GROQ_SKIP = ("whisper", "tts", "guard", "playai", "orpheus", "prompt-guard", "distil", "compound")
+
+
+async def _groq_models(key: str) -> list:
+    """Chat models this Groq key can use right now, best first (cached for 6 hours)."""
+    if _GROQ_MODELS["list"] and time.time() - _GROQ_MODELS["at"] < 6 * 3600:
+        return _GROQ_MODELS["list"]
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+            async with s.get("https://api.groq.com/openai/v1/models",
+                             headers={"Authorization": f"Bearer {key}"}) as r:
+                if r.status != 200:
+                    return []
+                data = (await r.json()).get("data") or []
+    except Exception:
+        log.exception("AI voice: could not list Groq models")
+        return []
+    ids = [d.get("id", "") for d in data if d.get("active", True) is not False]
+    ids = [i for i in ids if i and not any(k in i.lower() for k in _GROQ_SKIP)]
+
+    def rank(i: str) -> int:
+        low = i.lower()
+        return next((n for n, p in enumerate(_GROQ_PREFER) if p in low), len(_GROQ_PREFER))
+    ids.sort(key=rank)
+    _GROQ_MODELS.update(at=time.time(), list=ids)
+    log.info("AI voice: Groq models available: %s", ", ".join(ids[:8]))
+    return ids
+
+
 async def ask_ai(gid: int, question: str, about: str) -> str | None:
     messages = [{"role": "system", "content": _system(about)},
                 {"role": "user", "content": (question or "")[:800]}]
@@ -96,9 +127,11 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
         attempts.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                          {"model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "messages": messages}, gemini))
     if groq:
-        # Several models, in case Groq retired one (it answers 400/404 "model_decommissioned").
-        models = [m for m in dict.fromkeys([os.getenv("GROQ_MODEL", "").strip(), "llama-3.1-8b-instant",
-                                            "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]) if m]
+        # Use the models this key can actually reach (Groq retires models over time), asking Groq
+        # for its current list once; fall back to a few known names if the list can't be read.
+        models = [m for m in dict.fromkeys([os.getenv("GROQ_MODEL", "").strip()] + await _groq_models(groq)
+                                           + ["llama-3.3-70b-versatile", "openai/gpt-oss-20b",
+                                              "llama-3.1-8b-instant"]) if m][:4]
         for m in models:
             attempts.append(("https://api.groq.com/openai/v1/chat/completions",
                              {"model": m, "messages": messages, "max_tokens": 200}, groq))
