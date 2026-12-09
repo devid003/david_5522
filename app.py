@@ -7397,7 +7397,8 @@ async def member_downloader(request):
         return HTMLResponse("Download timed out. Try a shorter or lower-quality source.",status_code=504)
     except Exception as exc:
         shutil.rmtree(tmp,ignore_errors=True)
-        import html\n        msg=html.escape(str(exc))[:500]
+        import html
+        msg=html.escape(str(exc))[:500]
         return HTMLResponse("Could not download this URL: "+msg+"<p><a href='/watch/downloader'>Try again</a></p>",status_code=400)
 
 
