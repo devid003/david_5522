@@ -7,7 +7,7 @@ Settings (per server, set on the dashboard "AI voice assistant" page):
   aiv_channel:<gid>  the voice channel ID
   aiv_voice:<gid>    edge-tts voice name (e.g. en-US-AriaNeural, fil-PH-BlessicaNeural)
   aiv_about:<gid>    what the assistant should know (rules, FAQ, links)
-The AI uses the Ticket AI key/model when configured, otherwise the free Pollinations text API.
+The AI uses the Ticket AI key/model when configured, otherwise a free Groq or Gemini key.
 """
 from __future__ import annotations
 
@@ -60,11 +60,16 @@ def cfg(gid: int) -> dict:
 
 # ------------------------- AI -------------------------
 def _system(about: str) -> str:
-    return ("You are the voice assistant of the $yndicate Discord community. Your answer will be read "
-            "aloud, so reply in 1 to 3 short, friendly spoken sentences. No markdown, no lists, no emoji, "
-            "no long links. Answer in the same language the member used (English or Filipino/Taglish). "
-            "Only state facts about $yndicate that appear in the notes below; if you don't know, say so "
-            "and suggest opening a support ticket. Never promise payouts, prices or approvals.\n\n"
+    return ("You are a helpful voice assistant in the $yndicate Discord community, a group of YouTube and "
+            "Facebook creators (YTA/FBA, commentary, clipping, faceless channels, editing). Your answer is "
+            "read aloud, so reply in 1 to 4 short, natural spoken sentences. No markdown, no lists, no emoji, "
+            "no links. Answer in the language the member used (English, Filipino or Taglish).\n"
+            "Answer any normal question directly and practically: growing views, niches, scripts, editing, "
+            "thumbnails, titles, uploading, tools, general knowledge, small talk. Give real tips.\n"
+            "Only for facts about $yndicate itself (its rules, prices, payouts, approvals, members), use the "
+            "notes below and don't invent anything; if the notes don't cover it, say you're not sure and that "
+            "an admin can confirm. Mention a support ticket only when someone has an account, payment or "
+            "access problem that only staff can fix.\n\n"
             "Notes about $yndicate:\n" + (about.strip() or "(no notes yet)"))
 
 

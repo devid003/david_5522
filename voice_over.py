@@ -60,6 +60,9 @@ async def _edge_voice_library():
         })
     return voices
 
+_FISH_CACHE: dict = {"voices": [], "at": 0.0}
+
+
 async def fish_voices(request):
     if not _fish_key():
         try:
@@ -71,6 +74,9 @@ async def fish_voices(request):
             _log("system", "ERROR", f"Edge TTS voice catalog failed: {type(exc).__name__}: {exc}")
             return JSONResponse({"ok": False, "enabled": False, "provider": "edge", "voices": [],
                                  "message": "Could not load the Edge TTS voice library."}, status_code=502)
+    if _FISH_CACHE["voices"] and time.time() - _FISH_CACHE["at"] < 3600:
+        return JSONResponse({"ok": True, "enabled": True, "voices": _FISH_CACHE["voices"],
+                             "edge_voices": await _edge_voice_library()})
     try:
         voices = []
         seen_ids = set()
@@ -78,7 +84,7 @@ async def fish_voices(request):
         page_size = 100
         # Fish Audio paginates its public model directory; keep requesting pages
         # until the service returns a short/empty page, with a safety ceiling.
-        while page_number <= 100:
+        while page_number <= 30:   # the 3,000 most used public voices; a few seconds to load, cached 1 hour
             raw, _ = await asyncio.to_thread(
                 _fish_request,
                 FISH_API + f"/model?page_size={page_size}&page_number={page_number}&sort_by=task_count"
@@ -86,7 +92,10 @@ async def fish_voices(request):
             data = json.loads(raw.decode("utf-8"))
             items = data.get("items", [])
             for item in items:
-                if item.get("type") != "svc" or item.get("dmca_taken_down") or item.get("visibility") not in (None, "public"):
+                # Fish Audio text-to-speech voices are type "tts" ("svc" is singing voice conversion and
+                # can't read text), so the old "svc"-only check kept just a handful of voices.
+                if item.get("type") not in ("tts", None) or item.get("dmca_taken_down") \
+                        or item.get("visibility") not in (None, "public"):
                     continue
                 model_id = str(item.get("_id", ""))
                 if not model_id or model_id in seen_ids:
@@ -106,6 +115,7 @@ async def fish_voices(request):
             if len(items) < page_size:
                 break
             page_number += 1
+        _FISH_CACHE.update(voices=voices, at=time.time())
         _log("system", "SUCCESS", f"Fish Audio voice library loaded · {len(voices)} public voices")
         edge_voices = await _edge_voice_library()
         return JSONResponse({"ok": True, "enabled": True, "voices": voices, "edge_voices": edge_voices})
