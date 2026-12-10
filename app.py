@@ -8159,7 +8159,7 @@ async def member_downloader(request):
     if not ok:
         return RedirectResponse("/members/login", status_code=303)
     page = """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>Media Downloader</title>
-    <style>body{background:#0b0d12;color:#f4f5f7;font:16px system-ui;margin:0;padding:24px}.wrap{max-width:720px;margin:5vh auto;background:#151922;border:1px solid #293140;border-radius:18px;padding:28px}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #343c4b;background:#0d1118;color:white}button{background:#7c5cff;border:0;font-weight:700;cursor:pointer}.muted{color:#aab3c2;font-size:14px}#progress{display:none;margin:18px 0}#bar{height:10px;background:#252c39;border-radius:99px;overflow:hidden}#bar span{display:block;width:35%;height:100%;background:#8b72ff;border-radius:99px;animation:move 1.25s ease-in-out infinite alternate}#status{color:#c9c1ff;font-size:14px;margin-top:8px}@keyframes move{from{transform:translateX(-5%)}to{transform:translateX(190%)}}</style></head><body><main class='wrap'><h1>Video Downloader</h1><p class='muted'>TikTok · Instagram · YouTube · Facebook</p><form id='dlform' method='post' action='/watch/downloader'><input type='hidden' name='csrf' value='{{CSRF}}'>
+    <style>body{background:#0b0d12;color:#f4f5f7;font:16px system-ui;margin:0;padding:24px}.wrap{max-width:720px;margin:5vh auto;background:#151922;border:1px solid #293140;border-radius:18px;padding:28px}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #343c4b;background:#0d1118;color:white}button{background:#7c5cff;border:0;font-weight:700;cursor:pointer}.muted{color:#aab3c2;font-size:14px}#progress{display:none;margin:18px 0}#bar{height:10px;background:#252c39;border-radius:99px;overflow:hidden}#bar span{display:block;width:35%;height:100%;background:#8b72ff;border-radius:99px;animation:move 1.25s ease-in-out infinite alternate}#status{color:#c9c1ff;font-size:14px;margin-top:8px}@keyframes move{from{transform:translateX(-5%)}to{transform:translateX(190%)}}</style></head><body><main class='wrap'><h1>Video Downloader</h1><p class='muted'>TikTok · Instagram · Facebook</p><form id='dlform' method='post' action='/watch/downloader'><input type='hidden' name='csrf' value='{{CSRF}}'>
     <label>Public video URL</label><input name='url' type='url' required placeholder='https://…'>
     <label>Maximum quality</label><select name='quality'><option value='1080'>1080p</option><option value='1440'>1440p / 2K</option><option value='2160'>2160p / 4K</option></select>
     <label>FPS preference</label><select name='fps'><option value='60'>Up to 60 FPS</option><option value='30'>Up to 30 FPS</option></select>
@@ -8182,9 +8182,11 @@ async def member_downloader(request):
         return HTMLResponse("Invalid quality/FPS or URL.", status_code=400)
     parsed=urlparse(url)
     host=(parsed.hostname or "").lower().rstrip(".")
-    allowed=("youtube.com","youtu.be","youtube-nocookie.com","tiktok.com","instagram.com","facebook.com","fb.watch")
+    if any(host==d or host.endswith("."+d) for d in ("youtube.com","youtu.be","youtube-nocookie.com")):
+        return HTMLResponse("YouTube links aren't supported. Use a TikTok, Instagram or Facebook link.<p><a href='/watch/downloader'>Try again</a></p>", status_code=400)
+    allowed=("tiktok.com","instagram.com","facebook.com","fb.watch")
     if parsed.scheme!="https" or not any(host==d or host.endswith("."+d) for d in allowed):
-        return HTMLResponse("Supported HTTPS URLs: TikTok, Instagram, YouTube, Facebook.", status_code=400)
+        return HTMLResponse("Supported HTTPS URLs: TikTok, Instagram, Facebook.", status_code=400)
     if _too_many("member-downloader:"+str(_client_ip(request)), limit=3, window=300):
         return HTMLResponse("Rate limit reached. Try again in five minutes.", status_code=429)
     tmp=tempfile.mkdtemp(prefix="member-video-")
