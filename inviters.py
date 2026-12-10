@@ -141,35 +141,84 @@ async def _channel(bot, gid: int):
     return ch
 
 
+def _who(guild, uid: int, fallback: str) -> tuple:
+    """(username, display name) from the server, falling back to what we stored."""
+    m = guild.get_member(uid) if guild and uid else None
+    if m is None:
+        return fallback or str(uid), fallback or str(uid)
+    return m.name, str(m.display_name)
+
+
+def _member_block(guild, uid: int, name: str) -> str:
+    user, disp = _who(guild, uid, name)
+    return f"Username: {user}\nDiscord Name: {disp}\nDiscord ID: {uid}"
+
+
+async def log_event(bot, guild, kind: str, member_id: int, member_name: str, typed: str = "",
+                    inviter=None, reason: str = "") -> None:
+    """Logcat in the channel the owner picked: every submitted, rejected and approved invite."""
+    import discord
+    cid = int(db.get_setting(f"inviter_log_channel:{guild.id}", "") or 0)
+    if not cid:
+        return
+    ch = bot.get_channel(cid)
+    if ch is None:
+        try:
+            ch = await bot.fetch_channel(cid)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+    color = {"SUBMITTED": 0x3B82F6, "REJECTED": 0xD9483B, "APPROVED": 0x1F9D4D, "BLOCKED": 0xD9483B}.get(kind, 0x64748B)
+    e = discord.Embed(title=f"INVITE \u2014 {kind}", color=color, timestamp=discord.utils.utcnow())
+    e.add_field(name="Member Information", value=_member_block(guild, member_id, member_name), inline=False)
+    if inviter is not None:
+        total = await asyncio.to_thread(count_for, guild.id, inviter.id)
+        e.add_field(name="Inviter Information", value=(f"Username: {inviter.name}\nDiscord Name: {inviter.display_name}\n"
+                                                       f"Discord ID: {inviter.id}\nTotal Invites: `{total}`"), inline=False)
+    if typed:
+        e.add_field(name="They Typed", value=f"`{typed[:90]}`", inline=False)
+    e.add_field(name="Result", value=reason or {"SUBMITTED": "Inviter confirmed, waiting for approval",
+                                                "APPROVED": "Approved, invite counted"}.get(kind, kind), inline=False)
+    e.set_footer(text="$yndicate Security Logs")
+    try:
+        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+    except (discord.Forbidden, discord.HTTPException):
+        log.warning("Inviter logcat: can't post in %s", cid)
+
+
 async def announce(bot, guild, inv) -> None:
-    """'@new joined thanks to @inviter' after the new member is approved."""
+    """Public post after the new member is approved, in the same style as the security logs."""
     import discord
     ch = await _channel(bot, guild.id)
     if ch is None:
         return
     total = await asyncio.to_thread(count_for, guild.id, inv.inviter_id)
-    e = discord.Embed(color=0x2FA37C, description=(
-        f"\U0001f389 <@{inv.member_id}> joined **{guild.name}**, invited by <@{inv.inviter_id}>.\n"
-        f"<@{inv.inviter_id}> has invited **{total}** member{'s' if total != 1 else ''} so far."))
-    e.set_footer(text="Inviter announcement • Owner: David")
+    e = discord.Embed(title="NEW MEMBER \u2014 INVITED", color=0x1F9D4D, timestamp=discord.utils.utcnow())
+    e.add_field(name="Member Information", value=_member_block(guild, inv.member_id, inv.member_name), inline=False)
+    iu, idisp = _who(guild, inv.inviter_id, inv.inviter_name)
+    e.add_field(name="Invited By", value=(f"Username: {iu}\nDiscord Name: {idisp}\nDiscord ID: {inv.inviter_id}\n"
+                                          f"Total Invites: `{total}`"), inline=False)
+    e.add_field(name="Result", value=f"Joined {guild.name} through <@{inv.inviter_id}>", inline=False)
+    e.set_footer(text="$yndicate Security Logs \u2022 Owner: David")
     try:
-        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions(users=[discord.Object(inv.inviter_id)]))
+        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException):
         log.warning("Inviter announcement: can't post in %s", ch)
 
 
 def board_embed(guild, rows_all: list, rows_week: list):
     import discord
-    medals = ["\U0001f947", "\U0001f948", "\U0001f949"]
 
     def lines(rows):
-        return "\n".join(f"{medals[i] if i < 3 else f'`{i + 1}.`'} <@{uid}> — **{n}** invite{'s' if n != 1 else ''}"
-                         for i, (uid, _name, n) in enumerate(rows)) or "No approved invites yet."
-    e = discord.Embed(title=f"\U0001f3c6 Top inviters • {guild.name}", color=0xF0B44C)
-    e.add_field(name="Last 7 days", value=lines(rows_week)[:1024], inline=False)
-    e.add_field(name="All time", value=lines(rows_all)[:1024], inline=False)
-    e.set_footer(text="Counts members who were approved • Owner: David")
-    e.timestamp = dt.datetime.now(dt.timezone.utc)
+        out = []
+        for i, (uid, name, n) in enumerate(rows):
+            user, _disp = _who(guild, uid, name)
+            out.append(f"{i + 1}. {user} \u2014 `{n}` invite{'s' if n != 1 else ''}")
+        return "\n".join(out) or "No approved invites yet."
+    e = discord.Embed(title=f"TOP INVITERS \u2014 {guild.name.upper()}", color=0xC9A227, timestamp=discord.utils.utcnow())
+    e.add_field(name="Last 7 Days", value=lines(rows_week)[:1024], inline=False)
+    e.add_field(name="All Time", value=lines(rows_all)[:1024], inline=False)
+    e.add_field(name="Result", value="Only approved members count", inline=False)
+    e.set_footer(text="$yndicate Security Logs \u2022 Owner: David")
     return e
 
 
@@ -216,3 +265,8 @@ async def board_loop(bot) -> None:
         except Exception:
             log.exception("Inviter leaderboard loop failed")
         await asyncio.sleep(900)
+
+
+def has_invite(join_id: int) -> bool:
+    with db.Session() as s:
+        return s.scalar(select(Invite.id).where(Invite.join_id == join_id).limit(1)) is not None

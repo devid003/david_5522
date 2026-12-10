@@ -201,7 +201,10 @@
       <form method="post" action="/security/inviters" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%" title="Ask new members who invited them, announce approved invites and post a Top inviters board">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.inv_on }}> Ask "Who invited you?"</label>
-        <select name="channel" aria-label="Inviter announcements and leaderboard channel"><option value="">No announcements</option>{% for cid, cname in s.options %}<option value="{{ cid }}" {{ 'selected' if s.inv_channel == cid|string }}>#{{ cname }}</option>{% endfor %}</select>
+        <span class="small muted">Announcements + Top inviters:</span>
+        <select name="channel" aria-label="Inviter announcements and leaderboard channel"><option value="">Don't post</option>{% for cid, cname in s.options %}<option value="{{ cid }}" {{ 'selected' if s.inv_channel == cid|string }}>#{{ cname }}</option>{% endfor %}</select>
+        <span class="small muted">Invite logcat:</span>
+        <select name="log_channel" aria-label="Invite logcat channel"><option value="">Don't post</option>{% for cid, cname in s.options %}<option value="{{ cid }}" {{ 'selected' if s.inv_log == cid|string }}>#{{ cname }}</option>{% endfor %}</select>
         <span class="small muted">Top inviters every</span><input type="number" name="hours" min="0" max="168" value="{{ s.inv_hours }}" style="width:60px" aria-label="Leaderboard every N hours (0 = never)"><span class="small muted">h</span>
         <button class="btn sm">Save</button>
         <button class="btn sm" name="action" value="post">Post Top inviters now</button>

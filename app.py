@@ -2781,6 +2781,7 @@ async def security_page(request):
             "options": [(c.id, c.name) for c in guild.text_channels] if guild else [],
             "inv_on": (await run(db.get_setting, f"inviter_on:{s.guild_id}", "1")) == "1",
             "inv_channel": await run(db.get_setting, f"inviter_channel:{s.guild_id}", ""),
+            "inv_log": await run(db.get_setting, f"inviter_log_channel:{s.guild_id}", ""),
             "inv_hours": await run(db.get_setting, f"inviter_board_hours:{s.guild_id}", "24") or "24",
             "inv_top": await run(inviters.top, s.guild_id, 0, 5),
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
@@ -2814,6 +2815,7 @@ async def security_inviters(request):
         return redirect("/security")
     await run(db.set_setting, f"inviter_on:{gid}", "1" if form.get("on") == "1" else "0")
     await run(db.set_setting, f"inviter_channel:{gid}", str(parse_id(form.get("channel")) or ""))
+    await run(db.set_setting, f"inviter_log_channel:{gid}", str(parse_id(form.get("log_channel")) or ""))
     raw = str(form.get("hours") or "24")
     await run(db.set_setting, f"inviter_board_hours:{gid}", str(max(0, min(168, int(raw)))) if raw.isdigit() else "24")
     flash(request, "Saved the inviter settings.")
@@ -3842,8 +3844,13 @@ async def verify_submit(request):
             return JSONResponse({"ok": False, "retry": True, "msg": "The bot is restarting. Try again in a minute."})
         inviter, why = inviters.resolve(guild, typed)
         if inviter is None:
+            if typed:
+                asyncio.create_task(inviters.log_event(discord_bot.bot, guild, "REJECTED", req.user_id, req.username, typed,
+                                                       reason=why))
             return JSONResponse({"ok": False, "retry": True, "msg": why}, headers={"Cache-Control": "no-store"})
         if inviter.id == req.user_id:
+            asyncio.create_task(inviters.log_event(discord_bot.bot, guild, "REJECTED", req.user_id, req.username, typed,
+                                                   reason="They typed themselves"))
             return JSONResponse({"ok": False, "retry": True, "msg": "You can't put yourself. Type who invited you."})
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     result = await security.check_device(token, request.cookies.get("dbv", ""),
@@ -3853,6 +3860,8 @@ async def verify_submit(request):
         fresh = await run(db.get_join, req.id)
         flags = [f for f in ((fresh or req).flags or "").split(", ") if f and not f.startswith("Invited by")]
         await run(db.set_join_flags, req.id, ", ".join(flags + [f"Invited by {inviter}"]))
+        asyncio.create_task(inviters.log_event(discord_bot.bot, discord_bot.bot.get_guild(req.guild_id), "SUBMITTED",
+                                               req.user_id, req.username, typed, inviter))
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 

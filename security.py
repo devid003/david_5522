@@ -999,6 +999,13 @@ async def decide(join_id: int, action: str, reason: str = "", dm: bool = False) 
 
     try:
         if action == "approve":
+            # Nobody gets in without saying who invited them (when the server asks for it).
+            if await run(inviters.enabled, guild.id) and not await run(inviters.has_invite, join_id) \
+                    and not await run(db.was_approved_before, guild.id, req.user_id):
+                asyncio.create_task(inviters.log_event(bot, guild, "BLOCKED", req.user_id, name,
+                                                       reason="Approval refused: they haven't said who invited them yet"))
+                return (f"{name} hasn't said who invited them yet, so they can't be approved. "
+                        "Ask them to open their verification link and fill in who invited them.")
             if member is None:
                 await run(db.set_join_status, join_id, "left")
                 await sync_join_report(join_id)
@@ -1014,6 +1021,9 @@ async def decide(join_id: int, action: str, reason: str = "", dm: bool = False) 
             await notify(guild, discord.Embed(description=f"\u2705 **{name}** was approved{note}.", color=0x12805A))
             if inv:
                 asyncio.create_task(inviters.announce(bot, guild, inv))
+                inviter_m = guild.get_member(inv.inviter_id)
+                if inviter_m is not None:
+                    asyncio.create_task(inviters.log_event(bot, guild, "APPROVED", inv.member_id, inv.member_name, inv.typed, inviter_m))
             await sync_join_report(join_id)
             extra = f" Gave back: {', '.join(back)}." if back else ""
             return f"\u2705 {name} approved. They can see the server now.{extra}"
