@@ -1,0 +1,7 @@
+{% extends "_base.html" %}{% block body %}
+<form class="panel" method="post" style="max-width:460px"><h1>Track your order</h1>
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="c">Order code</label><input id="c" type="text" name="code" placeholder="DS-XXXXXX" required>
+<label for="e">Email you ordered with</label><input id="e" type="email" name="email" required>
+<button class="btn" style="margin-top:16px">Open my order</button></form>{% endblock %}

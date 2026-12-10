@@ -1,0 +1,13 @@
+{% extends "_base.html" %}{% block nav %}{% include "_admin_nav.html" %}{% endblock %}{% block body %}
+<h1>Orders</h1>
+<p style="display:flex;flex-wrap:wrap;gap:8px">
+<a class="btn small {{ '' if flt=='open' else 'ghost' }}" href="?status=open">Open ({{ counts.awaiting_payment + counts.pending_review + counts.paid }})</a>
+{% for k,v in STATUS.items() %}<a class="btn small {{ '' if flt==k else 'ghost' }}" href="?status={{ k }}">{{ v[0] }} ({{ counts[k] }})</a>{% endfor %}
+<a class="btn small {{ '' if flt=='all' else 'ghost' }}" href="?status=all">All</a></p>
+<div class="panel" style="padding:8px 14px;overflow-x:auto"><table>
+<tr><th>Order</th><th>Plan</th><th>Amount</th><th>Buyer</th><th>Status</th><th>Updated</th></tr>
+{% for r in rows %}<tr><td><a href="{{ ADMIN }}/o/{{ r.code }}"><b>{{ r.code }}</b></a>{% if r.unread_admin %} <span class="pill st-pending_review">new</span>{% endif %}</td>
+<td>{{ r.product_name }}</td><td>{{ r.amount }}<div class="hint">{{ METHODS[r.method][0] }}</div></td>
+<td>{{ r.buyer_name }}<div class="hint">{{ r.email }}</div></td><td><span class="pill st-{{ r.status }}">{{ STATUS[r.status][0] }}</span></td><td class="hint">{{ r.updated_at|local }}</td></tr>
+{% else %}<tr><td colspan="6" class="hint">No orders here yet. Share your shop link to get the first one.</td></tr>{% endfor %}
+</table></div>{% endblock %}

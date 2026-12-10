@@ -1,0 +1,18 @@
+{% extends "_base.html" %}{% block nav %}{% include "_admin_nav.html" %}{% endblock %}
+{% block head %}<style>.pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}</style>{% endblock %}
+{% block body %}<h1>Payment methods</h1><p class="hint">Buyers see these on their order page after ordering. You confirm each payment yourself.</p>
+<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="pg">
+{% for m,d in pay.items() %}<div class="panel"><h2 style="font-size:20px">{{ d.label }} <span class="hint" style="font-size:14px">{{ d.region }}</span></h2>
+<label><input type="checkbox" name="{{ m }}_on" value="1" {% if d.on %}checked{% endif %}> Show this method</label>
+<label>Account name</label><input type="text" name="{{ m }}_name" value="{{ d.name }}">
+<label>{% if m=='paypal' %}PayPal email or paypal.me link{% else %}Number / account no.{% endif %}</label><input type="text" name="{{ m }}_number" value="{{ d.number }}">
+<label>Note for buyers</label><input type="text" name="{{ m }}_note" value="{{ d.note }}" placeholder="{% if m=='paypal' %}Send as Friends and Family{% else %}Optional{% endif %}">
+<label>QR code image</label>{% if d.qr %}<img src="/qr/{{ m }}" alt="" style="max-width:120px;display:block;margin-bottom:6px"><label class="hint"><input type="checkbox" name="{{ m }}_qr_clear" value="1"> Remove QR</label>{% endif %}
+<input type="file" name="{{ m }}_qr" accept="image/*"></div>{% endfor %}
+</div>
+<div class="panel" style="margin-top:16px"><h2 style="font-size:20px">Discord order notices</h2>
+<label>Channel ID</label><input type="text" name="discord_channel" value="{{ channel }}" placeholder="Right-click the channel → Copy Channel ID">
+<p class="hint">Uses your bot. Notices only say the order code, plan and amount; buyer details stay here.</p></div>
+<button class="btn gold" style="margin-top:16px">Save payment settings</button></form>
+<form method="post" action="{{ ADMIN }}/settings/test" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost small">Send a test notice to Discord</button></form>
+{% endblock %}

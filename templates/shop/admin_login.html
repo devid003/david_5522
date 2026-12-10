@@ -1,0 +1,5 @@
+{% extends "_base.html" %}{% block nav %}{% endblock %}{% block body %}
+<form class="panel" method="post" style="max-width:420px"><h1>Owner login</h1>
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+<input type="hidden" name="csrf" value="{{ csrf }}"><label for="p">Password</label><input id="p" type="password" name="password" required autocomplete="current-password">
+<p class="hint">Same password as your main dashboard.</p><button class="btn">Log in</button></form>{% endblock %}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{{ shop_name }}{% endblock %}</title>
+<link rel="icon" href="/logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0F3B34;--ink2:#165247;--brass:#D9A520;--paper:#F4F6F5;--card:#fff;--text:#17201E;--muted:#5E6B68;--line:#DCE3E0;--ok:#1E7A4C;--warn:#9A6A00;--err:#B3261E}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--text);font:16px/1.55 Figtree,system-ui,sans-serif}
+a{color:var(--ink2)}h1,h2,h3{font-family:"Bricolage Grotesque",Figtree,sans-serif;line-height:1.12;margin:0 0 .5em;letter-spacing:-.01em}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header.top{background:var(--ink);color:#fff}
+header.top .wrap{display:flex;align-items:center;gap:14px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font:800 20px "Bricolage Grotesque",sans-serif}
+.brand img{width:34px;height:34px}
+header.top nav{margin-left:auto;display:flex;gap:18px}header.top nav a{color:#D7E4E0;text-decoration:none;font-weight:600}
+header.top nav a:hover{color:#fff}
+main{padding:32px 0 64px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;padding:12px 18px;font:600 15px Figtree,sans-serif;cursor:pointer;text-decoration:none;background:var(--ink);color:#fff}
+.btn:hover{background:var(--ink2)}.btn.gold{background:var(--brass);color:#1d1600}.btn.gold:hover{background:#c99512}
+.btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}.btn.small{padding:8px 12px;font-size:14px}
+.btn.red{background:var(--err)}
+:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input[type=text],input[type=email],input[type=password],input[type=number],select,textarea{width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;font:inherit;background:#fff;color:var(--text)}
+input:focus,select:focus,textarea:focus{border-color:var(--ink2);outline:none}
+.hint{color:var(--muted);font-size:14px}
+.flash{padding:12px 14px;border-radius:10px;margin-bottom:18px;font-weight:500}
+.flash.ok{background:#E3F3EA;color:#14532f}.flash.err{background:#FBE7E5;color:#7d1a14}.flash.warn{background:#FFF4D6;color:#6b4a00}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600;background:#E8EEEC;color:var(--ink)}
+.st-awaiting_payment{background:#FFF4D6;color:#6b4a00}.st-pending_review{background:#E5EEFB;color:#1d3f7a}
+.st-paid{background:#E3F3EA;color:#14532f}.st-completed{background:var(--ink);color:#fff}
+.st-rejected{background:#FBE7E5;color:#7d1a14}.st-cancelled{background:#ECECEC;color:#555}
+footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--muted);font-weight:600}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/logo.svg" alt="">{{ shop_name }}</a>
+<nav>{% block nav %}<a href="/#plans">Plans</a><a href="/#how">How it works</a><a href="/track">Track order</a>{% endblock %}</nav>
+</div></header>
+<main><div class="wrap">
+{% if flash %}<div class="flash {{ flash[0] }}" role="status">{{ flash[1] }}</div>{% endif %}
+{% block body %}{% endblock %}
+</div></main>
+<footer><div class="wrap">{{ shop_name }} is an independent reseller and is not affiliated with Canva, OpenAI, Anthropic or Google. We never ask for your password or card number.</div></footer>
+</body></html>

@@ -1,0 +1,36 @@
+{% extends "_base.html" %}{% block title %}{{ p.name }} · {{ shop_name }}{% endblock %}
+{% block head %}<style>.cols{display:grid;grid-template-columns:.85fr 1.15fr;gap:24px}.big{font:800 40px "Bricolage Grotesque";color:var(--ink)}
+.opt{display:flex;gap:10px;align-items:flex-start;border:1.5px solid var(--line);border-radius:10px;padding:12px;margin:8px 0;font-weight:500;cursor:pointer}
+.opt:has(input:checked){border-color:var(--ink);background:#EEF4F2}.opt input{margin-top:4px}
+@media(max-width:820px){.cols{grid-template-columns:1fr}}</style>{% endblock %}
+{% block body %}
+<p><a href="/#plans">← All plans</a></p>
+<div class="cols">
+ <div class="panel" style="border-top:5px solid {{ p.color }}">
+  <h1>{{ p.name }}</h1><div class="hint">{{ p.plan }} · {{ p.duration }}</div>
+  <div class="big">{{ p.price_php|peso }}</div>{% if p.price_usd %}<div class="hint">${{ p.price_usd }} if you pay with PayPal</div>{% endif %}
+  <p>{{ p.description }}</p>
+  <p class="hint">Delivery: {% if p.delivery=='invite' %}an invite to your own email.{% elif p.delivery=='own' %}we activate the plan on your own account.{% else %}your own account or a team / family invite, your choice.{% endif %}
+  We never ask for your password in a form. Anything else we need, we'll ask in your order ticket.</p>
+ </div>
+ <form class="panel" method="post" action="/order">
+  <h2>Your order</h2>
+  {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="product_id" value="{{ p.id }}">
+  <label for="n">Your name</label><input id="n" type="text" name="buyer_name" required maxlength="120" value="{{ form.buyer_name or '' }}" autocomplete="name">
+  <label for="e">Email for the account</label><input id="e" type="email" name="email" required maxlength="200" value="{{ form.email or '' }}" autocomplete="email">
+  <div class="hint">The invite or upgrade goes to this email.</div>
+  <label for="c">Messenger, Discord or phone (optional)</label><input id="c" type="text" name="contact" maxlength="200" value="{{ form.contact or '' }}">
+  {% if p.delivery=='both' %}<label>How do you want it?</label>
+   {% for k,v in DELIVERY.items() %}<label class="opt"><input type="radio" name="delivery" value="{{ k }}" {% if form.delivery==k or (not form.delivery and loop.first) %}checked{% endif %}>{{ v }}</label>{% endfor %}
+  {% endif %}
+  <label>Pay with</label>
+  {% for m,d in pay.items() if d.on %}{% if m!='paypal' or p.price_usd %}
+   <label class="opt"><input type="radio" name="method" value="{{ m }}" required {% if form.method==m %}checked{% endif %}><span><b>{{ d.label }}</b> <span class="hint">· {{ d.region }} · {% if m=='paypal' %}${{ p.price_usd }}{% else %}{{ p.price_php|peso }}{% endif %}</span></span></label>
+  {% endif %}{% endfor %}
+  <label for="no">Note (optional)</label><textarea id="no" name="notes" rows="2" maxlength="1000">{{ form.notes or '' }}</textarea>
+  <label class="opt" style="font-weight:400"><input type="checkbox" name="agree" value="1" required>I'll pay the exact amount and upload my receipt. Activation happens after the payment is confirmed.</label>
+  <button class="btn gold" style="width:100%;margin-top:10px">Place order and see payment details</button>
+ </form>
+</div>
+{% endblock %}

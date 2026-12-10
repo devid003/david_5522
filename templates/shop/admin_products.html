@@ -1,0 +1,22 @@
+{% extends "_base.html" %}{% block nav %}{% include "_admin_nav.html" %}{% endblock %}
+{% block head %}<style>.pf{display:grid;grid-template-columns:repeat(4,1fr);gap:0 12px}.pf .w2{grid-column:span 2}.pf .w4{grid-column:1/-1}
+details{margin-bottom:12px}summary{cursor:pointer;font-weight:700;padding:4px 0}@media(max-width:700px){.pf{grid-template-columns:1fr 1fr}}</style>{% endblock %}
+{% block body %}<h1>Plans and prices</h1><p class="hint">Edit prices any time. Turned-off plans are hidden from the shop. Plans in the same group show together.</p>
+{% macro pform(p) %}
+<form method="post" action="{{ ADMIN }}/products/save" class="pf"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id if p else '' }}">
+<div class="w2"><label>Name</label><input type="text" name="name" value="{{ p.name if p else '' }}" required></div>
+<div><label>Group</label><input type="text" name="brand" value="{{ p.brand if p else '' }}" placeholder="ChatGPT"></div>
+<div><label>Plan label</label><input type="text" name="plan" value="{{ p.plan if p else '' }}"></div>
+<div><label>Duration</label><input type="text" name="duration" value="{{ p.duration if p else '1 month' }}"></div>
+<div><label>Price ₱</label><input type="number" min="0" name="price_php" value="{{ p.price_php if p else '' }}"></div>
+<div><label>Price $ (PayPal)</label><input type="text" name="price_usd" value="{{ p.price_usd if p else '' }}" placeholder="blank = no PayPal"></div>
+<div><label>Delivery</label><select name="delivery">{% for k,v in [('own','Upgrade own account'),('invite','Invite'),('both','Buyer chooses')] %}<option value="{{ k }}" {% if p and p.delivery==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+<div class="w4"><label>Description</label><textarea name="description" rows="2">{{ p.description if p else '' }}</textarea></div>
+<div><label>Color</label><input type="color" name="color" value="{{ p.color if p else '#1F6F5C' }}"></div>
+<div><label>Order</label><input type="number" name="sort" value="{{ p.sort if p else 0 }}"></div>
+<div><label><input type="checkbox" name="active" value="1" {% if not p or p.active %}checked{% endif %}> On sale</label></div>
+<div style="display:flex;gap:8px;align-items:end;padding-bottom:2px"><button class="btn small" name="action" value="save">Save</button>{% if p %}<button class="btn small ghost" name="action" value="delete" onclick="return confirm('Delete this plan?')">Delete</button>{% endif %}</div>
+</form>{% endmacro %}
+<div class="panel" style="margin-bottom:18px"><details><summary>Add a plan</summary>{{ pform(None) }}</details></div>
+{% for p in products %}<div class="panel" style="margin-bottom:12px"><details><summary>{{ p.name }} · {{ p.duration }} · {{ p.price_php|peso }}{% if not p.active %} <span class="pill st-cancelled">off</span>{% endif %}</summary>{{ pform(p) }}</details></div>{% endfor %}
+{% endblock %}

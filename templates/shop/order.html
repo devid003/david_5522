@@ -1,0 +1,72 @@
+{% extends "_base.html" %}{% block title %}Order {{ o.code }} · {{ shop_name }}{% endblock %}
+{% block nav %}{% if admin %}<a href="{{ ADMIN }}">Orders</a><a href="{{ ADMIN }}/products">Plans</a><a href="{{ ADMIN }}/settings">Payments</a>{% else %}{{ super() }}{% endif %}{% endblock %}
+{% block head %}<style>.cols{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0}.kv dt{color:var(--muted)}.kv dd{margin:0;font-weight:600;word-break:break-word}
+.payto{background:var(--ink);color:#fff;border-radius:14px;padding:20px;margin-top:16px}.payto .num{font:800 28px "Bricolage Grotesque";letter-spacing:.02em}
+.payto .amt{color:var(--brass);font:800 24px "Bricolage Grotesque"}.payto img{max-width:220px;border-radius:10px;background:#fff;padding:8px;margin-top:10px}
+.chat{display:flex;flex-direction:column;gap:10px;max-height:460px;overflow:auto;padding:4px}
+.m{max-width:85%;padding:10px 13px;border-radius:12px;white-space:pre-wrap;word-break:break-word}
+.m small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.m.buyer{background:#EEF4F2;align-self:{{ 'flex-start' if admin else 'flex-end' }}}
+.m.owner{background:#FFF4D6;align-self:{{ 'flex-end' if admin else 'flex-start' }}}
+.m.system{background:transparent;color:var(--muted);font-size:14px;align-self:center;text-align:center}
+.receipt{max-width:100%;border-radius:10px;border:1px solid var(--line)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+@media(max-width:820px){.cols{grid-template-columns:1fr}}</style>{% endblock %}
+{% block body %}
+<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:6px">
+ <h1 style="margin:0">Order {{ o.code }}</h1><span class="pill st-{{ o.status }}">{{ STATUS[o.status][0] }}</span></div>
+<p class="hint">{{ STATUS[o.status][1] }}{% if not admin %} Bookmark this page: it's your ticket for this order.{% endif %}</p>
+<div class="cols">
+ <div>
+  <div class="panel"><h2 style="font-size:20px">{{ o.product_name }}</h2>
+   <dl class="kv"><dt>Amount</dt><dd>{{ o.amount }}</dd><dt>Pay with</dt><dd>{{ METHODS[o.method][0] }}</dd>
+   <dt>Delivery</dt><dd>{{ DELIVERY.get(o.delivery, o.delivery) }}</dd><dt>Name</dt><dd>{{ o.buyer_name }}</dd>
+   <dt>Email</dt><dd>{{ o.email }}</dd>{% if o.contact %}<dt>Contact</dt><dd>{{ o.contact }}</dd>{% endif %}
+   <dt>Placed</dt><dd>{{ o.created_at|local }}</dd>{% if o.reference %}<dt>Reference</dt><dd>{{ o.reference }}</dd>{% endif %}</dl>
+   {% if o.status in ('awaiting_payment','rejected') and pm and not admin %}
+   <div class="payto"><div>Send exactly</div><div class="amt">{{ o.amount }}</div>
+    <div style="margin-top:10px">to {{ pm.label }}{% if pm.name %} · {{ pm.name }}{% endif %}</div>
+    {% if pm.number %}<div class="num">{{ pm.number }}</div>{% endif %}
+    {% if pm.qr %}<img src="/qr/{{ o.method }}" alt="{{ pm.label }} QR code">{% endif %}
+    {% if pm.note %}<p style="margin:10px 0 0;color:#D7E4E0">{{ pm.note }}</p>{% endif %}
+    {% if not pm.number and not pm.qr %}<p>Payment details will be posted in the chat shortly.</p>{% endif %}
+    <p style="margin:10px 0 0;color:#D7E4E0">Put <b>{{ o.code }}</b> in the payment message if your app allows it.</p></div>
+   {% endif %}
+  </div>
+  {% if not admin and o.status in ('awaiting_payment','rejected','pending_review') %}
+  <form class="panel" style="margin-top:16px" method="post" action="/o/{{ o.code }}/receipt" enctype="multipart/form-data">
+   <h2 style="font-size:20px">{% if o.status=='pending_review' %}Send another receipt{% else %}I've paid{% endif %}</h2>
+   <input type="hidden" name="csrf" value="{{ csrf }}">
+   <label for="r">Reference number</label><input id="r" type="text" name="reference" maxlength="120" value="{{ o.reference }}">
+   <label for="f">Receipt screenshot</label><input id="f" type="file" name="receipt" accept="image/*">
+   <button class="btn gold" style="margin-top:14px">Send payment proof</button></form>
+  {% endif %}
+  {% if admin %}
+  <div class="panel" style="margin-top:16px"><h2 style="font-size:20px">Payment proof</h2>
+   {% if o.receipt %}<a href="/o/{{ o.code }}/receipt.img" target="_blank"><img class="receipt" src="/o/{{ o.code }}/receipt.img" alt="Receipt for {{ o.code }}"></a>{% else %}<p class="hint">No screenshot yet.</p>{% endif %}
+  </div>{% endif %}
+ </div>
+ <div class="panel" id="chat"><h2 style="font-size:20px">Ticket</h2>
+  <div class="chat" id="msgs">{% for m in msgs %}<div class="m {{ m.sender }}">{% if m.sender=='owner' and not admin %}<b>{{ shop_name }}</b><br>{% elif m.sender=='buyer' and admin %}<b>{{ o.buyer_name }}</b><br>{% endif %}{{ m.body }}<small>{{ m.created_at|local }}</small></div>{% endfor %}</div>
+  <form method="post" action="{% if admin %}{{ ADMIN }}/o/{{ o.code }}/action{% else %}/o/{{ o.code }}/message{% endif %}" style="margin-top:12px">
+   <input type="hidden" name="csrf" value="{{ csrf }}">
+   <label for="b" style="margin-top:0">{% if admin %}Reply to buyer{% else %}Message us{% endif %}</label>
+   <textarea id="b" name="body" rows="3" maxlength="2000" placeholder="{% if admin %}Optional note sent with a status change{% else %}Questions about your order go here. Never send passwords.{% endif %}"></textarea>
+   {% if admin %}<div class="acts"><button class="btn small" name="action" value="message">Send reply</button>
+    <button class="btn small gold" name="action" value="paid">Mark paid</button>
+    <button class="btn small" name="action" value="completed">Mark completed</button>
+    <button class="btn small ghost" name="action" value="rejected">Payment not found</button>
+    <button class="btn small ghost" name="action" value="awaiting_payment">Back to waiting</button>
+    <button class="btn small red" name="action" value="cancelled">Cancel order</button></div>
+   {% else %}<button class="btn" style="margin-top:10px">Send message</button>{% endif %}
+  </form>
+ </div>
+</div>
+<script>
+(function(){var box=document.getElementById('msgs');box.scrollTop=box.scrollHeight;
+{% if not admin %}var n={{ msgs|length }},st='{{ o.status }}';
+setInterval(function(){if(document.hidden||document.activeElement&&document.activeElement.id==='b'&&document.activeElement.value)return;
+fetch('/o/{{ o.code }}/status.json',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){if(d.ok&&(d.count!==n||d.status!==st))location.reload()}).catch(function(){})},15000);{% endif %}})();
+</script>
+{% endblock %}
