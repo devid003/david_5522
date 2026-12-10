@@ -6332,8 +6332,10 @@ async def prompt_cooldown_save(request):
     amount = int(raw) if raw.isdigit() else 0
     amount = min(amount, 24 * 3600 * 366 // unit)
     await run(db.set_setting, "prompt_cooldown_secs", str(amount * unit))
+    for k in (await run(db.settings_with_prefix, "pcd:")):   # same cooldown for everyone
+        await run(db.set_setting, k, "")
     await run(db.set_setting, "prompt_cooldown_unit", str(form.get("unit") or "hours"))
-    flash(request, f"Prompt cooldown: members wait {amount} {form.get('unit')} between prompts." if amount
+    flash(request, f"Prompt cooldown: every member waits {amount} {form.get('unit')} between prompts." if amount
           else "Prompt cooldown off: members can get prompts any time.")
     return redirect("/prompts")
 
