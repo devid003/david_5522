@@ -138,6 +138,8 @@ async def _channel(bot, gid: int):
             ch = await bot.fetch_channel(cid)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return None
+    if getattr(getattr(ch, "guild", None), "id", gid) != gid:
+        return None   # never post one server's invites into another server
     return ch
 
 
@@ -167,6 +169,8 @@ async def log_event(bot, guild, kind: str, member_id: int, member_name: str, typ
             ch = await bot.fetch_channel(cid)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return
+    if getattr(getattr(ch, "guild", None), "id", guild.id) != guild.id:
+        return   # never post one server's invites into another server
     color = {"SUBMITTED": 0x3B82F6, "REJECTED": 0xD9483B, "APPROVED": 0x1F9D4D, "BLOCKED": 0xD9483B}.get(kind, 0x64748B)
     e = discord.Embed(title=f"INVITE \u2014 {kind}", color=color, timestamp=discord.utils.utcnow())
     e.add_field(name="Member Information", value=_member_block(guild, member_id, member_name), inline=False)

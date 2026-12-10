@@ -3616,6 +3616,15 @@ async def security_page_v2(request):
             "tag_ban_action": await run(db.get_setting, f"tag_ban_action:{s.guild_id}", "kick"),
             "tag_ban_dm": await run(db.get_setting, f"tag_ban_dm:{s.guild_id}", "You have been removed from {server} because your Discord Server Tag ({tag}) is not allowed."),
             "is_gateway": bool(await run(db.get_setting, f"vrf_gatecom:{s.guild_id}", "")),
+            # These were only filled on the old Security page, so the live page showed them empty
+            # and saving there wiped them.
+            "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
+            "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
+            "inv_on": (await run(db.get_setting, f"inviter_on:{s.guild_id}", "1")) == "1",
+            "inv_channel": await run(db.get_setting, f"inviter_channel:{s.guild_id}", ""),
+            "inv_log": await run(db.get_setting, f"inviter_log_channel:{s.guild_id}", ""),
+            "inv_hours": await run(db.get_setting, f"inviter_board_hours:{s.guild_id}", "24") or "24",
+            "inv_top": await run(inviters.top, s.guild_id, 0, 5),
         })
     ctx = await _security_lists(request)
     import verify as _vrf
@@ -3632,6 +3641,9 @@ async def security_page_v2(request):
         "intent_ok": security.members_intent_ok(),
         "online": _bot_online(),
         "vrf_waiting": vrf_waiting,
+        "invites": await run(inviters.recent, 0, 100),
+        "names": {s["id"]: s["name"] for s in servers},
+        "tz": TZ_LABEL,
         "notify": [{"id": s["id"], "name": s["name"], "joined": s.get("joined"),
                     "options": s.get("options") or [],
                     "gate": await run(db.get_setting, f"gate_log:{s['id']}", ""),
