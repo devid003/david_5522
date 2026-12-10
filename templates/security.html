@@ -227,6 +227,16 @@
         <form method="post" action="/security/rejoin-reset" class="inline" style="margin-top:6px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}"><button class="btn sm" onclick="return confirm('Let everyone on this list rejoin now?')">Reset all</button></form>
       </details>
       {% endif %}
+      {% if s.rejoin_history %}
+      <details style="flex-basis:100%;margin-top:6px">
+        <summary class="small"><b>📜 Cooldown history ({{ s.rejoin_history|length }})</b></summary>
+        <table style="width:100%;margin-top:6px"><tr><th class="small">Time</th><th class="small">What</th><th class="small">Member</th><th class="small">Details</th></tr>
+        {% for h in s.rejoin_history[:100] %}<tr><td class="small">{{ h.t|local if h.t else '' }}</td>
+          <td class="small">{% if h.k == 'reset' %}✅ Cooldown reset{% else %}⏳ Put on cooldown{% endif %}</td>
+          <td>{{ h.n or h.u }}{% if h.u %}<div class="small muted">{{ h.u }}</div>{% endif %}</td><td class="small muted">{{ h.d }}</td></tr>
+        {% endfor %}</table>
+      </details>
+      {% endif %}
       <form method="post" action="/security/dupe-block" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center" title="Blocks a new member whose verify link is opened in the same browser another account in this server already used. Same device and same network stay as flags only.">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.dupe_block }}> Auto-block same browser</label>

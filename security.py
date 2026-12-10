@@ -1247,6 +1247,8 @@ async def on_member_join(member: discord.Member):
                 join_id = await run(db.add_join, guild.id, member.id, str(member), avatar, created,
                                     ", ".join(flags + [f"Rejoined within {hours}h", dm]), "rejoin_blocked")
                 await sync_join_report(join_id)
+                await run(db.log_rejoin, guild.id, "cooldown", member.id, str(member),
+                          f"Wait {hours}h, can rejoin {wait_until.strftime('%Y-%m-%d %H:%M')} UTC ({dm})")
                 e = discord.Embed(title="\u23f3 Rejoin blocked: wait 24 hours" if hours == 24 else f"\u23f3 Rejoin blocked: wait {hours} hours",
                                   color=0x8A6D00)
                 e.add_field(name="Member", value=f"{member.mention}\n`{member}`", inline=True)

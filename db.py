@@ -2558,9 +2558,37 @@ def _rejoin_reset_at(guild_id: int, user_id: int):
     return best
 
 
-def reset_rejoin_cooldown(guild_id: int, user_id: int | None = None) -> None:
+def reset_rejoin_cooldown(guild_id: int, user_id: int | None = None, name: str = "") -> None:
     key = f"rejoin_reset:{guild_id}:{user_id}" if user_id else f"rejoin_reset_all:{guild_id}"
     set_setting(key, utcnow().isoformat())
+    log_rejoin(guild_id, "reset", user_id or 0, name or ("Everyone" if not user_id else ""), "Reset to 0 by owner")
+
+
+def log_rejoin(guild_id: int, kind: str, user_id: int, name: str, detail: str = "") -> None:
+    """History of rejoin cooldowns (kind 'cooldown') and resets (kind 'reset'), newest first, last 200."""
+    import json
+    key = f"rejoin_log:{guild_id}"
+    try:
+        items = json.loads(get_setting(key, "[]") or "[]")
+    except ValueError:
+        items = []
+    items.insert(0, {"t": utcnow().isoformat(), "k": kind, "u": str(user_id or ""), "n": (name or "")[:80],
+                     "d": (detail or "")[:120]})
+    set_setting(key, json.dumps(items[:200]))
+
+
+def rejoin_history(guild_id: int) -> list[dict]:
+    import json
+    try:
+        items = json.loads(get_setting(f"rejoin_log:{guild_id}", "[]") or "[]")
+    except ValueError:
+        return []
+    for i in items:
+        try:
+            i["t"] = dt.datetime.fromisoformat(i["t"])
+        except (KeyError, ValueError):
+            i["t"] = None
+    return items
 
 
 def rejoin_cooldowns(guild_id: int, hours: float = 24) -> list[dict]:

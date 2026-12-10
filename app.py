@@ -3697,6 +3697,7 @@ async def security_page_v2(request):
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
             "rejoin_list": await run(db.rejoin_cooldowns, s.guild_id,
                                      int(await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or 24)),
+            "rejoin_history": await run(db.rejoin_history, s.guild_id),
             "inv_on": (await run(db.get_setting, f"inviter_on:{s.guild_id}", "1")) == "1",
             "inv_channel": await run(db.get_setting, f"inviter_channel:{s.guild_id}", ""),
             "inv_log": await run(db.get_setting, f"inviter_log_channel:{s.guild_id}", ""),
@@ -6109,7 +6110,7 @@ async def security_rejoin_reset(request):
     gid = parse_id(form.get("guild_id")) or 0
     uid = parse_id(form.get("user_id"))
     name = str(form.get("name") or uid or "")[:80]
-    await run(db.reset_rejoin_cooldown, gid, uid or None)
+    await run(db.reset_rejoin_cooldown, gid, uid or None, name if uid else "")
     flash(request, f"Cooldown reset: {name} can rejoin now." if uid else "All rejoin cooldowns reset: everyone can rejoin now.")
     return redirect("/security")
 
