@@ -39,6 +39,12 @@
         <ul class="vlist">
           <li>Your contacts, photos, files, messages or location</li>
         </ul>
+        {% if ask_inviter %}
+        <label for="inviter" class="small" style="display:block;margin:14px 0 6px"><b>Who invited you?</b> Their Discord username or user ID</label>
+        <input id="inviter" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. david_5522" required
+               style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:inherit;font:inherit;margin:0 0 6px">
+        <p class="small" id="inv-msg" role="alert" style="margin:0 0 12px;color:#ff9b94"></p>
+        {% endif %}
         <button class="btn primary" id="go" style="width:100%;justify-content:center;padding:11px">Verify my device</button>
       </div>
       <div id="s-wait" class="vstate"><p><span class="spin"></span>Checking your device...</p></div>
@@ -75,6 +81,8 @@
       return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : ''; } catch (e) { return ''; }
   }
   $('go').addEventListener('click', function () {
+    var inv = $('inviter'), invMsg = $('inv-msg');
+    if (inv && inv.value.trim().length < 2) { invMsg.textContent = 'Type the Discord username or ID of the person who invited you.'; inv.focus(); return; }
     show('s-wait');
     var fp = {
       platform: navigator.platform || '', tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''),
@@ -82,10 +90,12 @@
       depth: screen.colorDepth, ratio: window.devicePixelRatio, cores: navigator.hardwareConcurrency || '',
       mem: navigator.deviceMemory || '', touch: navigator.maxTouchPoints || 0, canvas: canvasHash(), gpu: gpu()
     };
+    if (inv) fp.inviter = inv.value.trim();
     fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fp) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j.ok) { $('code').textContent = j.code; show('s-ok'); }
+        else if (j.retry) { show('s-start'); var m2 = $('inv-msg'); if (m2) { m2.textContent = j.msg; } else { alert(j.msg); } }
         else { $('bad-msg').textContent = j.msg || 'Something went wrong.'; show('s-bad'); }
       })
       .catch(function () { $('bad-msg').textContent = 'Could not reach the server. Check your connection and try again.'; show('s-bad'); });

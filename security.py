@@ -27,6 +27,7 @@ import discord
 from zoneinfo import ZoneInfo
 
 import db
+import inviters
 import discord_bot
 from discord_bot import bot
 
@@ -1008,7 +1009,11 @@ async def decide(join_id: int, action: str, reason: str = "", dm: bool = False) 
             back = await restore_roles(member)
             await send_welcome(guild, member)
             await run(db.set_join_status, join_id, "approved")
-            await notify(guild, discord.Embed(description=f"\u2705 **{name}** was approved.", color=0x12805A))
+            inv = await run(inviters.mark_approved, join_id)
+            note = f" (invited by {inv.inviter_name})" if inv else ""
+            await notify(guild, discord.Embed(description=f"\u2705 **{name}** was approved{note}.", color=0x12805A))
+            if inv:
+                asyncio.create_task(inviters.announce(bot, guild, inv))
             await sync_join_report(join_id)
             extra = f" Gave back: {', '.join(back)}." if back else ""
             return f"\u2705 {name} approved. They can see the server now.{extra}"

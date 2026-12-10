@@ -49,6 +49,7 @@ import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> red
 import ai_voice  # noqa: E402,F401  (AI voice assistant: /ai, /aileave, /voicecheck)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
+import inviters  # noqa: E402  (who invited whom + Top inviters leaderboard)
 import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
@@ -95,7 +96,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -2778,6 +2779,10 @@ async def security_page(request):
             "role_ok": bool(role and me and me.top_role > role),
             "phone": security.phone_required(guild) if guild else False,
             "options": [(c.id, c.name) for c in guild.text_channels] if guild else [],
+            "inv_on": (await run(db.get_setting, f"inviter_on:{s.guild_id}", "1")) == "1",
+            "inv_channel": await run(db.get_setting, f"inviter_channel:{s.guild_id}", ""),
+            "inv_hours": await run(db.get_setting, f"inviter_board_hours:{s.guild_id}", "24") or "24",
+            "inv_top": await run(inviters.top, s.guild_id, 0, 5),
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
         })
@@ -2790,11 +2795,29 @@ async def security_page(request):
         "names": {s["id"]: s["name"] for s in servers},
         "pending": pending,
         "history": history,
+        "invites": await run(inviters.recent, 0, 100),
         "intent_ok": security.members_intent_ok(),
         "online": _bot_online(),
         "tz": TZ_LABEL,
     }
     return templates.TemplateResponse(request=request, name="security.html", context=ctx)
+
+
+async def security_inviters(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    if form.get("action") == "post":
+        g = discord_bot.bot.get_guild(gid) if discord_bot.bot.is_ready() else None
+        flash(request, await inviters.post_board(discord_bot.bot, g) if g else "The bot is offline.")
+        return redirect("/security")
+    await run(db.set_setting, f"inviter_on:{gid}", "1" if form.get("on") == "1" else "0")
+    await run(db.set_setting, f"inviter_channel:{gid}", str(parse_id(form.get("channel")) or ""))
+    raw = str(form.get("hours") or "24")
+    await run(db.set_setting, f"inviter_board_hours:{gid}", str(max(0, min(168, int(raw)))) if raw.isdigit() else "24")
+    flash(request, "Saved the inviter settings.")
+    return redirect("/security")
 
 
 async def _approved_guild(form):
@@ -3791,6 +3814,7 @@ async def verify_page(request):
     guild = discord_bot.bot.get_guild(req.guild_id) if req else None
     resp = templates.TemplateResponse(request=request, name="device_verify.html", context={
         "valid": req is not None, "server": guild.name if guild else "the server",
+        "ask_inviter": bool(req) and await run(inviters.enabled, req.guild_id),
     })
     if not request.cookies.get("dbv"):
         resp.set_cookie("dbv", secrets.token_urlsafe(24), max_age=60 * 60 * 24 * 730,
@@ -3808,9 +3832,27 @@ async def verify_submit(request):
             raise ValueError
     except ValueError:
         return JSONResponse({"ok": False, "msg": "Bad request."}, status_code=400)
+    typed = str(fp.pop("inviter", "") or "").strip()[:100]
+    token = request.path_params.get("token", "")
+    req = await run(security.join_for_token_sync, token)
+    inviter = None
+    if req is not None and await run(inviters.enabled, req.guild_id):
+        guild = discord_bot.bot.get_guild(req.guild_id)
+        if guild is None:
+            return JSONResponse({"ok": False, "retry": True, "msg": "The bot is restarting. Try again in a minute."})
+        inviter, why = inviters.resolve(guild, typed)
+        if inviter is None:
+            return JSONResponse({"ok": False, "retry": True, "msg": why}, headers={"Cache-Control": "no-store"})
+        if inviter.id == req.user_id:
+            return JSONResponse({"ok": False, "retry": True, "msg": "You can't put yourself. Type who invited you."})
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
-    result = await security.check_device(request.path_params.get("token", ""), request.cookies.get("dbv", ""),
+    result = await security.check_device(token, request.cookies.get("dbv", ""),
                                          fp, ip, request.headers.get("user-agent", "")[:400])
+    if inviter is not None and req is not None:
+        await run(inviters.record, req.guild_id, req.id, req.user_id, req.username, inviter, typed)
+        fresh = await run(db.get_join, req.id)
+        flags = [f for f in ((fresh or req).flags or "").split(", ") if f and not f.startswith("Invited by")]
+        await run(db.set_join_flags, req.id, ", ".join(flags + [f"Invited by {inviter}"]))
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -7678,6 +7720,7 @@ async def lifespan(app):
     clipping_task = asyncio.create_task(clipping_monitor.monitor(db, discord_bot.bot)) if run_discord_bot else None
     rules_task = asyncio.create_task(_whop_rules_auto_poster()) if run_discord_bot else None
     clipfinder_task = asyncio.create_task(clipfinder.monitor()) if run_discord_bot else None
+    inviter_task = asyncio.create_task(inviters.board_loop(discord_bot.bot)) if run_discord_bot else None
     if run_discord_bot:
         task = asyncio.create_task(discord_bot.start_with_backoff())
         task.add_done_callback(lambda t: t.cancelled() or (t.exception() and log.error("Bot stopped: %r", t.exception())))
@@ -7688,6 +7731,8 @@ async def lifespan(app):
     yield
     if clipfinder_task is not None:
         clipfinder_task.cancel()
+    if inviter_task is not None:
+        inviter_task.cancel()
     if rules_task is not None:
         rules_task.cancel()
         try: await rules_task
@@ -7845,6 +7890,7 @@ app = Starlette(
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/rejoin-limit", security_rejoin_limit, methods=["POST"]),
+        Route("/security/inviters", security_inviters, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
         Route("/helpers", helpers_page),
         Route("/helpers/save", helpers_save, methods=["POST"]),

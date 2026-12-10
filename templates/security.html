@@ -198,6 +198,15 @@
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <input type="hidden" name="on" value="{{ '0' if s.phone else '1' }}"><button class="btn">{{ 'Stop requiring phone' if s.phone else 'Require verified phone' }}</button>
       </form>{% endif %}
+      <form method="post" action="/security/inviters" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%" title="Ask new members who invited them, announce approved invites and post a Top inviters board">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
+        <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.inv_on }}> Ask "Who invited you?"</label>
+        <select name="channel" aria-label="Inviter announcements and leaderboard channel"><option value="">No announcements</option>{% for cid, cname in s.options %}<option value="{{ cid }}" {{ 'selected' if s.inv_channel == cid|string }}>#{{ cname }}</option>{% endfor %}</select>
+        <span class="small muted">Top inviters every</span><input type="number" name="hours" min="0" max="168" value="{{ s.inv_hours }}" style="width:60px" aria-label="Leaderboard every N hours (0 = never)"><span class="small muted">h</span>
+        <button class="btn sm">Save</button>
+        <button class="btn sm" name="action" value="post">Post Top inviters now</button>
+        {% if s.inv_top %}<span class="small muted">Top: {% for uid, nm, n in s.inv_top %}{{ nm or uid }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}
+      </form>
       <form method="post" action="/security/rejoin-limit" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center" title="Members still waiting for approval who leave and rejoin within this time get a DM asking them to wait, and are removed">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.rejoin_on }}> Rejoin limit</label>
@@ -379,4 +388,13 @@
   box.querySelector('form').addEventListener('submit', function () { go.disabled = true; });
 })();
 </script>
+<section class="panel">
+  <div class="panel-head"><div><h2>Who invited whom</h2><p>What new members typed on the verification page. Counts in Top inviters only after you approve them.</p></div></div>
+  <div class="panel-body">
+  {% if invites %}<table><thead><tr><th>New member</th><th>Invited by</th><th>They typed</th><th>Server</th><th>Status</th><th>When ({{ tz }})</th></tr></thead><tbody>
+  {% for i in invites %}<tr><td>{{ i.member_name }}<div class="small muted">{{ i.member_id }}</div></td><td><b>{{ i.inviter_name }}</b><div class="small muted">{{ i.inviter_id }}</div></td><td class="small">{{ i.typed }}</td><td>{{ names.get(i.guild_id, i.guild_id) }}</td>
+    <td><span class="badge {{ 'live' if i.status == 'approved' else 'pending' }}">{{ i.status|capitalize }}</span></td><td>{{ i.created_at|local }}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted small">No invites recorded yet.</p>{% endif %}
+  </div>
+</section>
 {% endblock %}
