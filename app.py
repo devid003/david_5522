@@ -1043,7 +1043,6 @@ async def clipfinder_page(request):
         "tags": await run(clipfinder.tags), "total": await run(clipfinder.total),
         "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
         "has_key": bool(clipfinder.api_key()), "status": clipfinder.STATUS,
-        "ig_ready": clipfinder.ig_ready(), "ig_used": len(await run(clipfinder.ig_hashtags_this_week)),
         "review": await run(clipfinder.clips, "", "", "new", False, "", 100, "review"),
         "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length, "state": state,
               "platform": qp.get("platform", "")}})
@@ -1067,19 +1066,16 @@ async def clipfinder_topic(request):
             order=form.get("order") if form.get("order") in ("viewCount", "date", "relevance") else "viewCount",
             days=num("days", 30, 0, 3650), cc_only=1 if form.get("cc_only") else 0,
             raw_only=1 if form.get("raw_only") else 0,
-            platform="instagram" if form.get("platform") == "instagram" else "youtube",
             every_hours=num("every_hours", 12, 1, 168)))
         topic = (await run(clipfinder.topics))[0]
-        if (clipfinder.ig_ready() if topic.platform == "instagram" else clipfinder.api_key()):
+        if clipfinder.api_key():
             try:
                 new = await run(clipfinder.run_topic, topic)
                 flash(request, f"Added \"{query}\" and searched it now: {new} video(s) saved. It searches again every {topic.every_hours} hours.")
             except Exception as ex:
                 flash(request, f"Added \"{query}\", but the first search failed: {ex}")
         else:
-            flash(request, f"Added \"{query}\". " + ("Connect Instagram (IG_USER_ID and IG_ACCESS_TOKEN on Render) so it can start."
-                                                      if topic.platform == "instagram" else
-                                                      "Add YOUTUBE_API_KEY on Render so it can start searching."))
+            flash(request, f"Added \"{query}\". Add YOUTUBE_API_KEY on Render so it can start searching.")
     elif action == "run":
         t = next((x for x in await run(clipfinder.topics) if x.id == tid), None)
         if t:

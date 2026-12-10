@@ -48,6 +48,33 @@ _active: set[int] = set()   # servers where the assistant (not music) holds the 
 GREETING = ("Hi {name}! I'm the syndicate assistant. Type your question in this voice channel's chat "
             "and I'll answer out loud.")
 
+# Languages members can pick with /ai: label, edge-tts voice, greeting read out loud.
+LANGS = {
+    "en": ("English", "en-US-AriaNeural", "Hi {name}! I'm the syndicate assistant. Type your question in this voice channel's chat and I'll answer out loud."),
+    "tl": ("Tagalog", "fil-PH-BlessicaNeural", "Hi {name}! Ako ang syndicate assistant. I-type mo ang tanong mo sa chat ng voice channel na ito at sasagutin kita nang malakas."),
+    "taglish": ("Taglish", "fil-PH-BlessicaNeural", "Hi {name}! Ako ang syndicate assistant. Type mo lang ang question mo sa chat ng voice channel na ito, sasagutin ko out loud."),
+    "zh": ("Chinese (Mandarin)", "zh-CN-XiaoxiaoNeural", "{name}，你好！我是 syndicate 助手。请在这个语音频道的聊天里输入你的问题，我会大声回答。"),
+    "ja": ("Japanese", "ja-JP-NanamiNeural", "{name}さん、こんにちは！syndicate アシスタントです。このボイスチャンネルのチャットに質問を書いてください。声で答えます。"),
+    "ko": ("Korean", "ko-KR-SunHiNeural", "{name}님, 안녕하세요! syndicate 어시스턴트예요. 이 음성 채널 채팅에 질문을 입력하면 소리로 답해 드릴게요."),
+    "es": ("Spanish", "es-MX-DaliaNeural", "¡Hola {name}! Soy el asistente de syndicate. Escribe tu pregunta en el chat de este canal de voz y te respondo en voz alta."),
+    "id": ("Indonesian", "id-ID-GadisNeural", "Hai {name}! Saya asisten syndicate. Ketik pertanyaanmu di chat channel suara ini, nanti saya jawab dengan suara."),
+    "vi": ("Vietnamese", "vi-VN-HoaiMyNeural", "Chào {name}! Mình là trợ lý syndicate. Hãy gõ câu hỏi vào khung chat của kênh thoại này, mình sẽ trả lời bằng giọng nói."),
+    "th": ("Thai", "th-TH-PremwadeeNeural", "สวัสดี {name}! ฉันคือผู้ช่วย syndicate พิมพ์คำถามในแชทของห้องเสียงนี้ แล้วฉันจะตอบออกเสียงให้"),
+    "hi": ("Hindi", "hi-IN-SwaraNeural", "नमस्ते {name}! मैं syndicate असिस्टेंट हूँ। इस वॉइस चैनल की चैट में अपना सवाल लिखिए, मैं बोलकर जवाब दूँगी।"),
+    "ar": ("Arabic", "ar-SA-ZariyahNeural", "مرحباً {name}! أنا مساعد syndicate. اكتب سؤالك في دردشة هذه القناة الصوتية وسأجيبك بصوت عالٍ."),
+    "fr": ("French", "fr-FR-DeniseNeural", "Salut {name} ! Je suis l'assistant syndicate. Écris ta question dans le chat de ce salon vocal et je te réponds à voix haute."),
+    "pt": ("Portuguese", "pt-BR-FranciscaNeural", "Oi {name}! Eu sou o assistente do syndicate. Escreva sua pergunta no chat deste canal de voz e eu respondo em voz alta."),
+}
+_lang: dict[int, str] = {}   # server -> language picked with /ai for the current session
+
+
+def session_lang(gid: int):
+    """(label, voice) for this session, or None when no language was picked (follow the dashboard voice)."""
+    code = _lang.get(gid)
+    if code in LANGS:
+        return LANGS[code][0], LANGS[code][1]
+    return None
+
 
 def cfg(gid: int) -> dict:
     ch = db.get_setting(f"aiv_channel:{gid}", "")
@@ -105,7 +132,10 @@ async def _groq_models(key: str) -> list:
 
 
 async def ask_ai(gid: int, question: str, about: str) -> str | None:
-    messages = [{"role": "system", "content": _system(about)},
+    sl = session_lang(gid)
+    system = _system(about) + (f"\n\nIMPORTANT: Always answer in {sl[0]}, even if the question is written in "
+                               f"another language." if sl else "")
+    messages = [{"role": "system", "content": system},
                 {"role": "user", "content": (question or "")[:800]}]
     # 1) the Ticket AI key/model, when the owner configured one
     try:
@@ -258,6 +288,7 @@ async def _leave_later(guild: discord.Guild, channel_id: int):
     if vc and vc.channel and vc.channel.id == channel_id and _humans(vc.channel) == 0:
         await vc.disconnect(force=True)
         _active.discard(guild.id)
+        _lang.pop(guild.id, None)
         log.info("AI voice: left empty channel in %s", guild.id)
 
 
@@ -335,7 +366,7 @@ async def on_message(message: discord.Message):
     LAST_ERROR["msg"] = ""
     # Voice only: no text messages in the call chat.
     if here and message.channel.id == here:
-        say(message.guild, answer, c["voice"])
+        say(message.guild, answer, (session_lang(gid) or (None, c["voice"]))[1])
 
 
 def _install(name: str, handler) -> None:
@@ -363,7 +394,9 @@ from discord import app_commands  # noqa: E402
 
 @bot.tree.command(name="ai", description="Bring the AI assistant into your voice channel")
 @app_commands.guild_only()
-async def ai_cmd(interaction: discord.Interaction):
+@app_commands.describe(language="Which language should the assistant speak?")
+@app_commands.choices(language=[app_commands.Choice(name=v[0], value=k) for k, v in LANGS.items()])
+async def ai_cmd(interaction: discord.Interaction, language: app_commands.Choice[str]):
     guild = interaction.guild
     c = await run(cfg, guild.id)
     if not c["on"]:
@@ -392,9 +425,13 @@ async def ai_cmd(interaction: discord.Interaction):
     t = _leave_tasks.pop(guild.id, None)
     if t:
         t.cancel()
-    say(guild, GREETING.format(name=interaction.user.display_name), c["voice"])
-    await interaction.followup.send(f"I'm in **{vs.channel.name}**. Type your questions in that voice channel's "
-                                    "chat and I'll answer out loud. Use /aileave when you're done.", ephemeral=True)
+    code = language.value if language.value in LANGS else "en"
+    _lang[guild.id] = code
+    label, voice, greet = LANGS[code]
+    say(guild, greet.format(name=interaction.user.display_name), voice)
+    await interaction.followup.send(f"I'm in **{vs.channel.name}** and I'll speak **{label}**. Type your questions in "
+                                    "that voice channel's chat and I'll answer out loud. Use /aileave when you're done "
+                                    "(or /ai again to change the language).", ephemeral=True)
 
 
 import collections as _collections
@@ -493,6 +530,7 @@ async def aileave_cmd(interaction: discord.Interaction):
         return
     await vc.disconnect(force=True)
     _active.discard(guild.id)
+    _lang.pop(guild.id, None)
     await interaction.response.send_message("The AI assistant left the voice channel.", ephemeral=True)
 
 

@@ -10,8 +10,7 @@
   <div class="panel-body">
     <form method="post" action="/clip-finder/topic" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
-      <label class="field" style="margin:0">Where<select name="platform"><option value="youtube">YouTube search</option><option value="instagram" {{ '' if ig_ready else 'disabled' }}>Instagram hashtag{{ '' if ig_ready else ' (connect first)' }}</option></select></label>
-      <label class="field" style="margin:0">What to find <small class="muted">(Instagram: one hashtag word)</small><input name="query" maxlength="200" required placeholder="dog steals food  /  catvideo"></label>
+      <label class="field" style="margin:0;grid-column:span 2">What to find on YouTube<input name="query" maxlength="200" required placeholder="dog steals food"></label>
       <label class="field" style="margin:0">Tag<input name="tag" maxlength="60" placeholder="Cats"></label>
       <label class="field" style="margin:0">Length<select name="length"><option value="any">Any</option><option value="short">Short (under 4 min, Shorts)</option><option value="medium">4 to 20 min</option><option value="long">Over 20 min</option></select></label>
       <label class="field" style="margin:0">Sort<select name="order"><option value="viewCount">Most viewed</option><option value="date">Newest</option><option value="relevance">Best match</option></select></label>
@@ -65,7 +64,7 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><div><h2>Add a clip by link</h2><p>TikTok, Instagram or YouTube. Your links go straight to Raw clips. Instagram: {{ 'connected, ' ~ ig_used ~ ' of 30 hashtags used this week' if ig_ready else 'hashtag search not connected (see the steps from Claude)' }}.</p></div></div>
+  <div class="panel-head"><div><h2>Add a clip by link</h2><p>TikTok, Instagram or YouTube. Your links go straight to Raw clips.</p></div></div>
   <div class="panel-body">
     <form method="post" action="/clip-finder/clip" style="display:grid;grid-template-columns:2fr 1fr auto;gap:12px;align-items:end">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="submit">
@@ -87,7 +86,7 @@
 {% if topics %}<section class="panel">
   <div class="panel-head"><div><h2>Topics</h2><p>Each active topic searches on its own schedule.{% if status.last_error %} Last problem: {{ status.last_error }}{% endif %}</p></div></div>
   <div class="panel-body"><table><thead><tr><th>Topic</th><th>Tag</th><th>Filters</th><th>Saved</th><th>Last search</th><th></th></tr></thead><tbody>
-  {% for t in topics %}<tr><td><b>{{ t.query }}</b>{% if t.owner %} <span class="badge">by {{ t.owner }}</span>{% endif %}{% if t.platform == 'instagram' %} <span class="badge">Instagram #</span>{% endif %}{% if not t.active %} <span class="badge pending">Paused</span>{% endif %}{% if t.last_error %}<div class="small" style="color:#e0524f">{{ t.last_error }}</div>{% endif %}</td>
+  {% for t in topics %}<tr><td><b>{{ t.query }}</b>{% if t.owner %} <span class="badge">by {{ t.owner }}</span>{% endif %}{% if not t.active %} <span class="badge pending">Paused</span>{% endif %}{% if t.last_error %}<div class="small" style="color:#e0524f">{{ t.last_error }}</div>{% endif %}</td>
     <td>{{ t.tag }}</td><td class="small muted">{{ {'any':'Any length','short':'Short','medium':'4-20 min','long':'Long'}[t.length] }} · {{ {'viewCount':'Most viewed','date':'Newest','relevance':'Best match'}[t.order] }} · {{ ('last ' ~ t.days ~ ' days') if t.days else 'any time' }}{{ ' · CC only' if t.cc_only }} · every {{ t.every_hours }}h</td>
     <td>{{ t.found }}</td><td>{{ t.last_run|local if t.last_run else 'Not yet' }}</td>
     <td style="white-space:nowrap">{% for act, label in [('run','Search now'), ('resume' if not t.active else 'pause', 'Resume' if not t.active else 'Pause'), ('delete','Remove')] %}<form method="post" action="/clip-finder/topic" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ t.id }}"><input type="hidden" name="action" value="{{ act }}"><button class="btn sm{{ ' bad' if act == 'delete' }}">{{ label }}</button></form> {% endfor %}</td></tr>{% endfor %}

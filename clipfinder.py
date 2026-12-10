@@ -396,11 +396,6 @@ def search(query: str, length: str = "any", order: str = "viewCount", days: int 
 def run_topic(t: ClipTopic) -> int:
     """Search one topic now and save what's new. Returns the number of new videos."""
     try:
-        if getattr(t, "platform", "youtube") == "instagram":
-            items = ig_hashtag_search(t.query, t.days)
-            new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
-            update_topic(t.id, last_run=db.utcnow(), last_error="", found=(t.found or 0) + new)
-            return new
         items = search(t.query, t.length, t.order, t.days, bool(t.cc_only),
                        raw_only=bool(getattr(t, "raw_only", 1)))
         new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
@@ -418,15 +413,14 @@ async def monitor() -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            if api_key() or ig_ready():
+            if api_key():
                 STATUS["running"] = True
                 now = db.utcnow()
                 for t in await asyncio.to_thread(topics):
                     if not t.active:
                         continue
-                    if (getattr(t, "platform", "youtube") == "instagram" and not ig_ready()) or \
-                            (getattr(t, "platform", "youtube") != "instagram" and not api_key()):
-                        continue
+                    if getattr(t, "platform", "youtube") != "youtube":
+                        continue   # old Instagram hashtag topics (that search was removed)
                     due = t.last_run is None or (now - t.last_run).total_seconds() >= max(1, t.every_hours) * 3600
                     if not due:
                         continue
@@ -768,84 +762,3 @@ def review_count() -> int:
     with db.Session() as s:
         return int(s.scalar(select(func.count()).select_from(FoundClip).where(
             FoundClip.approved == 0, FoundClip.hidden == 0)) or 0)
-
-
-# ---------------- Instagram hashtag search (official Graph API) ----------------
-# Needs an Instagram Business/Creator account linked to a Facebook Page, a Meta app with the
-# "Instagram Public Content Access" feature approved, and:
-#   IG_USER_ID       the Instagram business account ID
-#   IG_ACCESS_TOKEN  a long-lived token for that account
-# Meta allows 30 different hashtags per 7 days per account.
-
-IG_API = "https://graph.facebook.com/v21.0"
-
-
-def ig_ready() -> bool:
-    return bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
-
-
-def _ig_get(path: str, params: dict) -> dict:
-    params = dict(params, access_token=os.getenv("IG_ACCESS_TOKEN", "").strip())
-    req = urllib.request.Request(f"{IG_API}/{path}?{urllib.parse.urlencode(params)}")
-    try:
-        with urllib.request.urlopen(req, timeout=25) as r:
-            return json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        try:
-            msg = json.loads(e.read().decode()).get("error", {}).get("message", "")
-        except Exception:
-            msg = ""
-        raise RuntimeError(f"Instagram API HTTP {e.code}: {msg[:200]}") from None
-
-
-def ig_hashtags_this_week() -> list:
-    raw = db.get_setting("ig_hashtags_used", "")
-    try:
-        items = json.loads(raw) if raw else []
-    except ValueError:
-        items = []
-    week = dt.datetime.now(dt.timezone.utc).timestamp() - 7 * 86400
-    return [x for x in items if x[1] >= week]
-
-
-def ig_hashtag_search(tag: str, days: int = 30) -> list:
-    """Recent Instagram videos (reels) for one hashtag, ready to save."""
-    if not ig_ready():
-        raise RuntimeError("Instagram isn't connected yet (IG_USER_ID and IG_ACCESS_TOKEN on Render)")
-    h = re.sub(r"[^A-Za-z0-9_]", "", (tag or "").lstrip("#")).lower()
-    if not h:
-        raise RuntimeError("Use a single hashtag word, like catvideo")
-    used = ig_hashtags_this_week()
-    names = {x[0] for x in used}
-    if h not in names and len(names) >= 30:
-        raise RuntimeError("Instagram allows 30 different hashtags per 7 days; that limit is reached")
-    uid = os.getenv("IG_USER_ID", "").strip()
-    found = _ig_get("ig_hashtag_search", {"user_id": uid, "q": h}).get("data", [])
-    if not found:
-        return []
-    if h not in names:
-        used.append([h, dt.datetime.now(dt.timezone.utc).timestamp()])
-        db.set_setting("ig_hashtags_used", json.dumps(used))
-    media = _ig_get(f"{found[0]['id']}/recent_media", {
-        "user_id": uid, "limit": 50,
-        "fields": "id,media_type,permalink,caption,timestamp,like_count,comments_count"}).get("data", [])
-    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days or 3650)
-    out = []
-    for m in media:
-        if m.get("media_type") != "VIDEO" or not m.get("permalink"):
-            continue
-        when = _parse_time(m.get("timestamp", ""))
-        if when and when.replace(tzinfo=dt.timezone.utc) < since:
-            continue
-        caption = (m.get("caption") or "").strip()
-        title = (caption.split("\n")[0] or "Instagram reel")[:300]
-        p, key, url = parse_link(m["permalink"])
-        if p != "instagram":
-            continue
-        out.append({"video_id": _short_id("instagram", key), "platform": "instagram", "source_url": url,
-                    "title": title, "channel": "", "channel_id": "", "views": 0, "likes": int(m.get("like_count", 0) or 0),
-                    "seconds": 0, "published_at": when, "thumb": "", "license": "instagram",
-                    # Instagram doesn't give the length or uploader; judge by the caption only, and
-                    # treat it as short (reels are short) so the raw check can run.
-                    "raw_score": raw_score(title, 30, caption)})
-    return out
