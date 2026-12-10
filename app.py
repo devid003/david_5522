@@ -1859,6 +1859,30 @@ async def web_access_redeem(request):
         if lu and prompt_commands.check_redeem_link(lg, lu, lts, q.get("t", "")):
             request.session["redeem_link"] = {"u": lu, "g": lg}   # opened from the Discord button
         link = request.session.get("redeem_link") or {}
+        done = request.session.get("redeem_done")
+        if not done and link.get("u") and link.get("g"):
+            if await run(db.is_registered_approved, int(link["g"]), int(link["u"])):
+                done = {"u": int(link["u"]), "already": True}
+        if done:
+            title = "You already redeemed" if done.get("already") else "Redeem complete"
+            note = ("This Discord account already redeemed its key, so there's nothing left to do here."
+                    if done.get("already") else "Your key is redeemed and your access is now active.")
+            extra = ("<p style='padding:12px;background:#25314b;border-radius:10px'>" + html_escape(str(flash_msg)) + "</p>"
+                     if flash_msg and not str(flash_msg).startswith("Redeemed successfully") else "")
+            page = ("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>""" + title + """</title><body style="margin:0;background:#0b1020;color:#edf2ff;font:16px system-ui;display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box">
+<main style="width:min(520px,100%);background:#151d32;border:1px solid #2f7d55;border-radius:18px;padding:28px;box-sizing:border-box">
+<div style="font-size:44px;line-height:1">✅</div><h1 style="margin:10px 0 8px">""" + title + """</h1>
+<p style="margin:0 0 14px">""" + note + """ You don't need to redeem again.</p>""" + extra + """
+<p style="padding:12px;background:#183a2a;border-radius:10px;margin:0 0 18px"><b>Next:</b> create your website account or log in to the member area to start.</p>
+<a href="/members/login" style="display:block;text-align:center;padding:13px;border-radius:10px;background:#2f9e63;color:white;font-weight:700;text-decoration:none">Go to member login</a>
+<p class="small" style="margin:16px 0 0;color:#aab4ff;font-size:14px">Redeeming for a different Discord account? <a style="color:#aab4ff" href="/redeem?new=1">Use another key</a></p>
+</main></body></html>""")
+            if request.query_params.get("new") == "1":
+                request.session.pop("redeem_done", None)
+                request.session.pop("redeem_link", None)
+                return redirect("/redeem")
+            return HTMLResponse(page, headers={"Cache-Control": "no-store"})
         if link.get("u"):
             uid_field = ("<p style='padding:12px;background:#25314b;border-radius:10px'>Redeeming for Discord ID <b>"
                          + str(int(link["u"])) + "</b></p><input type='hidden' name='discord_id' value='"
@@ -1893,6 +1917,10 @@ async def web_access_redeem(request):
     norm = security.normalize_access_code(code)
     binding = await run(db.access_code_binding, security._hash_code(norm))
     if binding is None:
+        for g in await run(db.allowed_guild_ids):
+            if await run(db.is_registered_approved, g, uid):
+                request.session["redeem_done"] = {"u": uid, "already": True}
+                return redirect("/redeem")
         flash(request, "That key is invalid, expired, or already redeemed.")
         return redirect("/redeem")
     bound_uid, gid = binding
@@ -1910,6 +1938,7 @@ async def web_access_redeem(request):
     ok, message, number = await run(security.redeem_access_code_sync, code, uid, display_name, gid, ip)
     if ok:
         request.session.pop("redeem_link", None)
+        request.session["redeem_done"] = {"u": uid}
         if discord_bot.bot.is_ready():
             try:
                 extra = await prompt_commands.after_web_redeem(gid, uid, code, number or 0, ip)
