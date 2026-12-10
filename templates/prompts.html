@@ -85,7 +85,7 @@
 </section>
 <section class="card" style="padding:16px 20px;margin-bottom:16px">
   <h3 style="margin:0 0 4px">⏳ Prompt cooldown</h3>
-  <p class="small muted" style="margin:0 0 10px">One cooldown for every member: how long they wait after getting a prompt before the next one (website and Discord). 0 = no cooldown. To let one member skip their wait, use Reset below or Reset cooldown on Member accounts. You are never limited.</p>
+  <p class="small muted" style="margin:0 0 10px">Default wait for every member after getting a prompt (website and Discord). 0 = no cooldown. To give one account its own cooldown, use the Prompt cooldown column on Member accounts. You are never limited.</p>
   <form method="post" action="/prompts/cooldown" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="number" name="amount" min="0" max="999" value="{{ pcd_amount }}" style="width:90px" aria-label="Cooldown amount">
