@@ -19,12 +19,22 @@
     <tr><th>Member</th><th>Status</th><th>Days in server</th><th>Warnings</th><th>First joined ({{ tz }})</th><th></th></tr>
     {% for m in people %}
     <tr>
-      <td><b>{{ m.username or m.user_id }}</b><div class="mono small">{{ m.user_id }}</div></td>
+      <td><b>{{ m.username or m.user_id }}</b>{% if m.locked %} <span class="badge off">🔒 Locked</span>{% endif %}<div class="mono small">{{ m.user_id }}</div></td>
       <td><span class="badge {{ {'approved':'live','allowed':'live','denied':'off','banned':'off','pending':'pending','left':''}.get(m.status,'') }}">{{ {'allowed':'Joined'}.get(m.status, m.status|capitalize) }}</span></td>
       <td>{{ m.days }} day{{ '' if m.days == 1 else 's' }}</td>
       <td>{% if m.warns %}<span class="badge off">{{ m.warns }}</span>{% else %}<span class="muted small">0</span>{% endif %}</td>
       <td class="nowrap">{{ m.joined_at|local }}</td>
-      <td class="actions"><a class="btn sm" href="/member?u={{ m.user_id }}&g={{ gid }}">View history</a></td>
+      <td class="actions" style="white-space:nowrap">
+        {% if m.locked %}
+        <form method="post" action="/members/lock" class="inline" onsubmit='return confirm({{ ("Unlock " ~ (m.username or m.user_id) ~ "? Their roles, bot commands and website access come back.")|tojson }})'>
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ m.user_id }}"><input type="hidden" name="g" value="{{ gid }}"><input type="hidden" name="action" value="unlock">
+          <button class="btn sm primary">Unlock</button></form>
+        {% else %}
+        <form method="post" action="/members/lock" class="inline" onsubmit='var r=prompt({{ ("Lock " ~ (m.username or m.user_id) ~ "? All roles are removed in every server, bot commands stop, and their website account is disabled. Reason (optional):")|tojson }}); if(r===null) return false; this.reason.value=r; return true;'>
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ m.user_id }}"><input type="hidden" name="g" value="{{ gid }}"><input type="hidden" name="reason" value="">
+          <button class="btn sm bad">🔒 Lock</button></form>
+        {% endif %}
+        <a class="btn sm" href="/member?u={{ m.user_id }}&g={{ gid }}">View history</a></td>
     </tr>
     {% else %}
     <tr><td colspan="6" class="muted">No members found.</td></tr>

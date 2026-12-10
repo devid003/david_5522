@@ -185,6 +185,10 @@ class LockedTree(app_commands.CommandTree):
         if uid in OWNER_IDS:
             return True
 
+        if await run(db.get_setting, f"acctlock:{uid}", ""):
+            await deny(interaction, "🔒 Your account is locked by the owner. All access is paused until they unlock it.")
+            return False
+
         status = MEMBER_STATUS_CACHE.get(uid)
         if status == "approved":
             return True

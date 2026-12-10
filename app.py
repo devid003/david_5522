@@ -44,6 +44,7 @@ import linkguard  # noqa: E402  (link filter, invite lock, link commands)
 import name_history  # noqa: E402,F401  (records every name a member uses, by Discord ID)
 import antinuke  # noqa: E402  (stops someone from wrecking the server fast)
 import antispam  # noqa: E402,F401  (message spam, webhook spam, raid alerts)
+import acctlock  # noqa: E402,F401  (owner can lock/unlock a whole account)
 import prompt_commands  # noqa: E402,F401  (adds /ghibli, /cooking, ... commands)
 import tickets  # noqa: E402,F401  (support tickets: panel, AI first reply, mod notify)
 import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> redeem -> role)
@@ -127,7 +128,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -4313,6 +4314,9 @@ async def members_page(request):
         first = min((j.joined_at for j in joins), default=m["joined_at"])
         days = (today - first.replace(tzinfo=dt.timezone.utc)).days if first else 0
         people.append({**m, "days": days, "warns": await run(db.warning_count, gid, m["user_id"])})
+    locked = await run(acctlock.locked_ids_sync)
+    for p in people:
+        p["locked"] = int(p["user_id"]) in locked
     guild = discord_bot.bot.get_guild(gid) if discord_bot.bot.is_ready() else None
     return templates.TemplateResponse(request=request, name="members.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
@@ -6496,6 +6500,33 @@ async def member_prompt_cooldown(request):
     return redirect("/member-accounts")
 
 
+async def member_account_lock(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    uid = parse_id(form.get("user_id"))
+    back = f"/members?g={parse_id(form.get('g')) or ''}"
+    if not uid:
+        return redirect(back)
+    if uid in discord_bot.OWNER_IDS:
+        flash(request, "You can't lock an owner account.")
+        return redirect(back)
+    if not discord_bot.bot.is_ready():
+        flash(request, "The bot is offline, so roles can't be changed right now. Try again when it's online.")
+        return redirect(back)
+    if form.get("action") == "unlock":
+        err = await acctlock.unlock(uid)
+        flash(request, "Unlocked: roles, bot commands and website access are back to how they were."
+              if not err else "That account wasn't locked.")
+    else:
+        err = await acctlock.lock(uid, str(form.get("reason", "")).strip())
+        flash(request, "Locked: their roles were removed in every server, bot commands are blocked and their "
+                       "website account is disabled. Press Unlock to give everything back." if not err
+              else "That account is already locked.")
+    _ACCESS_CACHE.clear()
+    return redirect(back)
+
+
 async def member_account_toggle(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8594,6 +8625,7 @@ app = Starlette(
         Route("/prompts/spam", prompt_spam_settings, methods=["POST"]),
         Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
+        Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
