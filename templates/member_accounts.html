@@ -37,11 +37,11 @@
       <td class="nowrap">{% set own = pcd.get(m.username) %}
         <form method="post" action="/member-accounts/prompt-cooldown" style="display:flex;gap:4px;align-items:center">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}">
-          <input type="number" name="amount" min="0" max="999" value="{{ own[0] if own else '' }}" placeholder="{{ 'default' }}" style="width:70px" aria-label="Cooldown for {{ m.username }}">
+          <input type="number" name="amount" min="0" max="999" value="{{ own[0] if own else '' }}" placeholder="same" style="width:70px" aria-label="Cooldown for {{ m.username }}">
           <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if (own and own[1] == u) or (not own and u == 'hours') }}>{{ u[:1]|upper ~ u[1:] }}</option>{% endfor %}</select>
           <button class="btn sm">Save</button>
         </form>
-        <div class="small muted" style="margin-top:3px">{% if own %}Own: {{ own[0] }} {{ own[1] }}{% if own[0] == 0 %} (none){% endif %}{% else %}Default{% endif %}
+        <div class="small muted" style="margin-top:3px">{% if own %}{% if own[0] == 0 %}<b>No cooldown</b>{% else %}<b>Own: {{ own[0] }} {{ own[1] }}</b>{% endif %}{% else %}Same as everyone{% endif %}
           <form method="post" action="/member-accounts/prompt-cooldown" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="action" value="reset"><button class="btn sm" title="Let them get a prompt right now">Reset</button></form>
           {% if own %}<form method="post" action="/member-accounts/prompt-cooldown" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="action" value="default"><button class="btn sm" title="Use the default from the Prompts page">Use default</button></form>{% endif %}</div>
       </td>
