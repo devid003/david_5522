@@ -101,7 +101,7 @@ _TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60
 
 def rescore_existing() -> int:
     """Re-check clips saved before the stricter raw check; ones that fail stop being offered."""
-    if db.get_setting("clipfinder_rescored", "") == "3":
+    if db.get_setting("clipfinder_rescored", "") == "4":
         return 0
     n = 0
     with db.Session.begin() as s:
@@ -111,7 +111,7 @@ def rescore_existing() -> int:
             if c.raw != ok:     # brings back ranking/commentary videos hidden by the older check
                 c.raw = ok
                 n += 1
-    db.set_setting("clipfinder_rescored", "3")
+    db.set_setting("clipfinder_rescored", "4")
     return n
 
 
@@ -164,14 +164,15 @@ def raw_score(title: str, seconds: int, description: str = "", channel_videos: i
         return 75 if seconds > 0 else 0     # ranking / commentary / reaction: allowed at any length
     if not (0 < seconds <= 180):
         return 0
-    score = 40
+    score = 50
     score += 15 if seconds <= 60 else 5
     if _CAMERA_FILE.search(t):
         score += 35                         # untouched camera file name: almost always raw
     if _OWN_WORDS.search(t) or _OWN_WORDS.search((description or "")[:300]):
         score += 20
-    hashtags = len(re.findall(r"#\w+", t + " " + (description or "")[:500]))
-    score -= min(30, max(0, hashtags - 2) * 6)          # hashtag spam = repost channels
+    hashtags = len([h for h in re.findall(r"#(\w+)", t + " " + (description or "")[:500])
+                    if h.lower() not in ("shorts", "short", "viral", "fyp")])
+    score -= min(30, max(0, hashtags - 3) * 6)          # hashtag spam = repost channels
     if re.search(r"[\U0001F300-\U0001FAFF]{2,}", t) or sum(ch.isupper() for ch in t) > max(12, len(t) * 0.6):
         score -= 15                         # clickbait styling is typical of edit/repost channels
     if re.search(r"(credit|cr:|via @|source:|dm for removal|all rights|copyright)", (description or ""), re.IGNORECASE):
@@ -188,7 +189,7 @@ def raw_score(title: str, seconds: int, description: str = "", channel_videos: i
     return max(0, min(100, score))
 
 
-RAW_MIN_SCORE = int(os.getenv("CLIPFINDER_RAW_SCORE", "60"))
+RAW_MIN_SCORE = int(os.getenv("CLIPFINDER_RAW_SCORE", "55"))
 
 
 def looks_raw(title: str, seconds: int) -> bool:
