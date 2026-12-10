@@ -126,7 +126,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -939,8 +939,91 @@ async def member_accounts_page(request):
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
         "members": await run(db.list_web_users), "pcd": await run(db.prompt_cooldowns),
+        "days": _member_days(await run(db.list_web_users)),
+        "report_channel": await run(db.get_setting, "member_report_channel", ""),
         "pcd_default": await run(db.get_setting, "prompt_cooldown_secs", "0"),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None)})
+
+
+def _member_days(members) -> dict:
+    """{username: (days_in_server, joined_date) or None if not in any of the bot's servers}."""
+    out = {}
+    b = discord_bot.bot
+    guilds = [g for g in b.guilds if g.id in discord_bot.ALLOWED_GUILDS_CACHE] if b.is_ready() else []
+    now = dt.datetime.now(dt.timezone.utc)
+    for m in members:
+        uid = int(m.discord_user_id or 0)
+        best = None
+        for g in guilds:
+            mem = g.get_member(uid) if uid else None
+            if mem is not None and mem.joined_at and (best is None or mem.joined_at < best):
+                best = mem.joined_at
+        out[m.username] = ((now - best).days, best.astimezone(TZ).strftime("%Y-%m-%d")) if best else None
+    return out
+
+
+async def member_days_report(request):
+    """Posts how many days each member account has been in the server to a channel the owner picks."""
+    import discord
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    ch_id = str(form.get("channel_id", "")).strip()
+    if not ch_id.isdigit():
+        flash(request, "Paste a channel ID (right-click the channel → Copy Channel ID).")
+        return redirect("/member-accounts#report")
+    await run(db.set_setting, "member_report_channel", ch_id)
+    b = discord_bot.bot
+    if not b.is_ready():
+        flash(request, "The bot is offline. Try again when it's online.")
+        return redirect("/member-accounts#report")
+    channel = b.get_channel(int(ch_id))
+    if channel is None:
+        try:
+            channel = await b.fetch_channel(int(ch_id))
+        except Exception:
+            channel = None
+    if channel is None or not hasattr(channel, "send"):
+        flash(request, "The bot can't see that channel. Check the ID and that the bot is in that server.")
+        return redirect("/member-accounts#report")
+    members = await run(db.list_web_users)
+    days = _member_days(members)
+    inside = sorted(((m, days[m.username]) for m in members if days.get(m.username)), key=lambda x: -x[1][0])
+    outside = [m for m in members if not days.get(m.username)]
+    lines = [f"**{i}.** {discord.utils.escape_markdown(m.username)}"
+             f"{' (' + discord.utils.escape_markdown(m.discord_name) + ')' if m.discord_name else ''}: "
+             f"**{d[0]} day{'s' if d[0] != 1 else ''}** · joined {d[1]}"
+             for i, (m, d) in enumerate(inside, 1)]
+    if outside:
+        lines.append("")
+        lines.append("**Not in the server:** " + ", ".join(discord.utils.escape_markdown(m.username) for m in outside))
+    chunks, cur = [], ""
+    for ln in lines or ["No member accounts yet."]:
+        if len(cur) + len(ln) + 1 > 3900:
+            chunks.append(cur)
+            cur = ""
+        cur += ln + "\n"
+    chunks.append(cur)
+    avg = round(sum(d[0] for _, d in inside) / len(inside)) if inside else 0
+    try:
+        for n, body in enumerate(chunks):
+            e = discord.Embed(title="📅 Member days in server" + (f" ({n + 1}/{len(chunks)})" if len(chunks) > 1 else ""),
+                              description=body, color=0x5865F2)
+            if n == 0:
+                e.add_field(name="Accounts", value=str(len(members)))
+                e.add_field(name="In the server", value=str(len(inside)))
+                e.add_field(name="Average", value=f"{avg} days")
+            e.set_footer(text="Sent from the admin dashboard")
+            e.timestamp = dt.datetime.now(dt.timezone.utc)
+            await channel.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+    except discord.Forbidden:
+        flash(request, "The bot isn't allowed to post in that channel. Give it Send Messages and Embed Links there.")
+        return redirect("/member-accounts#report")
+    except Exception as ex:
+        flash(request, f"Couldn't send the report: {str(ex)[:120]}")
+        return redirect("/member-accounts#report")
+    flash(request, f"Report sent to #{getattr(channel, 'name', ch_id)}: {len(inside)} members in the server, {len(outside)} not.")
+    return redirect("/member-accounts#report")
 
 
 async def member_reset_key(request):
@@ -8408,6 +8491,7 @@ app = Starlette(
         Route("/prompts/spam", prompt_spam_settings, methods=["POST"]),
         Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
+        Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),

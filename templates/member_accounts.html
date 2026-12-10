@@ -14,6 +14,15 @@
 {% block content %}
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel" id="report"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>📅 Days in server report</b></p>
+  <p class="muted small" style="margin:0 0 10px">Posts every member account with how many days they've been in your server (longest first) to a Discord channel. No IPs or private details are included.</p>
+  <form method="post" action="/member-accounts/report" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Sending…'">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="channel_id" inputmode="numeric" value="{{ report_channel }}" placeholder="Channel ID" required style="width:220px" aria-label="Channel ID">
+    <button class="btn sm primary">Send report</button>
+  </form>
+</div></section>
 <section class="panel" id="cooldown-all"><div class="panel-body">
   <p style="margin:0 0 4px"><b>⏳ Prompt cooldown for all members</b></p>
   <p class="muted small" style="margin:0 0 10px">Everyone waits this long after getting a prompt. 0 = no cooldown. Accounts with their own cooldown (set on their row below) keep it. Now: <b>{% set ds = pcd_default|int %}{% if ds %}{% if ds % 2592000 == 0 %}{{ ds // 2592000 }} months{% elif ds % 86400 == 0 %}{{ ds // 86400 }} days{% elif ds % 3600 == 0 %}{{ ds // 3600 }} hours{% else %}{{ ds // 60 }} minutes{% endif %}{% else %}off{% endif %}</b></p>
@@ -52,7 +61,7 @@
   </div>
   {% if members %}
   <div class="scroll acct"><table>
-    <tr class="hdr"><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th>Prompt cooldown</th><th>Created</th><th></th></tr>
+    <tr class="hdr"><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th class="nowrap">Days in server</th><th>Prompt cooldown</th><th>Created</th><th></th></tr>
     {% for m in members %}
     {% set d = devices.get(m.username) %}{% if d and d.user_id != m.id %}{% set d = none %}{% endif %}
     <tr>
@@ -61,6 +70,7 @@
       <td class="dev">{% if d and d.linked %}<b>{{ d.label }}</b><div class="muted small">since {{ (d.linked_at|local)[:10] }}, seen {{ (d.last_seen|local)[:16] }}</div>
           {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
       <td>{% if d and d.blocked %}<b style="color:var(--warn)">{{ d.blocked }}</b><div class="muted small nowrap">last: {{ d.blocked_label }}{% if d.blocked_at %}, {{ (d.blocked_at|local)[:16] }}{% endif %}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td class="nowrap">{% set dd = days.get(m.username) %}{% if dd %}<b>{{ dd[0] }} day{{ 's' if dd[0] != 1 }}</b><div class="muted small">since {{ dd[1] }}</div>{% else %}<span class="muted small">Not in server</span>{% endif %}</td>
       <td>{% set own = pcd.get(m.username) %}
         <details class="cd"><summary class="small">{% if own %}{% if own[0] == 0 %}<b>No cooldown</b>{% else %}<b>Own: {{ own[0] }} {{ own[1] }}</b>{% endif %}{% else %}Same as all{% endif %}</summary>
         <form method="post" action="/member-accounts/prompt-cooldown" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
