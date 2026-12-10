@@ -278,10 +278,41 @@ async def lookup(request: Request):
                         "number": f"ID{reg.number:04d}" if (reg and reg.number) else "",
                         "unused_code": db.unused_code_exists_for(g, uid)})
         web = db.get_web_user_by_discord(uid)
-        return {"uid": str(uid), "servers": out, "website": (web.username if web else "")}
+        dev = {"linked": False, "label": "", "blocked": 0}
+        if web is not None:
+            with db.Session() as s:
+                d = s.scalars(db.select(db.MemberDevice).where(db.MemberDevice.username == web.username)).first()
+                if d is not None:
+                    dev = {"linked": bool(d.token_hash), "label": d.label or "", "blocked": int(d.blocked or 0)}
+        return {"uid": str(uid), "servers": out, "website": (web.username if web else ""), "device": dev}
     res = await run(_find)
     await run(db.staff_log, u.username, "lookup", f"Discord ID {uid}", 0, _ip(request))
     request.session["lookup"] = res
+    return RedirectResponse("/#lookup", 303)
+
+
+async def reset_device(request: Request):
+    """Helper resets a member's website device lock, so the next device they log in on becomes theirs."""
+    u = await _staff(request)
+    if u is None:
+        return RedirectResponse("/login", 303)
+    form = await _form(request)
+    if form is None:
+        return RedirectResponse("/", 303)
+    raw = str(form.get("discord_id", "")).strip()
+    if not raw.isdigit():
+        return RedirectResponse("/", 303)
+    web = await run(db.get_web_user_by_discord, int(raw))
+    if web is None:
+        _flash(request, "That Discord ID has no website account, so there's no device to reset.")
+        return RedirectResponse("/#lookup", 303)
+    await run(db.device_reset, web.username)
+    await run(db.staff_log, u.username, "device_reset", f"{web.username} (Discord ID {raw})", 0, _ip(request))
+    lk = request.session.get("lookup")
+    if lk and lk.get("uid") == raw:
+        lk["device"] = {"linked": False, "label": "", "blocked": 0}
+        request.session["lookup"] = lk
+    _flash(request, f"Device reset for {web.username}. The next device they log in on becomes their device.")
     return RedirectResponse("/#lookup", 303)
 
 
@@ -313,7 +344,7 @@ async def _lifespan(app):
 app = Starlette(
     routes=[Route("/", home), Route("/login", login, methods=["GET", "POST"]), Route("/logout", logout),
             Route("/codes/new", create_code, methods=["POST"]), Route("/codes/delete", delete_code, methods=["POST"]),
-            Route("/lookup", lookup, methods=["POST"]), Route("/codes/status", code_status),
+            Route("/lookup", lookup, methods=["POST"]), Route("/device/reset", reset_device, methods=["POST"]), Route("/codes/status", code_status),
             Route("/health", health)],
     middleware=[Middleware(SessionMiddleware, secret_key=(SECRET_KEY or secrets.token_hex(32)) + ":staff",
                            session_cookie="staff_session", https_only=os.getenv("RENDER") is not None,

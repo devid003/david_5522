@@ -37,7 +37,19 @@
 <div class="wrap" style="margin-top:14px"><p class="muted" style="margin:0 0 6px">Discord ID <span class="mono">{{ lookup.uid }}</span>{% if lookup.website %} · website account <b style="color:var(--ink)">{{ lookup.website }}</b>{% else %} · no website account{% endif %}</p>
 <table><thead><tr><th>Server</th><th>Access</th><th>ID</th><th>Unused code waiting</th></tr></thead><tbody>
 {% for s in lookup.servers %}<tr><td>{{ s.server }}</td><td>{% if s.access %}<span class="tag used">Has access</span>{% else %}<span class="tag expired">{{ 'No access' if s.status == 'none' else s.status|capitalize }}</span>{% endif %}</td><td class="mono">{{ s.number or '—' }}</td><td>{{ 'Yes' if s.unused_code else 'No' }}</td></tr>{% endfor %}
-</tbody></table></div>
+</tbody></table>
+{% if lookup.website %}
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">
+  <span class="muted">Website device:
+    {% if lookup.device and lookup.device.linked %}<b style="color:var(--ink)">{{ lookup.device.label or 'linked' }}</b>{% if lookup.device.blocked %} · {{ lookup.device.blocked }} blocked tr{{ 'y' if lookup.device.blocked == 1 else 'ies' }} from another device{% endif %}
+    {% else %}<b style="color:var(--ink)">none linked</b>{% endif %}</span>
+  <form method="post" action="/device/reset" onsubmit="return confirm('Reset the device for {{ lookup.website }}? The next device they log in on becomes their device.')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="discord_id" value="{{ lookup.uid }}">
+    <button class="btn">Reset device</button>
+  </form>
+</div>
+{% endif %}
+</div>
 {% endif %}
 </section>
 
