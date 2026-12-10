@@ -26,6 +26,16 @@
 </form>
 </section>
 
+<section id="reset">
+<h2>Reset device</h2>
+<p class="muted" style="margin:0 0 8px">For a member who changed phones or can't log in because of the 1-device lock. Their account and password stay the same; the next device they log in on becomes theirs.</p>
+<form method="post" action="/device/reset" class="grid" style="grid-template-columns:1fr auto" onsubmit="return confirm('Reset the website device for this Discord ID?')">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div><label for="rd">Discord ID</label><input id="rd" name="discord_id" inputmode="numeric" pattern="[0-9]{15,22}" required></div>
+  <div><button>Reset device</button></div>
+</form>
+</section>
+
 <section id="lookup">
 <h2>Look up a member</h2>
 <form method="post" action="/lookup" class="grid" style="grid-template-columns:1fr auto">

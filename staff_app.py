@@ -300,12 +300,13 @@ async def reset_device(request: Request):
     if form is None:
         return RedirectResponse("/", 303)
     raw = str(form.get("discord_id", "")).strip()
-    if not raw.isdigit():
-        return RedirectResponse("/", 303)
+    if not (raw.isdigit() and 15 <= len(raw) <= 22):
+        _flash(request, "Enter a Discord ID (a 17 to 20 digit number).")
+        return RedirectResponse("/#reset", 303)
     web = await run(db.get_web_user_by_discord, int(raw))
     if web is None:
         _flash(request, "That Discord ID has no website account, so there's no device to reset.")
-        return RedirectResponse("/#lookup", 303)
+        return RedirectResponse("/#reset", 303)
     await run(db.device_reset, web.username)
     await run(db.staff_log, u.username, "device_reset", f"{web.username} (Discord ID {raw})", 0, _ip(request))
     lk = request.session.get("lookup")
@@ -313,7 +314,7 @@ async def reset_device(request: Request):
         lk["device"] = {"linked": False, "label": "", "blocked": 0}
         request.session["lookup"] = lk
     _flash(request, f"Device reset for {web.username}. The next device they log in on becomes their device.")
-    return RedirectResponse("/#lookup", 303)
+    return RedirectResponse("/#reset", 303)
 
 
 async def health(request: Request):
