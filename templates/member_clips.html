@@ -65,10 +65,10 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 <section class="card" style="padding:16px;margin:0 0 16px">
   <h3 style="margin:0 0 4px">Find clips</h3>
-  <p class="meta2" style="margin:0 0 12px">Type what you want. It finds clean, original clips (no compilations or reuploads) and keeps looking every day. {{ searches_left }} of {{ search_limit }} searches left today.</p>
+  <p class="meta2" style="margin:0 0 12px">Type what you want. It looks for original, unedited clips (people's own footage, not compilations, edits or reposts) and keeps looking every day. Tip: describe the moment, like "dog steals food" or "cat scared of cucumber", instead of "funny moments". {{ searches_left }} of {{ search_limit }} searches left today.</p>
   <form method="post" action="/watch/clips/search" class="bar" style="margin:0">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="query" maxlength="120" required placeholder="funny cat moments" aria-label="What clips do you want" {{ 'disabled' if not searches_left or not has_key }}>
+    <input name="query" maxlength="120" required placeholder="dog steals food" aria-label="What clips do you want" {{ 'disabled' if not searches_left or not has_key }}>
     <select name="length" aria-label="Length"><option value="short">Short clips</option><option value="medium">4 to 20 min</option><option value="any">Any length</option></select>
     <button {{ 'disabled' if not searches_left or not has_key }}>Find</button>
   </form>

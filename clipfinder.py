@@ -24,7 +24,7 @@ log = logging.getLogger("clipfinder")
 
 API = "https://www.googleapis.com/youtube/v3"
 DAILY_UNIT_LIMIT = int(os.getenv("YOUTUBE_DAILY_UNITS", "9500"))   # stay under the free 10,000
-SEARCH_COST = 101
+SEARCH_COST = 102
 STATUS: dict = {"last_run": None, "last_error": "", "running": False}
 
 
@@ -85,6 +85,20 @@ _NEW_COLUMNS = {"raw": "INTEGER NOT NULL DEFAULT 1", "claimed_by": "VARCHAR(60) 
 _TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60) NOT NULL DEFAULT ''"}
 
 
+def rescore_existing() -> int:
+    """Re-check clips saved before the stricter raw check; ones that fail stop being offered."""
+    if db.get_setting("clipfinder_rescored", "") == "2":
+        return 0
+    n = 0
+    with db.Session.begin() as s:
+        for c in s.scalars(select(FoundClip).where(FoundClip.raw == 1, FoundClip.claimed_by == "")):
+            if not looks_raw(c.title, c.seconds):
+                c.raw = 0
+                n += 1
+    db.set_setting("clipfinder_rescored", "2")
+    return n
+
+
 def ensure_columns() -> None:
     """Add columns that arrived after the tables were first created (create_all never alters tables)."""
     from sqlalchemy import inspect, text
@@ -97,19 +111,64 @@ def ensure_columns() -> None:
             for name, sql in cols.items():
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql}"))
+    try:
+        rescore_existing()
+    except Exception:
+        log.exception("Clip finder: rescoring old clips failed")
 
 
 # Words that usually mean a reupload, compilation or already-edited video rather than a raw clip.
 _USED_WORDS = re.compile(
-    r"compil|best of|top\s*\d+|try not to laugh|ttntl|reaction|react|reupload|re-upload|mashup|meme ?(edit|compil)|"
-    r"\bedit\b|edits|part\s*\d+|pt\.?\s*\d+|episode|ep\.?\s*\d+|tiktok compil|funniest .* of (the )?(week|month|year)|"
-    r"\d+\s*(hour|hr|minutes?|mins?)\b|you laugh you lose|ylyl|vines?\b|fails? of the",
+    r"compil|best of|top\s*\d+|try not to laugh|ttntl|reaction|react|reupload|re-upload|mashup|meme|"
+    r"\bedit\b|edits|edited|part\s*\d+|pt\.?\s*\d+|episode|ep\.?\s*\d+|funniest|funny moments|moments|"
+    r"\d+\s*(hour|hr|minutes?|mins?)\b|you laugh you lose|ylyl|vines?\b|fails? of|of the (week|month|year)|"
+    r"\bvs\.?\b|ranking|tier list|ai\b|animation|animated|cartoon|asmr|music|song|remix|slowed|sped up|"
+    r"phonk|lyrics?|tiktok|instagram|reels?|#\w*(compilation|edit|meme|viral|fyp|foryou)",
     re.IGNORECASE)
+# Things people write when they upload their own footage.
+_OWN_WORDS = re.compile(
+    r"\b(my|our|mine)\b|caught on (camera|cam|video)|ring (camera|doorbell)|doorbell|dashcam|dash cam|"
+    r"security (camera|cam)|cctv|trail cam|baby monitor|home video|unedited|raw footage|original video|"
+    r"\b(img|vid|mov|mvi|dsc|pxl)[_\-\s]?\d{3,}", re.IGNORECASE)
+_CAMERA_FILE = re.compile(r"^\s*(img|vid|mov|mvi|dsc|pxl|gopr|dji)[_\-\s]?\d{3,}", re.IGNORECASE)
+
+
+def raw_score(title: str, seconds: int, description: str = "", channel_videos: int = 0,
+              channel_subs: int = 0, tags: int = 0) -> int:
+    """0-100: how likely this is an original, unedited clip (not a compilation, edit or reupload).
+    It's a best guess from the title, length, description and the uploading channel."""
+    t = title or ""
+    if not (0 < seconds <= 180) or _USED_WORDS.search(t):
+        return 0
+    score = 40
+    score += 15 if seconds <= 60 else 5
+    if _CAMERA_FILE.search(t):
+        score += 35                         # untouched camera file name: almost always raw
+    if _OWN_WORDS.search(t) or _OWN_WORDS.search((description or "")[:300]):
+        score += 20
+    hashtags = len(re.findall(r"#\w+", t + " " + (description or "")[:500]))
+    score -= min(30, max(0, hashtags - 2) * 6)          # hashtag spam = repost channels
+    if re.search(r"[\U0001F300-\U0001FAFF]{2,}", t) or sum(ch.isupper() for ch in t) > max(12, len(t) * 0.6):
+        score -= 15                         # clickbait styling is typical of edit/repost channels
+    if re.search(r"(credit|cr:|via @|source:|dm for removal|all rights|copyright)", (description or ""), re.IGNORECASE):
+        score -= 30                         # reposting someone else's clip
+    if channel_videos:
+        if channel_videos <= 50:
+            score += 15                     # ordinary people upload a few videos
+        elif channel_videos >= 400:
+            score -= 25                     # high-volume channels are usually compilers/reposters
+    if channel_subs >= 500000:
+        score -= 15
+    if tags > 25:
+        score -= 10
+    return max(0, min(100, score))
+
+
+RAW_MIN_SCORE = int(os.getenv("CLIPFINDER_RAW_SCORE", "60"))
 
 
 def looks_raw(title: str, seconds: int) -> bool:
-    """A clean, original clip: short and not titled like a compilation/edit/reupload."""
-    return bool(0 < seconds <= 180 and not _USED_WORDS.search(title or ""))
+    return raw_score(title, seconds) >= RAW_MIN_SCORE
 
 
 # ---------------- database helpers ----------------
@@ -156,6 +215,8 @@ def clips(tag: str = "", q: str = "", sort: str = "new", starred: bool = False, 
             stmt = stmt.where(FoundClip.claimed_by != "")
         if member:
             stmt = stmt.where(FoundClip.claimed_by == member)
+        if state == "free":
+            stmt = stmt.where(FoundClip.raw == 1)   # members only ever get clips that passed the raw check
         if tag:
             stmt = stmt.where(FoundClip.tag == tag)
         if starred:
@@ -193,7 +254,7 @@ def set_clip(cid: int, **kw) -> None:
 def _save(items: list, tag: str, topic: str, raw_only: bool = False) -> int:
     """Insert videos not seen before (hidden ones stay hidden). Returns how many were new."""
     for i in items:
-        i["raw"] = 1 if looks_raw(i["title"], i["seconds"]) else 0
+        i["raw"] = 1 if int(i.pop("raw_score", raw_score(i["title"], i["seconds"]))) >= RAW_MIN_SCORE else 0
     if raw_only:
         items = [i for i in items if i["raw"]]
     if not items:
@@ -265,13 +326,17 @@ def _parse_time(s: str):
 
 
 def search(query: str, length: str = "any", order: str = "viewCount", days: int = 30, cc_only: bool = False,
-           limit: int = 25) -> list:
+           limit: int = 25, raw_only: bool = False) -> list:
     """One YouTube search plus a details lookup. Returns video dicts ready to save."""
     if not api_key():
         raise RuntimeError("No YOUTUBE_API_KEY set on Render")
     if units_used() + SEARCH_COST > DAILY_UNIT_LIMIT:
         raise RuntimeError("Today's free YouTube quota is used up; it resets at 8 AM (Philippine time)")
-    p = {"part": "snippet", "type": "video", "q": query[:200], "maxResults": max(1, min(50, limit)),
+    q = query[:200]
+    if raw_only:   # ask YouTube itself to leave out the usual edited/reposted videos
+        q += " -compilation -edit -meme -reaction -funniest -\"try not to laugh\""
+        limit = 50     # more candidates, because many get filtered out
+    p = {"part": "snippet", "type": "video", "q": q, "maxResults": max(1, min(50, limit)),
          "order": order if order in ("viewCount", "date", "relevance") else "viewCount",
          "safeSearch": "moderate", "videoEmbeddable": "true"}
     if length in ("short", "medium", "long"):
@@ -288,6 +353,13 @@ def search(query: str, length: str = "any", order: str = "viewCount", days: int 
         return []
     _spend(1)
     det = _get("videos", {"part": "snippet,statistics,contentDetails,status", "id": ",".join(ids)})
+    ch_ids = sorted({v.get("snippet", {}).get("channelId", "") for v in det.get("items", [])} - {""})
+    ch_stats = {}
+    if ch_ids:
+        _spend(1)
+        for c in _get("channels", {"part": "statistics", "id": ",".join(ch_ids[:50])}).get("items", []):
+            st = c.get("statistics", {})
+            ch_stats[c["id"]] = (int(st.get("videoCount", 0) or 0), int(st.get("subscriberCount", 0) or 0))
     out = []
     for v in det.get("items", []):
         sn, st, cd = v.get("snippet", {}), v.get("statistics", {}), v.get("contentDetails", {})
@@ -297,14 +369,17 @@ def search(query: str, length: str = "any", order: str = "viewCount", days: int 
                     "channel_id": sn.get("channelId", "")[:40], "views": int(st.get("viewCount", 0) or 0),
                     "likes": int(st.get("likeCount", 0) or 0), "seconds": _seconds(cd.get("duration", "")),
                     "published_at": _parse_time(sn.get("publishedAt", "")), "thumb": thumb[:300],
-                    "license": (v.get("status", {}).get("license") or "youtube")[:30]})
+                    "license": (v.get("status", {}).get("license") or "youtube")[:30],
+                    "raw_score": raw_score(sn.get("title", ""), _seconds(cd.get("duration", "")), sn.get("description", ""),
+                                           *ch_stats.get(sn.get("channelId", ""), (0, 0)), len(sn.get("tags") or []))})
     return out
 
 
 def run_topic(t: ClipTopic) -> int:
     """Search one topic now and save what's new. Returns the number of new videos."""
     try:
-        items = search(t.query, t.length, t.order, t.days, bool(t.cc_only))
+        items = search(t.query, t.length, t.order, t.days, bool(t.cc_only),
+                       raw_only=bool(getattr(t, "raw_only", 1)))
         new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
         update_topic(t.id, last_run=db.utcnow(), last_error="", found=(t.found or 0) + new)
         log.info("Clip finder: '%s' found %d new of %d", t.query, new, len(items))
