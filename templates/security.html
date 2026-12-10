@@ -237,6 +237,16 @@
         {% endfor %}</table>
       </details>
       {% endif %}
+      {% if s.dev_locks %}
+      <details id="locked-devices" style="flex-basis:100%;margin-top:6px">
+        <summary class="small"><b>🔒 Locked devices ({{ s.dev_locks|length }})</b></summary>
+        <table style="width:100%;margin-top:6px"><tr><th class="small">First used by</th><th class="small">Device</th><th class="small">Locked</th><th></th></tr>
+        {% for idx, L in s.dev_locks|reverse %}<tr><td>{{ L.name or L.user }}<div class="small muted">{{ L.user }}</div></td><td class="small">{{ (L.device or '')|replace(' — exact model unavailable','') }}</td>
+          <td class="small">{{ (L.when or '')[:16]|replace('T',' ') }} UTC</td>
+          <td><form method="post" action="/security/unlock-device" class="inline" onsubmit="return confirm('Unlock this device? It can request access again.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}"><input type="hidden" name="idx" value="{{ idx }}"><button class="btn sm">Unlock</button></form></td></tr>
+        {% endfor %}</table>
+      </details>
+      {% endif %}
       <form method="post" action="/security/dupe-block" class="inline" style="align-self:flex-end;display:flex;gap:6px;align-items:center" title="Blocks a new member whose verify link is opened in the same browser another account in this server already used. Same device and same network stay as flags only.">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ s.id }}">
         <label class="small" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="on" value="1" {{ 'checked' if s.dupe_block }}> Auto-block same browser</label>

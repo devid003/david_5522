@@ -9,11 +9,17 @@
 tr.tgrp td{padding-top:16px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--muted)}
 tr.tgrp:first-child td{padding-top:8px}
 tr.tgrp b{color:var(--ink)}
+.pend td{vertical-align:top}
+.pend td.actions{white-space:normal;text-align:left;width:150px}
+.pend td.actions form{display:block;margin:0 0 5px}
+.pend td.actions .btn{width:100%;margin:0}
+.pend .devtxt{max-width:260px;white-space:normal;line-height:1.35}
+.pend .flags{display:flex;flex-wrap:wrap;gap:4px;max-width:240px}
 </style>
 {% if pending %}
 <div class="tgsum"><span><b>{{ tag_count }}</b> with a server tag</span><span>&middot;</span><span><b>{{ pending|length - tag_count }}</b> without</span>
   {% for g in tag_groups if g.tag %}<span class="stag{{ ' ours' if g.ours }}">{% if g.tag.badge %}<img src="{{ g.tag.badge }}" alt="">{% endif %}{{ g.tag.tag }} <span style="font-weight:600">{{ g.rows|length }}</span></span>{% endfor %}</div>
-<div class="scroll"><table>
+<div class="scroll pend"><table>
   <tr><th>Member</th><th>Flags</th><th>Code</th><th>Joined ({{ tz }})</th>{% if multi %}<th>Server</th>{% endif %}<th></th></tr>
   {% for g in tag_groups %}
   <tr class="tgrp"><td colspan="{{ 6 if multi else 5 }}">{% if g.tag %}<span class="stag{{ ' ours' if g.ours }}">{% if g.tag.badge %}<img src="{{ g.tag.badge }}" alt="">{% endif %}{{ g.tag.tag }}</span>
@@ -28,12 +34,14 @@ tr.tgrp b{color:var(--ink)}
     <td>{% set c = codes.get(j.id, {}) %}{% set st = c.get('state', '') %}
       {% if st == 'code_shown' %}<span class="badge live">Device OK, code shown</span>
       {% elif st == 'blocked' %}<span class="badge off">Blocked: same device</span>
+      {% elif st == 'locked' %}<span class="badge off">🔒 Locked device, no code</span>
       {% elif st == 'link_sent' %}<span class="badge pending">Link sent, not opened</span>
       {% elif st == 'sent' %}<span class="badge live">Code sent by DM</span>
       {% elif st == 'dm_closed' %}<span class="badge off">DM closed</span>
       {% else %}<span class="muted small">None</span>{% endif %}
-      {% if c.get('device') %}<div class="muted small nowrap" style="margin-top:4px;white-space:nowrap">{{ c.device }}</div>{% endif %}
-      {% set w = web_code_info(j.id) %}{% if w %}<div style="margin-top:6px"><span class="badge live">Sent code on website</span></div><div class="muted small nowrap" style="margin-top:4px;white-space:nowrap">{{ w.ago }}{% if w.note %}, "{{ w.note }}"{% endif %}</div>{% endif %}</td>
+      {% if c.get('device') %}<div class="muted small devtxt" style="margin-top:4px">{{ c.device|replace(' — exact model unavailable','')|replace(' - exact model unavailable','') }}</div>{% endif %}
+      {% if c.get('dev_locked') %}<div style="margin-top:6px"><span class="badge off">🔒 Device locked</span></div>{% endif %}
+      {% set w = web_code_info(j.id) %}{% if w %}<div style="margin-top:6px"><span class="badge live">Sent code on website</span></div><div class="muted small devtxt" style="margin-top:4px">{{ w.ago }}{% if w.note %}, "{{ w.note }}"{% endif %}</div>{% endif %}</td>
     <td class="nowrap">{{ (j.joined_at|local)[5:16] }}</td>
     {% if multi %}<td>{{ names.get(j.guild_id, j.guild_id) }}</td>{% endif %}
     <td class="actions">
@@ -45,6 +53,10 @@ tr.tgrp b{color:var(--ink)}
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ j.id }}">
         <button class="btn sm">Resend link</button>
       </form>
+      {% if c.get('has_device') and not c.get('dev_locked') %}<form method="post" action="/security/lock-device" class="inline" onsubmit='return confirm({{ ("Lock the device " ~ j.username ~ " used? That phone or browser will never get a code again in this server, with any account or Wi-Fi.")|tojson }})'>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ j.id }}">
+        <button class="btn sm bad">🔒 Lock device</button>
+      </form>{% endif %}
       {% for act, label, cls in [('deny','Deny','bad'),('ban','Ban','bad')] %}
       <form method="post" action="/security/decide" class="inline" data-decide="{{ j.id }}" data-act="{{ act }}" data-name="{{ j.username }}" {% if act == 'ban' %}onsubmit='return confirm({{ ("Ban " ~ j.username ~ "? They will not be able to rejoin.")|tojson }})'{% endif %}>
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ j.id }}">

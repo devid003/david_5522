@@ -421,14 +421,70 @@ def panel_status_sync(join_id: int) -> dict:
     has_code = bool(db.get_setting(f"code:{join_id}", ""))
     dm = db.get_setting(f"dm:{join_id}", "")
     if dev is not None:
-        state = "code_shown" if has_code else "blocked"
+        state = "code_shown" if has_code else ("locked" if dev.result == "locked" else "blocked")
     elif dm == "fail":
         state = "dm_closed"
     elif dm == "ok":
         state = "link_sent" if PUBLIC_URL else ("sent" if has_code else "")
     else:
         state = ""
-    return {"state": state, "device": f"{dev.device}, {dev.tz}" if dev else ""}
+    return {"state": state, "device": f"{dev.device}, {dev.tz}" if dev else "",
+            "has_device": dev is not None, "dev_locked": bool(dev and device_locked_sync(dev.guild_id, dev.cookie_hash, dev.fp_hash))}
+
+
+# ------------------------- device lock -------------------------
+# The owner can lock the device a member used on the verify page. That browser (cookie) and that
+# exact device fingerprint can then never get a code again in this server, whatever Discord
+# account or Wi-Fi / mobile data they use.
+def _locks(gid: int) -> list:
+    import json
+    try:
+        v = json.loads(db.get_setting(f"devlock:{gid}", "[]") or "[]")
+        return v if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def _save_locks(gid: int, locks: list) -> None:
+    import json
+    db.set_setting(f"devlock:{gid}", json.dumps(locks[-500:]))
+
+
+def device_locked_sync(gid: int, cookie_h: str, fp_h: str):
+    """The lock entry matching this browser or device fingerprint, or None."""
+    for L in _locks(gid):
+        if (cookie_h and cookie_h == L.get("c") and cookie_h != _h("")) or (fp_h and fp_h == L.get("f")):
+            return L
+    return None
+
+
+def lock_device_sync(join_id: int, by: str = "owner") -> str:
+    """Locks the device this member used on the verify page. Returns '' or why it couldn't."""
+    import time
+    dev = db.latest_device(join_id)
+    if dev is None:
+        return "They haven't opened the verify link yet, so there's no device to lock."
+    locks = _locks(dev.guild_id)
+    if any(L.get("c") == dev.cookie_hash and L.get("f") == dev.fp_hash for L in locks):
+        return "That device is already locked."
+    locks.append({"c": dev.cookie_hash, "f": dev.fp_hash, "user": str(dev.user_id), "name": dev.username[:80],
+                  "device": (dev.device or "")[:120], "at": int(time.time()), "by": by,
+                  "when": db.utcnow().isoformat()})
+    _save_locks(dev.guild_id, locks)
+    return ""
+
+
+def unlock_device_sync(gid: int, idx: int) -> bool:
+    locks = _locks(gid)
+    if 0 <= idx < len(locks):
+        locks.pop(idx)
+        _save_locks(gid, locks)
+        return True
+    return False
+
+
+def device_locks_sync(gid: int) -> list:
+    return _locks(gid)
 
 
 async def check_device(token: str, cookie_id: str, fp: dict, ip: str, ua: str) -> dict:
@@ -446,6 +502,26 @@ async def check_device(token: str, cookie_id: str, fp: dict, ip: str, ua: str) -
     model_name = identify_device(ua or "", fp)
     if model_name:
         device = f"{model_name} · {device}" if device else model_name
+    locked = await run(device_locked_sync, req.guild_id, cookie_h, fp_h)
+    if locked:
+        await run(lambda: db.add_device_check(
+            guild_id=req.guild_id, user_id=req.user_id, username=req.username, join_id=req.id,
+            cookie_hash=cookie_h, fp_hash=fp_h, ip_hash=ip_h, device=device, tz=tz,
+            screen=str(fp.get("screen", ""))[:32], ip_address=(ip or "")[:64],
+            user_agent=(ua or "")[:500], device_model=model_name[:120], result="locked"))
+        keep = [f for f in (req.flags or "").split(", ") if f and not f.startswith("\U0001f512")]
+        keep.insert(0, f"\U0001f512 Locked device (was {locked.get('name') or locked.get('user')})")
+        await run(db.set_join_flags, req.id, ", ".join(keep))
+        guild = bot.get_guild(req.guild_id)
+        if guild is not None:
+            e = discord.Embed(title="\U0001f512 Locked device tried again", color=0xB42318,
+                              description=(f"**{req.username}** (`{req.user_id}`) opened the verify link on a device you "
+                                           f"locked (first used by **{locked.get('name') or locked.get('user')}**). "
+                                           "No code was shown."))
+            await notify(guild, e)
+        return {"ok": False, "locked": True,
+                "msg": "This device is locked by the server owner. It can't request access again, "
+                       "with any account or network. If you think this is a mistake, contact the server owner."}
     matches = await run(db.device_matches, req.guild_id, req.user_id, cookie_h, fp_h, ip_h)
     await run(lambda: db.add_device_check(
         guild_id=req.guild_id, user_id=req.user_id, username=req.username, join_id=req.id,
@@ -528,6 +604,10 @@ async def check_register_device(token: str, cookie_id: str, fp: dict, ip: str, u
     model_name = identify_device(ua or "", fp)
     if model_name:
         device = f"{model_name} · {device}" if device else model_name
+    if await run(device_locked_sync, reg.guild_id, cookie_h, fp_h):
+        return {"ok": False, "locked": True,
+                "msg": "This device is locked by the server owner. It can't request access again, "
+                       "with any account or network. If you think this is a mistake, contact the server owner."}
     matches = await run(db.device_matches, reg.guild_id, reg.user_id, cookie_h, fp_h, ip_h)
     await run(lambda: db.add_device_check(
         guild_id=reg.guild_id, user_id=reg.user_id, username=reg.username, join_id=-reg.id,

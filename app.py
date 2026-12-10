@@ -98,7 +98,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -3097,6 +3097,7 @@ async def security_page(request):
             "inv_top": await run(inviters.top, s.guild_id, 0, 5),
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
             "dupe_block": (await run(db.get_setting, f"vrf_dupe_block:{s.guild_id}", "0")) == "1",
+            "dev_locks": list(enumerate(await run(security.device_locks_sync, s.guild_id))),
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
         })
     pending = await run(db.list_joins, None, True, 200)
@@ -3894,6 +3895,7 @@ async def security_page_v2(request):
             # and saving there wiped them.
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
             "dupe_block": (await run(db.get_setting, f"vrf_dupe_block:{s.guild_id}", "0")) == "1",
+            "dev_locks": list(enumerate(await run(security.device_locks_sync, s.guild_id))),
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
             "rejoin_list": await run(db.rejoin_cooldowns, s.guild_id,
                                      int(await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or 24)),
@@ -6484,6 +6486,30 @@ async def prompt_cooldown_save(request):
     return redirect("/member-accounts#cooldown-all" if form.get("back") == "/member-accounts" else "/prompts")
 
 
+async def security_lock_device(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    jid = parse_int(form.get("id"))
+    err = await run(security.lock_device_sync, jid or 0)
+    if err:
+        flash(request, err)
+    else:
+        flash(request, "Device locked. That phone or browser can't get a code again in this server, with any "
+                       "Discord account or network. Deny or Ban this member too if you want them out.")
+    return redirect("/security")
+
+
+async def security_unlock_device(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    ok = await run(security.unlock_device_sync, gid, parse_int(form.get("idx")) or 0)
+    flash(request, "Device unlocked. It can request access again." if ok else "That lock was already removed.")
+    return redirect("/security#locked-devices")
+
+
 async def security_dupe_block(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8431,6 +8457,8 @@ app = Starlette(
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/rejoin-limit", security_rejoin_limit, methods=["POST"]),
         Route("/security/dupe-block", security_dupe_block, methods=["POST"]),
+        Route("/security/lock-device", security_lock_device, methods=["POST"]),
+        Route("/security/unlock-device", security_unlock_device, methods=["POST"]),
         Route("/security/rejoin-reset", security_rejoin_reset, methods=["POST"]),
         Route("/security/inviters", security_inviters, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
