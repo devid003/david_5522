@@ -4504,13 +4504,57 @@ def _us_posting_recommendation(now=None):
     }
 
 # ---------- prompts (niche slash commands) ----------
+def _squash(name: str) -> str:
+    """Compare names the way a scammer fakes them: ignore case, spaces, dots, underscores and look-alike letters."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
+    s = s.translate(str.maketrans({"0": "o", "1": "l", "i": "l", "3": "e", "4": "a", "5": "s", "@": "a", "$": "s"}))
+    return re.sub(r"[^a-z]", "", s)
+
+
 async def name_history_page(request):
     """Name history: every username, display name and nickname each member has used, by Discord ID."""
     if not authed(request):
         return redirect("/login")
-    q = request.query_params.get("q", "")
+    q = request.query_params.get("q", "").strip()
+    q = q.strip("<@!>") if re.fullmatch(r"<@!?\d+>", q) else q
+    users = await run(db.name_overview, q, 80)
+    if q.isdigit() and len(q) >= 15:          # exact ID first
+        users.sort(key=lambda u: str(u["user_id"]) != q)
+    # Scam checks: account age, how often names changed, and names that copy staff/owner.
+    b = discord_bot.bot
+    staff = {}
+    for g in (b.guilds if b.is_ready() else []):
+        for m in g.members:
+            p = m.guild_permissions
+            if not m.bot and (m.id == g.owner_id or p.administrator or p.manage_guild or p.manage_messages or p.ban_members):
+                for nm in (m.name, m.global_name, m.nick):
+                    if nm:
+                        staff.setdefault(_squash(nm), set()).add(m.id)
+    month_ago = db.utcnow() - dt.timedelta(days=30)
+    for u in users:
+        uid = int(u["user_id"])
+        try:
+            made = discord.utils.snowflake_time(uid)
+        except Exception:
+            made = None
+        u["created"] = made
+        u["age_days"] = (dt.datetime.now(dt.timezone.utc) - made).days if made else None
+        names = [h for h in u["history"] if h["kind"] in ("username", "display")]
+        u["changes"] = max(0, len(names) - 1)
+        u["changes_30d"] = sum(1 for h in names[1:] if h["first"] and h["first"] >= month_ago)
+        warn = []
+        if u["age_days"] is not None and u["age_days"] < 30:
+            warn.append(f"New account ({u['age_days']} days old)")
+        if u["changes_30d"] >= 3:
+            warn.append(f"Changed name {u['changes_30d']} times in 30 days")
+        for nm in {u.get("username"), u.get("display"), u.get("nick")} - {None, ""}:
+            others = staff.get(_squash(nm), set()) - {uid}
+            if others:
+                warn.append(f"Uses the same name as staff/owner: {nm}")
+        u["warn"] = warn
     return templates.TemplateResponse(request=request, name="name_history.html", context={
-        "users": await run(db.name_overview, q, 80), "q": q, "tz": TZ_LABEL,
+        "users": users, "q": q, "tz": TZ_LABEL,
         "total": await run(db.name_record_total), "people": await run(db.name_user_total),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None)})
 

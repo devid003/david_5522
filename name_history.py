@@ -70,7 +70,33 @@ def _install(name: str, handler) -> None:
     setattr(bot, name, chained)
 
 
+_snap_started = False
+
+
+async def _snapshot_all() -> None:
+    """After start-up, save everyone's current names, so changes made while the bot was offline show up."""
+    await asyncio.sleep(90)
+    for g in list(bot.guilds):
+        for m in list(g.members):
+            if m.bot:
+                continue
+            await _save(m.id, "username", m.name)
+            if m.global_name:
+                await _save(m.id, "display", m.global_name)
+            if m.nick:
+                await _save(m.id, "nick", m.nick, g.id)
+            await asyncio.sleep(0)
+
+
+async def _on_ready() -> None:
+    global _snap_started
+    if not _snap_started:
+        _snap_started = True
+        asyncio.get_running_loop().create_task(_snapshot_all())
+
+
 for _fn, _name in [
+    (_on_ready, "on_ready"),
     (_on_user_update, "on_user_update"),
     (_on_member_update, "on_member_update"),
     (_on_member_join, "on_member_join"),

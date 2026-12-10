@@ -34,10 +34,10 @@ details.nh-hist[open]>summary::before{content:"Hide names \25b4";}
 </div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
-<div class="nh-note">The bot records names from when it started tracking, and backfills from older records it already had. Discord doesn't share names a member used before that, so the earliest name shown is the earliest the bot has on file.</div>
+<div class="nh-note"><b>Checking for a scammer?</b> Paste their Discord ID: the ID never changes, so every name that account used shows up even if they renamed. ⚠️ marks new accounts, frequent renames, and names copying your staff or owner (including look-alikes like "dav1d"). The bot records names from when it started tracking, and backfills from older records it already had. Discord doesn't share names a member used before that, so the earliest name shown is the earliest the bot has on file.</div>
 
 <form class="nh-search" method="get" action="/name-history">
-  <input type="text" name="q" value="{{ q }}" placeholder="Search by name or Discord ID" aria-label="Search">
+  <input type="text" name="q" value="{{ q }}" placeholder="Paste a Discord ID (or search a name)" aria-label="Search">
   <button class="btn primary">Search</button>
   {% if q %}<a class="btn" href="/name-history">Clear</a>{% endif %}
 </form>
@@ -52,6 +52,8 @@ details.nh-hist[open]>summary::before{content:"Hide names \25b4";}
       <span class="nh-id">{{ u.user_id }}</span>
       {% if u.last %}<span class="nh-when">last change {{ u.last|local }}</span>{% endif %}
     </div>
+    <div class="nh-when" style="margin:2px 0 6px">Account made {{ u.created.strftime("%b %d, %Y") if u.created else "?" }}{% if u.age_days is not none %} ({{ u.age_days }} days ago){% endif %} &middot; {{ u.changes }} name change{{ 's' if u.changes != 1 }} on record</div>
+    {% if u.warn %}<div style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px">{% for w in u.warn %}<span class="badge off">⚠️ {{ w }}</span>{% endfor %}</div>{% endif %}
     <div class="nh-now">
       {% if u.username %}<span class="nh-tag"><span class="k">username</span><b>{{ u.username }}</b></span>{% endif %}
       {% if u.display %}<span class="nh-tag"><span class="k">display</span><b>{{ u.display }}</b></span>{% endif %}
