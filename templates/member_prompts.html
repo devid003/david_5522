@@ -33,6 +33,28 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <div class="eyebrow">Creative workspace · Member library</div><h1>Find your next <span style="background:linear-gradient(90deg,#a8b0ff,#63d5df);background-clip:text;color:transparent">big idea.</span></h1>
 <p class="lead">Choose a niche to generate a fresh prompt. Your prompt is private to your account and can be copied or downloaded instantly.</p>
 <div class="stats"><div class="stat"><b>{{ niches|length }}</b> available niches</div><div class="stat"><b>One click</b> prompt generation</div><div class="stat"><b>Private</b> member workspace</div></div>
+{% if pflash %}<div role="status" style="margin:0 0 18px;padding:12px 16px;border-radius:12px;background:#1c2540;border:1px solid #33416b">{{ pflash }}</div>{% endif %}
+{% if plock %}
+<section role="alert" style="margin:0 0 26px;padding:22px;border-radius:16px;background:#2a1418;border:1px solid #7a2e38">
+  <h2 style="margin:0 0 6px">🔒 Prompt access locked</h2>
+  <p style="margin:0 0 6px">You asked for prompts too fast ({{ plock.reason }}). To keep the library fair, your prompt access is paused.</p>
+  <p style="margin:0 0 14px"><b>Unlocks in:</b> {{ plock_left }}. Your lessons and the rest of the website still work.</p>
+  {% set ap = plock.appeal %}
+  {% if ap and ap.status == 'pending' %}
+    <p style="margin:0;color:#c9d0e0">⏳ Your appeal was sent and is waiting for the owner:<br><i>“{{ ap.text }}”</i></p>
+  {% else %}
+    {% if ap and ap.status == 'denied' %}<p style="margin:0 0 10px;color:#f0b6bd">Your appeal was denied.{% if ap.reply %} Owner: “{{ ap.reply }}”{% endif %}</p>{% endif %}
+    {% if not ap or (ap.status == 'denied' and (ap.count or 1) < 2) %}
+    <form method="post" action="/watch/prompts/appeal">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="appeal" style="display:block;font-weight:700;margin-bottom:6px">Appeal: explain what happened</label>
+      <textarea id="appeal" name="text" required minlength="20" maxlength="1000" rows="3" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #4a3340;background:#170c10;color:inherit;font:inherit" placeholder="For example: my page froze and I tapped Generate a few times."></textarea>
+      <button class="btn primary" style="margin-top:10px">Send appeal</button>
+    </form>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
 <div class="tools"><h2>Explore prompt niches</h2><input id="search" class="search" type="search" placeholder="Search niches..." aria-label="Search niches"></div>
 <section class="grid" id="grid">
 {% for n in niches %}<button class="card" type="button" data-key="{{ n.key }}" data-label="{{ n.label|e }}" data-search="{{ (n.label ~ ' ' ~ n.key)|lower|e }}" style="text-align:left;color:inherit;font:inherit;cursor:pointer;--glow:{% if loop.index % 3 == 0 %}#49c6d8{% elif loop.index % 3 == 1 %}#7785ff{% else %}#f47742{% endif %}">
@@ -46,7 +68,7 @@ const cards=[...document.querySelectorAll('.card')],search=document.getElementBy
 let current='',lastKey='';
 search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();cards.forEach(c=>c.hidden=!c.dataset.search.includes(q));});
 async function generate(key,btn){lastKey=key;current='';cards.forEach(x=>x.disabled=true);if(btn)btn.disabled=true;status.textContent='Generating your prompt…';result.classList.add('show');result.scrollIntoView({behavior:'smooth',block:'nearest'});
-try{const r=await fetch('/watch/prompts/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niche:key})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'Unable to generate prompt.');current=d.preview||d.prompt;out.textContent=current;title.textContent=d.niche+' · Watermarked prompt';status.textContent='Watermarked prompt ready. Copy or download the branded version.';result.dataset.download=d.download;result.dataset.filename=d.filename;}
+try{const r=await fetch('/watch/prompts/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niche:key})});const d=await r.json();if(d&&d.locked){location.reload();return;}if(!r.ok||!d.ok)throw new Error(d.message||'Unable to generate prompt.');current=d.preview||d.prompt;out.textContent=current;title.textContent=d.niche+' · Watermarked prompt';status.textContent='Watermarked prompt ready. Copy or download the branded version.';result.dataset.download=d.download;result.dataset.filename=d.filename;}
 catch(e){status.textContent=e.message;out.textContent='';}
 finally{cards.forEach(x=>x.disabled=false);if(btn)btn.disabled=false;}}
 cards.forEach(c=>c.addEventListener('click',()=>generate(c.dataset.key,c)));

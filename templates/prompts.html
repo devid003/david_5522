@@ -36,6 +36,53 @@
   <div><h1>Prompts</h1><p>Manage the prompt collections used by the website Prompt Library. Members generate and download watermarked prompts directly from the site.</p></div>
 </div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="card" id="spam" style="padding:16px 20px;margin-bottom:16px">
+  <h3 style="margin:0 0 4px">🚫 Spam lock{% set pend = plocks|selectattr('appeal')|selectattr('appeal.status','equalto','pending')|list %}{% if pend %} <span class="small" style="color:var(--warn)">· {{ pend|length }} appeal{{ 's' if pend|length != 1 }} waiting</span>{% endif %}</h3>
+  <p class="small muted" style="margin:0 0 10px">If a member asks for prompts too fast, their prompt access locks and they see a notice on the Prompts page. They can send an appeal explaining what happened. Lessons and the rest of the site keep working. You are never locked.</p>
+  <form method="post" action="/prompts/spam" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if spam.on }}> On</label>
+    <span class="small">Lock after</span><input type="number" name="tries" min="2" max="50" value="{{ spam.tries }}" style="width:64px" aria-label="Tries">
+    <span class="small">tries within</span><input type="number" name="window" min="5" max="3600" value="{{ spam.window }}" style="width:74px" aria-label="Seconds"><span class="small">seconds, for</span>
+    <input type="number" name="amount" min="0" max="999" value="{{ spam_amount }}" style="width:70px" aria-label="Lock length">
+    <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if spam.unit == u }}>{{ u|capitalize }}</option>{% endfor %}</select>
+    <button class="btn sm primary">Save</button><span class="small muted">0 = locked until you unlock them</span>
+  </form>
+  <form method="post" action="/prompts/lock" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="lock">
+    <input name="username" maxlength="40" placeholder="Website username" aria-label="Username to lock" style="width:180px">
+    <input type="number" name="amount" min="0" max="999" value="1" style="width:64px" aria-label="Lock length">
+    <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if u == 'days' }}>{{ u|capitalize }}</option>{% endfor %}</select>
+    <button class="btn sm">Lock a member now</button>
+  </form>
+  {% if plocks %}
+  <table style="width:100%;margin-top:12px">
+    <tr><th class="small">Member</th><th class="small">Why</th><th class="small">Status</th><th class="small">Appeal</th><th></th></tr>
+    {% for l in plocks %}
+    <tr>
+      <td><b>{{ l.username }}</b></td>
+      <td class="small">{{ l.reason }}</td>
+      <td class="small">{% if l.active %}🔒 Locked, {{ fmt_left(l.left) }}{% else %}✅ Unlocked{% endif %}</td>
+      <td class="small" style="max-width:320px">{% if l.appeal %}<i>“{{ l.appeal.text }}”</i><div class="muted">{{ {'pending':'⏳ Waiting for you','approved':'✅ Approved','denied':'❌ Denied'}[l.appeal.status] }}{% if l.appeal.reply %} · You: {{ l.appeal.reply }}{% endif %}</div>{% else %}<span class="muted">None</span>{% endif %}</td>
+      <td>{% if l.active %}
+        <form method="post" action="/prompts/lock" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ l.username }}">
+          <input name="reply" maxlength="300" placeholder="Note to member (optional)" style="width:170px" aria-label="Note">
+          <button class="btn sm primary" name="action" value="unlock">Unlock</button>
+          {% if l.appeal and l.appeal.status == 'pending' %}<button class="btn sm" name="action" value="deny">Deny appeal</button>{% endif %}
+        </form>
+        <form method="post" action="/prompts/lock" style="display:flex;gap:4px;align-items:center;margin-top:4px">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ l.username }}"><input type="hidden" name="action" value="time">
+          <input type="number" name="amount" min="0" max="999" value="1" style="width:60px" aria-label="New lock length">
+          <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if u == 'hours' }}>{{ u|capitalize }}</option>{% endfor %}</select>
+          <button class="btn sm">Change lock time</button>
+        </form>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
 <section class="card" style="padding:16px 20px;margin-bottom:16px">
   <h3 style="margin:0 0 4px">⏳ Prompt cooldown</h3>
   <p class="small muted" style="margin:0 0 10px">Default wait for every member after getting a prompt (website and Discord). 0 = no cooldown. To give one account its own cooldown, use the Prompt cooldown column on Member accounts. You are never limited.</p>

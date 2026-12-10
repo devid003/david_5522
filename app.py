@@ -4393,6 +4393,11 @@ async def prompts_page(request):
     unit = await run(db.get_setting, "prompt_cooldown_unit", "hours") or "hours"
     div = {"minutes": 60, "hours": 3600, "days": 86400, "months": 2592000}.get(unit, 3600)
     ctx.update(pcd_amount=secs // div if secs else 0, pcd_unit=unit)
+    import prompt_guard
+    scfg = await run(prompt_guard.config)
+    smult = prompt_guard.UNITS.get(scfg["unit"], 3600)
+    ctx.update(spam=scfg, spam_amount=scfg["lock"] // smult, plocks=await run(prompt_guard.all_locks),
+               fmt_left=prompt_guard.fmt_left)
     return templates.TemplateResponse(request=request, name="prompts.html", context=ctx)
 
 
@@ -5536,7 +5541,11 @@ async def member_prompt_library(request):
     if not gid:
         gid = sorted(gids)[0] if gids else 0
     niches = await run(db.list_niches, True)
+    import prompt_guard
+    plock = None if uid in discord_bot.OWNER_IDS else await run(prompt_guard.get_lock, username)
     return templates.TemplateResponse(request=request, name="member_prompts.html", context={
+        "plock": plock, "plock_left": prompt_guard.fmt_left(plock["left"]) if plock else "",
+        "pflash": request.session.pop("flash", None),
         "username": username, "niches": niches, "csrf": csrf_token(request),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     })
@@ -5570,6 +5579,17 @@ async def member_prompt_generate(request):
     niche = await run(db.get_niche, key)
     if not niche or not niche.active:
         return JSONResponse({"ok": False, "message": "This niche is unavailable."}, status_code=404)
+    if uid not in discord_bot.OWNER_IDS:
+        import prompt_guard
+        locked = await run(prompt_guard.get_lock, username)
+        if not locked:
+            locked = await run(prompt_guard.note_attempt, username)
+            if locked:
+                await run(db.add_device_log, "", "", "", "prompt_spam_lock",
+                          f"Member: {username} | {locked['reason']}", "/watch/prompts/generate", "", _client_ip(request))
+        if locked:
+            return JSONResponse({"ok": False, "locked": True,
+                                 "message": "Too many prompt requests. Your prompt access is locked."}, status_code=423)
     if uid not in discord_bot.OWNER_IDS:
         wait = await run(db.prompt_cooldown_left, uid, username)
         if wait:
@@ -6184,6 +6204,72 @@ async def security_rejoin_reset(request):
     await run(db.reset_rejoin_cooldown, gid, uid or None, name if uid else "")
     flash(request, f"Cooldown reset: {name} can rejoin now." if uid else "All rejoin cooldowns reset: everyone can rejoin now.")
     return redirect("/security")
+
+
+async def member_prompt_appeal(request):
+    if not member_authed(request):
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/prompts")
+    import prompt_guard
+    username = request.session.get("member", "")
+    err = await run(prompt_guard.appeal, username, str(form.get("text", "")))
+    flash(request, err or "Appeal sent. The owner will read it and decide.")
+    return redirect("/watch/prompts")
+
+
+async def prompt_spam_settings(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    import prompt_guard
+    def n(k, d, lo, hi):
+        v = str(form.get(k, "")).strip()
+        return max(lo, min(hi, int(v))) if v.isdigit() else d
+    unit = str(form.get("unit") or "hours")
+    mult = prompt_guard.UNITS.get(unit, 3600)
+    await run(db.set_setting, "pspam_on", "1" if form.get("on") == "1" else "0")
+    await run(db.set_setting, "pspam_tries", str(n("tries", 3, 2, 50)))
+    await run(db.set_setting, "pspam_window", str(n("window", 20, 5, 3600)))
+    await run(db.set_setting, "pspam_lock", str(n("amount", 1, 0, 999) * mult))
+    await run(db.set_setting, "pspam_unit", unit)
+    flash(request, "Spam lock saved.")
+    return redirect("/prompts#spam")
+
+
+async def prompt_lock_action(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    import prompt_guard
+    username = str(form.get("username", "")).strip()[:40]
+    action = str(form.get("action", ""))
+    reply = str(form.get("reply", "")).strip()
+    if action == "unlock":
+        await run(prompt_guard.unlock, username, reply)
+        flash(request, f"{username} is unlocked and can use prompts again.")
+    elif action == "deny":
+        await run(prompt_guard.deny, username, reply)
+        flash(request, f"Appeal from {username} denied. The lock stays.")
+    elif action == "time":
+        unit = str(form.get("unit") or "hours")
+        v = str(form.get("amount", "")).strip()
+        secs = (int(v) if v.isdigit() else 0) * prompt_guard.UNITS.get(unit, 3600)
+        await run(prompt_guard.set_lock_time, username, secs)
+        flash(request, f"{username}'s lock now ends in {prompt_guard.fmt_left(secs)}." if secs
+              else f"{username} stays locked until you unlock them.")
+    elif action == "lock":
+        unit = str(form.get("unit") or "hours")
+        v = str(form.get("amount", "")).strip()
+        secs = (int(v) if v.isdigit() else 0) * prompt_guard.UNITS.get(unit, 3600)
+        if username and await run(db.get_web_user, username):
+            await run(prompt_guard.lock, username, secs, "Locked by the owner")
+            flash(request, f"{username}'s prompt access is locked.")
+        else:
+            flash(request, "No member account with that username.")
+    return redirect("/prompts#spam")
 
 
 async def member_prompt_cooldown(request):
@@ -8277,6 +8363,8 @@ app = Starlette(
         Route("/prompts", prompts_page),
         Route("/prompts/add", prompt_add, methods=["POST"]),
         Route("/prompts/cooldown", prompt_cooldown_save, methods=["POST"]),
+        Route("/prompts/spam", prompt_spam_settings, methods=["POST"]),
+        Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
@@ -8322,6 +8410,7 @@ app = Starlette(
         Route("/watch/voiceover/voices", watch_voiceover_voices_1dev),
         Route("/watch/prompts", member_prompt_library),
         Route("/watch/prompts/generate", member_prompt_generate, methods=["POST"]),
+        Route("/watch/prompts/appeal", member_prompt_appeal, methods=["POST"]),
         Route("/watch/go/{token}", magic_login_page),
         Route("/watch/go/{token}", magic_login_submit, methods=["POST"]),
         Route("/watch/feedback", watch_feedback, methods=["GET", "POST"]),
