@@ -126,7 +126,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -4388,6 +4388,10 @@ async def prompts_page(request):
            "us_posting": _us_posting_recommendation(),
            "prompt_meta": {p.id: {"created": (p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "best": _us_posting_recommendation(p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at)} for p in rows}}
     ctx.update(stats)
+    secs = int(await run(db.get_setting, "prompt_cooldown_secs", "0") or 0)
+    unit = await run(db.get_setting, "prompt_cooldown_unit", "hours") or "hours"
+    div = {"minutes": 60, "hours": 3600, "days": 86400, "months": 2592000}.get(unit, 3600)
+    ctx.update(pcd_amount=secs // div if secs else 0, pcd_unit=unit)
     return templates.TemplateResponse(request=request, name="prompts.html", context=ctx)
 
 
@@ -4887,6 +4891,10 @@ async def member_login_submit(request):
         await _record_member_login(request, username, "login_success")
         request.session["member"] = username
         return redirect("/watch")
+    if u is not None and not u.active and _check_pw(u.password_hash, password):
+        await _record_member_login(request, username, "login_failed")
+        flash(request, "Your account is disabled. Contact the owner.")
+        return redirect("/members/login")
     if u is not None:
         await _record_member_login(request, username, "login_failed")
     flash(request, "Wrong username or password.")
@@ -5561,6 +5569,11 @@ async def member_prompt_generate(request):
     niche = await run(db.get_niche, key)
     if not niche or not niche.active:
         return JSONResponse({"ok": False, "message": "This niche is unavailable."}, status_code=404)
+    if uid not in discord_bot.OWNER_IDS:
+        wait = await run(db.prompt_cooldown_left, uid, username)
+        if wait:
+            return JSONResponse({"ok": False, "message": f"Prompt cooldown: you can get your next prompt in {db.fmt_wait(wait)}."},
+                                status_code=429)
     prompt = await run(db.random_prompt, key)
     if not prompt:
         return JSONResponse({"ok": False, "message": "No active prompts in this niche yet."}, status_code=404)
@@ -6170,6 +6183,40 @@ async def security_rejoin_reset(request):
     await run(db.reset_rejoin_cooldown, gid, uid or None, name if uid else "")
     flash(request, f"Cooldown reset: {name} can rejoin now." if uid else "All rejoin cooldowns reset: everyone can rejoin now.")
     return redirect("/security")
+
+
+async def member_account_toggle(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    username = str(form.get("username", "")).strip()
+    on = form.get("active") == "1"
+    if await run(db.set_web_user_active, username, on):
+        _ACCESS_CACHE.pop(username, None)   # takes effect on their next click, not in a minute
+        flash(request, f"{username} is enabled again." if on else
+              f"{username} is disabled: they're logged out and can't log in, watch or get prompts until you enable them.")
+    return redirect("/member-accounts")
+
+
+async def prompt_cooldown_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    if form.get("action") == "reset":
+        username = str(form.get("username", "")).strip()[:40]
+        if username:
+            await run(db.set_setting, f"pcd_reset:{username}", db.utcnow().isoformat())
+            flash(request, f"Prompt cooldown reset for {username}.")
+        return redirect("/prompts")
+    unit = {"minutes": 60, "hours": 3600, "days": 86400, "months": 2592000}.get(str(form.get("unit")), 3600)
+    raw = str(form.get("amount", "0")).strip()
+    amount = int(raw) if raw.isdigit() else 0
+    amount = min(amount, 24 * 3600 * 366 // unit)
+    await run(db.set_setting, "prompt_cooldown_secs", str(amount * unit))
+    await run(db.set_setting, "prompt_cooldown_unit", str(form.get("unit") or "hours"))
+    flash(request, f"Prompt cooldown: members wait {amount} {form.get('unit')} between prompts." if amount
+          else "Prompt cooldown off: members can get prompts any time.")
+    return redirect("/prompts")
 
 
 async def security_dupe_block(request):
@@ -8203,6 +8250,8 @@ app = Starlette(
         Route("/commands", commands_page),
         Route("/prompts", prompts_page),
         Route("/prompts/add", prompt_add, methods=["POST"]),
+        Route("/prompts/cooldown", prompt_cooldown_save, methods=["POST"]),
+        Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),
         Route("/prompts/delete", prompt_delete, methods=["POST"]),

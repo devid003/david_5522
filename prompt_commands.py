@@ -436,6 +436,12 @@ async def prompt_cmd(interaction: discord.Interaction, niche: str):
     if n is None or not n.active:
         await interaction.followup.send("That niche isn't available. Pick one from the list.", ephemeral=True)
         return
+    if interaction.user.id not in OWNER_IDS:
+        wait = await run(db.prompt_cooldown_left, interaction.user.id, "")
+        if wait:
+            await interaction.followup.send(f"⏳ Prompt cooldown: you can get your next prompt in {db.fmt_wait(wait)}.",
+                                            ephemeral=True)
+            return
     p = await run(db.random_prompt, niche)
     if p is None:
         await interaction.followup.send(

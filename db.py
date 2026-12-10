@@ -1223,6 +1223,64 @@ def set_web_password(username: str, password_hash: str) -> bool:
         return True
 
 
+def set_web_user_active(username: str, active: bool) -> bool:
+    with Session.begin() as s:
+        u = s.scalar(select(WebUser).where(WebUser.username == username))
+        if u is None:
+            return False
+        u.active = bool(active)
+        return True
+
+
+def last_prompt_at(user_id: int, username: str):
+    """When this member last got a prompt (website or Discord)."""
+    with Session() as s:
+        q = select(func.max(PromptLog.created_at))
+        if user_id and username:
+            q = q.where((PromptLog.user_id == user_id) | (PromptLog.username == username))
+        elif user_id:
+            q = q.where(PromptLog.user_id == user_id)
+        elif username:
+            q = q.where(PromptLog.username == username)
+        else:
+            return None
+        return s.scalar(q)
+
+
+def prompt_cooldown_left(user_id: int, username: str) -> int:
+    """Seconds this member must still wait before the next prompt (0 = can use now)."""
+    try:
+        secs = int(get_setting("prompt_cooldown_secs", "0") or 0)
+    except ValueError:
+        secs = 0
+    if secs <= 0:
+        return 0
+    reset = get_setting(f"pcd_reset:{username}", "")
+    last = last_prompt_at(user_id, username)
+    if last is None:
+        return 0
+    if reset:
+        try:
+            if dt.datetime.fromisoformat(reset) >= last:
+                return 0
+        except ValueError:
+            pass
+    left = secs - int((utcnow() - last).total_seconds())
+    return max(0, left)
+
+
+def fmt_wait(secs: int) -> str:
+    d, r = divmod(int(secs), 86400)
+    h, r = divmod(r, 3600)
+    m = max(1, (r + 59) // 60) if not d and not h else r // 60
+    parts = [f"{d} day{'s' if d != 1 else ''}"] if d else []
+    if h:
+        parts.append(f"{h} hour{'s' if h != 1 else ''}")
+    if m and not d:
+        parts.append(f"{m} minute{'s' if m != 1 else ''}")
+    return " ".join(parts) or "1 minute"
+
+
 def get_web_user(username: str):
     with Session() as s:
         u = s.scalars(select(WebUser).where(WebUser.username == username)).first()

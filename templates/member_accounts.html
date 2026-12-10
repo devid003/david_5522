@@ -29,7 +29,7 @@
     {% for m in members %}
     {% set d = devices.get(m.username) %}{% if d and d.user_id != m.id %}{% set d = none %}{% endif %}
     <tr>
-      <td><b>{{ m.username }}</b></td>
+      <td><b>{{ m.username }}</b>{% if not m.active %}<div><span class="small" style="color:var(--bad,#e0524f);font-weight:700">Account disabled</span></div>{% endif %}</td>
       <td>{{ m.discord_name or m.discord_user_id }}</td>
       <td>{% if d and d.linked %}<b>{{ d.label }}</b><div class="muted small nowrap">since {{ (d.linked_at|local)[:10] }}, seen {{ (d.last_seen|local)[:16] }}</div>
           {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
@@ -39,6 +39,7 @@
         {% if d and d.linked %}<form method="post" action="/videos/member-device-reset" class="inline" onsubmit="return confirm('Reset the device for {{ m.username }}? The next device they log in on becomes their device.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">Reset device</button></form>{% endif %}
         <form method="post" action="/videos/member-set-password" class="inline" onsubmit="return confirm('Set a new password for {{ m.username }}? Their old password stops working. You will see the new one, and it is sent to them by Discord DM.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">New password</button></form>
         <form method="post" action="/member-accounts/reset-key" class="inline" onsubmit="return confirm('Make a password reset key for {{ m.username }}? They use it on the website to choose a new password. It works once, for 24 hours.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">Reset key</button></form>
+        <form method="post" action="/member-accounts/toggle" class="inline" onsubmit="return confirm('{{ 'Enable' if not m.active else 'Disable' }} {{ m.username }}?{{ '' if not m.active else ' They are logged out and cannot log in, watch or get prompts until you enable them again.' }}')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="active" value="{{ '1' if not m.active else '0' }}"><button class="btn sm{{ '' if not m.active else ' bad' }}">{{ 'Enable' if not m.active else 'Disable' }}</button></form>
         <form method="post" action="/videos/member-delete" class="inline" onsubmit="return confirm('Remove this account?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ m.id }}"><button class="btn sm bad">Remove</button></form>
       </td>
     </tr>
