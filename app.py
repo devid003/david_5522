@@ -6317,6 +6317,10 @@ async def member_prompt_cooldown(request):
     action = form.get("action", "save")
     if not username:
         return redirect("/member-accounts")
+    if action == "reset_all":
+        await run(db.set_setting, "pcd_reset_all", db.utcnow().isoformat())
+        flash(request, "Every member can get a prompt now. Their cooldown starts again after their next prompt.")
+        return redirect("/member-accounts#cooldown-all")
     if action == "reset":
         await run(db.set_setting, f"pcd_reset:{username}", db.utcnow().isoformat())
         flash(request, f"{username} can get a prompt now. Their cooldown starts again after the next one.")
@@ -6364,7 +6368,7 @@ async def prompt_cooldown_save(request):
     await run(db.set_setting, "prompt_cooldown_unit", str(form.get("unit") or "hours"))
     flash(request, f"Prompt cooldown: members wait {amount} {form.get('unit')} between prompts." if amount
           else "Prompt cooldown off: members can get prompts any time.")
-    return redirect("/prompts")
+    return redirect("/member-accounts#cooldown-all" if form.get("back") == "/member-accounts" else "/prompts")
 
 
 async def security_dupe_block(request):

@@ -1280,13 +1280,12 @@ def prompt_cooldown_left(user_id: int, username: str) -> int:
     secs = prompt_cooldown_for(username)
     if secs <= 0:
         return 0
-    reset = get_setting(f"pcd_reset:{username}", "")
     last = last_prompt_at(user_id, username)
     if last is None:
         return 0
-    if reset:
+    for reset in (get_setting(f"pcd_reset:{username}", "") if username else "", get_setting("pcd_reset_all", "")):
         try:
-            if dt.datetime.fromisoformat(reset) >= last:
+            if reset and dt.datetime.fromisoformat(reset) >= last:
                 return 0
         except ValueError:
             pass

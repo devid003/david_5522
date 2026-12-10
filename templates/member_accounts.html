@@ -1,8 +1,35 @@
 {% extends "base.html" %}
 {% block title %}Member accounts{% endblock %}
+{% block head %}<style>
+.acct table{table-layout:auto;width:100%}
+.acct td,.acct th{vertical-align:top;padding:10px 8px}
+.acct td.acts{white-space:normal;text-align:left;min-width:190px}
+.acct td.acts form{display:inline-block;margin:0 4px 4px 0}
+.acct td.acts .btn{margin:0}
+.acct .dev b{white-space:nowrap}
+.acct details.cd summary{cursor:pointer;white-space:nowrap}
+.acct details.cd[open]{min-width:220px}
+@media (max-width:900px){.acct thead,.acct tr.hdr{display:none}.acct tr{display:block;border-bottom:1px solid var(--line);padding:6px 0}.acct td{display:block;border:0;padding:4px 8px}.acct td.acts{min-width:0}}
+</style>{% endblock %}
 {% block content %}
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel" id="cooldown-all"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>⏳ Prompt cooldown for all members</b></p>
+  <p class="muted small" style="margin:0 0 10px">Everyone waits this long after getting a prompt. 0 = no cooldown. Accounts with their own cooldown (set on their row below) keep it. Now: <b>{% set ds = pcd_default|int %}{% if ds %}{% if ds % 2592000 == 0 %}{{ ds // 2592000 }} months{% elif ds % 86400 == 0 %}{{ ds // 86400 }} days{% elif ds % 3600 == 0 %}{{ ds // 3600 }} hours{% else %}{{ ds // 60 }} minutes{% endif %}{% else %}off{% endif %}</b></p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <form method="post" action="/prompts/cooldown" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/member-accounts">
+      <input type="number" name="amount" min="0" max="999" value="{% if ds %}{% if ds % 2592000 == 0 %}{{ ds // 2592000 }}{% elif ds % 86400 == 0 %}{{ ds // 86400 }}{% elif ds % 3600 == 0 %}{{ ds // 3600 }}{% else %}{{ ds // 60 }}{% endif %}{% else %}0{% endif %}" style="width:80px" aria-label="Cooldown for all">
+      <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if (ds and ((u=='months' and ds % 2592000 == 0) or (u=='days' and ds % 86400 == 0 and ds % 2592000) or (u=='hours' and ds % 3600 == 0 and ds % 86400) or (u=='minutes' and ds % 3600))) or (not ds and u=='hours') }}>{{ u|capitalize }}</option>{% endfor %}</select>
+      <button class="btn sm primary">Save for all</button>
+    </form>
+    <form method="post" action="/member-accounts/prompt-cooldown" onsubmit="return confirm('Let every member get a prompt right now? Their cooldown starts again after their next prompt.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="*"><input type="hidden" name="action" value="reset_all">
+      <button class="btn sm">Reset everyone's cooldown now</button>
+    </form>
+  </div>
+</div></section>
 <section class="panel"><div class="panel-body">
 <p style="margin:0 0 6px"><b>How a member changes their password</b></p>
 <p class="muted small" style="margin:0">Press <b>Reset key</b> on their row. The bot DMs them the key (and you see it here once). They open <code>/members/reset-password</code> on the website (also linked from the login page), enter their username, the key and a new password. The key works once and expires after 24 hours. Their device stays linked, so the one-device rule still applies.</p>
@@ -24,29 +51,31 @@
     </form>
   </div>
   {% if members %}
-  <div class="scroll"><table>
-    <tr><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th class="nowrap">Prompt cooldown</th><th>Created</th><th></th></tr>
+  <div class="scroll acct"><table>
+    <tr class="hdr"><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th>Prompt cooldown</th><th>Created</th><th></th></tr>
     {% for m in members %}
     {% set d = devices.get(m.username) %}{% if d and d.user_id != m.id %}{% set d = none %}{% endif %}
     <tr>
       <td><b>{{ m.username }}</b>{% if not m.active %}<div><span class="small" style="color:var(--bad,#e0524f);font-weight:700">Account disabled</span></div>{% endif %}</td>
       <td>{{ m.discord_name or m.discord_user_id }}</td>
-      <td>{% if d and d.linked %}<b>{{ d.label }}</b><div class="muted small nowrap">since {{ (d.linked_at|local)[:10] }}, seen {{ (d.last_seen|local)[:16] }}</div>
+      <td class="dev">{% if d and d.linked %}<b>{{ d.label }}</b><div class="muted small">since {{ (d.linked_at|local)[:10] }}, seen {{ (d.last_seen|local)[:16] }}</div>
           {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
       <td>{% if d and d.blocked %}<b style="color:var(--warn)">{{ d.blocked }}</b><div class="muted small nowrap">last: {{ d.blocked_label }}{% if d.blocked_at %}, {{ (d.blocked_at|local)[:16] }}{% endif %}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
-      <td class="nowrap">{% set own = pcd.get(m.username) %}
-        <form method="post" action="/member-accounts/prompt-cooldown" style="display:flex;gap:4px;align-items:center">
+      <td>{% set own = pcd.get(m.username) %}
+        <details class="cd"><summary class="small">{% if own %}{% if own[0] == 0 %}<b>No cooldown</b>{% else %}<b>Own: {{ own[0] }} {{ own[1] }}</b>{% endif %}{% else %}Same as all{% endif %}</summary>
+        <form method="post" action="/member-accounts/prompt-cooldown" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}">
-          <input type="number" name="amount" min="0" max="999" value="{{ own[0] if own else '' }}" placeholder="same" style="width:70px" aria-label="Cooldown for {{ m.username }}">
-          <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if (own and own[1] == u) or (not own and u == 'hours') }}>{{ u[:1]|upper ~ u[1:] }}</option>{% endfor %}</select>
+          <input type="number" name="amount" min="0" max="999" value="{{ own[0] if own else '' }}" placeholder="0 = none" style="width:76px" aria-label="Cooldown for {{ m.username }}">
+          <select name="unit" aria-label="Unit">{% for u in ['minutes','hours','days','months'] %}<option value="{{ u }}" {{ 'selected' if (own and own[1] == u) or (not own and u == 'hours') }}>{{ u|capitalize }}</option>{% endfor %}</select>
           <button class="btn sm">Save</button>
         </form>
-        <div class="small muted" style="margin-top:3px">{% if own %}{% if own[0] == 0 %}<b>No cooldown</b>{% else %}<b>Own: {{ own[0] }} {{ own[1] }}</b>{% endif %}{% else %}Same as everyone{% endif %}
+        <div style="display:flex;gap:4px;margin-top:4px">
           <form method="post" action="/member-accounts/prompt-cooldown" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="action" value="reset"><button class="btn sm" title="Let them get a prompt right now">Reset</button></form>
-          {% if own %}<form method="post" action="/member-accounts/prompt-cooldown" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="action" value="default"><button class="btn sm" title="Use the default from the Prompts page">Use default</button></form>{% endif %}</div>
+          {% if own %}<form method="post" action="/member-accounts/prompt-cooldown" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="action" value="default"><button class="btn sm">Same as all</button></form>{% endif %}
+        </div></details>
       </td>
       <td class="nowrap">{{ (m.created_at|local)[:16] }}</td>
-      <td class="actions">
+      <td class="actions acts">
         {% if d and d.linked %}<form method="post" action="/videos/member-device-reset" class="inline" onsubmit="return confirm('Reset the device for {{ m.username }}? The next device they log in on becomes their device.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">Reset device</button></form>{% endif %}
         <form method="post" action="/videos/member-set-password" class="inline" onsubmit="return confirm('Set a new password for {{ m.username }}? Their old password stops working. You will see the new one, and it is sent to them by Discord DM.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">New password</button></form>
         <form method="post" action="/member-accounts/reset-key" class="inline" onsubmit="return confirm('Make a password reset key for {{ m.username }}? They use it on the website to choose a new password. It works once, for 24 hours.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}"><button class="btn sm">Reset key</button></form>
