@@ -126,7 +126,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -938,7 +938,8 @@ async def member_accounts_page(request):
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
-        "members": await run(db.list_web_users),
+        "members": await run(db.list_web_users), "pcd": await run(db.prompt_cooldowns),
+        "pcd_default": await run(db.get_setting, "prompt_cooldown_secs", "0"),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None)})
 
 
@@ -6185,6 +6186,31 @@ async def security_rejoin_reset(request):
     return redirect("/security")
 
 
+async def member_prompt_cooldown(request):
+    """Per-account prompt cooldown: set this member's own wait, go back to the default, or reset it now."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    username = str(form.get("username", "")).strip()[:40]
+    action = form.get("action", "save")
+    if not username:
+        return redirect("/member-accounts")
+    if action == "reset":
+        await run(db.set_setting, f"pcd_reset:{username}", db.utcnow().isoformat())
+        flash(request, f"{username} can get a prompt now. Their cooldown starts again after the next one.")
+    elif action == "default":
+        await run(db.set_setting, f"pcd:{username}", "")
+        flash(request, f"{username} now uses the default cooldown from the Prompts page.")
+    else:
+        unit = str(form.get("unit") or "hours")
+        mult = db._UNITS.get(unit, 3600)
+        raw = str(form.get("amount", "0")).strip()
+        amount = min(int(raw) if raw.isdigit() else 0, 366 * 86400 // mult)
+        await run(db.set_setting, f"pcd:{username}", str(amount * mult))
+        flash(request, f"{username}: {amount} {unit} between prompts." if amount else f"{username}: no prompt cooldown.")
+    return redirect("/member-accounts")
+
+
 async def member_account_toggle(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8252,6 +8278,7 @@ app = Starlette(
         Route("/prompts/add", prompt_add, methods=["POST"]),
         Route("/prompts/cooldown", prompt_cooldown_save, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
+        Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),
         Route("/prompts/delete", prompt_delete, methods=["POST"]),

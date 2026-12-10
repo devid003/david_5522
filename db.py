@@ -1247,12 +1247,37 @@ def last_prompt_at(user_id: int, username: str):
         return s.scalar(q)
 
 
+_UNITS = {"minutes": 60, "hours": 3600, "days": 86400, "months": 2592000}
+
+
+def prompt_cooldown_for(username: str) -> int:
+    """This account's own cooldown in seconds if the owner set one, else the default for everyone."""
+    own = get_setting(f"pcd:{username}", "") if username else ""
+    try:
+        return int(own) if own != "" else int(get_setting("prompt_cooldown_secs", "0") or 0)
+    except ValueError:
+        return 0
+
+
+def prompt_cooldowns() -> dict:
+    """{username: (amount, unit)} for accounts with their own cooldown."""
+    out = {}
+    for k, v in settings_with_prefix("pcd:").items():
+        try:
+            secs = int(v)
+        except (TypeError, ValueError):
+            continue
+        unit = next((u for u in ("months", "days", "hours", "minutes") if secs and secs % _UNITS[u] == 0), "minutes")
+        out[k[4:]] = (secs // _UNITS[unit] if secs else 0, unit)
+    return out
+
+
 def prompt_cooldown_left(user_id: int, username: str) -> int:
     """Seconds this member must still wait before the next prompt (0 = can use now)."""
-    try:
-        secs = int(get_setting("prompt_cooldown_secs", "0") or 0)
-    except ValueError:
-        secs = 0
+    if not username and user_id:
+        u = get_web_user_by_discord(user_id)
+        username = u.username if u else ""
+    secs = prompt_cooldown_for(username)
     if secs <= 0:
         return 0
     reset = get_setting(f"pcd_reset:{username}", "")
