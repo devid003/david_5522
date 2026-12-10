@@ -2544,10 +2544,52 @@ def server_names() -> dict:
         return {int(r.guild_id): (r.name or "") for r in s.scalars(select(Server))}
 
 
+def _rejoin_reset_at(guild_id: int, user_id: int):
+    """When the owner last reset this member's rejoin cooldown (or the whole server's)."""
+    best = None
+    for key in (f"rejoin_reset:{guild_id}:{user_id}", f"rejoin_reset_all:{guild_id}"):
+        v = get_setting(key, "")
+        try:
+            ts = dt.datetime.fromisoformat(v) if v else None
+        except ValueError:
+            ts = None
+        if ts and (best is None or ts > best):
+            best = ts
+    return best
+
+
+def reset_rejoin_cooldown(guild_id: int, user_id: int | None = None) -> None:
+    key = f"rejoin_reset:{guild_id}:{user_id}" if user_id else f"rejoin_reset_all:{guild_id}"
+    set_setting(key, utcnow().isoformat())
+
+
+def rejoin_cooldowns(guild_id: int, hours: float = 24) -> list[dict]:
+    """Members currently blocked by the rejoin limit: name, last join and when they can rejoin."""
+    since = utcnow() - dt.timedelta(hours=hours)
+    with Session() as s:
+        rows = s.execute(select(JoinRequest.user_id, JoinRequest.username, JoinRequest.joined_at).where(
+            JoinRequest.guild_id == guild_id, JoinRequest.status == "rejoin_blocked",
+            JoinRequest.joined_at >= since).order_by(JoinRequest.joined_at.desc())).all()
+    out, seen = [], set()
+    for uid, name, _ in rows:
+        if uid in seen:
+            continue
+        seen.add(uid)
+        last = recent_unapproved_join(guild_id, uid, hours)
+        if last is None:
+            continue   # cooldown was reset
+        out.append({"user_id": uid, "username": name, "last": last,
+                    "until": last + dt.timedelta(hours=hours)})
+    return out
+
+
 def recent_unapproved_join(guild_id: int, user_id: int, hours: float = 24):
     """When this member last joined within `hours` without being approved (None if they didn't).
     Used to stop people who leave and rejoin over and over while waiting for approval."""
     since = utcnow() - dt.timedelta(hours=hours)
+    reset = _rejoin_reset_at(guild_id, user_id)
+    if reset and reset > since:
+        since = reset
     with Session() as s:
         return s.scalar(select(JoinRequest.joined_at).where(
             JoinRequest.guild_id == guild_id, JoinRequest.user_id == user_id,
