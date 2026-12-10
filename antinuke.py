@@ -56,10 +56,16 @@ CATS = {
     "webhook": ("making webhooks", discord.AuditLogAction.webhook_create),
     "perm_role": ("giving a role dangerous permissions", discord.AuditLogAction.role_update),
     "perm_member": ("giving someone a dangerous role", discord.AuditLogAction.member_role_update),
+    "role_create": ("creating roles", discord.AuditLogAction.role_create),
+    "emoji_delete": ("deleting emojis", discord.AuditLogAction.emoji_delete),
+    "sticker_delete": ("deleting stickers", discord.AuditLogAction.sticker_delete),
+    "guild_update": ("changing the server name, icon or invite link", discord.AuditLogAction.guild_update),
+    "bot_add": ("adding an unapproved bot", discord.AuditLogAction.bot_add),
+    "prune": ("pruning (mass-kicking) members", discord.AuditLogAction.member_prune),
 }
 
 # These are catastrophic enough that a SINGLE action trips, without waiting for the burst limit.
-INSTANT_CATS = {"perm_role", "perm_member"}
+INSTANT_CATS = {"perm_role", "perm_member", "bot_add", "prune"}
 
 # Permissions an attacker grants to take over. A role/member gaining any of these is treated as a nuke setup.
 DANGEROUS_PERMS = ("administrator", "manage_guild", "manage_roles", "manage_channels",
@@ -86,6 +92,7 @@ PUNISH_COOLDOWN = 60          # act on the same person at most once a minute
 _hits: dict = {}             # (guild, user, category) -> [monotonic times]
 _punished: dict = {}         # (guild, user) -> monotonic time we last acted
 _no_audit: set = set()       # guilds where the bot lacks "View Audit Log"
+_prune_checked: dict = {}    # guild -> last time we looked for a member prune
 _cache: dict = {}            # guild -> (monotonic time, settings) so a burst doesn't hammer the DB
 
 
@@ -120,7 +127,8 @@ def cfg_sync(gid: int) -> dict:
             "window": _int("an_window", gid, 15, 3, 600),
             "punish": db.get_setting(_s("an_punish", gid), "strip") if db.get_setting(_s("an_punish", gid), "strip") in PUNISH_LABEL else "strip",
             "whitelist": whitelist_sync(gid),
-            "log": log_channel_sync(gid)}
+            "log": log_channel_sync(gid),
+            "bots": db.get_setting(_s("an_bots", gid), "1") == "1"}
 
 
 async def _cfg(gid: int) -> dict:
@@ -318,6 +326,11 @@ async def _on_remove(member):
     who = await _culprit(guild, CATS["kick"][1], member.id, within=8)   # None = a normal leave, not a kick
     if who is not None:
         await _trip(guild, who, "kick", cfg)
+        return
+    now = time.monotonic()
+    if now - _prune_checked.get(guild.id, 0) > 15:     # check the audit log for a prune at most every 15 s
+        _prune_checked[guild.id] = now
+        await _on_prune(member)
 
 
 async def _on_webhooks(channel):
@@ -363,6 +376,78 @@ async def _on_member_perms(before, after):
     await _trip(guild, who, "perm_member", cfg, instant=True, detail=detail)
 
 
+async def _on_role_create(role):
+    guild = role.guild
+    cfg = await _cfg(guild.id)
+    if cfg["on"]:
+        await _trip(guild, await _culprit(guild, CATS["role_create"][1], role.id), "role_create", cfg)
+
+
+async def _on_emojis(guild, before, after):
+    cfg = await _cfg(guild.id)
+    if not cfg["on"] or len(after) >= len(before):
+        return
+    who = await _culprit(guild, CATS["emoji_delete"][1])
+    for _ in range(len(before) - len(after)):      # one bump per deleted emoji
+        await _trip(guild, who, "emoji_delete", cfg)
+
+
+async def _on_stickers(guild, before, after):
+    cfg = await _cfg(guild.id)
+    if not cfg["on"] or len(after) >= len(before):
+        return
+    who = await _culprit(guild, CATS["sticker_delete"][1])
+    for _ in range(len(before) - len(after)):
+        await _trip(guild, who, "sticker_delete", cfg)
+
+
+async def _on_guild_update(before, after):
+    """Server name, icon or vanity link changed: counted like other actions, so a burst of changes trips."""
+    cfg = await _cfg(after.id)
+    if not cfg["on"]:
+        return
+    changed = [n for n, a, b in (("name", before.name, after.name), ("icon", before.icon, after.icon),
+                                 ("invite link", before.vanity_url_code, after.vanity_url_code)) if a != b]
+    if not changed:
+        return
+    who = await _culprit(after, CATS["guild_update"][1])
+    if changed == ["invite link"] and who is not None and who.id not in cfg["whitelist"] and who.id != after.owner_id:
+        await _trip(after, who, "guild_update", cfg, instant=True, detail="Changed the server's vanity invite link.")
+        return
+    await _trip(after, who, "guild_update", cfg, detail=f"Changed the server {', '.join(changed)}.")
+
+
+async def _on_bot_join(member):
+    """A bot joined. Unless someone whitelisted (or the owner) added it, kick the bot and stop whoever added it."""
+    if not member.bot:
+        return
+    guild = member.guild
+    cfg = await _cfg(guild.id)
+    if not cfg["on"] or not cfg.get("bots", True):
+        return
+    who = await _culprit(guild, CATS["bot_add"][1], member.id)
+    if who is None or who.id == guild.owner_id or who.id in cfg["whitelist"] or member.id in cfg["whitelist"]:
+        return
+    try:
+        await member.kick(reason=f"Anti-nuke: bot added by {who} who isn't whitelisted")
+        kicked = "The bot was kicked."
+    except discord.HTTPException:
+        kicked = "I couldn't kick the bot, so remove it yourself."
+    await _trip(guild, who, "bot_add", cfg, instant=True,
+                detail=f"Added the bot **{member}** (`{member.id}`). {kicked} "
+                       "To allow a bot, add the person who adds it (or the bot's ID) to the whitelist.")
+
+
+async def _on_prune(member):
+    guild = member.guild
+    cfg = await _cfg(guild.id)
+    if not cfg["on"]:
+        return
+    who = await _culprit(guild, CATS["prune"][1], within=10)
+    if who is not None:
+        await _trip(guild, who, "prune", cfg, instant=True, detail="Ran a member prune (mass-kick).")
+
+
 # The bot is a plain discord.Client, which allows only ONE handler per event. The join gate (security.py)
 # already set some of these, so we CHAIN: run the join-gate handler first, then ours, each guarded so one
 # failing never blocks the other.
@@ -393,5 +478,10 @@ for _fn, _name in [
     (_on_webhooks, "on_webhooks_update"),
     (_on_role_update, "on_guild_role_update"),
     (_on_member_perms, "on_member_update"),
+    (_on_role_create, "on_guild_role_create"),
+    (_on_emojis, "on_guild_emojis_update"),
+    (_on_stickers, "on_guild_stickers_update"),
+    (_on_guild_update, "on_guild_update"),
+    (_on_bot_join, "on_member_join"),
 ]:
     _install(_name, _fn)

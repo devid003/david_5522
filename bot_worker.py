@@ -34,6 +34,7 @@ import unsent  # noqa: E402,F401
 import linkguard  # noqa: E402,F401
 import name_history  # noqa: E402,F401
 import antinuke  # noqa: E402,F401
+import antispam  # noqa: E402,F401  (message spam, webhook spam, raid alerts)
 import prompt_commands  # noqa: E402,F401
 import tickets  # noqa: E402,F401
 import verify  # noqa: E402,F401

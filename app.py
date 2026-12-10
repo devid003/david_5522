@@ -43,6 +43,7 @@ import unsent  # noqa: E402,F401  (logs and reposts deleted/unsent messages)
 import linkguard  # noqa: E402  (link filter, invite lock, link commands)
 import name_history  # noqa: E402,F401  (records every name a member uses, by Discord ID)
 import antinuke  # noqa: E402  (stops someone from wrecking the server fast)
+import antispam  # noqa: E402,F401  (message spam, webhook spam, raid alerts)
 import prompt_commands  # noqa: E402,F401  (adds /ghibli, /cooking, ... commands)
 import tickets  # noqa: E402,F401  (support tickets: panel, AI first reply, mod notify)
 import verify  # noqa: E402,F401  (David_5522 Verifier: verify -> DM code -> redeem -> role)
@@ -107,7 +108,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/device-resets/link-account",
                      "/device-resets/reset", "/device-resets/send-code", "/device-resets/delete",
                      "/image/toggle", "/maintenance/toggle", "/whop-alerts/save", "/clipping-campaigns", "/clipping-alerts/save", "/clipping-campaigns/import", "/vyro-relay/save", "/vyro-relay/test", "/redeem-kick/run", "/redeem-kick/cancel", "/uploads", "/antinuke",
-                     "/antinuke/save", "/links", "/links/save", "/links/invites",
+                     "/antinuke/save", "/antinuke/spam", "/links", "/links/save", "/links/invites",
                      "/unsent", "/unsent/save", "/unsent/channel", "/status",
                      "/status/save", "/status/channel", "/status.json", "/ip-locator",
                      "/ip-locator/lookup", "/device-logs", "/api/device-logs",
@@ -2740,7 +2741,10 @@ async def antinuke_page(request):
             "punish": cfg["punish"],
             "whitelist": " ".join(str(i) for i in sorted(cfg["whitelist"])),
             "log": cfg["log"],
-            "status": st,
+            "status": st, "bots": cfg.get("bots", True),
+            "spam": await run(antispam.cfg_sync, s.guild_id),
+            "spam_perm": bool(guild and guild.me and guild.me.guild_permissions.moderate_members
+                              and guild.me.guild_permissions.manage_messages),
             "options": [(c.id, c.name) for c in guild.text_channels] if guild else [],
         })
     ctx = {
@@ -2773,8 +2777,34 @@ async def antinuke_save(request):
     await run(db.set_setting, f"an_punish:{gid}", punish if punish in antinuke.PUNISH_LABEL else "strip")
     await run(db.set_setting, f"an_wl:{gid}", ",".join(wl))
     await run(db.set_setting, f"an_log:{gid}", ch if ch.isdigit() else "")
+    await run(db.set_setting, f"an_bots:{gid}", "1" if form.get("bots") else "0")
     antinuke.forget_cache(gid)
+    antispam.forget_cache(gid)
     flash(request, "Anti-nuke settings saved." if form.get("on") else "Anti-nuke is OFF for this server.")
+    return redirect("/antinuke")
+
+
+async def antispam_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid, _ = await _approved_guild(form)
+    if gid is None:
+        flash(request, "That server is not approved.")
+        return redirect("/antinuke")
+    def n(k, d, lo, hi):
+        v = str(form.get(k, "")).strip()
+        return str(max(lo, min(hi, int(v)))) if v.isdigit() else str(d)
+    await run(db.set_setting, f"as_on:{gid}", "1" if form.get("on") else "0")
+    await run(db.set_setting, f"as_msgs:{gid}", n("msgs", 6, 3, 50))
+    await run(db.set_setting, f"as_secs:{gid}", n("secs", 5, 2, 60))
+    await run(db.set_setting, f"as_dupes:{gid}", n("dupes", 4, 2, 20))
+    await run(db.set_setting, f"as_mentions:{gid}", n("mentions", 5, 2, 50))
+    await run(db.set_setting, f"as_timeout:{gid}", n("timeout", 10, 0, 40320))
+    await run(db.set_setting, f"as_raid:{gid}", n("raid", 10, 0, 200))
+    await run(db.set_setting, f"as_everyone:{gid}", "1" if form.get("everyone") else "0")
+    antispam.forget_cache(gid)
+    flash(request, "Anti-spam saved." if form.get("on") else "Anti-spam is OFF for this server.")
     return redirect("/antinuke")
 
 
@@ -8445,6 +8475,7 @@ app = Starlette(
         Route("/uploads", uploads),
         Route("/antinuke", antinuke_page),
         Route("/antinuke/save", antinuke_save, methods=["POST"]),
+        Route("/antinuke/spam", antispam_save, methods=["POST"]),
         Route("/links", links_page),
         Route("/links/save", links_save, methods=["POST"]),
         Route("/links/invites", links_invites, methods=["POST"]),
