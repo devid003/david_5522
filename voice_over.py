@@ -154,6 +154,16 @@ def _log(user, status, message, elapsed=None):
     except RuntimeError:
         log.exception("Could not schedule persistent Voice Over log entry")
 async def generate(request):
+    """Always answers JSON on errors, so the page can show the real reason."""
+    try:
+        return await _generate(request)
+    except Exception as exc:
+        log.exception("Voice-over: unexpected error")
+        return JSONResponse({"ok": False, "message": f"Voice generation failed: {type(exc).__name__}: {str(exc)[:160]}"},
+                            status_code=500)
+
+
+async def _generate(request):
     user = request.session.get("member", "member")
     try:
         data = await request.json()
@@ -191,7 +201,9 @@ async def generate(request):
         return JSONResponse({"ok": False, "message": "Please wait a moment before generating again."}, status_code=429)
     _LAST[str(user)] = now
     started, tmp = time.monotonic(), None
-    voice_label = ("Fish Audio · " + voice) if provider == "fish" else VOICES[voice]
+    # The voice list on the page has every Edge voice, not only the few named in VOICES, so a
+    # plain VOICES[voice] crashed with KeyError (500) for most voices: "Voice generation failed."
+    voice_label = ("Fish Audio · " + voice) if provider == "fish" else VOICES.get(voice, voice)
     _log(user, "RUNNING", f"Generating {len(text)} characters · {voice_label}")
     try:
         fd, tmp = tempfile.mkstemp(prefix="voiceover_", suffix=".mp3")
