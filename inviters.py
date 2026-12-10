@@ -1,4 +1,4 @@
-"""Who invited whom: new members type their inviter (Discord username or ID) on the verification
+"""Who invited whom: new members type their inviter's Discord user ID on the verification
 page, the owner sees it in the system, the bot announces approved invites, and a Top inviters
 leaderboard is posted in the chosen channel.
 
@@ -39,29 +39,27 @@ def enabled(gid: int) -> bool:
     return db.get_setting(f"inviter_on:{gid}", "1") == "1"
 
 
-def resolve(guild, typed: str):
-    """Find the inviter in the server from a username, display name, @mention or user ID.
+def parse_id(typed: str) -> int:
+    """The Discord user ID in what they typed (plain ID or an <@mention>), else 0."""
+    m = re.fullmatch(r"<@!?(\d{15,22})>|(\d{15,22})", (typed or "").strip())
+    return int(m.group(1) or m.group(2)) if m else 0
+
+
+def resolve(guild, typed: str, fetched=None):
+    """Find the inviter in the server by Discord user ID only (usernames aren't accepted).
     Returns (member, '') or (None, reason)."""
     raw = (typed or "").strip()
-    if len(raw) < 2:
-        return None, "Type the Discord username or ID of the person who invited you."
-    m = re.fullmatch(r"<@!?(\d{15,22})>|(\d{15,22})", raw)
-    if m:
-        uid = int(m.group(1) or m.group(2))
-        mem = guild.get_member(uid)
-        if mem is not None and mem.bot:
-            return None, "A bot can't be your inviter. Type the person who invited you."
-        return (mem, "") if mem else (None, "That person isn't in the server, so they can't be your inviter. "
-                                            "Only someone who is in the server can invite you.")
-    name = raw.lstrip("@").split("#")[0].strip().lower()
-    exact = [x for x in guild.members if not x.bot and name in {(x.name or "").lower(), (x.global_name or "").lower(),
-                                                                   (x.display_name or "").lower()}]
-    if len(exact) == 1:
-        return exact[0], ""
-    if len(exact) > 1:
-        return None, "More than one member has that name. Type their Discord ID instead."
-    return None, ("That person isn't in the server, so they can't be your inviter. Check the username "
-                  "(not the nickname) or use their Discord ID. Only someone who is in the server can invite you.")
+    if not raw:
+        return None, "Type the Discord user ID of the person who invited you."
+    uid = parse_id(raw)
+    if not uid:
+        return None, ("Use their Discord user ID (numbers only, like 123456789012345678), not their username. "
+                      "Ask the person who invited you to copy it: Profile → ⋯ → Copy User ID.")
+    mem = guild.get_member(uid) or fetched
+    if mem is not None and mem.bot:
+        return None, "A bot can't be your inviter. Type the ID of the person who invited you."
+    return (mem, "") if mem else (None, "That ID isn't a member of the server, so they can't be your inviter. "
+                                        "Only someone who is in the server can invite you.")
 
 
 def record(guild_id: int, join_id: int, member_id: int, member_name: str, inviter, typed: str) -> None:

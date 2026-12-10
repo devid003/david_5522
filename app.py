@@ -4033,7 +4033,14 @@ async def verify_submit(request):
                 await asyncio.wait_for(guild.chunk(cache=True), timeout=15)
             except Exception:
                 pass
-        inviter, why = inviters.resolve(guild, typed)
+        fetched = None
+        iid = inviters.parse_id(typed)
+        if iid and guild.get_member(iid) is None:
+            try:   # not in the member cache: ask Discord directly
+                fetched = await guild.fetch_member(iid)
+            except Exception:
+                fetched = None
+        inviter, why = inviters.resolve(guild, typed, fetched)
         if inviter is None:
             if typed:
                 asyncio.create_task(inviters.log_event(discord_bot.bot, guild, "REJECTED", req.user_id, req.username, typed,
