@@ -63,6 +63,21 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 {% else %}
 <p class="lead">Clean, original clips nobody here has used yet. Tap <b>Take this clip</b> and it's yours: it disappears for everyone else. You can take {{ left }} more today.</p>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="card" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">Find clips</h3>
+  <p class="meta2" style="margin:0 0 12px">Type what you want. It finds clean, original clips (no compilations or reuploads) and keeps looking every day. {{ searches_left }} of {{ search_limit }} searches left today.</p>
+  <form method="post" action="/watch/clips/search" class="bar" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="query" maxlength="120" required placeholder="funny cat moments" aria-label="What clips do you want" {{ 'disabled' if not searches_left or not has_key }}>
+    <select name="length" aria-label="Length"><option value="short">Short clips</option><option value="medium">4 to 20 min</option><option value="any">Any length</option></select>
+    <button {{ 'disabled' if not searches_left or not has_key }}>Find</button>
+  </form>
+  {% if my_topics %}<div class="chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">{% for t in my_topics %}
+    <span class="chip" style="display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;font-size:13px">
+      <a href="/watch/clips?tag={{ t.tag|urlencode }}" style="color:#dfe5f2">{{ t.query }} <small style="opacity:.7">{{ t.found }}</small></a>
+      <form method="post" action="/watch/clips/search" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="{{ t.id }}"><button aria-label="Stop searching {{ t.query }}" style="border:0;background:#262f45;color:#c9d0e0;border-radius:50%;width:22px;height:22px;cursor:pointer">×</button></form>
+    </span>{% endfor %}</div>{% endif %}
+</section>
 <nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a></nav>
 {% if not mine %}<form class="bar" method="get" action="/watch/clips">
   <select name="tag" aria-label="Topic"><option value="">All topics</option>{% for t, n in tags %}<option value="{{ t|e }}" {{ 'selected' if f.tag == t }}>{{ t }}</option>{% endfor %}</select>

@@ -1033,6 +1033,7 @@ async def clipfinder_page(request):
         "access": await run(clipfinder.access_list), "role_opts": role_opts, "chosen_role": chosen_role,
         "servers": info.get("servers", []), "log_channel": await run(db.get_setting, "clipfinder_log_channel", ""),
         "daily": await run(db.get_setting, "clipfinder_daily", "10") or "10",
+        "searches": await run(db.get_setting, "clipfinder_member_searches", "3") or "3",
         "claimed": await run(clipfinder.claimed_count),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "topics": await run(clipfinder.topics), "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300, state),
@@ -1112,6 +1113,8 @@ async def clipfinder_topic(request):
         await run(db.set_setting, "clipfinder_log_channel", str(parse_id(form.get("channel")) or ""))
         raw = str(form.get("daily") or "10")
         await run(db.set_setting, "clipfinder_daily", str(max(1, min(200, int(raw)))) if raw.isdigit() else "10")
+        raw2 = str(form.get("searches") or "3")
+        await run(db.set_setting, "clipfinder_member_searches", str(max(0, min(50, int(raw2)))) if raw2.isdigit() else "3")
         flash(request, "Saved the clip log channel and the daily limit.")
     return redirect("/clip-finder")
 
@@ -1153,8 +1156,13 @@ async def member_clips_page(request):
     mine = qp.get("view") == "mine"
     rows = await run(clipfinder.clips, "" if mine else tag, "", "claimed" if mine else sort, False,
                      "" if mine else length, 200, "" if mine else "free", username if mine else "")
+    my_topics = await run(clipfinder.member_topics, username)
+    search_limit = int(await run(db.get_setting, "clipfinder_member_searches", "3") or 3)
+    searches_left = max(0, search_limit - await run(clipfinder.member_searches_today, username))
     resp = templates.TemplateResponse(request=request, name="member_clips.html", context={
         "clips": rows, "tags": await run(clipfinder.tags), "mine": mine, "username": username,
+        "my_topics": my_topics, "searches_left": searches_left, "search_limit": search_limit,
+        "has_key": bool(clipfinder.api_key()),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "left": max(0, int(await run(db.get_setting, "clipfinder_daily", "10") or 10) - await run(clipfinder.taken_today, username)),
         "f": {"tag": tag, "len": length, "sort": sort}, "fmt_len": clipfinder.fmt_len,
@@ -1222,6 +1230,48 @@ async def member_clip_redeem(request):
     log.info("Clip finder access redeemed by %s (%s): %s", username, uid, res)
     flash(request, "Access unlocked. Welcome to Raw clips!" + (" Your Discord role was added." if res == "role given" else ""))
     return redirect("/watch/clips")
+
+
+async def member_clip_search(request):
+    """A member types what clips they want; it searches now and keeps searching daily for them."""
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Redeem your Clip finder key first.")
+        return redirect("/watch/clips")
+    if form.get("action") == "remove":
+        await run(clipfinder.delete_member_topic, int(form.get("id") or 0), username)
+        flash(request, "Stopped that search. Clips it already found stay.")
+        return redirect("/watch/clips")
+    query = re.sub(r"\s+", " ", str(form.get("query", ""))).strip()[:120]
+    if len(query) < 3:
+        flash(request, "Type what clips you want, for example: funny cat moments.")
+        return redirect("/watch/clips")
+    if not clipfinder.api_key():
+        flash(request, "The clip finder isn't switched on yet. Ask the owner.")
+        return redirect("/watch/clips")
+    limit = int(await run(db.get_setting, "clipfinder_member_searches", "3") or 3)
+    if await run(clipfinder.member_searches_today, username) >= limit:
+        flash(request, f"You used your {limit} searches for today. Your searches keep finding new clips every day on their own.")
+        return redirect("/watch/clips")
+    topic = await run(clipfinder.add_member_topic, username, query, str(form.get("length", "short")))
+    try:
+        found = await run(clipfinder.run_topic, topic)
+        flash(request, f"Searched \"{query}\": {found} new clean clip(s) found. It keeps looking every day for you.")
+    except Exception as ex:
+        msg = str(ex)
+        flash(request, "The finder hit today's YouTube limit. Try again tomorrow." if "quota" in msg.lower()
+              else "The search didn't work right now. Try again in a few minutes.")
+        log.warning("Member clip search by %s failed: %s", username, msg)
+    from urllib.parse import quote
+    return redirect("/watch/clips?tag=" + quote(query[:60]))
 
 
 async def index(request):
@@ -7803,6 +7853,7 @@ app = Starlette(
         Route("/watch/clips", member_clips_page),
         Route("/watch/clips/take", member_clip_take, methods=["POST"]),
         Route("/watch/clips/redeem", member_clip_redeem, methods=["POST"]),
+        Route("/watch/clips/search", member_clip_search, methods=["POST"]),
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),

@@ -43,6 +43,7 @@ class ClipTopic(db.Base):
     cc_only: Mapped[int] = mapped_column(Integer, default=0)             # Creative Commons only
     every_hours: Mapped[int] = mapped_column(Integer, default=12)
     raw_only: Mapped[int] = mapped_column(Integer, default=1)            # keep only clean, original clips
+    owner: Mapped[str] = mapped_column(String(60), default="", index=True)  # member who typed it ('' = admin)
     active: Mapped[int] = mapped_column(Integer, default=1)
     found: Mapped[int] = mapped_column(Integer, default=0)
     last_run: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -81,7 +82,7 @@ class FoundClip(db.Base):
 
 _NEW_COLUMNS = {"raw": "INTEGER NOT NULL DEFAULT 1", "claimed_by": "VARCHAR(60) NOT NULL DEFAULT ''",
                 "claimed_uid": "BIGINT NOT NULL DEFAULT 0", "claimed_at": "TIMESTAMP NULL"}
-_TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1"}
+_TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60) NOT NULL DEFAULT ''"}
 
 
 def ensure_columns() -> None:
@@ -542,3 +543,38 @@ async def set_role(uid: int, give: bool) -> str:
         return "bot can't manage that role (move the bot's role above it)"
     except discord.HTTPException as ex:
         return f"Discord error {ex.status}"
+
+
+
+# ---------------- members type their own searches ----------------
+
+def member_topics(username: str) -> list:
+    with db.Session() as s:
+        return _detach(s, list(s.scalars(select(ClipTopic).where(ClipTopic.owner == username)
+                                         .order_by(ClipTopic.created_at.desc()))))
+
+
+def member_searches_today(username: str) -> int:
+    since = db.utcnow() - dt.timedelta(hours=24)
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(ClipTopic).where(
+            ClipTopic.owner == username, ClipTopic.created_at >= since)) or 0)
+
+
+def add_member_topic(username: str, query: str, length: str = "short") -> ClipTopic:
+    with db.Session.begin() as s:
+        t = ClipTopic(query=query[:200], tag=query[:60], length=length if length in ("any", "short", "medium") else "short",
+                      order="viewCount", days=30, cc_only=0, every_hours=24, raw_only=1, owner=username[:60])
+        s.add(t)
+        s.flush()
+        s.expunge(t)
+        return t
+
+
+def delete_member_topic(tid: int, username: str) -> bool:
+    with db.Session.begin() as s:
+        t = s.get(ClipTopic, tid)
+        if t and t.owner == username:
+            s.delete(t)
+            return True
+        return False
