@@ -49,7 +49,10 @@ def resolve(guild, typed: str):
     if m:
         uid = int(m.group(1) or m.group(2))
         mem = guild.get_member(uid)
-        return (mem, "") if mem else (None, "Nobody with that Discord ID is in the server. Check the ID.")
+        if mem is not None and mem.bot:
+            return None, "A bot can't be your inviter. Type the person who invited you."
+        return (mem, "") if mem else (None, "That person isn't in the server, so they can't be your inviter. "
+                                            "Only someone who is in the server can invite you.")
     name = raw.lstrip("@").split("#")[0].strip().lower()
     exact = [x for x in guild.members if not x.bot and name in {(x.name or "").lower(), (x.global_name or "").lower(),
                                                                    (x.display_name or "").lower()}]
@@ -57,7 +60,8 @@ def resolve(guild, typed: str):
         return exact[0], ""
     if len(exact) > 1:
         return None, "More than one member has that name. Type their Discord ID instead."
-    return None, "We couldn't find that member in the server. Check the username (not the nickname) or use their ID."
+    return None, ("That person isn't in the server, so they can't be your inviter. Check the username "
+                  "(not the nickname) or use their Discord ID. Only someone who is in the server can invite you.")
 
 
 def record(guild_id: int, join_id: int, member_id: int, member_name: str, inviter, typed: str) -> None:

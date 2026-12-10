@@ -1006,6 +1006,23 @@ async def decide(join_id: int, action: str, reason: str = "", dm: bool = False) 
                                                        reason="Approval refused: they haven't said who invited them yet"))
                 return (f"{name} hasn't said who invited them yet, so they can't be approved. "
                         "Ask them to open their verification link and fill in who invited them.")
+            # The inviter must still be in the server when the new member is approved.
+            inv_row = await run(inviters.for_join, join_id) if await run(inviters.enabled, guild.id) else None
+            if inv_row is not None and inv_row.status == "pending" and guild.get_member(inv_row.inviter_id) is None:
+                try:
+                    await guild.fetch_member(inv_row.inviter_id)
+                    inviter_here = True
+                except discord.NotFound:
+                    inviter_here = False
+                except discord.HTTPException:
+                    inviter_here = True     # Discord didn't answer; don't block on a hiccup
+                if not inviter_here:
+                    asyncio.create_task(inviters.log_event(
+                        bot, guild, "BLOCKED", req.user_id, name, inv_row.typed,
+                        reason=f"Approval refused: their inviter {inv_row.inviter_name} is no longer in the server"))
+                    return (f"{name} said {inv_row.inviter_name} invited them, but {inv_row.inviter_name} is no longer "
+                            "in the server, so they can't be approved through that invite. Deny them, or ask them "
+                            "to verify again and name someone who is in the server.")
             if member is None:
                 await run(db.set_join_status, join_id, "left")
                 await sync_join_report(join_id)

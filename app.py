@@ -3892,6 +3892,11 @@ async def verify_submit(request):
         guild = discord_bot.bot.get_guild(req.guild_id)
         if guild is None:
             return JSONResponse({"ok": False, "retry": True, "msg": "The bot is restarting. Try again in a minute."})
+        if not getattr(guild, "chunked", True):
+            try:   # load the full member list so real members are always found
+                await asyncio.wait_for(guild.chunk(cache=True), timeout=15)
+            except Exception:
+                pass
         inviter, why = inviters.resolve(guild, typed)
         if inviter is None:
             if typed:
