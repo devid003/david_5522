@@ -97,7 +97,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -2896,6 +2896,7 @@ async def security_page(request):
             "inv_hours": await run(db.get_setting, f"inviter_board_hours:{s.guild_id}", "24") or "24",
             "inv_top": await run(inviters.top, s.guild_id, 0, 5),
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
+            "dupe_block": (await run(db.get_setting, f"vrf_dupe_block:{s.guild_id}", "0")) == "1",
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
         })
     pending = await run(db.list_joins, None, True, 200)
@@ -3692,6 +3693,7 @@ async def security_page_v2(request):
             # These were only filled on the old Security page, so the live page showed them empty
             # and saving there wiped them.
             "rejoin_on": (await run(db.get_setting, f"rejoin_limit_on:{s.guild_id}", "1")) == "1",
+            "dupe_block": (await run(db.get_setting, f"vrf_dupe_block:{s.guild_id}", "0")) == "1",
             "rejoin_hours": await run(db.get_setting, f"rejoin_limit_hours:{s.guild_id}", "24") or "24",
             "inv_on": (await run(db.get_setting, f"inviter_on:{s.guild_id}", "1")) == "1",
             "inv_channel": await run(db.get_setting, f"inviter_channel:{s.guild_id}", ""),
@@ -6098,6 +6100,18 @@ async def security_rejoin_limit(request):
     return redirect("/security")
 
 
+async def security_dupe_block(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    gid = parse_id(form.get("guild_id")) or 0
+    on = form.get("on") == "1"
+    await run(db.set_setting, f"vrf_dupe_block:{gid}", "1" if on else "0")
+    flash(request, "Auto-block on: a new member using the same browser as another account in this server won't get a code. "
+                   "Same device and same network are still flags only." if on else "Auto-block off: same-browser matches are flags only.")
+    return redirect("/security")
+
+
 async def security_strip_ids(request):
     """Remove leftover ID tags from nicknames without resetting anyone's ID or sending DMs."""
     form, resp = await guarded_post(request)
@@ -8030,6 +8044,7 @@ app = Starlette(
         Route("/security/pending/clear", security_pending_clear, methods=["POST"]),
         Route("/security/strip-ids", security_strip_ids, methods=["POST"]),
         Route("/security/rejoin-limit", security_rejoin_limit, methods=["POST"]),
+        Route("/security/dupe-block", security_dupe_block, methods=["POST"]),
         Route("/security/inviters", security_inviters, methods=["POST"]),
         Route("/security/restore-ids", security_restore_ids, methods=["POST"]),
         Route("/helpers", helpers_page),

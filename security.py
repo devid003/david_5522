@@ -355,6 +355,46 @@ def describe_device_model(ua: str) -> str:
     return ""
 
 
+_BRANDS = [("SM-", "Samsung"), ("CPH", "OPPO"), ("RMX", "realme"), ("Infinix", "Infinix"), ("TECNO", "TECNO"),
+           ("itel", "itel"), ("Pixel", "Google"), ("moto", "Motorola"), ("Nokia", "Nokia"), ("HUAWEI", "Huawei"),
+           ("ELE-", "Huawei"), ("VOG-", "Huawei"), ("Redmi", "Xiaomi"), ("POCO", "Xiaomi"), ("M2", "Xiaomi"),
+           ("22", "Xiaomi"), ("23", "Xiaomi"), ("24", "Xiaomi"), ("V2", "vivo"), ("vivo", "vivo"), ("A0", "OnePlus"),
+           ("LE2", "OnePlus"), ("CPH2", "OnePlus/OPPO"), ("Nothing", "Nothing"), ("ASUS", "ASUS")]
+# iPhones hide their model, so the screen size (in CSS points) is the best clue.
+_IPHONE_SIZES = {
+    "375x667": "iPhone SE / 6-8", "414x736": "iPhone 6-8 Plus", "375x812": "iPhone X / XS / 11 Pro / 12-13 mini",
+    "414x896": "iPhone XR / XS Max / 11 / 11 Pro Max", "390x844": "iPhone 12-14 / 16e",
+    "428x926": "iPhone 12-13 Pro Max / 14 Plus", "393x852": "iPhone 14 Pro / 15 / 15 Pro / 16",
+    "430x932": "iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus", "402x874": "iPhone 16 Pro / 17 / 17 Pro",
+    "440x956": "iPhone 16 Pro Max / 17 Pro Max", "420x912": "iPhone Air",
+}
+
+
+def identify_device(ua: str, fp: dict) -> str:
+    """Best-effort phone name: Android model from the browser (Client Hints), iPhone size class from the screen."""
+    import re
+    model = re.sub(r"[^\w .+()/-]", "", str(fp.get("model", "") or ""))[:60].strip()
+    osver = re.sub(r"[^\w .]", "", str(fp.get("osver", "") or ""))[:20].strip()
+    if not model:
+        model = describe_device_model(ua)
+        if "exact model" in model:
+            model = ""
+    if model:
+        brand = next((b for pre, b in _BRANDS if model.startswith(pre)), "")
+        name = f"{brand} {model}" if brand and not model.lower().startswith(brand.lower()) else model
+        if osver and "Android" in ua:
+            name += f" (Android {osver.split('.')[0]})"
+        return name
+    if "iPhone" in ua:
+        w, _, h = str(fp.get("screen", "")).partition("x")
+        key = f"{min(w, h, key=lambda x: int(x) if x.isdigit() else 0)}x{max(w, h, key=lambda x: int(x) if x.isdigit() else 0)}" if w and h else ""
+        m = re.search(r"OS (\d+)", ua)
+        return (_IPHONE_SIZES.get(key, "iPhone") + (f" (iOS {m.group(1)})" if m else ""))
+    if "iPad" in ua or ("Macintosh" in ua and str(fp.get("touch", "0")) not in ("0", "")):
+        return "iPad"
+    return ""
+
+
 def _new_token_sync(join_id: int) -> str:
     old = db.get_setting(f"vtok_for:{join_id}", "")
     if old:
@@ -403,22 +443,27 @@ async def check_device(token: str, cookie_id: str, fp: dict, ip: str, ua: str) -
     fp_h = _h("|".join(str(fp.get(k, ""))[:300] for k in keys))
     cookie_h, ip_h = _h(cookie_id or ""), _h(ip or "")
     device, tz = describe_ua(ua or ""), str(fp.get("tz", ""))[:64]
+    model_name = identify_device(ua or "", fp)
+    if model_name:
+        device = f"{model_name} · {device}" if device else model_name
     matches = await run(db.device_matches, req.guild_id, req.user_id, cookie_h, fp_h, ip_h)
     await run(lambda: db.add_device_check(
         guild_id=req.guild_id, user_id=req.user_id, username=req.username, join_id=req.id,
         cookie_hash=cookie_h, fp_hash=fp_h, ip_hash=ip_h, device=device, tz=tz,
         screen=str(fp.get("screen", ""))[:32], ip_address=(ip or "")[:64],
-        user_agent=(ua or "")[:500], device_model=describe_device_model(ua or ""),
+        user_agent=(ua or "")[:500], device_model=model_name[:120],
         result="flagged" if matches else "checked"))
     # Never auto-block: matches are only FLAGS for the owner to review (Deny/Ban are one tap away).
     # Fingerprints and carrier IPs are shared by many real people in the Philippines, and a
     # relay bug once made different members share a browser cookie, so an automatic block
     # kept honest members out. Set "vrf_dupe_block" to "1" to block on a reused browser again.
-    strong = ([m for m in matches if m["rank"] >= 3]
-              if db.get_setting("vrf_dupe_block", "0") == "1" else [])
+    block_on = db.get_setting(f"vrf_dupe_block:{req.guild_id}", db.get_setting("vrf_dupe_block", "0")) == "1"
+    strong = [m for m in matches if m["rank"] >= 3] if block_on else []
     keep = [f for f in (req.flags or "").split(", ")
-            if f and not f.startswith(("Same device as", "Same browser as", "Same network as"))]
+            if f and not f.startswith(("Same device as", "Same browser as", "Same network as", "\U0001f4f1"))]
     keep += [f"{m['kind'].capitalize()} as {m['username'] or m['user_id']}" for m in matches]
+    if model_name:
+        keep.insert(0, "\U0001f4f1 " + model_name)
     await run(db.set_join_flags, req.id, ", ".join(keep))
     guild = bot.get_guild(req.guild_id)
     if strong:
@@ -480,12 +525,15 @@ async def check_register_device(token: str, cookie_id: str, fp: dict, ip: str, u
     fp_h = _h("|".join(str(fp.get(k, ""))[:300] for k in keys))
     cookie_h, ip_h = _h(cookie_id or ""), _h(ip or "")
     device, tz = describe_ua(ua or ""), str(fp.get("tz", ""))[:64]
+    model_name = identify_device(ua or "", fp)
+    if model_name:
+        device = f"{model_name} · {device}" if device else model_name
     matches = await run(db.device_matches, reg.guild_id, reg.user_id, cookie_h, fp_h, ip_h)
     await run(lambda: db.add_device_check(
         guild_id=reg.guild_id, user_id=reg.user_id, username=reg.username, join_id=-reg.id,
         cookie_hash=cookie_h, fp_hash=fp_h, ip_hash=ip_h, device=device, tz=tz,
         screen=str(fp.get("screen", ""))[:32], ip_address=(ip or "")[:64],
-        user_agent=(ua or "")[:500], device_model=describe_device_model(ua or ""),
+        user_agent=(ua or "")[:500], device_model=model_name[:120],
         result="flagged" if matches else "checked"))
     # Never auto-block: matches are only FLAGS for the owner to review (Deny/Ban are one tap away).
     # Fingerprints and carrier IPs are shared by many real people in the Philippines, and a

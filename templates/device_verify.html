@@ -91,6 +91,11 @@
       mem: navigator.deviceMemory || '', touch: navigator.maxTouchPoints || 0, canvas: canvasHash(), gpu: gpu()
     };
     if (inv) fp.inviter = inv.value.trim();
+    var hints = (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues)
+      ? navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion']).catch(function () { return {}; })
+      : Promise.resolve({});
+    hints.then(function (h) { fp.model = (h && h.model) || ''; fp.osver = (h && h.platformVersion) || ''; send(); });
+    function send() {
     fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fp) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
@@ -99,6 +104,7 @@
         else { $('bad-msg').textContent = j.msg || 'Something went wrong.'; show('s-bad'); }
       })
       .catch(function () { $('bad-msg').textContent = 'Could not reach the server. Check your connection and try again.'; show('s-bad'); });
+    }
   });
   $('send').addEventListener('click', function () {
     var b = $('send'), m = $('send-msg');
