@@ -2286,13 +2286,24 @@ def set_upload_channels(guild_id: int, channels: dict) -> None:
             setattr(row, f"{k}_ch", int(v) if v else None)
 
 
+def _skey(key: str) -> str:
+    """The settings key column holds 50 characters. Postgres rejects longer keys (SQLite doesn't),
+    so long keys (two Discord IDs, long names) are stored under a short, stable hash instead."""
+    if len(key) <= 50:
+        return key
+    import hashlib
+    return "h:" + hashlib.sha1(key.encode()).hexdigest()
+
+
 def get_setting(key: str, default: str = "") -> str:
+    key = _skey(key)
     with Session() as s:
         row = s.get(Setting, key)
         return row.value if row else default
 
 
 def set_setting(key: str, value) -> None:
+    key = _skey(key)
     with Session.begin() as s:
         row = s.get(Setting, key)
         if row is None:
