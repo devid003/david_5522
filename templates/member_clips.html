@@ -78,6 +78,17 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
       <form method="post" action="/watch/clips/search" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="{{ t.id }}"><button aria-label="Stop searching {{ t.query }}" style="border:0;background:#262f45;color:#c9d0e0;border-radius:50%;width:22px;height:22px;cursor:pointer">×</button></form>
     </span>{% endfor %}</div>{% endif %}
 </section>
+<section class="card" id="ranking" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">🏆 Ranking mode</h3>
+  <p class="meta2" style="margin:0 0 12px">For Top 10 videos: type a niche and get the 10 most viral raw short clips, ranked, with credits ready to copy. Uses 1 of your searches.</p>
+  <form method="post" action="/watch/clips/rank" class="bar" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="query" maxlength="120" required placeholder="dog fails" aria-label="Niche" {{ 'disabled' if not ranks_left or not has_key }}>
+    <select name="days" aria-label="Time range"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+    <button {{ 'disabled' if not ranks_left or not has_key }}>Make Top 10</button>
+  </form>
+</section>
+{% set member = True %}{% include "_ranking.html" %}
 <section class="card" style="padding:16px;margin:0 0 16px">
   <h3 style="margin:0 0 4px">Share a raw clip</h3>
   <p class="meta2" style="margin:0 0 12px">Found an original clip on TikTok, Instagram or YouTube? Paste the link. The owner checks it, then everyone can see it.</p>

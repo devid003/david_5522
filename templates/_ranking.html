@@ -1,0 +1,26 @@
+{# Ranking mode results. Needs: rank, csrf, member (bool), left (member takes left), fmt_len (optional) #}
+{% if rank and rank.clips %}
+<section class="card" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">🏆 Top {{ rank.clips|length }}: {{ rank.q }}</h3>
+  <p class="small muted meta2" style="margin:0 0 12px">Most viral raw short clips from the last {{ rank.days }} days, ranked by views per day and likes. #1 is the strongest, so save it for last in your video.{% if rank.at %} Made {{ rank.at|local }}.{% endif %}</p>
+  <ol style="margin:0;padding:0;list-style:none;display:grid;gap:10px">
+  {% for c in rank.clips %}
+    <li style="display:grid;grid-template-columns:44px 120px 1fr auto;gap:12px;align-items:center">
+      <b style="font-size:26px;text-align:center">#{{ loop.index }}</b>
+      <a href="{{ c.url }}" target="_blank" rel="noopener"><img src="{{ c.thumb }}" alt="" loading="lazy" style="width:120px;aspect-ratio:16/9;object-fit:cover;border-radius:8px"></a>
+      <div style="min-width:0"><a href="{{ c.url }}" target="_blank" rel="noopener" style="font-weight:600">{{ c.title }}</a>
+        <div class="small muted meta2">{{ c.channel }} · {{ "{:,}".format(c.views or 0) }} views · {{ "{:,}".format(c.likes or 0) }} likes{% if fmt_len %} · {{ fmt_len(c.seconds or 0) }}{% endif %}</div></div>
+      <div>{% if member %}{% if c.claimed_by %}<span class="small muted meta2">Taken</span>{% else %}
+        <form method="post" action="/watch/clips/take"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}"><button class="take" {{ 'disabled' if not left }}>Take</button></form>{% endif %}
+        {% else %}<span class="small">{{ ('Taken by ' ~ c.claimed_by) if c.claimed_by else 'Free' }}</span>{% endif %}</div>
+    </li>
+  {% endfor %}
+  </ol>
+  <details style="margin-top:12px"><summary class="small">Credits for your video description</summary>
+    <textarea id="rank-credits" readonly rows="6" style="width:100%;margin-top:8px">{{ rank.credits }}</textarea>
+    <button type="button" class="btn sm" onclick="var t=document.getElementById('rank-credits');t.select();navigator.clipboard&&navigator.clipboard.writeText(t.value);this.textContent='Copied'">Copy credits</button>
+  </details>
+</section>
+{% elif rank %}
+<section class="card" style="padding:16px;margin:0 0 16px"><b>🏆 {{ rank.q }}</b>: no raw clips made the list. Try a broader niche (like "dogs" instead of "dog steals pizza") or a longer time range.</section>
+{% endif %}

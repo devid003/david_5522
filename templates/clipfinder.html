@@ -5,6 +5,18 @@
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 {% if not has_key %}<div class="flash" role="alert" style="border-color:#e0524f"><b>Add a free YouTube API key to start.</b> Google Cloud Console → create a project → enable <b>YouTube Data API v3</b> → Credentials → Create API key. Put it on Render as <code>YOUTUBE_API_KEY</code> and redeploy.</div>{% endif %}
 
+<section class="card" id="ranking" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">🏆 Ranking mode</h3>
+  <p class="small muted" style="margin:0 0 12px">Type a niche and get the 10 most viral raw short clips, ranked for a Top 10 video, with credits to copy. Costs about 100 of today's {{ unit_limit }} YouTube units. The clips are saved, so members can take them too.</p>
+  <form method="post" action="/clip-finder/rank" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="query" maxlength="120" required placeholder="dog fails" aria-label="Niche" style="flex:1 1 220px">
+    <select name="days" aria-label="Time range"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="raw" value="1" checked> Raw clips only</label>
+    <button class="btn primary" {{ 'disabled' if not has_key }}>Make Top 10</button>
+  </form>
+</section>
+{% set member = False %}{% include "_ranking.html" %}
 <section class="panel">
   <div class="panel-head"><div><h2>Add a topic</h2><p>Free quota today: {{ units }} of {{ unit_limit }} used (about {{ ((unit_limit - units) // 101) }} searches left; resets daily).</p></div></div>
   <div class="panel-body">

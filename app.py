@@ -97,7 +97,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -1045,6 +1045,7 @@ async def clipfinder_page(request):
         "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
         "has_key": bool(clipfinder.api_key()), "status": clipfinder.STATUS,
         "review": await run(clipfinder.clips, "", "", "new", False, "", 100, "review"),
+        "rank": await run(clipfinder.last_ranking, "owner"), "fmt_len": clipfinder.fmt_len,
         "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length, "state": state,
               "platform": qp.get("platform", "")}})
 
@@ -1174,11 +1175,14 @@ async def member_clips_page(request):
                      "" if mine else platform)
     my_topics = await run(clipfinder.member_topics, username)
     search_limit = int(await run(db.get_setting, "clipfinder_member_searches", "3") or 3)
-    searches_left = max(0, search_limit - await run(clipfinder.member_searches_today, username))
+    searches_left = max(0, search_limit - await run(clipfinder.member_searches_today, username)
+                        - await run(clipfinder.member_ranks_today, username))
     resp = templates.TemplateResponse(request=request, name="member_clips.html", context={
         "clips": rows, "tags": await run(clipfinder.tags), "mine": mine, "username": username,
         "my_topics": my_topics, "searches_left": searches_left, "search_limit": search_limit,
-        "has_key": bool(clipfinder.api_key()),
+        "has_key": bool(clipfinder.api_key()), "rank": await run(clipfinder.last_ranking, f"m:{username}"),
+        "ranks_left": max(0, search_limit - await run(clipfinder.member_searches_today, username)
+                          - await run(clipfinder.member_ranks_today, username)),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "left": max(0, int(await run(db.get_setting, "clipfinder_daily", "10") or 10) - await run(clipfinder.taken_today, username)),
         "f": {"tag": tag, "len": length, "sort": sort, "platform": platform}, "fmt_len": clipfinder.fmt_len,
@@ -1288,6 +1292,59 @@ async def member_clip_search(request):
         log.warning("Member clip search by %s failed: %s", username, msg)
     from urllib.parse import quote
     return redirect("/watch/clips?tag=" + quote(query[:60]))
+
+
+async def clipfinder_rank(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    query = str(form.get("query", "")).strip()
+    if len(query) < 2:
+        flash(request, "Type a niche, for example: dog fails.")
+        return redirect("/clip-finder")
+    try:
+        n = await run(clipfinder.ranking, query, int(form.get("days") or 14), "owner", form.get("raw", "1") == "1")
+        flash(request, f"Ranking ready: Top {n} for \"{query}\"." if n else f"No raw clips made the list for \"{query}\". Try a broader niche.")
+    except Exception as ex:
+        flash(request, f"Ranking failed: {str(ex)[:160]}")
+    return redirect("/clip-finder#ranking")
+
+
+async def member_clip_rank(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Redeem your Clip finder key first.")
+        return redirect("/watch/clips")
+    query = re.sub(r"\s+", " ", str(form.get("query", ""))).strip()[:120]
+    if len(query) < 2:
+        flash(request, "Type a niche, for example: dog fails.")
+        return redirect("/watch/clips")
+    limit = int(await run(db.get_setting, "clipfinder_member_searches", "3") or 3)
+    used = await run(clipfinder.member_searches_today, username) + await run(clipfinder.member_ranks_today, username)
+    if used >= limit:
+        flash(request, f"You used your {limit} searches for today. Try again tomorrow.")
+        return redirect("/watch/clips")
+    if not clipfinder.api_key():
+        flash(request, "The clip finder isn't switched on yet. Ask the owner.")
+        return redirect("/watch/clips")
+    try:
+        n = await run(clipfinder.ranking, query, int(form.get("days") or 14), f"m:{username}")
+        await run(clipfinder.count_member_rank, username)
+        flash(request, f"Your Top {n} for \"{query}\" is ready below. Take the clips you'll use." if n
+              else f"No raw clips made the list for \"{query}\". Try a broader niche.")
+    except Exception as ex:
+        flash(request, "The finder hit today's YouTube limit. Try again tomorrow." if "quota" in str(ex).lower()
+              else "The ranking didn't work right now. Try again in a few minutes.")
+        log.warning("Member ranking by %s failed: %s", username, ex)
+    return redirect("/watch/clips#ranking")
 
 
 async def member_clip_submit(request):
@@ -8071,6 +8128,7 @@ app = Starlette(
         Route("/watch/clips/take", member_clip_take, methods=["POST"]),
         Route("/watch/clips/redeem", member_clip_redeem, methods=["POST"]),
         Route("/watch/clips/search", member_clip_search, methods=["POST"]),
+        Route("/watch/clips/rank", member_clip_rank, methods=["POST"]),
         Route("/watch/clips/submit", member_clip_submit, methods=["POST"]),
         Route("/top-channels", ytchannels_page),
         Route("/top-channels/action", ytchannels_action, methods=["POST"]),
@@ -8078,6 +8136,7 @@ app = Starlette(
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),
+        Route("/clip-finder/rank", clipfinder_rank, methods=["POST"]),
         Route("/sfx", sfx_admin_page),
         Route("/sfx/upload", sfx_upload, methods=["POST"]),
         Route("/sfx/edit", sfx_edit, methods=["POST"]),

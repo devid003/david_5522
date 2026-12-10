@@ -773,3 +773,60 @@ def review_count() -> int:
     with db.Session() as s:
         return int(s.scalar(select(func.count()).select_from(FoundClip).where(
             FoundClip.approved == 0, FoundClip.hidden == 0)) or 0)
+
+
+# ---------------- Ranking mode ----------------
+# One search for the most viral raw short clips of a niche, ranked into a Top 10 for ranking videos.
+
+def _rank_score(i: dict) -> float:
+    pub = i.get("published_at")
+    age = max(0.5, (db.utcnow() - pub).total_seconds() / 86400) if pub else 30.0
+    views = max(0, int(i.get("views") or 0))
+    like_ratio = min(0.1, (int(i.get("likes") or 0) / views) if views else 0)
+    return (views / age) * (1 + like_ratio * 5)      # fast-growing, well-liked clips rank highest
+
+
+def ranking(query: str, days: int = 14, who: str = "owner", raw_only: bool = True) -> int:
+    """Searches YouTube, saves the clips (so they can be taken), stores the Top 10 for `who`.
+    Returns how many clips made the list."""
+    query = re.sub(r"\s+", " ", query).strip()[:120]
+    days = days if days in (3, 7, 14, 30, 90) else 14
+    items = search(query, "short", "viewCount", days, False, raw_only=raw_only)
+    keep = [dict(i) for i in items if not raw_only or int(i.get("raw_score", 0)) >= RAW_MIN_SCORE]
+    keep.sort(key=_rank_score, reverse=True)
+    top = keep[:10]
+    _save([dict(i) for i in items], ("Ranking: " + query)[:60], query, raw_only)
+    db.set_setting(f"rank:{who}"[:50], json.dumps({"q": query, "days": days, "at": db.utcnow().isoformat(),
+                                                    "ids": [i["video_id"] for i in top]}))
+    return len(top)
+
+
+def last_ranking(who: str = "owner") -> dict | None:
+    try:
+        meta = json.loads(db.get_setting(f"rank:{who}"[:50], "") or "null")
+    except ValueError:
+        return None
+    if not meta or not meta.get("ids"):
+        return meta
+    with db.Session() as s:
+        rows = {c.video_id: c for c in s.scalars(select(FoundClip).where(FoundClip.video_id.in_(meta["ids"])))}
+        for c in rows.values():
+            s.expunge(c)
+    meta["clips"] = [rows[v] for v in meta["ids"] if v in rows]
+    try:
+        meta["at"] = dt.datetime.fromisoformat(meta["at"])
+    except (KeyError, ValueError):
+        meta["at"] = None
+    meta["credits"] = "\n".join(f"#{n} {c.title} by {c.channel}: {c.url}"
+                                for n, c in zip(range(len(meta["clips"]), 0, -1), reversed(meta["clips"])))
+    return meta
+
+
+def member_ranks_today(username: str) -> int:
+    v = db.get_setting(f"rankn:{username}"[:50], "")
+    day, _, n = v.partition("|")
+    return int(n) if day == _today() and n.isdigit() else 0
+
+
+def count_member_rank(username: str) -> None:
+    db.set_setting(f"rankn:{username}"[:50], f"{_today()}|{member_ranks_today(username) + 1}")
