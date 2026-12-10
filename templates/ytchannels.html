@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Top channels{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Top YouTube channels by niche</h1><p>Find the biggest channels in each niche (ranking, ranking with commentary, text commentary and more). Members with Raw clips access see this list too.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+{% if not has_key %}<div class="flash" role="alert" style="border-color:#e0524f">Add <code>YOUTUBE_API_KEY</code> on Render first (the same key as the Clip finder).</div>{% endif %}
+<section class="panel">
+  <div class="panel-head"><div><h2>Niches</h2><p>Each Find uses about {{ 300 }} of today's {{ unit_limit }} free YouTube units ({{ units }} used today). Every niche also refreshes by itself once a week.</p></div>
+    <form method="post" action="/top-channels/action" class="inline" onsubmit="return confirm('Replace the niche list with the suggested niches?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reset_niches"><button class="btn sm">Restore suggested</button></form></div>
+  <div class="panel-body">
+    <table><thead><tr><th>Niche</th><th>Searches it uses</th><th>Channels</th><th>Last search</th><th></th></tr></thead><tbody>
+    {% for n, qs in niches.items() %}<tr><td><b>{{ n }}</b></td><td class="small muted">{{ qs|join(', ') }}</td><td>{{ counts.get(n, 0) }}</td><td>{{ runs[n]|local if runs[n] else 'Never' }}</td>
+      <td style="white-space:nowrap"><form method="post" action="/top-channels/action" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="find"><input type="hidden" name="niche" value="{{ n }}"><button class="btn sm primary" {{ 'disabled' if not has_key }}>Find</button></form>
+        <form method="post" action="/top-channels/action" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove_niche"><input type="hidden" name="niche" value="{{ n }}"><button class="btn sm">Remove</button></form></td></tr>{% endfor %}
+    </tbody></table>
+    <form method="post" action="/top-channels/action" style="display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:end;margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add_niche">
+      <label class="field" style="margin:0">New niche<input name="niche" maxlength="60" required placeholder="e.g. Movie recap"></label>
+      <label class="field" style="margin:0">Searches (comma separated)<input name="queries" required placeholder="movie recap, movie explained, film summary"></label>
+      <button class="btn primary">Add niche</button>
+    </form>
+  </div>
+</section>
+<section class="panel"><div class="panel-head"><div><h2>Ranking</h2></div></div><div class="panel-body">
+{% include "_ytch_table.html" %}
+</div></section>
+{% endblock %}

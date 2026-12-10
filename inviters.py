@@ -165,16 +165,14 @@ async def log_event(bot, guild, kind: str, member_id: int, member_name: str, typ
     """Logcat in the channel the owner picked: every submitted, rejected and approved invite."""
     import discord
     cid = int(db.get_setting(f"inviter_log_channel:{guild.id}", "") or 0)
-    if not cid:
-        return
-    ch = bot.get_channel(cid)
-    if ch is None:
+    ch = bot.get_channel(cid) if cid else None
+    if cid and ch is None:
         try:
             ch = await bot.fetch_channel(cid)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            return
-    if getattr(getattr(ch, "guild", None), "id", guild.id) != guild.id:
-        return   # never post one server's invites into another server
+            ch = None
+    if ch is not None and getattr(getattr(ch, "guild", None), "id", guild.id) != guild.id:
+        ch = None   # never post one server's invites into another server
     color = {"SUBMITTED": 0x3B82F6, "REJECTED": 0xD9483B, "APPROVED": 0x1F9D4D, "BLOCKED": 0xD9483B}.get(kind, 0x64748B)
     e = discord.Embed(title=f"INVITE \u2014 {kind}", color=color, timestamp=discord.utils.utcnow())
     e.add_field(name="Member Information", value=_member_block(guild, member_id, member_name), inline=False)
@@ -187,10 +185,19 @@ async def log_event(bot, guild, kind: str, member_id: int, member_name: str, typ
     e.add_field(name="Result", value=reason or {"SUBMITTED": "Inviter confirmed, waiting for approval",
                                                 "APPROVED": "Approved, invite counted"}.get(kind, kind), inline=False)
     e.set_footer(text="$yndicate Security Logs")
-    try:
-        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
-    except (discord.Forbidden, discord.HTTPException):
-        log.warning("Inviter logcat: can't post in %s", cid)
+    if ch is not None:
+        try:
+            await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+        except (discord.Forbidden, discord.HTTPException):
+            log.warning("Inviter logcat: can't post in %s", cid)
+    # The owner always gets a DM too (turn off with inviter_dm_owner:<gid> = 0).
+    if db.get_setting(f"inviter_dm_owner:{guild.id}", "1") == "1":
+        try:
+            import security
+            e.set_footer(text=f"$yndicate Security Logs \u2022 {guild.name}")
+            await security.dm_owners(e)
+        except Exception:
+            log.exception("Inviter: owner DM failed")
 
 
 async def announce(bot, guild, inv) -> None:

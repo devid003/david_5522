@@ -88,7 +88,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
     <button>Send</button>
   </form>
 </section>
-<nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a></nav>
+<nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a><a href="/watch/top-channels">Top channels</a></nav>
 {% if not mine %}<form class="bar" method="get" action="/watch/clips">
   <select name="tag" aria-label="Topic"><option value="">All topics</option>{% for t, n in tags %}<option value="{{ t|e }}" {{ 'selected' if f.tag == t }}>{{ t }}</option>{% endfor %}</select>
   <select name="platform" aria-label="Platform"><option value="">All platforms</option>{% for p, l in [('youtube','YouTube'),('tiktok','TikTok'),('instagram','Instagram')] %}<option value="{{ p }}" {{ 'selected' if f.platform == p }}>{{ l }}</option>{% endfor %}</select>

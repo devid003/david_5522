@@ -101,15 +101,17 @@ _TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60
 
 def rescore_existing() -> int:
     """Re-check clips saved before the stricter raw check; ones that fail stop being offered."""
-    if db.get_setting("clipfinder_rescored", "") == "2":
+    if db.get_setting("clipfinder_rescored", "") == "3":
         return 0
     n = 0
     with db.Session.begin() as s:
-        for c in s.scalars(select(FoundClip).where(FoundClip.raw == 1, FoundClip.claimed_by == "")):
-            if not looks_raw(c.title, c.seconds):
-                c.raw = 0
+        for c in s.scalars(select(FoundClip).where(FoundClip.claimed_by == "", FoundClip.platform == "youtube",
+                                                   FoundClip.submitted_by == "")):
+            ok = 1 if looks_raw(c.title, c.seconds) else 0
+            if c.raw != ok:     # brings back ranking/commentary videos hidden by the older check
+                c.raw = ok
                 n += 1
-    db.set_setting("clipfinder_rescored", "2")
+    db.set_setting("clipfinder_rescored", "3")
     return n
 
 
@@ -133,12 +135,16 @@ def ensure_columns() -> None:
 
 # Words that usually mean a reupload, compilation or already-edited video rather than a raw clip.
 _USED_WORDS = re.compile(
-    r"compil|best of|top\s*\d+|try not to laugh|ttntl|reaction|react|reupload|re-upload|mashup|meme|"
-    r"\bedit\b|edits|edited|part\s*\d+|pt\.?\s*\d+|episode|ep\.?\s*\d+|funniest|funny moments|moments|"
-    r"\d+\s*(hour|hr|minutes?|mins?)\b|you laugh you lose|ylyl|vines?\b|fails? of|of the (week|month|year)|"
-    r"\bvs\.?\b|ranking|tier list|ai\b|animation|animated|cartoon|asmr|music|song|remix|slowed|sped up|"
+    r"compil|best of|try not to laugh|ttntl|reupload|re-upload|mashup|meme|"
+    r"\bedit\b|edits|edited|part\s*\d+|pt\.?\s*\d+|funniest|funny moments|moments|"
+    r"\d+\s*(hour|hr)\b|you laugh you lose|ylyl|vines?\b|fails? of|of the (week|month|year)|"
+    r"ai\b|animation|animated|cartoon|asmr|music|song|remix|slowed|sped up|"
     r"phonk|lyrics?|tiktok|instagram|reels?|#\w*(compilation|edit|meme|viral|fyp|foryou)",
     re.IGNORECASE)
+# Ranking, commentary, reaction and "top N" videos are wanted (they're niches members clip from),
+# so they're allowed even though they're edited: they skip the 3-minute raw-footage limit.
+FORMAT_WORDS = re.compile(r"\brank(ing|ed|s)?\b|tier list|\btop\s*\d+|commentary|\breact(s|ed|ing|ion|ions)?\b|\bvs\.?\b|"
+                          r"explained|breakdown|storytime|story time", re.IGNORECASE)
 # Things people write when they upload their own footage.
 _OWN_WORDS = re.compile(
     r"\b(my|our|mine)\b|caught on (camera|cam|video)|ring (camera|doorbell)|doorbell|dashcam|dash cam|"
@@ -152,7 +158,11 @@ def raw_score(title: str, seconds: int, description: str = "", channel_videos: i
     """0-100: how likely this is an original, unedited clip (not a compilation, edit or reupload).
     It's a best guess from the title, length, description and the uploading channel."""
     t = title or ""
-    if not (0 < seconds <= 180) or _USED_WORDS.search(t):
+    if _USED_WORDS.search(t):
+        return 0
+    if FORMAT_WORDS.search(t):
+        return 75 if seconds > 0 else 0     # ranking / commentary / reaction: allowed at any length
+    if not (0 < seconds <= 180):
         return 0
     score = 40
     score += 15 if seconds <= 60 else 5
@@ -352,7 +362,7 @@ def search(query: str, length: str = "any", order: str = "viewCount", days: int 
         raise RuntimeError("Today's free YouTube quota is used up; it resets at 8 AM (Philippine time)")
     q = query[:200]
     if raw_only:   # ask YouTube itself to leave out the usual edited/reposted videos
-        q += " -compilation -edit -meme -reaction -funniest -\"try not to laugh\""
+        q += " -compilation -meme -funniest -\"try not to laugh\""
         limit = 50     # more candidates, because many get filtered out
     p = {"part": "snippet", "type": "video", "q": q, "maxResults": max(1, min(50, limit)),
          "order": order if order in ("viewCount", "date", "relevance") else "viewCount",

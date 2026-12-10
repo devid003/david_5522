@@ -1,0 +1,34 @@
+{# shared ranking list: admin and members #}
+<div class="ytc-filters">
+  <a class="ytc-chip {{ 'on' if not f.niche }}" href="?sort={{ f.sort }}">All niches</a>
+  {% for n in niches %}<a class="ytc-chip {{ 'on' if f.niche == n }}" href="?niche={{ n|urlencode }}&sort={{ f.sort }}">{{ n }} <small>{{ counts.get(n, 0) }}</small></a>{% endfor %}
+</div>
+<form method="get" class="ytc-bar">
+  {% if f.niche %}<input type="hidden" name="niche" value="{{ f.niche }}">{% endif %}
+  <input name="q" value="{{ f.q }}" placeholder="Search channels" aria-label="Search channels">
+  <select name="sort" aria-label="Rank by"><option value="subs" {{ 'selected' if f.sort == 'subs' }}>Most subscribers</option><option value="views" {{ 'selected' if f.sort == 'views' }}>Most views</option><option value="videos" {{ 'selected' if f.sort == 'videos' }}>Most videos</option><option value="new" {{ 'selected' if f.sort == 'new' }}>Newest channels</option></select>
+  <button>Show</button>
+</form>
+{% if rows %}<ol class="ytc-list">
+{% for c in rows %}<li class="ytc-row">
+  <span class="ytc-rank">{{ loop.index }}</span>
+  <a href="{{ c.url }}" target="_blank" rel="noopener" class="ytc-av">{% if c.thumb %}<img src="{{ c.thumb }}" alt="" loading="lazy">{% endif %}</a>
+  <div class="ytc-main"><a href="{{ c.url }}" target="_blank" rel="noopener" class="ytc-name">{{ c.title }}</a>
+    <div class="ytc-meta">{{ c.handle or 'YouTube channel' }} · <b>{{ c.niche }}</b>{{ ' · ' ~ c.country if c.country }}{{ ' · since ' ~ c.started_at.year if c.started_at }}</div>
+    {% if c.description %}<div class="ytc-desc">{{ c.description[:160] }}{{ '…' if c.description|length > 160 }}</div>{% endif %}</div>
+  <div class="ytc-nums"><span><b>{{ '{:,}'.format(c.subs) }}</b> subs</span><span>{{ '{:,}'.format(c.views) }} views</span><span>{{ '{:,}'.format(c.videos) }} videos · {{ '{:,}'.format(c.views_per_video) }}/video</span></div>
+  {% if admin %}<div class="ytc-admin">
+    <form method="post" action="/top-channels/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="set_niche"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="back" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
+      <select name="niche" onchange="this.form.submit()" aria-label="Niche">{% for n in niches %}<option {{ 'selected' if n == c.niche }}>{{ n }}</option>{% endfor %}</select></form>
+    <form method="post" action="/top-channels/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="hide"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="back" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}"><button class="btn sm bad">Hide</button></form>
+  </div>{% endif %}
+</li>{% endfor %}
+</ol>{% else %}<p class="ytc-empty">No channels yet{{ ' in this niche' if f.niche }}.{{ ' Press Find next to a niche to search YouTube.' if admin }}</p>{% endif %}
+<style>
+.ytc-filters{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.ytc-chip{border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 12px;font-size:13px;color:inherit;text-decoration:none}.ytc-chip.on{background:#6574f5;border-color:#6574f5;color:#fff}.ytc-chip small{opacity:.7}
+.ytc-bar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.ytc-bar input,.ytc-bar select{padding:9px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.2);color:inherit;font:inherit}.ytc-bar input{flex:1 1 220px}.ytc-bar button{border:0;border-radius:10px;padding:0 16px;background:#6574f5;color:#fff;font-weight:700;cursor:pointer}
+.ytc-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.ytc-row{display:grid;grid-template-columns:34px 52px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid rgba(255,255,255,.08);border-radius:12px}
+.ytc-rank{font-weight:800;font-size:18px;text-align:center;opacity:.75}.ytc-av{width:52px;height:52px;border-radius:50%;overflow:hidden;background:#222;display:block}.ytc-av img{width:100%;height:100%;object-fit:cover}
+.ytc-name{font-weight:700;color:inherit;text-decoration:none}.ytc-meta,.ytc-desc{font-size:12.5px;opacity:.75}.ytc-desc{margin-top:2px}.ytc-nums{display:grid;gap:2px;font-size:12.5px;text-align:right;white-space:nowrap}.ytc-admin{display:flex;gap:6px;align-items:center}.ytc-empty{opacity:.7}
+@media(max-width:700px){.ytc-row{grid-template-columns:28px 44px minmax(0,1fr)}.ytc-av{width:44px;height:44px}.ytc-nums,.ytc-admin{grid-column:3;text-align:left}}
+</style>

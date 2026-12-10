@@ -51,6 +51,7 @@ import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, mem
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
 import inviters  # noqa: E402  (who invited whom + Top inviters leaderboard)
 import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
+import ytchannels  # noqa: E402  (top YouTube channels by niche)
 import feedback  # noqa: E402
 import partnership  # noqa: E402 (partnership request panel),F401  ($yndicate feedback: panel -> modal -> save + email owner)
 import mailer  # noqa: E402  (sends feedback email via Resend HTTP API, SMTP fallback)
@@ -96,7 +97,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
-                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
+                     "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
                      "/verify", "/verify/save", "/verify/panel", "/verify/panel/remove", "/verify/generate",
@@ -1311,6 +1312,78 @@ async def member_clip_submit(request):
         flash(request, f"Thanks! Your {clip.platform_label} clip was added." if auto
               else f"Thanks! Your {clip.platform_label} clip was sent to the owner. It shows up after approval.")
     return redirect("/watch/clips")
+
+
+# ---------------- Top YouTube channels by niche ----------------
+
+async def ytchannels_page(request):
+    if not authed(request):
+        return redirect("/login")
+    qp = request.query_params
+    niche, sort, q = qp.get("niche", "")[:60], qp.get("sort", "subs"), qp.get("q", "")[:60]
+    ns = await run(ytchannels.niches)
+    return templates.TemplateResponse(request=request, name="ytchannels.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "admin": True,
+        "rows": await run(ytchannels.ranking, niche, sort, q, 300), "niches": ns, "counts": await run(ytchannels.counts),
+        "runs": {n: ytchannels.last_run(n) for n in ns}, "has_key": bool(clipfinder.api_key()),
+        "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
+        "f": {"niche": niche, "sort": sort, "q": q}})
+
+
+async def ytchannels_action(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    action = form.get("action", "")
+    niche = str(form.get("niche", "")).strip()[:60]
+    ns = await run(ytchannels.niches)
+    if action == "find":
+        try:
+            new = await run(ytchannels.find, niche)
+            flash(request, f"Searched {niche}: {new} new channel(s) added. Numbers of known channels were refreshed.")
+        except Exception as ex:
+            flash(request, f"Search failed: {ex}")
+    elif action == "add_niche":
+        queries = [q.strip()[:120] for q in str(form.get("queries", "")).split(",") if q.strip()][:6]
+        if niche and queries:
+            ns[niche] = queries
+            await run(ytchannels.save_niches, ns)
+            flash(request, f"Added the niche {niche}. Press Find to search it.")
+        else:
+            flash(request, "Give the niche a name and at least one search, separated by commas.")
+    elif action == "remove_niche":
+        ns.pop(niche, None)
+        await run(ytchannels.save_niches, ns)
+        flash(request, f"Removed the niche {niche}. Its channels stay listed.")
+    elif action == "reset_niches":
+        await run(ytchannels.save_niches, dict(ytchannels.DEFAULT_NICHES))
+        flash(request, "Restored the suggested niches.")
+    elif action == "hide":
+        await run(ytchannels.hide, int(form.get("id") or 0))
+    elif action == "set_niche":
+        await run(ytchannels.set_niche, int(form.get("id") or 0), niche)
+    back = str(form.get("back", "/top-channels"))
+    return redirect(back if back.startswith("/top-channels") else "/top-channels")
+
+
+async def member_ytchannels_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Unlock Raw clips with your key to see Top channels.")
+        return redirect("/watch/clips")
+    qp = request.query_params
+    niche, sort, q = qp.get("niche", "")[:60], qp.get("sort", "subs"), qp.get("q", "")[:60]
+    ns = await run(ytchannels.niches)
+    resp = templates.TemplateResponse(request=request, name="member_ytchannels.html", context={
+        "admin": False, "rows": await run(ytchannels.ranking, niche, sort, q, 200), "niches": ns,
+        "counts": await run(ytchannels.counts), "f": {"niche": niche, "sort": sort, "q": q},
+        "username": username, "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
 
 
 async def index(request):
@@ -7785,6 +7858,7 @@ async def lifespan(app):
     rules_task = asyncio.create_task(_whop_rules_auto_poster()) if run_discord_bot else None
     clipfinder_task = asyncio.create_task(clipfinder.monitor()) if run_discord_bot else None
     inviter_task = asyncio.create_task(inviters.board_loop(discord_bot.bot)) if run_discord_bot else None
+    ytch_task = asyncio.create_task(ytchannels.weekly_refresh()) if run_discord_bot else None
     if run_discord_bot:
         task = asyncio.create_task(discord_bot.start_with_backoff())
         task.add_done_callback(lambda t: t.cancelled() or (t.exception() and log.error("Bot stopped: %r", t.exception())))
@@ -7797,6 +7871,8 @@ async def lifespan(app):
         clipfinder_task.cancel()
     if inviter_task is not None:
         inviter_task.cancel()
+    if ytch_task is not None:
+        ytch_task.cancel()
     if rules_task is not None:
         rules_task.cancel()
         try: await rules_task
@@ -7965,6 +8041,9 @@ app = Starlette(
         Route("/watch/clips/redeem", member_clip_redeem, methods=["POST"]),
         Route("/watch/clips/search", member_clip_search, methods=["POST"]),
         Route("/watch/clips/submit", member_clip_submit, methods=["POST"]),
+        Route("/top-channels", ytchannels_page),
+        Route("/top-channels/action", ytchannels_action, methods=["POST"]),
+        Route("/watch/top-channels", member_ytchannels_page),
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),
