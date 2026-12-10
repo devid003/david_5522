@@ -78,19 +78,30 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
       <form method="post" action="/watch/clips/search" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="{{ t.id }}"><button aria-label="Stop searching {{ t.query }}" style="border:0;background:#262f45;color:#c9d0e0;border-radius:50%;width:22px;height:22px;cursor:pointer">×</button></form>
     </span>{% endfor %}</div>{% endif %}
 </section>
+<section class="card" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">Share a raw clip</h3>
+  <p class="meta2" style="margin:0 0 12px">Found an original clip on TikTok, Instagram or YouTube? Paste the link. The owner checks it, then everyone can see it.</p>
+  <form method="post" action="/watch/clips/submit" class="bar" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="link" required placeholder="TikTok, Instagram reel or YouTube link" aria-label="Clip link">
+    <input name="tag" maxlength="60" placeholder="Topic, e.g. Dogs" aria-label="Topic" style="flex:0 1 180px">
+    <button>Send</button>
+  </form>
+</section>
 <nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a></nav>
 {% if not mine %}<form class="bar" method="get" action="/watch/clips">
   <select name="tag" aria-label="Topic"><option value="">All topics</option>{% for t, n in tags %}<option value="{{ t|e }}" {{ 'selected' if f.tag == t }}>{{ t }}</option>{% endfor %}</select>
+  <select name="platform" aria-label="Platform"><option value="">All platforms</option>{% for p, l in [('youtube','YouTube'),('tiktok','TikTok'),('instagram','Instagram')] %}<option value="{{ p }}" {{ 'selected' if f.platform == p }}>{{ l }}</option>{% endfor %}</select>
   <select name="len" aria-label="Length"><option value="">Any length</option><option value="short" {{ 'selected' if f.len == 'short' }}>Shorts (60s or less)</option><option value="long" {{ 'selected' if f.len == 'long' }}>Longer</option></select>
   <select name="sort" aria-label="Sort"><option value="new" {{ 'selected' if f.sort == 'new' }}>Newest found</option><option value="views" {{ 'selected' if f.sort == 'views' }}>Most viewed</option><option value="published" {{ 'selected' if f.sort == 'published' }}>Newest upload</option></select>
   <button>Show</button></form>{% endif %}
 <section class="cards">
 {% for c in clips %}<article class="card">
-  <a class="th" href="{{ c.url }}" target="_blank" rel="noopener"><img src="{{ c.thumb }}" alt="" loading="lazy">{% if c.seconds %}<span class="len">{{ fmt_len(c.seconds) }}</span>{% endif %}</a>
+  <a class="th" href="{{ c.url }}" target="_blank" rel="noopener" style="display:grid;place-items:center;color:#fff;font-weight:700;text-decoration:none">{% if c.thumb %}<img src="{{ c.thumb }}" alt="" loading="lazy">{% else %}{{ c.platform_label }}{% endif %}{% if c.seconds %}<span class="len">{{ fmt_len(c.seconds) }}</span>{% endif %}</a>
   <div class="cb"><h3>{{ c.title }}</h3>
-    <span class="meta2">{{ c.channel }} · {{ '{:,}'.format(c.views) }} views · {{ c.tag }}{{ ' · CC: reuse allowed' if c.license == 'creativeCommon' }}</span>
+    <span class="meta2"><b style="color:#dfe5f2">{{ c.platform_label }}</b>{{ ' · ' ~ c.channel if c.channel }}{{ (' · ' ~ '{:,}'.format(c.views) ~ ' views') if c.views }} · {{ c.tag }}{{ ' · CC: reuse allowed' if c.license == 'creativeCommon' }}</span>
     <span class="stamp">Uploaded {{ (c.published_at|local)[:10] if c.published_at else '—' }} · Found {{ c.found_at|local }}</span>
-    {% if mine %}<span class="stamp" style="color:#f0b44c">Taken {{ c.claimed_at|local }}</span><a class="open" href="{{ c.url }}" target="_blank" rel="noopener">Open on YouTube</a>
+    {% if mine %}<span class="stamp" style="color:#f0b44c">Taken {{ c.claimed_at|local }}</span><a class="open" href="{{ c.url }}" target="_blank" rel="noopener">Open on {{ c.platform_label }}</a>
     {% else %}<form method="post" action="/watch/clips/take" style="margin-top:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}"><button class="take" {{ 'disabled' if not left }}>Take this clip</button></form>{% endif %}
   </div></article>
 {% else %}<div class="empty">{{ "You haven't taken any clips yet." if mine else 'No free clips right now. New ones are added automatically, so check back soon.' }}</div>{% endfor %}

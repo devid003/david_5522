@@ -1035,13 +1035,18 @@ async def clipfinder_page(request):
         "servers": info.get("servers", []), "log_channel": await run(db.get_setting, "clipfinder_log_channel", ""),
         "daily": await run(db.get_setting, "clipfinder_daily", "10") or "10",
         "searches": await run(db.get_setting, "clipfinder_member_searches", "3") or "3",
+        "auto_approve": await run(db.get_setting, "clipfinder_auto_approve", "0") == "1",
         "claimed": await run(clipfinder.claimed_count),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "topics": await run(clipfinder.topics), "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300, state),
+        "topics": await run(clipfinder.topics),
+        "clips": await run(clipfinder.clips, tag, q, sort, starred, length, 300, state, "", qp.get("platform", "")),
         "tags": await run(clipfinder.tags), "total": await run(clipfinder.total),
         "units": await run(clipfinder.units_used), "unit_limit": clipfinder.DAILY_UNIT_LIMIT,
         "has_key": bool(clipfinder.api_key()), "status": clipfinder.STATUS,
-        "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length, "state": state}})
+        "ig_ready": clipfinder.ig_ready(), "ig_used": len(await run(clipfinder.ig_hashtags_this_week)),
+        "review": await run(clipfinder.clips, "", "", "new", False, "", 100, "review"),
+        "f": {"tag": tag, "q": q, "sort": sort, "starred": starred, "len": length, "state": state,
+              "platform": qp.get("platform", "")}})
 
 
 async def clipfinder_topic(request):
@@ -1062,16 +1067,19 @@ async def clipfinder_topic(request):
             order=form.get("order") if form.get("order") in ("viewCount", "date", "relevance") else "viewCount",
             days=num("days", 30, 0, 3650), cc_only=1 if form.get("cc_only") else 0,
             raw_only=1 if form.get("raw_only") else 0,
+            platform="instagram" if form.get("platform") == "instagram" else "youtube",
             every_hours=num("every_hours", 12, 1, 168)))
         topic = (await run(clipfinder.topics))[0]
-        if clipfinder.api_key():
+        if (clipfinder.ig_ready() if topic.platform == "instagram" else clipfinder.api_key()):
             try:
                 new = await run(clipfinder.run_topic, topic)
                 flash(request, f"Added \"{query}\" and searched it now: {new} video(s) saved. It searches again every {topic.every_hours} hours.")
             except Exception as ex:
                 flash(request, f"Added \"{query}\", but the first search failed: {ex}")
         else:
-            flash(request, f"Added \"{query}\". Add YOUTUBE_API_KEY on Render so it can start searching.")
+            flash(request, f"Added \"{query}\". " + ("Connect Instagram (IG_USER_ID and IG_ACCESS_TOKEN on Render) so it can start."
+                                                      if topic.platform == "instagram" else
+                                                      "Add YOUTUBE_API_KEY on Render so it can start searching."))
     elif action == "run":
         t = next((x for x in await run(clipfinder.topics) if x.id == tid), None)
         if t:
@@ -1114,6 +1122,7 @@ async def clipfinder_topic(request):
         await run(db.set_setting, "clipfinder_log_channel", str(parse_id(form.get("channel")) or ""))
         raw = str(form.get("daily") or "10")
         await run(db.set_setting, "clipfinder_daily", str(max(1, min(200, int(raw)))) if raw.isdigit() else "10")
+        await run(db.set_setting, "clipfinder_auto_approve", "1" if form.get("auto_approve") else "0")
         raw2 = str(form.get("searches") or "3")
         await run(db.set_setting, "clipfinder_member_searches", str(max(0, min(50, int(raw2)))) if raw2.isdigit() else "3")
         flash(request, "Saved the clip log channel and the daily limit.")
@@ -1134,6 +1143,13 @@ async def clipfinder_clip(request):
         await run(clipfinder.set_clip, cid, hidden=1)
     elif action == "release":
         await run(clipfinder.set_clip, cid, claimed_by="", claimed_uid=0, claimed_at=None)
+    elif action == "approve":
+        await run(clipfinder.set_clip, cid, approved=1)
+    elif action == "reject":
+        await run(clipfinder.set_clip, cid, hidden=1)
+    elif action == "submit":
+        clip, why = await run(clipfinder.submit_link, str(form.get("link", "")), str(form.get("tag", "")).strip(), "owner", True)
+        flash(request, why if clip is None else f"Added {clip.platform_label} clip: {clip.title[:80]}")
     back = str(form.get("back", "/clip-finder"))
     return redirect(back if back.startswith("/clip-finder") else "/clip-finder")
 
@@ -1155,8 +1171,10 @@ async def member_clips_page(request):
     qp = request.query_params
     tag, length, sort = qp.get("tag", "")[:60], qp.get("len", ""), qp.get("sort", "new")
     mine = qp.get("view") == "mine"
+    platform = qp.get("platform", "") if qp.get("platform") in ("youtube", "tiktok", "instagram") else ""
     rows = await run(clipfinder.clips, "" if mine else tag, "", "claimed" if mine else sort, False,
-                     "" if mine else length, 200, "" if mine else "free", username if mine else "")
+                     "" if mine else length, 200, "" if mine else "free", username if mine else "",
+                     "" if mine else platform)
     my_topics = await run(clipfinder.member_topics, username)
     search_limit = int(await run(db.get_setting, "clipfinder_member_searches", "3") or 3)
     searches_left = max(0, search_limit - await run(clipfinder.member_searches_today, username))
@@ -1166,7 +1184,7 @@ async def member_clips_page(request):
         "has_key": bool(clipfinder.api_key()),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "left": max(0, int(await run(db.get_setting, "clipfinder_daily", "10") or 10) - await run(clipfinder.taken_today, username)),
-        "f": {"tag": tag, "len": length, "sort": sort}, "fmt_len": clipfinder.fmt_len,
+        "f": {"tag": tag, "len": length, "sort": sort, "platform": platform}, "fmt_len": clipfinder.fmt_len,
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -1273,6 +1291,30 @@ async def member_clip_search(request):
         log.warning("Member clip search by %s failed: %s", username, msg)
     from urllib.parse import quote
     return redirect("/watch/clips?tag=" + quote(query[:60]))
+
+
+async def member_clip_submit(request):
+    """A member adds a TikTok, Instagram or YouTube link; the owner approves it before others see it."""
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Redeem your Clip finder key first.")
+        return redirect("/watch/clips")
+    auto = await run(db.get_setting, "clipfinder_auto_approve", "0") == "1"
+    clip, why = await run(clipfinder.submit_link, str(form.get("link", "")), str(form.get("tag", "")).strip(), username, auto)
+    if clip is None:
+        flash(request, why)
+    else:
+        flash(request, f"Thanks! Your {clip.platform_label} clip was added." if auto
+              else f"Thanks! Your {clip.platform_label} clip was sent to the owner. It shows up after approval.")
+    return redirect("/watch/clips")
 
 
 async def index(request):
@@ -7909,6 +7951,7 @@ app = Starlette(
         Route("/watch/clips/take", member_clip_take, methods=["POST"]),
         Route("/watch/clips/redeem", member_clip_redeem, methods=["POST"]),
         Route("/watch/clips/search", member_clip_search, methods=["POST"]),
+        Route("/watch/clips/submit", member_clip_submit, methods=["POST"]),
         Route("/clip-finder", clipfinder_page),
         Route("/clip-finder/topic", clipfinder_topic, methods=["POST"]),
         Route("/clip-finder/clip", clipfinder_clip, methods=["POST"]),

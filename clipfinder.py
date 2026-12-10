@@ -44,6 +44,7 @@ class ClipTopic(db.Base):
     every_hours: Mapped[int] = mapped_column(Integer, default=12)
     raw_only: Mapped[int] = mapped_column(Integer, default=1)            # keep only clean, original clips
     owner: Mapped[str] = mapped_column(String(60), default="", index=True)  # member who typed it ('' = admin)
+    platform: Mapped[str] = mapped_column(String(20), default="youtube")   # youtube | instagram (hashtag)
     active: Mapped[int] = mapped_column(Integer, default=1)
     found: Mapped[int] = mapped_column(Integer, default=0)
     last_run: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -73,16 +74,29 @@ class FoundClip(db.Base):
     claimed_by: Mapped[str] = mapped_column(String(60), default="", index=True)   # website account that took it
     claimed_uid: Mapped[int] = mapped_column(BigInteger, default=0)
     claimed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    platform: Mapped[str] = mapped_column(String(20), default="youtube", index=True)   # youtube | tiktok | instagram
+    source_url: Mapped[str] = mapped_column(String(400), default="")     # the original link (TikTok/IG)
+    approved: Mapped[int] = mapped_column(Integer, default=1)            # member submissions wait for the owner
+    submitted_by: Mapped[str] = mapped_column(String(60), default="")
 
     @property
     def url(self) -> str:
+        if self.source_url:
+            return self.source_url
         return (f"https://www.youtube.com/shorts/{self.video_id}" if 0 < self.seconds <= 60
                 else f"https://www.youtube.com/watch?v={self.video_id}")
 
+    @property
+    def platform_label(self) -> str:
+        return {"tiktok": "TikTok", "instagram": "Instagram"}.get(self.platform or "", "YouTube")
+
 
 _NEW_COLUMNS = {"raw": "INTEGER NOT NULL DEFAULT 1", "claimed_by": "VARCHAR(60) NOT NULL DEFAULT ''",
-                "claimed_uid": "BIGINT NOT NULL DEFAULT 0", "claimed_at": "TIMESTAMP NULL"}
-_TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60) NOT NULL DEFAULT ''"}
+                "claimed_uid": "BIGINT NOT NULL DEFAULT 0", "claimed_at": "TIMESTAMP NULL",
+                "platform": "VARCHAR(20) NOT NULL DEFAULT 'youtube'", "source_url": "VARCHAR(400) NOT NULL DEFAULT ''",
+                "approved": "INTEGER NOT NULL DEFAULT 1", "submitted_by": "VARCHAR(60) NOT NULL DEFAULT ''"}
+_TOPIC_COLUMNS = {"raw_only": "INTEGER NOT NULL DEFAULT 1", "owner": "VARCHAR(60) NOT NULL DEFAULT ''",
+                  "platform": "VARCHAR(20) NOT NULL DEFAULT 'youtube'"}
 
 
 def rescore_existing() -> int:
@@ -205,7 +219,7 @@ def delete_topic(tid: int) -> None:
 
 
 def clips(tag: str = "", q: str = "", sort: str = "new", starred: bool = False, length: str = "",
-          limit: int = 300, state: str = "", member: str = "") -> list:
+          limit: int = 300, state: str = "", member: str = "", platform: str = "") -> list:
     """state: '' all, 'free' not taken yet, 'taken' already used. member: only that account's clips."""
     with db.Session() as s:
         stmt = select(FoundClip).where(FoundClip.hidden == 0)
@@ -213,10 +227,14 @@ def clips(tag: str = "", q: str = "", sort: str = "new", starred: bool = False, 
             stmt = stmt.where(FoundClip.claimed_by == "")
         elif state == "taken":
             stmt = stmt.where(FoundClip.claimed_by != "")
+        if platform:
+            stmt = stmt.where(FoundClip.platform == platform)
         if member:
             stmt = stmt.where(FoundClip.claimed_by == member)
         if state == "free":
-            stmt = stmt.where(FoundClip.raw == 1)   # members only ever get clips that passed the raw check
+            stmt = stmt.where(FoundClip.raw == 1, FoundClip.approved == 1)   # passed the raw check / owner approved
+        elif state == "review":
+            stmt = stmt.where(FoundClip.approved == 0)
         if tag:
             stmt = stmt.where(FoundClip.tag == tag)
         if starred:
@@ -378,6 +396,11 @@ def search(query: str, length: str = "any", order: str = "viewCount", days: int 
 def run_topic(t: ClipTopic) -> int:
     """Search one topic now and save what's new. Returns the number of new videos."""
     try:
+        if getattr(t, "platform", "youtube") == "instagram":
+            items = ig_hashtag_search(t.query, t.days)
+            new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
+            update_topic(t.id, last_run=db.utcnow(), last_error="", found=(t.found or 0) + new)
+            return new
         items = search(t.query, t.length, t.order, t.days, bool(t.cc_only),
                        raw_only=bool(getattr(t, "raw_only", 1)))
         new = _save(items, t.tag or t.query[:60], t.query, bool(getattr(t, "raw_only", 1)))
@@ -395,11 +418,14 @@ async def monitor() -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            if api_key():
+            if api_key() or ig_ready():
                 STATUS["running"] = True
                 now = db.utcnow()
                 for t in await asyncio.to_thread(topics):
                     if not t.active:
+                        continue
+                    if (getattr(t, "platform", "youtube") == "instagram" and not ig_ready()) or \
+                            (getattr(t, "platform", "youtube") != "instagram" and not api_key()):
                         continue
                     due = t.last_run is None or (now - t.last_run).total_seconds() >= max(1, t.every_hours) * 3600
                     if not due:
@@ -653,3 +679,173 @@ def delete_member_topic(tid: int, username: str) -> bool:
             s.delete(t)
             return True
         return False
+
+
+
+# ---------------- links from TikTok, Instagram and YouTube ----------------
+
+_TT = re.compile(r"https?://(?:www\.|m\.|vm\.|vt\.)?tiktok\.com/[^\s]+", re.I)
+_IG = re.compile(r"https?://(?:www\.)?instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{5,})", re.I)
+_YT = re.compile(r"(?:youtube\.com/(?:watch\?v=|shorts/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})", re.I)
+
+
+def parse_link(link: str):
+    """(platform, key, clean_url) or (None, reason, '')."""
+    link = (link or "").strip()
+    m = _YT.search(link)
+    if m:
+        return "youtube", m.group(1), f"https://www.youtube.com/watch?v={m.group(1)}"
+    m = _IG.search(link)
+    if m:
+        return "instagram", m.group(1), f"https://www.instagram.com/reel/{m.group(1)}/"
+    m = _TT.search(link)
+    if m:
+        url = m.group(0).split("?")[0].rstrip("/")
+        vid = re.search(r"/video/(\d{8,25})", url)
+        return "tiktok", (vid.group(1) if vid else url), url
+    return None, "Paste a TikTok, Instagram (reel) or YouTube link.", ""
+
+
+def _short_id(platform: str, key: str) -> str:
+    import hashlib
+    if platform == "youtube":
+        return key[:20]
+    return (platform[:2] + hashlib.sha1(key.encode()).hexdigest())[:20]
+
+
+def _tiktok_oembed(url: str) -> dict:
+    """TikTok's public oEmbed: title, author and thumbnail for a video link (no scraping)."""
+    try:
+        req = urllib.request.Request("https://www.tiktok.com/oembed?url=" + urllib.parse.quote(url, safe=""),
+                                     headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            d = json.loads(r.read().decode())
+        return {"title": (d.get("title") or "")[:300], "channel": (d.get("author_name") or "")[:200],
+                "thumb": (d.get("thumbnail_url") or "")[:300]}
+    except Exception:
+        return {}
+
+
+def submit_link(link: str, tag: str, by: str, approved: bool):
+    """Add a clip from a link. Returns (clip, '') or (None, reason)."""
+    platform, key, url = parse_link(link)
+    if platform is None:
+        return None, key
+    vid = _short_id(platform, key)
+    with db.Session() as s:
+        if s.scalar(select(FoundClip.id).where(FoundClip.video_id == vid)) is not None:
+            return None, "That clip is already in Raw clips."
+    meta = {"title": "", "channel": "", "thumb": "", "seconds": 0, "views": 0, "published_at": None}
+    if platform == "youtube" and api_key():
+        try:
+            d = _get("videos", {"part": "snippet,statistics,contentDetails", "id": key}).get("items", [])
+            _spend(1)
+            if d:
+                sn, st, cd = d[0]["snippet"], d[0].get("statistics", {}), d[0].get("contentDetails", {})
+                th = sn.get("thumbnails", {})
+                meta.update(title=sn.get("title", "")[:300], channel=sn.get("channelTitle", "")[:200],
+                            thumb=(th.get("high") or th.get("default") or {}).get("url", "")[:300],
+                            seconds=_seconds(cd.get("duration", "")), views=int(st.get("viewCount", 0) or 0),
+                            published_at=_parse_time(sn.get("publishedAt", "")))
+        except Exception:
+            pass
+    elif platform == "tiktok":
+        meta.update(_tiktok_oembed(url))
+    if not meta["title"]:
+        meta["title"] = f"{ {'tiktok': 'TikTok', 'instagram': 'Instagram'}.get(platform, 'YouTube') } clip"
+    with db.Session.begin() as s:
+        c = FoundClip(video_id=vid, platform=platform, source_url="" if platform == "youtube" else url,
+                      title=meta["title"], channel=meta["channel"], thumb=meta["thumb"], seconds=meta["seconds"],
+                      views=meta["views"], published_at=meta["published_at"], tag=(tag or "")[:60],
+                      topic="submitted", raw=1, approved=1 if approved else 0, submitted_by=(by or "")[:60])
+        s.add(c)
+        s.flush()
+        s.expunge(c)
+        return c, ""
+
+
+def review_count() -> int:
+    with db.Session() as s:
+        return int(s.scalar(select(func.count()).select_from(FoundClip).where(
+            FoundClip.approved == 0, FoundClip.hidden == 0)) or 0)
+
+
+# ---------------- Instagram hashtag search (official Graph API) ----------------
+# Needs an Instagram Business/Creator account linked to a Facebook Page, a Meta app with the
+# "Instagram Public Content Access" feature approved, and:
+#   IG_USER_ID       the Instagram business account ID
+#   IG_ACCESS_TOKEN  a long-lived token for that account
+# Meta allows 30 different hashtags per 7 days per account.
+
+IG_API = "https://graph.facebook.com/v21.0"
+
+
+def ig_ready() -> bool:
+    return bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
+
+
+def _ig_get(path: str, params: dict) -> dict:
+    params = dict(params, access_token=os.getenv("IG_ACCESS_TOKEN", "").strip())
+    req = urllib.request.Request(f"{IG_API}/{path}?{urllib.parse.urlencode(params)}")
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode()).get("error", {}).get("message", "")
+        except Exception:
+            msg = ""
+        raise RuntimeError(f"Instagram API HTTP {e.code}: {msg[:200]}") from None
+
+
+def ig_hashtags_this_week() -> list:
+    raw = db.get_setting("ig_hashtags_used", "")
+    try:
+        items = json.loads(raw) if raw else []
+    except ValueError:
+        items = []
+    week = dt.datetime.now(dt.timezone.utc).timestamp() - 7 * 86400
+    return [x for x in items if x[1] >= week]
+
+
+def ig_hashtag_search(tag: str, days: int = 30) -> list:
+    """Recent Instagram videos (reels) for one hashtag, ready to save."""
+    if not ig_ready():
+        raise RuntimeError("Instagram isn't connected yet (IG_USER_ID and IG_ACCESS_TOKEN on Render)")
+    h = re.sub(r"[^A-Za-z0-9_]", "", (tag or "").lstrip("#")).lower()
+    if not h:
+        raise RuntimeError("Use a single hashtag word, like catvideo")
+    used = ig_hashtags_this_week()
+    names = {x[0] for x in used}
+    if h not in names and len(names) >= 30:
+        raise RuntimeError("Instagram allows 30 different hashtags per 7 days; that limit is reached")
+    uid = os.getenv("IG_USER_ID", "").strip()
+    found = _ig_get("ig_hashtag_search", {"user_id": uid, "q": h}).get("data", [])
+    if not found:
+        return []
+    if h not in names:
+        used.append([h, dt.datetime.now(dt.timezone.utc).timestamp()])
+        db.set_setting("ig_hashtags_used", json.dumps(used))
+    media = _ig_get(f"{found[0]['id']}/recent_media", {
+        "user_id": uid, "limit": 50,
+        "fields": "id,media_type,permalink,caption,timestamp,like_count,comments_count"}).get("data", [])
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days or 3650)
+    out = []
+    for m in media:
+        if m.get("media_type") != "VIDEO" or not m.get("permalink"):
+            continue
+        when = _parse_time(m.get("timestamp", ""))
+        if when and when.replace(tzinfo=dt.timezone.utc) < since:
+            continue
+        caption = (m.get("caption") or "").strip()
+        title = (caption.split("\n")[0] or "Instagram reel")[:300]
+        p, key, url = parse_link(m["permalink"])
+        if p != "instagram":
+            continue
+        out.append({"video_id": _short_id("instagram", key), "platform": "instagram", "source_url": url,
+                    "title": title, "channel": "", "channel_id": "", "views": 0, "likes": int(m.get("like_count", 0) or 0),
+                    "seconds": 0, "published_at": when, "thumb": "", "license": "instagram",
+                    # Instagram doesn't give the length or uploader; judge by the caption only, and
+                    # treat it as short (reels are short) so the raw check can run.
+                    "raw_score": raw_score(title, 30, caption)})
+    return out
