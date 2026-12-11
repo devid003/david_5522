@@ -207,3 +207,16 @@ def status_sync(user: str, vid: str) -> dict:
                          else (inner.get("error") or ""))[:200])
     _save_history(user, items)
     return {"ok": True, **job}
+
+
+def mark_logged(user: str, vid: str) -> bool:
+    """Marks a finished video as reported. Returns True only the first time (so it's reported once)."""
+    items = history(user)
+    for x in items:
+        if x.get("id") == vid:
+            if x.get("logged"):
+                return False
+            x["logged"] = 1
+            _save_history(user, items)
+            return True
+    return False

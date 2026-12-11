@@ -131,7 +131,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -6539,6 +6539,84 @@ async def member_account_lock(request):
     return redirect(back)
 
 
+# ---------- AI studio log: every image / video generation, saved and reported to Discord ----------
+def _genlog_sync(entry: dict) -> None:
+    try:
+        items = json.loads(db.get_setting("genlog", "[]") or "[]")
+    except ValueError:
+        items = []
+    items.insert(0, entry)
+    db.set_setting("genlog", json.dumps(items[:300]))
+
+
+_BG_TASKS: set = set()
+
+
+def _bg_task(coro) -> None:
+    """Runs a coroutine in the background and keeps a reference so it isn't garbage-collected mid-run."""
+    task = asyncio.get_running_loop().create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
+
+def genlog_list() -> list:
+    try:
+        return json.loads(db.get_setting("genlog", "[]") or "[]")
+    except ValueError:
+        return []
+
+
+async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, detail: str = "",
+                   image: bytes | None = None, mime: str = "", link: str = "") -> None:
+    """Saves the event in the dashboard log and posts it to the owner's chosen Discord channel."""
+    import discord
+    entry = {"t": dt.datetime.now(dt.timezone.utc).isoformat(), "tool": tool, "user": user, "model": model,
+             "prompt": (prompt or "")[:500], "ok": bool(ok), "detail": (detail or "")[:200], "link": link}
+    await run(_genlog_sync, entry)
+    ch_id = await run(db.get_setting, "genlog_channel", "")
+    b = discord_bot.bot
+    if not ch_id.isdigit() or not b.is_ready():
+        return
+    try:
+        ch = b.get_channel(int(ch_id)) or await b.fetch_channel(int(ch_id))
+        icon = {"image": "\U0001f5bc", "video": "\U0001f3ac"}.get(tool, "\u2728")
+        e = discord.Embed(title=f"{icon} AI {tool}: {'done' if ok else 'failed'}",
+                          color=0x2ECC71 if ok else 0xE74C3C, timestamp=discord.utils.utcnow(),
+                          description=discord.utils.escape_markdown((prompt or "")[:1500]) or "(no prompt)")
+        e.add_field(name="Member", value=discord.utils.escape_markdown(user or "?"))
+        e.add_field(name="Model", value=(model or "?")[:100])
+        if detail:
+            e.add_field(name="Result" if ok else "Error", value=detail[:300], inline=False)
+        if link:
+            e.add_field(name="Video", value=link[:500], inline=False)
+        e.set_footer(text="AI studio log")
+        f = None
+        if image and len(image) < 8 * 1024 * 1024:
+            import io
+            name = "image." + ("png" if mime.endswith("png") else "jpg")
+            f = discord.File(io.BytesIO(image), filename=name)
+            e.set_image(url=f"attachment://{name}")
+        await ch.send(embed=e, file=f, allowed_mentions=discord.AllowedMentions.none()) if f else \
+            await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
+    except Exception:
+        log.warning("AI studio log: couldn't post to Discord channel %s", ch_id, exc_info=True)
+
+
+async def genlog_settings(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    ch = str(form.get("channel_id", "")).strip()
+    await run(db.set_setting, "genlog_channel", ch if ch.isdigit() else "")
+    if form.get("action") == "test" and ch.isdigit():
+        await _gen_log("image", "owner (test)", "test", "Test message: AI studio log is connected.", True,
+                       "If you can read this, image and video generations will be reported here.")
+        flash(request, "Test sent. If nothing shows in Discord, check the channel ID and that the bot can post there.")
+    else:
+        flash(request, "AI studio log channel saved." if ch.isdigit() else "AI studio Discord log turned off.")
+    return redirect("/api-keys#genlog")
+
+
 async def image_studio_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -6578,6 +6656,12 @@ async def image_studio_create(request):
     if res.get("ok"):
         res["url"] = f"/watch/image/{res['id']}"
         res["prompt"] = " ".join(prompt.split())
+        got = await run(image_ai.get_image, user, res["id"], True)
+        _bg_task(_gen_log("image", user, image_ai.label(str(body.get("model", ""))), res["prompt"], True,
+                                     image=got[1] if got else None, mime=got[0] if got else ""))
+    else:
+        _bg_task(_gen_log("image", user, image_ai.label(str(body.get("model", ""))), prompt, False,
+                                     res.get("message", "")))
     resp = JSONResponse(res, status_code=200 if res.get("ok") else 400)
     _set_dev_cookie(resp, new)
     return resp
@@ -6664,6 +6748,9 @@ async def video_studio_create(request):
     secs = str(body.get("seconds")) if str(body.get("seconds")) in video_ai.SECONDS else "5"
     ratio = body.get("ratio") if body.get("ratio") in video_ai.RATIOS else "16:9"
     res = await run(video_ai.create_sync, user, prompt, model, size, secs, ratio)
+    _bg_task(_gen_log("video", user, model, prompt, bool(res.get("ok")),
+                                 ("Started, waiting for the video. " + res.get("note", "")) if res.get("ok")
+                                 else res.get("message", "")))
     resp = JSONResponse(res, status_code=200 if res.get("ok") else 502)
     _set_dev_cookie(resp, new)
     return resp
@@ -6673,7 +6760,14 @@ async def video_studio_status(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
         return JSONResponse({"ok": False}, status_code=401)
-    res = await run(video_ai.status_sync, request.session.get("member", ""), str(request.query_params.get("id", ""))[:120])
+    user = request.session.get("member", "")
+    vid = str(request.query_params.get("id", ""))[:120]
+    res = await run(video_ai.status_sync, user, vid)
+    if res.get("ok") and res.get("status") in ("completed", "failed") and await run(video_ai.mark_logged, user, vid):
+        _bg_task(_gen_log("video", user, res.get("model", ""), res.get("prompt", ""),
+                                     res.get("status") == "completed", res.get("error", "") or
+                                     (f"{res.get('size','')} · {res.get('seconds','')}s · {res.get('ratio','')}"),
+                                     link=res.get("url", "")))
     return JSONResponse(res)
 
 
@@ -6720,7 +6814,8 @@ async def api_keys_page(request):
         return redirect("/api-keys")
     return templates.TemplateResponse(request=request, name="api_keys.html", context={
         "keys": await run(apikeys.status), "vcfg": await run(video_ai.settings), "icfg": await run(image_ai.settings),
-        "imodels": image_ai.MODELS, "csrf": csrf_token(request),
+        "imodels": image_ai.MODELS, "genlog": (await run(genlog_list))[:100],
+        "genlog_channel": await run(db.get_setting, "genlog_channel", ""), "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 
 
@@ -8825,6 +8920,7 @@ app = Starlette(
         Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
         Route("/api-keys/images", image_studio_settings, methods=["POST"]),
+        Route("/api-keys/genlog", genlog_settings, methods=["POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),

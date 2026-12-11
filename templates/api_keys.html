@@ -21,6 +21,29 @@
 </div></section>
 {% endfor %}
 
+<section class="panel" id="genlog"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>📜 AI studio log</b></p>
+  <p class="muted small" style="margin:0 0 10px">Every AI image and AI video a member makes (and every failure) is saved here and posted to the Discord channel you pick, with the picture or video link. No IPs or passwords are included.</p>
+  <form method="post" action="/api-keys/genlog" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="channel_id" inputmode="numeric" value="{{ genlog_channel }}" placeholder="Discord channel ID (blank = off)" style="width:260px" aria-label="Log channel ID">
+    <button class="btn sm primary" name="action" value="save">Save channel</button>
+    <button class="btn sm" name="action" value="test">Send test</button>
+  </form>
+  {% if genlog %}
+  <details style="margin-top:12px" open><summary class="small"><b>Latest {{ genlog|length }} generations</b></summary>
+  <div class="scroll"><table style="width:100%;margin-top:6px">
+    <tr><th class="small">When (UTC)</th><th class="small">Tool</th><th class="small">Member</th><th class="small">Model</th><th class="small">Prompt</th><th class="small">Result</th></tr>
+    {% for g in genlog %}<tr>
+      <td class="small nowrap">{{ g.t[:16]|replace('T',' ') }}</td><td class="small">{{ '🖼 Image' if g.tool == 'image' else '🎬 Video' }}</td>
+      <td class="small">{{ g.user }}</td><td class="small">{{ g.model }}</td>
+      <td class="small" style="max-width:360px">{{ g.prompt[:160] }}{{ '…' if g.prompt|length > 160 }}</td>
+      <td class="small">{% if g.ok %}✅{% else %}❌{% endif %} {{ g.detail }}{% if g.link %} <a href="{{ g.link }}" target="_blank" rel="noopener">video</a>{% endif %}</td>
+    </tr>{% endfor %}
+  </table></div></details>
+  {% endif %}
+</div></section>
+
 <section class="panel" id="images"><div class="panel-body">
   <p style="margin:0 0 4px"><b>🖼 AI Image studio (members)</b></p>
   <p class="muted small" style="margin:0 0 10px">Uses Pollinations and/or Cloudflare Workers AI (keys above). Members see the models of whichever is set up. Members open it from the member area (🖼 AI Image). You are never limited.</p>
