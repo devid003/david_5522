@@ -63,6 +63,8 @@ import daily_word  # noqa: E402  (motivation + Bible verse at 6 AM, 3 PM, 10 PM)
 import autoedit  # noqa: E402  (Auto edit: whole videos from a niche, for members the owner picks)
 import aivideo  # noqa: E402 (free AI text-to-video via Hugging Face free credits)
 import voice_over  # noqa: E402  (free keyless voice-over studio)
+import video_ai  # noqa: E402  (AI video studio, Agnes AI)
+import apikeys  # noqa: E402
 
 # Accept either POLLINATIONS_KEY or POLLINATIONS_TOKEN (render.yaml set TOKEN; the code reads KEY).
 if not os.getenv("POLLINATIONS_KEY", "").strip() and os.getenv("POLLINATIONS_TOKEN", "").strip():
@@ -128,7 +130,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -3978,7 +3980,7 @@ async def security_resend(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
-_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/ip-locator")
+_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -3992,7 +3994,7 @@ def _plain_page(title: str, text: str) -> bytes:
             f"<p>{html_escape(text)}</p></div></body></html>").encode()
 
 
-_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover"}
+_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover", "/video-studio"}
 _MEMBER_PREFIX = ("/watch", "/v/")
 
 
@@ -6536,10 +6538,82 @@ async def member_account_lock(request):
     return redirect(back)
 
 
+async def video_studio_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    cfg = await run(video_ai.settings)
+    resp = templates.TemplateResponse(request=request, name="video_ai.html", context={
+        "csrf": csrf_token(request), "username": user, "cfg": cfg,
+        "ready": bool(await run(apikeys.get, "agnes")) and cfg["on"],
+        "left": max(0, cfg["limit"] - await run(video_ai.used_today, user)),
+        "history": await run(video_ai.history, user), "sizes": video_ai.SIZES,
+        "seconds": video_ai.SECONDS, "ratios": video_ai.RATIOS,
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
+    }, headers={"Cache-Control": "no-store"})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def video_studio_create(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Your session ended. Log in again."}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if str(body.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."}, status_code=403)
+    user = request.session.get("member", "")
+    cfg = await run(video_ai.settings)
+    if not cfg["on"] or not await run(apikeys.get, "agnes"):
+        return JSONResponse({"ok": False, "message": "The video studio is switched off right now."}, status_code=400)
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in discord_bot.OWNER_IDS
+    if not is_owner and await run(video_ai.used_today, user) >= cfg["limit"]:
+        return JSONResponse({"ok": False, "message": f"You used your {cfg['limit']} videos for today. Come back tomorrow."},
+                            status_code=429)
+    prompt = " ".join(str(body.get("prompt", "")).split())[:2000]
+    if len(prompt) < 8:
+        return JSONResponse({"ok": False, "message": "Describe your video in a few more words."}, status_code=400)
+    model = str(body.get("model", ""))
+    if model not in cfg["models"]:
+        model = cfg["models"][0] if cfg["models"] else "agnes-video-3.0-preview"
+    size = body.get("size") if body.get("size") in video_ai.SIZES else "1080P"
+    secs = str(body.get("seconds")) if str(body.get("seconds")) in video_ai.SECONDS else "5"
+    ratio = body.get("ratio") if body.get("ratio") in video_ai.RATIOS else "16:9"
+    res = await run(video_ai.create_sync, user, prompt, model, size, secs, ratio)
+    resp = JSONResponse(res, status_code=200 if res.get("ok") else 502)
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def video_studio_status(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False}, status_code=401)
+    res = await run(video_ai.status_sync, request.session.get("member", ""), str(request.query_params.get("id", ""))[:120])
+    return JSONResponse(res)
+
+
+async def video_studio_settings(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    lim = str(form.get("limit", "2")).strip()
+    await run(db.set_setting, "vgen_on", "1" if form.get("on") == "1" else "0")
+    await run(db.set_setting, "vgen_limit", str(min(100, int(lim))) if lim.isdigit() else "2")
+    models = ", ".join(m.strip() for m in str(form.get("models", "")).replace("\n", ",").split(",") if m.strip())[:600]
+    await run(db.set_setting, "vgen_models", models or video_ai.DEFAULT_MODELS)
+    flash(request, "Video studio settings saved.")
+    return redirect("/api-keys#video")
+
+
 async def api_keys_page(request):
     if not authed(request):
         return redirect("/login")
-    import apikeys
     if request.method == "POST":
         form, resp = await guarded_post(request)
         if resp:
@@ -6566,7 +6640,7 @@ async def api_keys_page(request):
                     voice_over._ELEVEN_CACHE.update({"voices": [], "at": 0.0})
         return redirect("/api-keys")
     return templates.TemplateResponse(request=request, name="api_keys.html", context={
-        "keys": await run(apikeys.status), "csrf": csrf_token(request),
+        "keys": await run(apikeys.status), "vcfg": await run(video_ai.settings), "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 
 
@@ -8669,6 +8743,7 @@ app = Starlette(
         Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
+        Route("/api-keys/video", video_studio_settings, methods=["POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
@@ -8714,6 +8789,9 @@ app = Starlette(
         Route("/watch/voiceover/logs", watch_voiceover_logs_1dev),
         Route("/watch/voiceover/voices", watch_voiceover_voices_1dev),
         Route("/watch/voiceover/eleven-voices", watch_voiceover_eleven_voices_1dev),
+        Route("/video-studio", video_studio_page),
+        Route("/watch/video/create", video_studio_create, methods=["POST"]),
+        Route("/watch/video/status", video_studio_status),
         Route("/watch/prompts", member_prompt_library),
         Route("/watch/prompts/generate", member_prompt_generate, methods=["POST"]),
         Route("/watch/prompts/appeal", member_prompt_appeal, methods=["POST"]),

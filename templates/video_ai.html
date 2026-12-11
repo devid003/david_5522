@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14"><title>AI Video - {{ public_name }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--ink:#f3f5fa;--muted:#8c96a8;--line:#232b3a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;min-height:100vh}
+a{color:inherit}
+.top{display:flex;align-items:center;gap:12px;padding:14px max(16px,calc((100% - 1100px)/2));border-bottom:1px solid var(--line)}
+.top b{font-size:16px}.grow{flex:1}.lnk{color:var(--muted);text-decoration:none;font-size:14px}.lnk:hover{color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:34px 16px 120px}
+h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.03em;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 26px}
+/* prompt bar like the reference: white card, chips row, black Generate */
+.bar{background:#fff;color:#1b1f27;border-radius:22px;padding:16px 16px 14px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.bar textarea{width:100%;border:0;outline:0;resize:none;min-height:64px;font:17px/1.5 Inter,system-ui,sans-serif;color:#1b1f27;background:transparent}
+.bar textarea::placeholder{color:#9aa0aa}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.chip{position:relative;display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:12px;color:#454b57;font-size:15px}
+.chip select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font:15px Inter,system-ui,sans-serif;color:#454b57;cursor:pointer;padding-right:16px;outline:0}
+.chip.model{border:1.5px solid #3b82f6}.chip:hover{background:#f2f4f7}
+.chip .caret{position:absolute;right:10px;pointer-events:none;font-size:11px;color:#6b7280}
+.chip svg{flex:0 0 auto}
+.gen{margin-left:auto;display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 20px;border:0;border-radius:999px;background:#0b0b0b;color:#fff;font:600 16px Inter,system-ui,sans-serif;cursor:pointer}
+.gen:disabled{opacity:.5;cursor:not-allowed}
+.note{color:var(--muted);font-size:13px;margin:10px 4px 0}
+.msg{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:#2a1418;border:1px solid #6d2a33;color:#ffd1d6;display:none}
+.off{padding:22px;border:1px solid var(--line);border-radius:16px;background:#111724}
+h2{font-size:18px;margin:34px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.job{background:#111724;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.job video{display:block;width:100%;background:#000;aspect-ratio:16/9}
+.job .ph{aspect-ratio:16/9;display:grid;place-items:center;background:linear-gradient(135deg,#151c2b,#0f1420);color:var(--muted);font-size:14px;text-align:center;padding:10px}
+.job .meta{padding:12px 14px}.job .p{font-size:14px;margin:0 0 6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.job .s{color:var(--muted);font-size:12px}.job a.dl{display:inline-block;margin-top:8px;font-weight:600;font-size:13px}
+.spin{width:22px;height:22px;border:3px solid #2b3446;border-top-color:#8ea2ff;border-radius:50%;animation:r 1s linear infinite;margin:0 auto 8px}
+@keyframes r{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+:focus-visible{outline:3px solid #8ea2ff;outline-offset:2px}
+@media(max-width:640px){.gen{margin-left:0;width:100%;justify-content:center}}
+</style>
+</head>
+<body>
+<div class="top"><b>🎬 AI Video</b><span class="grow"></span><a class="lnk" href="/watch">← Member area</a></div>
+<main>
+  <h1>Turn a sentence into a video</h1>
+  <p class="sub">Describe the scene, the action and the camera. It takes about 1 to 5 minutes; you can leave this page open or come back later.</p>
+
+  {% if not ready %}
+  <div class="off">The video studio isn't switched on yet. Ask the owner.</div>
+  {% else %}
+  <div class="bar">
+    <textarea id="prompt" maxlength="2000" placeholder="Describe your video..." aria-label="Describe your video"></textarea>
+    <div class="row">
+      <label class="chip model" title="Model">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+        <select id="model" aria-label="Model">{% for m in cfg.models %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select><span class="caret">▾</span>
+      </label>
+      <label class="chip" title="Resolution">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2"/></svg>
+        <select id="size" aria-label="Resolution">{% for s in sizes %}<option value="{{ s }}" {{ 'selected' if s == '1080P' }}>{{ s[:-1] }}</option>{% endfor %}</select>
+      </label>
+      <label class="chip" title="Length in seconds">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <select id="seconds" aria-label="Length in seconds">{% for s in seconds %}<option value="{{ s }}" {{ 'selected' if s == '5' }}>{{ s }}</option>{% endfor %}</select>
+      </label>
+      <label class="chip" title="Shape">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>
+        <select id="ratio" aria-label="Shape">{% for r in ratios %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select>
+      </label>
+      <button class="gen" id="go" {{ 'disabled' if not left and left is not none and left <= 0 }}>Generate
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </div>
+  </div>
+  <p class="note" id="left">{{ left }} video{{ 's' if left != 1 }} left today.</p>
+  <div class="msg" id="msg" role="alert"></div>
+  {% endif %}
+
+  <h2>Your videos</h2>
+  <div class="grid" id="jobs">
+    {% for j in history %}
+    <div class="job" data-id="{{ j.id }}" data-status="{{ j.status }}">
+      {% if j.status == 'completed' and j.url %}<video src="{{ j.url }}" controls playsinline preload="metadata"></video>
+      {% elif j.status == 'failed' %}<div class="ph">This video failed.{% if j.error %}<br>{{ j.error }}{% endif %}</div>
+      {% else %}<div class="ph"><div><div class="spin"></div>Making your video…</div></div>{% endif %}
+      <div class="meta"><p class="p">{{ j.prompt }}</p><div class="s">{{ j.model }} · {{ j.size }} · {{ j.seconds }}s · {{ j.ratio }}</div>
+        {% if j.url %}<a class="dl" href="{{ j.url }}" target="_blank" rel="noopener" download>Download video</a>{% endif %}</div>
+    </div>
+    {% else %}<p class="note" id="empty">Your videos will show up here.</p>{% endfor %}
+  </div>
+</main>
+<script>
+(function(){
+  var csrf={{ csrf|tojson }};
+  var go=document.getElementById('go'), msg=document.getElementById('msg');
+  function show(t){ if(!msg) return; msg.textContent=t; msg.style.display=t?'block':'none'; }
+  function poll(card){
+    var id=card.getAttribute('data-id');
+    fetch('/watch/video/status?id='+encodeURIComponent(id),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){
+      if(!d||!d.ok){ setTimeout(function(){poll(card)},10000); return; }
+      if(d.status==='completed'&&d.url){ location.reload(); return; }
+      if(d.status==='failed'){ location.reload(); return; }
+      var ph=card.querySelector('.ph div'); if(ph&&d.progress!=null){ ph.lastChild.textContent='Making your video… '+d.progress+'%'; }
+      setTimeout(function(){poll(card)},8000);
+    }).catch(function(){ setTimeout(function(){poll(card)},12000); });
+  }
+  document.querySelectorAll('.job').forEach(function(c){ var s=c.getAttribute('data-status'); if(s!=='completed'&&s!=='failed') poll(c); });
+  if(!go) return;
+  go.addEventListener('click',function(){
+    var p=document.getElementById('prompt').value.trim();
+    if(p.length<8){ show('Describe your video in a few more words.'); return; }
+    show(''); go.disabled=true; go.firstChild.textContent='Starting… ';
+    fetch('/watch/video/create',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({csrf:csrf,prompt:p,model:document.getElementById('model').value,size:document.getElementById('size').value,
+        seconds:document.getElementById('seconds').value,ratio:document.getElementById('ratio').value})})
+    .then(function(r){return r.json()}).then(function(d){
+      if(d&&d.ok){ location.reload(); return; }
+      show((d&&d.message)||'Something went wrong. Try again.'); go.disabled=false; go.firstChild.textContent='Generate ';
+    }).catch(function(){ show("Couldn't reach the server. Check your connection."); go.disabled=false; go.firstChild.textContent='Generate '; });
+  });
+})();
+</script>
+</body>
+</html>

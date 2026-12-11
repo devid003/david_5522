@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}API keys{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
+<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over and video keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
 {% for k in keys %}
@@ -20,6 +20,21 @@
   </form>
 </div></section>
 {% endfor %}
+
+<section class="panel" id="video"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>🎬 AI Video studio (members)</b></p>
+  <p class="muted small" style="margin:0 0 10px">Uses the Agnes AI key above. Members open it from the member area (🎬 AI Video). Each video uses your Agnes credits, so set a daily limit. You are never limited.</p>
+  <form method="post" action="/api-keys/video">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if vcfg.on }}> Studio on</label>
+    <label class="small" style="display:block;margin-top:10px">Videos per member per day
+      <input type="number" name="limit" min="0" max="100" value="{{ vcfg.limit }}" style="width:90px;display:block;margin-top:4px"></label>
+    <label class="small" style="display:block;margin-top:10px">Models members can pick (Agnes model IDs, comma-separated, first = default)
+      <input name="models" value="{{ vcfg.models|join(', ') }}" style="width:100%;margin-top:4px"></label>
+    <p class="muted small" style="margin:6px 0 0">Press <b>Test</b> on the Agnes AI key to see which video models your key can use, and paste their IDs here.</p>
+    <button class="btn sm primary" style="margin-top:10px">Save video settings</button>
+  </form>
+</div></section>
 
 <section class="panel"><div class="panel-body">
   <p style="margin:0 0 4px"><b>Free voices (Edge)</b> <span class="badge live">Always on</span></p>

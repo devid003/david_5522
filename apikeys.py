@@ -16,6 +16,8 @@ KEYS = {
                    "where": "elevenlabs.io → Profile → API Keys", "hint": "sk_..."},
     "fish": {"label": "Fish Audio", "env": ["FISH_API_KEY", "FISH_AUDIO_API_KEY"],
              "where": "fish.audio → API → API Keys", "hint": ""},
+    "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
+              "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }
 
 
@@ -86,6 +88,18 @@ def test(name: str) -> str:
     key = get(name)
     if not key:
         return "No key saved."
+    if name == "agnes":
+        req = urllib.request.Request("https://apihub.agnes-ai.com/v1/models",
+                                     headers={"Authorization": f"Bearer {key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read() or b"{}")
+            ids = [m.get("id", "") for m in data.get("data", []) if "video" in str(m.get("id", "")).lower()]
+            return "Works." + (f" Video models: {', '.join(ids[:6])}" if ids else "")
+        except urllib.error.HTTPError as e:
+            return {401: "Rejected: the key is wrong or was deleted."}.get(e.code, f"Agnes answered with error {e.code}.")
+        except Exception as e:
+            return f"Couldn't reach Agnes AI: {type(e).__name__}."
     if name == "elevenlabs":
         req = urllib.request.Request("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key})
     else:

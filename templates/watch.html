@@ -715,6 +715,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   {% if ae.show %}<button class="vt" type="button" role="tab" id="tab-auto" aria-selected="false" aria-controls="ae">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h11a3 3 0 0 1 3 3v7H7a3 3 0 0 1-3-3V7z"/><path d="M18 11l3-2v8l-3-2"/><path d="M8 3.5l.7 1.6 1.6.7-1.6.7L8 8.1l-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor"/></svg>Auto edit</button>{% endif %}
   <a class="vt" href="/voiceover" style="text-decoration:none">🎙 Voice Over Studio</a>
+  <a class="vt" href="/video-studio" style="text-decoration:none">🎬 AI Video</a>
 {# Auto Clip is switched off (ffmpeg not available on this host). Remove this if/endif to bring it back. #}{% if false %}  <button class="vt" type="button" role="tab" id="tab-clip" aria-selected="false" aria-controls="clip-view">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/><path d="M20 8l-4 2m4 6l-4-2" /></svg>Auto Clip</button>{% endif %}
   {% if chat_ready() %}<button class="vt" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="chat-view">
