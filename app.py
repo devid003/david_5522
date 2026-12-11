@@ -64,6 +64,7 @@ import autoedit  # noqa: E402  (Auto edit: whole videos from a niche, for member
 import aivideo  # noqa: E402 (free AI text-to-video via Hugging Face free credits)
 import voice_over  # noqa: E402  (free keyless voice-over studio)
 import video_ai  # noqa: E402  (AI video studio, Agnes AI)
+import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import apikeys  # noqa: E402
 
 # Accept either POLLINATIONS_KEY or POLLINATIONS_TOKEN (render.yaml set TOKEN; the code reads KEY).
@@ -130,7 +131,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -3980,7 +3981,7 @@ async def security_resend(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
-_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/ip-locator")
+_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -3994,7 +3995,7 @@ def _plain_page(title: str, text: str) -> bytes:
             f"<p>{html_escape(text)}</p></div></body></html>").encode()
 
 
-_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover", "/video-studio"}
+_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover", "/video-studio", "/image-studio"}
 _MEMBER_PREFIX = ("/watch", "/v/")
 
 
@@ -6538,6 +6539,77 @@ async def member_account_lock(request):
     return redirect(back)
 
 
+async def image_studio_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    cfg = await run(image_ai.settings)
+    resp = templates.TemplateResponse(request=request, name="image_ai.html", context={
+        "csrf": csrf_token(request), "username": user, "cfg": cfg, "models": image_ai.MODELS,
+        "ready": cfg["on"] and await run(image_ai.ready), "ratios": list(image_ai.SIZES),
+        "left": max(0, cfg["limit"] - await run(image_ai.used_today, user)),
+        "history": await run(image_ai.history, user),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
+    }, headers={"Cache-Control": "no-store"})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def image_studio_create(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Your session ended. Log in again."}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "Bad request."}, status_code=400)
+    if not isinstance(body, dict) or str(body.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."}, status_code=403)
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in discord_bot.OWNER_IDS
+    res = await run(image_ai.generate, user, str(body.get("prompt", ""))[:4000], str(body.get("model", ""))[:80],
+                    str(body.get("ratio", ""))[:8], is_owner)
+    if res.get("ok"):
+        res["url"] = f"/watch/image/{res['id']}"
+    resp = JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def image_studio_file(request):
+    ok, new = await _watch_device_ok(request)
+    owner = authed(request)
+    if not ok and not owner:
+        return PlainTextResponse("Not found", status_code=404)
+    try:
+        iid = int(request.path_params["iid"])
+    except (KeyError, ValueError):
+        return PlainTextResponse("Not found", status_code=404)
+    got = await run(image_ai.get_image, request.session.get("member", ""), iid, owner)
+    if not got:
+        return PlainTextResponse("Not found", status_code=404)
+    mime, data = got
+    ext = "png" if mime.endswith("png") else "jpg"
+    disp = "attachment" if request.query_params.get("dl") else "inline"
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=86400",
+                    "X-Content-Type-Options": "nosniff", "Content-Disposition": f'{disp}; filename="ai-image-{iid}.{ext}"'})
+
+
+async def image_studio_settings(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    lim = str(form.get("limit", "20")).strip()
+    await run(db.set_setting, "istudio_on", "1" if form.get("on") == "1" else "0")
+    await run(db.set_setting, "istudio_limit", str(min(500, int(lim))) if lim.isdigit() else "20")
+    chosen = [m for m in form.getlist("models") if m in image_ai.MODELS]
+    await run(db.set_setting, "istudio_models", ",".join(chosen or list(image_ai.MODELS)))
+    flash(request, "Image studio settings saved.")
+    return redirect("/api-keys#images")
+
+
 async def video_studio_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -6640,7 +6712,8 @@ async def api_keys_page(request):
                     voice_over._ELEVEN_CACHE.update({"voices": [], "at": 0.0})
         return redirect("/api-keys")
     return templates.TemplateResponse(request=request, name="api_keys.html", context={
-        "keys": await run(apikeys.status), "vcfg": await run(video_ai.settings), "csrf": csrf_token(request),
+        "keys": await run(apikeys.status), "vcfg": await run(video_ai.settings), "icfg": await run(image_ai.settings),
+        "imodels": image_ai.MODELS, "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 
 
@@ -8744,6 +8817,7 @@ app = Starlette(
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
+        Route("/api-keys/images", image_studio_settings, methods=["POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
@@ -8792,6 +8866,9 @@ app = Starlette(
         Route("/video-studio", video_studio_page),
         Route("/watch/video/create", video_studio_create, methods=["POST"]),
         Route("/watch/video/status", video_studio_status),
+        Route("/image-studio", image_studio_page),
+        Route("/watch/image/create", image_studio_create, methods=["POST"]),
+        Route("/watch/image/{iid:int}", image_studio_file),
         Route("/watch/prompts", member_prompt_library),
         Route("/watch/prompts/generate", member_prompt_generate, methods=["POST"]),
         Route("/watch/prompts/appeal", member_prompt_appeal, methods=["POST"]),

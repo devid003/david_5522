@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}API keys{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over and video keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
+<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over, image and video keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
 {% for k in keys %}
@@ -20,6 +20,20 @@
   </form>
 </div></section>
 {% endfor %}
+
+<section class="panel" id="images"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>🖼 AI Image studio (members)</b></p>
+  <p class="muted small" style="margin:0 0 10px">Uses the Cloudflare Account ID and API Token above (Cloudflare Workers AI, free daily allowance). Members open it from the member area (🖼 AI Image). You are never limited.</p>
+  <form method="post" action="/api-keys/images">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if icfg.on }}> Studio on</label>
+    <label class="small" style="display:block;margin-top:10px">Images per member per 24 hours
+      <input type="number" name="limit" min="0" max="500" value="{{ icfg.limit }}" style="width:90px;display:block;margin-top:4px"></label>
+    <p class="small" style="margin:10px 0 4px">Models members can pick (first ticked = default):</p>
+    {% for m, info in imodels.items() %}<label class="small" style="display:flex;gap:6px;align-items:center;margin:3px 0"><input type="checkbox" name="models" value="{{ m }}" {{ 'checked' if m in icfg.models }}> {{ info.label }} <span class="muted">{{ m }}</span></label>{% endfor %}
+    <button class="btn sm primary" style="margin-top:10px">Save image settings</button>
+  </form>
+</div></section>
 
 <section class="panel" id="video"><div class="panel-body">
   <p style="margin:0 0 4px"><b>🎬 AI Video studio (members)</b></p>

@@ -16,6 +16,10 @@ KEYS = {
                    "where": "elevenlabs.io → Profile → API Keys", "hint": "sk_..."},
     "fish": {"label": "Fish Audio", "env": ["FISH_API_KEY", "FISH_AUDIO_API_KEY"],
              "where": "fish.audio → API → API Keys", "hint": ""},
+    "cf_account": {"label": "Cloudflare Account ID (images)", "env": ["CLOUDFLARE_ACCOUNT_ID"],
+                   "where": "dash.cloudflare.com → Workers AI → Use REST API (Account ID)", "hint": "", "plain": True},
+    "cf_token": {"label": "Cloudflare API Token (images)", "env": ["CLOUDFLARE_API_TOKEN"],
+                 "where": "dash.cloudflare.com → Workers AI → Use REST API → Create a Workers AI API Token", "hint": ""},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
               "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }
@@ -88,6 +92,22 @@ def test(name: str) -> str:
     key = get(name)
     if not key:
         return "No key saved."
+    if name in ("cf_account", "cf_token"):
+        acct, tok = get("cf_account"), get("cf_token")
+        if not acct or not tok:
+            return "Saved. Add both the Cloudflare Account ID and the API Token to test."
+        req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/models/search?per_page=1",
+                                     headers={"Authorization": f"Bearer {tok}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                ok = json.loads(r.read() or b"{}").get("success")
+            return "Works: Cloudflare accepted the Account ID and token." if ok else "Cloudflare answered, but not with success."
+        except urllib.error.HTTPError as e:
+            return {401: "Rejected: the token is wrong or expired.",
+                    403: "Rejected: the token doesn't have Workers AI permission, or the Account ID doesn't match.",
+                    404: "Rejected: that Account ID wasn't found."}.get(e.code, f"Cloudflare answered with error {e.code}.")
+        except Exception as e:
+            return f"Couldn't reach Cloudflare: {type(e).__name__}."
     if name == "agnes":
         req = urllib.request.Request("https://apihub.agnes-ai.com/v1/models",
                                      headers={"Authorization": f"Bearer {key}"})
