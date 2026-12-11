@@ -6,6 +6,7 @@ import tempfile
 import time
 import json
 import urllib.request
+import urllib.parse
 import urllib.error
 import asyncio
 from collections import deque
@@ -26,6 +27,40 @@ VOICES = {
     "en-GB-RyanNeural": "English UK · Ryan (Male)",
 }
 FISH_API = "https://api.fish.audio"
+
+
+_ELEVEN_CACHE = {"voices": [], "at": 0.0}
+def _eleven_key():
+    return os.getenv("ELEVENLABS_API_KEY", "").strip()
+def _eleven_request(url, method="GET", payload=None, timeout=60):
+    headers = {"xi-api-key": _eleven_key(), "Accept": "application/json"}
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return response.read(), response.headers.get("Content-Type", "")
+async def eleven_voices(request):
+    if not _eleven_key():
+        return JSONResponse({"ok": True, "enabled": False, "voices": [], "message": "Set ELEVENLABS_API_KEY in Render environment."})
+    if _ELEVEN_CACHE["voices"] and time.time() - _ELEVEN_CACHE["at"] < 1800:
+        return JSONResponse({"ok": True, "enabled": True, "voices": _ELEVEN_CACHE["voices"]})
+    try:
+        raw, _ = await asyncio.to_thread(_eleven_request, "https://api.elevenlabs.io/v1/voices", "GET", None, 30)
+        data = json.loads(raw.decode("utf-8"))
+        voices = [{"id": str(x.get("voice_id","")), "name": str(x.get("name","Voice"))[:100],
+                   "author": str((x.get("labels") or {}).get("accent",""))[:60],
+                   "description": str(x.get("description") or "ElevenLabs voice")[:240],
+                   "tags": [str(k)+": "+str(val) for k,val in (x.get("labels") or {}).items()][:8]}
+                  for x in data.get("voices",[]) if x.get("voice_id")]
+        _ELEVEN_CACHE.update(voices=voices, at=time.time())
+        return JSONResponse({"ok": True, "enabled": True, "voices": voices})
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(400).decode("utf-8","replace")
+        return JSONResponse({"ok":False,"enabled":True,"voices":[],"message":f"ElevenLabs voice list HTTP {exc.code}: {detail[:250]}"},status_code=502)
+    except Exception as exc:
+        return JSONResponse({"ok":False,"enabled":True,"voices":[],"message":f"ElevenLabs voice list error: {type(exc).__name__}"},status_code=502)
 
 def _fish_key():
     return os.getenv("FISH_API_KEY", "").strip()
@@ -179,9 +214,12 @@ async def _generate(request):
     if len(text) > 5000:
         _log(user, "ERROR", f"Generation rejected · script too long ({len(text)} characters)")
         return JSONResponse({"ok": False, "message": "Maximum 5,000 characters per generation."}, status_code=400)
-    if provider not in {"edge", "fish"}:
+    if provider not in {"edge", "fish", "elevenlabs"}:
         _log(user, "ERROR", "Generation rejected · unsupported provider")
         return JSONResponse({"ok": False, "message": "Choose a supported provider."}, status_code=400)
+    if provider == "elevenlabs" and (not _eleven_key() or not voice or len(voice) > 100):
+        _log(user, "ERROR", "Generation rejected · ElevenLabs key missing or invalid voice")
+        return JSONResponse({"ok": False, "message": "ElevenLabs is not configured. Set ELEVENLABS_API_KEY in Render."}, status_code=400)
     if provider == "fish" and (not _fish_key() or not voice or len(voice) > 100):
         _log(user, "ERROR", "Generation rejected · Fish Audio unavailable or invalid voice selection")
         return JSONResponse({"ok": False, "message": "Fish Audio is not configured or the selected voice is invalid."}, status_code=400)
@@ -203,12 +241,15 @@ async def _generate(request):
     started, tmp = time.monotonic(), None
     # The voice list on the page has every Edge voice, not only the few named in VOICES, so a
     # plain VOICES[voice] crashed with KeyError (500) for most voices: "Voice generation failed."
-    voice_label = ("Fish Audio · " + voice) if provider == "fish" else VOICES.get(voice, voice)
+    voice_label = ("Fish Audio · " + voice) if provider == "fish" else (("ElevenLabs · " + voice) if provider == "elevenlabs" else VOICES.get(voice, voice))
     _log(user, "RUNNING", f"Generating {len(text)} characters · {voice_label}")
     try:
         fd, tmp = tempfile.mkstemp(prefix="voiceover_", suffix=".mp3")
         os.close(fd)
-        if provider == "fish":
+        if provider == "elevenlabs":
+            raw, _ctype = await asyncio.to_thread(_eleven_request, "https://api.elevenlabs.io/v1/text-to-speech/" + urllib.parse.quote(voice, safe="") + "?output_format=mp3_44100_128", "POST", {"text": text, "model_id": "eleven_multilingual_v2", "voice_settings": {"stability": 0.5, "similarity_boost": 0.75, "speed": {"-20%":0.8,"-10%":0.9,"0%":1.0,"+10%":1.1,"+20%":1.2}[rate]}}, 90)
+            with open(tmp, "wb") as audio_file: audio_file.write(raw)
+        elif provider == "fish":
             speed = {"-20%": 0.8, "-10%": 0.9, "0%": 1.0, "+10%": 1.1, "+20%": 1.2}[rate]
             raw, _ctype = await asyncio.to_thread(_fish_request, FISH_API + "/v1/tts", "POST", {
                 "text": text, "reference_id": voice, "format": "mp3",
@@ -232,6 +273,6 @@ async def _generate(request):
         if tmp:
             try: os.unlink(tmp)
             except OSError: pass
-        return JSONResponse({"ok": False, "message": ("Fish Audio" if provider == "fish" else "Free TTS") + " generation failed: " + type(exc).__name__ + ": " + str(exc)[:180]}, status_code=502)
+        return JSONResponse({"ok": False, "message": ("ElevenLabs" if provider == "elevenlabs" else ("Fish Audio" if provider == "fish" else "Free TTS")) + " generation failed: " + type(exc).__name__ + ": " + str(exc)[:180]}, status_code=502)
 async def logs(request):
     return JSONResponse({"ok": True, "logs": list(_RECENT)[:60]})
