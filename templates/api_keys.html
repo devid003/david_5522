@@ -21,6 +21,34 @@
 </div></section>
 {% endfor %}
 
+<section class="panel" id="prompt-creator"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>🧠 Prompt Creator (members)</b></p>
+  <p class="muted small" style="margin:0 0 10px">Members upload one raw video and get an image prompt and a video prompt, made by Google Gemini (key above, free). It's locked until they enter a key you give them. Every result goes to the AI studio log with a timestamp.</p>
+  <form method="post" action="/api-keys/prompt-creator" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if pcfg.on }}> On</label>
+    <label class="small">Per member per 24 h<input type="number" name="limit" min="0" max="200" value="{{ pcfg.limit }}" style="width:90px;display:block;margin-top:4px"></label>
+    <label class="small">Gemini model<input name="model" value="{{ pcfg.model }}" style="width:200px;display:block;margin-top:4px"></label>
+    <button class="btn sm primary">Save</button>
+  </form>
+  <form method="post" action="/api-keys/prompt-creator" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:14px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="make">
+    <label class="small">How many keys<input type="number" name="count" min="1" max="50" value="1" style="width:90px;display:block;margin-top:4px"></label>
+    <label class="small">Note (optional)<input name="note" maxlength="60" placeholder="e.g. for Hahaharley" style="width:220px;display:block;margin-top:4px"></label>
+    <button class="btn sm primary">Make keys</button>
+  </form>
+  {% if pc_new_keys %}<div style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">
+    <p class="small" style="margin:0 0 6px"><b>New keys</b> (one per member):</p>
+    <textarea readonly rows="{{ pc_new_keys|length if pc_new_keys|length < 8 else 8 }}" style="width:100%;font-family:ui-monospace,Consolas,monospace" id="pck">{{ pc_new_keys|join('\n') }}</textarea>
+    <button type="button" class="btn sm" onclick="var t=document.getElementById('pck');t.select();navigator.clipboard&&navigator.clipboard.writeText(t.value);this.textContent='Copied'">Copy keys</button></div>{% endif %}
+  {% if pkeys %}<details style="margin-top:12px"><summary class="small"><b>All keys ({{ pkeys|length }}, {{ pkeys|selectattr('used_by')|list|length }} used)</b></summary>
+    <table style="width:100%;margin-top:6px"><tr><th class="small">Key</th><th class="small">Note</th><th class="small">Used by</th><th></th></tr>
+    {% for k in pkeys %}<tr><td class="small" style="font-family:ui-monospace,Consolas,monospace">{{ k.key }}</td><td class="small">{{ k.note }}</td>
+      <td class="small">{{ k.used_by or 'Not used yet' }}</td>
+      <td><form method="post" action="/api-keys/prompt-creator" class="inline" onsubmit="return confirm('Delete this key? Whoever used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
+    </table></details>{% endif %}
+</div></section>
+
 <section class="panel" id="genlog"><div class="panel-body">
   <p style="margin:0 0 4px"><b>📜 AI studio log</b></p>
   <p class="muted small" style="margin:0 0 10px">Every AI image and AI video a member makes (and every failure) is saved here and posted to the Discord channel you pick, with the picture or video link. No IPs or passwords are included.</p>
@@ -30,12 +58,13 @@
     <button class="btn sm primary" name="action" value="save">Save channel</button>
     <button class="btn sm" name="action" value="test">Send test</button>
   </form>
+  {% if genlog_last %}<p class="small" style="margin:8px 0 0">Last Discord report: <b>{{ genlog_last }}</b></p>{% endif %}
   {% if genlog %}
   <details style="margin-top:12px" open><summary class="small"><b>Latest {{ genlog|length }} generations</b></summary>
   <div class="scroll"><table style="width:100%;margin-top:6px">
     <tr><th class="small">When (UTC)</th><th class="small">Tool</th><th class="small">Website account</th><th class="small">Discord</th><th class="small">Model</th><th class="small">Prompt</th><th class="small">Result</th></tr>
     {% for g in genlog %}<tr>
-      <td class="small nowrap">{{ g.t[:16]|replace('T',' ') }}</td><td class="small">{{ '🖼 Image' if g.tool == 'image' else '🎬 Video' }}</td>
+      <td class="small nowrap">{{ g.t[:16]|replace('T',' ') }}</td><td class="small">{{ {'image':'🖼 Image','video':'🎬 Video','prompt':'🧠 Prompt'}.get(g.tool, g.tool) }}</td>
       <td class="small">{{ g.user }}</td><td class="small">{{ g.discord or '—' }}{% if g.discord_id %}<div class="muted">{{ g.discord_id }}</div>{% endif %}</td><td class="small">{{ g.model }}</td>
       <td class="small" style="max-width:360px">{{ g.prompt[:160] }}{{ '…' if g.prompt|length > 160 }}</td>
       <td class="small">{% if g.ok %}✅{% else %}❌{% endif %} {{ g.detail }}{% if g.link %} <a href="{{ g.link }}" target="_blank" rel="noopener">video</a>{% endif %}</td>

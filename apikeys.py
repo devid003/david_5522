@@ -22,6 +22,8 @@ KEYS = {
                  "where": "dash.cloudflare.com → Workers AI → Use REST API → Create a Workers AI API Token", "hint": ""},
     "pollinations": {"label": "Pollinations (images)", "env": ["POLLINATIONS_API_KEY"],
                      "where": "enter.pollinations.ai → Keys (use a secret key, sk_...)", "hint": "sk_..."},
+    "gemini": {"label": "Google Gemini (prompt creator)", "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+               "where": "aistudio.google.com → Get API key (free)", "hint": "AIza..."},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
               "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }
@@ -94,6 +96,18 @@ def test(name: str) -> str:
     key = get(name)
     if not key:
         return "No key saved."
+    if name == "gemini":
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=50",
+                                     headers={"x-goog-api-key": key})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                n = len(json.loads(r.read() or b"{}").get("models", []))
+            return f"Works: Gemini accepted the key ({n} models available)."
+        except urllib.error.HTTPError as e:
+            return {400: "Rejected: the key is wrong.", 403: "Rejected: the key isn't allowed (check API restrictions)."}.get(
+                e.code, f"Gemini answered with error {e.code}.")
+        except Exception as e:
+            return f"Couldn't reach Gemini: {type(e).__name__}."
     if name == "pollinations":
         req = urllib.request.Request("https://gen.pollinations.ai/image/models",
                                      headers={"Authorization": f"Bearer {key}"})

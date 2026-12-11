@@ -65,6 +65,7 @@ import aivideo  # noqa: E402 (free AI text-to-video via Hugging Face free credit
 import voice_over  # noqa: E402  (free keyless voice-over studio)
 import video_ai  # noqa: E402  (AI video studio, Agnes AI)
 import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
+import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import apikeys  # noqa: E402
 
 # Accept either POLLINATIONS_KEY or POLLINATIONS_TOKEN (render.yaml set TOKEN; the code reads KEY).
@@ -131,7 +132,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -3981,7 +3982,7 @@ async def security_resend(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
-_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/ip-locator")
+_PUBLIC = ("/v/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -3995,7 +3996,7 @@ def _plain_page(title: str, text: str) -> bytes:
             f"<p>{html_escape(text)}</p></div></body></html>").encode()
 
 
-_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover", "/video-studio", "/image-studio"}
+_MEMBER_EXACT = {"/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator"}
 _MEMBER_PREFIX = ("/watch", "/v/")
 
 
@@ -6567,7 +6568,7 @@ def genlog_list() -> list:
 
 
 async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, detail: str = "",
-                   image: bytes | None = None, mime: str = "", link: str = "") -> None:
+                   image: bytes | None = None, mime: str = "", link: str = "", extra: list | None = None) -> None:
     """Saves the event in the dashboard log and posts it to the owner's chosen Discord channel."""
     import discord
     acct = await run(db.get_web_user, user) if user else None
@@ -6579,12 +6580,17 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
     await run(_genlog_sync, entry)
     ch_id = await run(db.get_setting, "genlog_channel", "")
     b = discord_bot.bot
-    if not ch_id.isdigit() or not b.is_ready():
+    if not ch_id.isdigit():
+        await run(db.set_setting, "genlog_last", "Not sent: no Discord channel ID saved.")
+        return
+    if not b.is_ready():
+        await run(db.set_setting, "genlog_last", "Not sent: the bot was offline at that moment.")
         return
     try:
         ch = b.get_channel(int(ch_id)) or await b.fetch_channel(int(ch_id))
-        icon = {"image": "\U0001f5bc", "video": "\U0001f3ac"}.get(tool, "\u2728")
-        e = discord.Embed(title=f"{icon} AI {tool}: {'done' if ok else 'failed'}",
+        icon = {"image": "\U0001f5bc", "video": "\U0001f3ac", "prompt": "\U0001f9e0"}.get(tool, "\u2728")
+        name = {"prompt": "Prompt creator"}.get(tool, f"AI {tool}")
+        e = discord.Embed(title=f"{icon} {name}: {'done' if ok else 'failed'}",
                           color=0x2ECC71 if ok else 0xE74C3C, timestamp=discord.utils.utcnow(),
                           description=discord.utils.escape_markdown((prompt or "")[:1500]) or "(no prompt)")
         e.add_field(name="Website account", value=discord.utils.escape_markdown(user or "?"))
@@ -6595,6 +6601,11 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
             e.add_field(name="Result" if ok else "Error", value=detail[:300], inline=False)
         if link:
             e.add_field(name="Video", value=link[:500], inline=False)
+        for fname, fval in (extra or []):
+            if fval:
+                e.add_field(name=fname[:250], value=str(fval)[:1020], inline=False)
+        when = dt.datetime.now(dt.timezone.utc).astimezone(TZ)
+        e.add_field(name="Time", value=f"{when:%Y-%m-%d %I:%M:%S %p} ({TZ_LABEL})", inline=False)
         e.set_footer(text="AI studio log")
         f = None
         if image and len(image) < 8 * 1024 * 1024:
@@ -6604,8 +6615,13 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
             e.set_image(url=f"attachment://{name}")
         await ch.send(embed=e, file=f, allowed_mentions=discord.AllowedMentions.none()) if f else \
             await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
-    except Exception:
+        await run(db.set_setting, "genlog_last", f"Sent OK to #{getattr(ch, 'name', ch_id)} at {when:%Y-%m-%d %I:%M %p}.")
+    except Exception as ex:
         log.warning("AI studio log: couldn't post to Discord channel %s", ch_id, exc_info=True)
+        why = {"Forbidden": "the bot isn't allowed to post there (give it View Channel, Send Messages, Embed Links, "
+                            "Attach Files)", "NotFound": "the channel ID wasn't found (check it)"}.get(
+            type(ex).__name__, f"{type(ex).__name__}: {str(ex)[:120]}")
+        await run(db.set_setting, "genlog_last", f"Not sent: {why}.")
 
 
 async def genlog_settings(request):
@@ -6621,6 +6637,109 @@ async def genlog_settings(request):
     else:
         flash(request, "AI studio log channel saved." if ch.isdigit() else "AI studio Discord log turned off.")
     return redirect("/api-keys#genlog")
+
+
+_PC_TRIES: dict = {}
+
+
+async def prompt_creator_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in discord_bot.OWNER_IDS
+    cfg = await run(prompt_creator.settings)
+    hist = await run(prompt_creator.history, user)
+    for h in hist:
+        h["when"] = prompt_creator.stamp(h.get("at", 0), TZ)
+    resp = templates.TemplateResponse(request=request, name="prompt_creator.html", context={
+        "csrf": csrf_token(request), "username": user, "cfg": cfg, "outputs": prompt_creator.OUTPUTS,
+        "ready": cfg["on"] and await run(prompt_creator.ready),
+        "access": is_owner or await run(prompt_creator.has_access, user),
+        "left": max(0, cfg["limit"] - await run(prompt_creator.used_today, user)), "history": hist,
+        "flash": request.session.pop("flash", None), "tz": TZ_LABEL,
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
+    }, headers={"Cache-Control": "no-store"})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def prompt_creator_redeem(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/prompt-creator")
+    user = request.session.get("member", "")
+    now = time.time()
+    tries = [x for x in _PC_TRIES.get(user, []) if now - x < 600]
+    if len(tries) >= 8:
+        flash(request, "Too many tries. Wait 10 minutes.")
+        return redirect("/prompt-creator")
+    _PC_TRIES[user] = tries + [now]
+    err = await run(prompt_creator.redeem, user, str(form.get("key", "")))
+    flash(request, err or "Key accepted. The Prompt Creator is unlocked.")
+    return redirect("/prompt-creator")
+
+
+async def prompt_creator_create(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Your session ended. Log in again."}, status_code=401)
+    try:
+        form = await request.form(max_files=1, max_fields=6)
+    except Exception:
+        return JSONResponse({"ok": False, "message": "That upload didn't work. Try again."}, status_code=400)
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."}, status_code=403)
+    up = form.get("video")
+    if up is None or not getattr(up, "filename", ""):
+        return JSONResponse({"ok": False, "message": "Choose a video first."}, status_code=400)
+    data = await up.read(prompt_creator.MAX_VIDEO + 1)
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in discord_bot.OWNER_IDS
+    res = await run(prompt_creator.create, user, data, up.content_type or "", up.filename or "",
+                    str(form.get("output", "both")), is_owner)
+    if res.get("ok"):
+        res["when"] = prompt_creator.stamp(res["at"], TZ)
+        _bg_task(_gen_log("prompt", user, res["model"], res.get("video_prompt") or res.get("image_prompt"), True,
+                          f"{res['title']} · from {res['file']} · {res['secs']}s",
+                          extra=[("Image prompt", res.get("image_prompt")), ("Negative prompt", res.get("negative_prompt"))]
+                          if res.get("video_prompt") else [("Negative prompt", res.get("negative_prompt"))]))
+    else:
+        _bg_task(_gen_log("prompt", user, (await run(prompt_creator.settings))["model"],
+                          f"(video: {(up.filename or '')[:60]})", False, res.get("message", "")))
+    resp = JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def prompt_creator_admin(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    action = form.get("action", "")
+    if action == "settings":
+        lim = str(form.get("limit", "10")).strip()
+        await run(db.set_setting, "pc_on", "1" if form.get("on") == "1" else "0")
+        await run(db.set_setting, "pc_limit", str(min(200, int(lim))) if lim.isdigit() else "10")
+        model = re.sub(r"[^a-z0-9.\-]", "", str(form.get("model", "")).lower())[:60]
+        await run(db.set_setting, "pc_model", model or "gemini-2.5-flash")
+        flash(request, "Prompt Creator settings saved.")
+    elif action == "make":
+        n = str(form.get("count", "1")).strip()
+        keys = await run(prompt_creator.make_keys, int(n) if n.isdigit() else 1, str(form.get("note", "")))
+        request.session["pc_new_keys"] = keys
+        flash(request, f"Made {len(keys)} key{'s' if len(keys) != 1 else ''}. Copy them below.")
+    elif action == "revoke":
+        k = str(form.get("key", ""))
+        flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(prompt_creator.revoke, k)
+              else "That key was already gone.")
+    return redirect("/api-keys#prompt-creator")
 
 
 async def image_studio_page(request):
@@ -6821,7 +6940,10 @@ async def api_keys_page(request):
     return templates.TemplateResponse(request=request, name="api_keys.html", context={
         "keys": await run(apikeys.status), "vcfg": await run(video_ai.settings), "icfg": await run(image_ai.settings),
         "imodels": image_ai.MODELS, "genlog": (await run(genlog_list))[:100],
-        "genlog_channel": await run(db.get_setting, "genlog_channel", ""), "csrf": csrf_token(request),
+        "genlog_channel": await run(db.get_setting, "genlog_channel", ""),
+        "genlog_last": await run(db.get_setting, "genlog_last", ""),
+        "pcfg": await run(prompt_creator.settings), "pkeys": await run(prompt_creator.list_keys),
+        "pc_new_keys": request.session.pop("pc_new_keys", None), "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 
 
@@ -8927,6 +9049,7 @@ app = Starlette(
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
         Route("/api-keys/images", image_studio_settings, methods=["POST"]),
         Route("/api-keys/genlog", genlog_settings, methods=["POST"]),
+        Route("/api-keys/prompt-creator", prompt_creator_admin, methods=["POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
@@ -8978,6 +9101,9 @@ app = Starlette(
         Route("/image-studio", image_studio_page),
         Route("/watch/image/create", image_studio_create, methods=["POST"]),
         Route("/watch/image/{iid:int}", image_studio_file),
+        Route("/prompt-creator", prompt_creator_page),
+        Route("/watch/prompt-creator/redeem", prompt_creator_redeem, methods=["POST"]),
+        Route("/watch/prompt-creator/create", prompt_creator_create, methods=["POST"]),
         Route("/watch/prompts", member_prompt_library),
         Route("/watch/prompts/generate", member_prompt_generate, methods=["POST"]),
         Route("/watch/prompts/appeal", member_prompt_appeal, methods=["POST"]),

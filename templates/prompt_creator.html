@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14"><title>Prompt Creator - {{ public_name }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--ink:#f3f5fa;--muted:#8c96a8;--line:#232b3a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;min-height:100vh}
+a{color:inherit}
+.top{display:flex;align-items:center;gap:12px;padding:14px max(16px,calc((100% - 1100px)/2));border-bottom:1px solid var(--line)}
+.top b{font-size:16px}.grow{flex:1}.lnk{color:var(--muted);text-decoration:none;font-size:14px}.lnk:hover{color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:34px 16px 120px}
+h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.03em;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 26px}
+/* prompt bar like the reference: white card, chips row, black Generate */
+.bar{background:#151b27;color:var(--ink);border:1px solid #2a3346;border-radius:22px;padding:16px 16px 14px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.bar:focus-within{border-color:#4b5a86}
+.bar textarea{width:100%;border:0;outline:0;resize:none;min-height:64px;font:17px/1.5 Inter,system-ui,sans-serif;color:var(--ink);background:transparent}
+.bar textarea::placeholder{color:#6f7a8e}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.chip{position:relative;display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:12px;color:#c3cad8;font-size:15px}
+.chip select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font:15px Inter,system-ui,sans-serif;color:#c3cad8;cursor:pointer;padding-right:16px;outline:0}
+.chip select option{background:#151b27;color:#e6eaf2}
+.chip.model{border:1.5px solid #4f6bdc}.chip:hover{background:#1d2535}
+.chip .caret{position:absolute;right:10px;pointer-events:none;font-size:11px;color:#7d879a}
+.chip svg{flex:0 0 auto}
+.gen{margin-left:auto;display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 20px;border:0;border-radius:999px;background:#5b6cf0;color:#fff;font:600 16px Inter,system-ui,sans-serif;cursor:pointer}
+.gen:hover{background:#6d7cff}.gen:disabled{opacity:.5;cursor:not-allowed}
+.note{color:var(--muted);font-size:13px;margin:10px 4px 0}
+.msg{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:#2a1418;border:1px solid #6d2a33;color:#ffd1d6;display:none}
+.off{padding:22px;border:1px solid var(--line);border-radius:16px;background:#111724}
+h2{font-size:18px;margin:34px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.job{background:#111724;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.job video{display:block;width:100%;background:#000;aspect-ratio:16/9}
+.job .ph{aspect-ratio:16/9;display:grid;place-items:center;background:linear-gradient(135deg,#151c2b,#0f1420);color:var(--muted);font-size:14px;text-align:center;padding:10px}
+.job .meta{padding:12px 14px}.job .p{font-size:14px;margin:0 0 6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.job .s{color:var(--muted);font-size:12px}.job a.dl{display:inline-block;margin-top:8px;font-weight:600;font-size:13px}
+.spin{width:22px;height:22px;border:3px solid #2b3446;border-top-color:#8ea2ff;border-radius:50%;animation:r 1s linear infinite;margin:0 auto 8px}
+@keyframes r{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+:focus-visible{outline:3px solid #8ea2ff;outline-offset:2px}
+@media(max-width:640px){.gen{margin-left:0;width:100%;justify-content:center}}
+
+.grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.job img{display:block;width:100%;height:auto;background:#000;cursor:zoom-in}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.acts a,.acts button{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:9px;border:1px solid #2f3a50;background:#161e2d;color:var(--ink);font:600 13px Inter,system-ui,sans-serif;text-decoration:none;cursor:pointer}
+.acts a:hover,.acts button:hover{border-color:#5b6cf0}
+.result{margin-top:18px;display:none}.result img{max-width:100%;max-height:72vh;border-radius:16px;border:1px solid var(--line);display:block}
+.loading{display:none;margin-top:18px;padding:30px;border:1px dashed #2f3a50;border-radius:16px;text-align:center;color:var(--muted)}
+.msg.ok{background:#14261d;border-color:#2c6a45;color:#cdeedb}
+
+.up{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:150px;border:1.5px dashed #34405a;border-radius:16px;padding:18px;text-align:center;color:var(--muted);cursor:pointer}
+.up:hover,.up.drag{border-color:#5b6cf0;color:var(--ink)}.up b{color:var(--ink)}
+.up input{display:none}
+.res{margin-top:18px;display:none}
+.pbox{background:#111724;border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.pbox h3{margin:0 0 6px;font-size:14px;color:#aeb8ff}.pbox p{margin:0;white-space:pre-wrap;font-size:14px;line-height:1.6}
+.stamp{color:var(--muted);font-size:12px;margin-top:6px}
+.keybox{max-width:520px}.keybox input{width:100%;padding:12px;border-radius:11px;border:1px solid #2f3a50;background:#0f1522;color:var(--ink);font:600 16px ui-monospace,Consolas,monospace;letter-spacing:.04em;margin:8px 0}
+.flash{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:#16213a;border:1px solid #33416b}
+details.h{background:#111724;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+details.h summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<div class="top"><b>🧠 Prompt Creator</b><span class="grow"></span><a class="lnk" href="/watch">← Member area</a></div>
+<main>
+  <h1>Turn a raw video into AI prompts</h1>
+  <p class="sub">Upload one short raw clip. You get a detailed image prompt and video prompt that recreate it, ready to paste into AI Image, AI Video or any generator.</p>
+  {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+  {% if not ready %}
+  <div class="off">The Prompt Creator isn't switched on yet. Ask the owner.</div>
+  {% elif not access %}
+  <form class="off keybox" method="post" action="/watch/prompt-creator/redeem">
+    <b>Enter your Prompt Creator key</b>
+    <p class="note" style="margin:4px 0 0">Get a key from the owner. It looks like DAVID_5522-12345678 and works for your account only.</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="key" required maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DAVID_5522-12345678" aria-label="Prompt Creator key">
+    <button class="gen" style="margin:0">Unlock</button>
+  </form>
+  {% else %}
+  <div class="bar">
+    <label class="up" id="drop"><input type="file" id="video" accept="video/mp4,video/quicktime,video/webm,video/*">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 10l4-2v8l-4-2"/></svg>
+      <span id="fname"><b>Choose a raw video</b> or drop it here</span>
+      <span class="note" style="margin:0">MP4, MOV or WEBM · under 19 MB · about 1 minute or less</span></label>
+    <div class="row">
+      <label class="chip model" title="What to make">
+        <select id="output" aria-label="What to make">{% for k, v in outputs.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><span class="caret">▾</span>
+      </label>
+      <button class="gen" id="go" {{ 'disabled' if left <= 0 }}>Create prompts
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </div>
+  </div>
+  <p class="note">{{ left }} left in the next 24 hours.</p>
+  <div class="msg" id="msg" role="status"></div>
+  <div class="loading" id="loading"><div class="spin"></div><span id="ltxt">Watching your video…</span></div>
+  <div class="res" id="res"></div>
+  {% endif %}
+
+  <h2>Your prompts</h2>
+  {% for h in history %}
+  <details class="h"{% if loop.first %} open{% endif %}><summary>{{ h.title }} <span class="note" style="font-weight:400">· {{ h.when }} ({{ tz }}) · {{ h.file }}</span></summary>
+    {% if h.video_prompt %}<div class="pbox"><h3>Video prompt</h3><p>{{ h.video_prompt }}</p><div class="acts"><button type="button" class="cpy" data-p="{{ h.video_prompt }}">Copy</button></div></div>{% endif %}
+    {% if h.image_prompt %}<div class="pbox"><h3>Image prompt</h3><p>{{ h.image_prompt }}</p><div class="acts"><button type="button" class="cpy" data-p="{{ h.image_prompt }}">Copy</button></div></div>{% endif %}
+    {% if h.negative_prompt %}<div class="pbox"><h3>Avoid (negative prompt)</h3><p>{{ h.negative_prompt }}</p></div>{% endif %}
+    <div class="stamp">Suggested: {{ h.aspect_ratio or '?' }}{% if h.duration %} · {{ h.duration }}s{% endif %} · {{ h.model }}</div>
+  </details>
+  {% else %}<p class="note">Your prompts will show up here, with the date and time they were made.</p>{% endfor %}
+</main>
+<script>
+(function(){
+  var csrf={{ csrf|tojson }}, tz={{ tz|tojson }};
+  var msg=document.getElementById('msg');
+  function show(t,good){ if(!msg) return; msg.textContent=t; msg.className='msg'+(good?' ok':''); msg.style.display=t?'block':'none'; }
+  function esc(s){ return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function copy(text,btn){ var done=function(){ var o=btn.textContent; btn.textContent='Copied'; setTimeout(function(){btn.textContent=o},1500); };
+    if(navigator.clipboard){ navigator.clipboard.writeText(text).then(done).catch(function(){}); } }
+  function wire(root){ root.querySelectorAll('.cpy').forEach(function(b){ b.addEventListener('click',function(){ copy(b.getAttribute('data-p'),b); }); }); }
+  wire(document);
+  var go=document.getElementById('go'); if(!go) return;
+  var file=document.getElementById('video'), drop=document.getElementById('drop'), fname=document.getElementById('fname');
+  function pick(f){ if(!f) return; fname.innerHTML='<b>'+esc(f.name)+'</b> · '+(f.size/1048576).toFixed(1)+' MB'; }
+  file.addEventListener('change',function(){ pick(file.files[0]); });
+  ['dragover','dragenter'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.add('drag'); }); });
+  ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.remove('drag'); }); });
+  drop.addEventListener('drop',function(e){ if(e.dataTransfer.files.length){ file.files=e.dataTransfer.files; pick(file.files[0]); } });
+  go.addEventListener('click',function(){
+    var f=file.files[0];
+    if(!f){ show('Choose a video first.'); return; }
+    if(f.size>19*1048576){ show('That video is too big. Use a clip under 19 MB (about 1 minute or less).'); return; }
+    show(''); go.disabled=true; var ld=document.getElementById('loading'); ld.style.display='block'; document.getElementById('res').style.display='none';
+    var t0=Date.now(), lt=document.getElementById('ltxt');
+    var tick=setInterval(function(){ var s=Math.round((Date.now()-t0)/1000); lt.textContent=(s<10?'Uploading your video… ':s<40?'Watching your video… ':'Writing your prompts… ')+s+'s'; },1000);
+    var fd=new FormData(); fd.append('csrf',csrf); fd.append('output',document.getElementById('output').value); fd.append('video',f);
+    fetch('/watch/prompt-creator/create',{method:'POST',credentials:'same-origin',body:fd})
+    .then(function(r){ return r.json().catch(function(){ return {ok:false,message:'The server answered with error '+r.status+'.'}; }); })
+    .then(function(d){
+      if(!d.ok){ show(d.message||'Something went wrong. Try again.'); return; }
+      var h='<p class="note" style="margin:0 0 4px"><b style="color:var(--ink)">'+esc(d.title)+'</b> · made '+esc(d.when)+' ('+esc(tz)+')</p>';
+      if(d.video_prompt) h+='<div class="pbox"><h3>Video prompt</h3><p>'+esc(d.video_prompt)+'</p><div class="acts"><button type="button" class="cpy" data-p="'+esc(d.video_prompt)+'">Copy</button><a href="/video-studio">Open AI Video</a></div></div>';
+      if(d.image_prompt) h+='<div class="pbox"><h3>Image prompt</h3><p>'+esc(d.image_prompt)+'</p><div class="acts"><button type="button" class="cpy" data-p="'+esc(d.image_prompt)+'">Copy</button><a href="/image-studio">Open AI Image</a></div></div>';
+      if(d.negative_prompt) h+='<div class="pbox"><h3>Avoid (negative prompt)</h3><p>'+esc(d.negative_prompt)+'</p></div>';
+      var res=document.getElementById('res'); res.innerHTML=h; res.style.display='block'; wire(res);
+      show('Done. Also saved under Your prompts.',true);
+    }).catch(function(){ show("Couldn't reach the server. Check your connection."); })
+    .finally(function(){ clearInterval(tick); ld.style.display='none'; go.disabled=false; });
+  });
+})();
+</script>
+</body>
+</html>
