@@ -22,7 +22,7 @@ log = logging.getLogger("video_ai")
 BASE = "https://apihub.agnes-ai.com"
 DEFAULT_MODELS = "agnes-video-3.0-preview, agnes-video-2.5-flash, agnes-video-v2.0"
 SIZES = ["720P", "1080P"]
-SECONDS = ["5", "10", "15"]
+SECONDS = ["5", "8", "10", "12"]
 RATIOS = ["16:9", "9:16", "1:1"]
 
 
@@ -88,21 +88,64 @@ def _reason(code: int, detail: str) -> str:
     return f"The video service answered with error {code}. Try again later."
 
 
-def create_sync(user: str, prompt: str, model: str, size: str, seconds: str, ratio: str) -> dict:
-    payload = {"model": model, "prompt": prompt, "mode": "text", "seconds": seconds, "size": size,
-               "aspect_ratio": ratio, "n": 1}
+def _payloads(model: str, prompt: str, size: str, seconds: str, ratio: str) -> list:
+    """Agnes models take different request shapes. Returns the full payload, then simpler fallbacks."""
+    m = model.lower()
+    secs = max(4, min(int(seconds), 12))
+    if "v2.0" in m or "video-v2" in m:
+        # Legacy model: pixel size + frame count (24 fps). Agnes snaps to the nearest supported preset.
+        base = {"720P": 720, "1080P": 1080}.get(size, 720)
+        w, h = {"16:9": (base * 16 // 9, base), "9:16": (base, base * 16 // 9), "1:1": (base, base)}.get(ratio, (1280, 720))
+        w, h = w // 32 * 32, h // 32 * 32
+        return [{"model": model, "prompt": prompt, "width": w, "height": h, "num_frames": secs * 24 + 1, "frame_rate": 24},
+                {"model": model, "prompt": prompt, "width": 1152, "height": 768, "num_frames": 121, "frame_rate": 24}]
+    if "2.5" in m or "flash" in m:
+        size = "720P"                       # the 2.5 series makes 720P clips
+    full = {"model": model, "prompt": prompt, "seconds": str(secs), "size": size, "aspect_ratio": ratio}
+    if "3.0" in m:
+        full["mode"] = "text"
+    return [full, {"model": model, "prompt": prompt, "seconds": "5", "size": "720P" if "3.0" not in m else "1080P",
+                   "aspect_ratio": "16:9", **({"mode": "text"} if "3.0" in m else {})}]
+
+
+def _detail(e) -> str:
     try:
-        data = _call("POST", f"{BASE}/v1/videos", payload, timeout=90)
-    except urllib.error.HTTPError as e:
-        detail = ""
+        return e.read(600).decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def create_sync(user: str, prompt: str, model: str, size: str, seconds: str, ratio: str) -> dict:
+    data, last_code, last_detail = None, 0, ""
+    for n, payload in enumerate(_payloads(model, prompt, size, seconds, ratio)):
         try:
-            detail = e.read(600).decode("utf-8", "replace")
+            data = _call("POST", f"{BASE}/v1/videos", payload, timeout=120)
+            break
+        except urllib.error.HTTPError as e:
+            last_code, last_detail = e.code, _detail(e)
+            log.warning("Agnes create failed (try %s) %s: %s", n + 1, e.code, last_detail[:300])
+            if e.code not in (400, 422, 500, 502, 503, 520):
+                break                       # 401 / 402 / 429: a simpler request won't help
+            time.sleep(2)
+        except Exception as e:
+            return {"ok": False, "message": f"Couldn't reach the video service ({type(e).__name__}). Try again."}
+    if data is None:
+        msg = _reason(last_code, last_detail)
+        agnes = ""
+        try:
+            j = json.loads(last_detail)
+            agnes = (j.get("error") or {}).get("message", "") if isinstance(j.get("error"), dict) else str(j.get("message") or j.get("error") or "")
         except Exception:
-            pass
-        log.warning("Agnes create failed %s: %s", e.code, detail[:300])
-        return {"ok": False, "message": _reason(e.code, detail)}
-    except Exception as e:
-        return {"ok": False, "message": f"Couldn't reach the video service ({type(e).__name__}). Try again."}
+            s = last_detail.strip()
+            agnes = s[:160] if s and "<" not in s and not s.startswith("{") else ""
+        if "queue" in last_detail.lower():
+            msg = "The video service queue is full right now. Nothing was used; try again in a few minutes."
+        elif last_code >= 500:
+            msg = ("The video service had a problem making this video, even with simpler settings. "
+                   "Try a different model, a shorter length or 16:9, or try again in a few minutes.")
+        if agnes:
+            msg += f" (Agnes: {agnes[:160]})"
+        return {"ok": False, "message": msg}
     vid = str(data.get("video_id") or data.get("id") or data.get("task_id") or "")
     if not vid:
         return {"ok": False, "message": "The video service didn't return a job ID. Try again."}
@@ -123,6 +166,7 @@ def status_sync(user: str, vid: str) -> dict:
         return {"ok": True, **job}
     data = None
     for url in (f"{BASE}/agnesapi?video_id={urllib.parse.quote(vid)}&model_name={urllib.parse.quote(job['model'])}",
+                f"{BASE}/agnesapi?video_id={urllib.parse.quote(vid)}",
                 f"{BASE}/v1/videos/{urllib.parse.quote(vid)}"):
         try:
             data = _call("GET", url, timeout=30)
