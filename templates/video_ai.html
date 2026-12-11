@@ -108,6 +108,7 @@ h2{font-size:18px;margin:34px 0 12px}
       setTimeout(function(){poll(card)},8000);
     }).catch(function(){ setTimeout(function(){poll(card)},12000); });
   }
+  try{ var vn=sessionStorage.getItem('vnote'); if(vn&&msg){ msg.style.background='#16213a'; msg.style.borderColor='#33416b'; msg.style.color='#dbe3ff'; show(vn); sessionStorage.removeItem('vnote'); } }catch(e){}
   document.querySelectorAll('.job').forEach(function(c){ var s=c.getAttribute('data-status'); if(s!=='completed'&&s!=='failed') poll(c); });
   if(!go) return;
   go.addEventListener('click',function(){
@@ -118,7 +119,7 @@ h2{font-size:18px;margin:34px 0 12px}
       body:JSON.stringify({csrf:csrf,prompt:p,model:document.getElementById('model').value,size:document.getElementById('size').value,
         seconds:document.getElementById('seconds').value,ratio:document.getElementById('ratio').value})})
     .then(function(r){return r.json()}).then(function(d){
-      if(d&&d.ok){ location.reload(); return; }
+      if(d&&d.ok){ if(d.note){ try{sessionStorage.setItem('vnote',d.note)}catch(e){} } location.reload(); return; }
       show((d&&d.message)||'Something went wrong. Try again.'); go.disabled=false; go.firstChild.textContent='Generate ';
     }).catch(function(){ show("Couldn't reach the server. Check your connection."); go.disabled=false; go.firstChild.textContent='Generate '; });
   });

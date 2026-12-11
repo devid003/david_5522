@@ -20,7 +20,8 @@ import db
 
 log = logging.getLogger("video_ai")
 BASE = "https://apihub.agnes-ai.com"
-DEFAULT_MODELS = "agnes-video-3.0-preview, agnes-video-2.5-flash, agnes-video-v2.0"
+DEFAULT_MODELS = "agnes-video-2.5-flash, agnes-video-3.0-preview"
+FREE_MODEL = "agnes-video-2.5-flash"   # Agnes's free video model (4-12 s, 720P)
 SIZES = ["720P", "1080P"]
 SECONDS = ["5", "8", "10", "12"]
 RATIOS = ["16:9", "9:16", "1:1"]
@@ -116,6 +117,19 @@ def _detail(e) -> str:
 
 
 def create_sync(user: str, prompt: str, model: str, size: str, seconds: str, ratio: str) -> dict:
+    res = _create_once(user, prompt, model, size, seconds, ratio)
+    if not res.get("ok") and model != FREE_MODEL:
+        m = res.get("message", "").lower()
+        # Paid model out of credits or down: fall back to the free model automatically.
+        if any(w in m for w in ("quota", "credits", "unavailable", "not allowed", "had a problem")):
+            res2 = _create_once(user, prompt, FREE_MODEL, "720P", seconds, ratio)
+            if res2.get("ok"):
+                res2["note"] = f"{model} wasn't available, so this one is being made with the free {FREE_MODEL} (720P)."
+                return res2
+    return res
+
+
+def _create_once(user: str, prompt: str, model: str, size: str, seconds: str, ratio: str) -> dict:
     data, last_code, last_detail = None, 0, ""
     for n, payload in enumerate(_payloads(model, prompt, size, seconds, ratio)):
         try:
