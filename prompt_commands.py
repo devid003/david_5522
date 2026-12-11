@@ -189,7 +189,7 @@ async def _send_redeem_log(interaction: discord.Interaction, raw_code: str, numb
         return
     normalized = security.normalize_access_code(raw_code)
     suffix = normalized[-4:] if len(normalized) >= 4 else "****"
-    masked = f"SYND-****-****-{suffix}"
+    masked = f"DAVID_5522-****{suffix}"
     embed = discord.Embed(title="REDEEM KEY — SUCCESS", color=0x1F9D4D, timestamp=discord.utils.utcnow())
     embed.add_field(name="Member Information", value=(f"Username: {interaction.user.name}\n" +
                     f"Discord Name: {interaction.user}\nDiscord ID: {interaction.user.id}"), inline=False)
@@ -267,7 +267,7 @@ class AccessCodeModal(discord.ui.Modal):
         super().__init__(title="Enter your access code")
         self.gid = gid
         self.code = discord.ui.TextInput(
-            label="Access code", placeholder="e.g. SYND-7K3P-9QXM-4T2R",
+            label="Access code", placeholder="e.g. DAVID_5522-48271935",
             min_length=4, max_length=40, required=True)
         self.add_item(self.code)
 

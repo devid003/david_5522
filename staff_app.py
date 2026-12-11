@@ -41,7 +41,7 @@ _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
 def _new_code() -> str:
-    return "SYND-" + "-".join("".join(secrets.choice(_ALPHABET) for _ in range(4)) for _ in range(3))
+    return "DAVID_5522-" + f"{secrets.randbelow(10**8):08d}"
 
 
 def _hash_code(code: str) -> str:

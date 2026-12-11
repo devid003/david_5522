@@ -265,14 +265,18 @@ ACCESS_CODE_TTL = 180
 
 
 def normalize_access_code(code: str) -> str:
-    """Accept the code however the person typed it (spaces, lowercase, missing dashes)."""
-    return "".join(ch for ch in (code or "").upper() if ch.isalnum())
+    """Accept the code however the person typed it (spaces, lowercase, missing dashes or underscore,
+    and the common typo DAVD_5522)."""
+    norm = "".join(ch for ch in (code or "").upper() if ch.isalnum())
+    if norm.startswith("DAVD5522"):
+        norm = "DAVID5522" + norm[len("DAVD5522"):]
+    return norm
 
 
 def new_access_code() -> str:
-    """A strong, readable code like SYND-7K3P-9QXM-4T2R (about 10^18 combinations)."""
-    groups = ["".join(secrets.choice(_ACCESS_ALPHABET) for _ in range(4)) for _ in range(3)]
-    return "SYND-" + "-".join(groups)
+    """An access code like DAVID_5522-48271935 (8 random digits). Codes expire fast and are usually
+    tied to one Discord ID, and redeem tries are limited, so 8 digits can't be guessed in time."""
+    return "DAVID_5522-" + f"{secrets.randbelow(10**8):08d}"
 
 
 def new_access_code_sync(label: str, guild_id: int, for_uid: int = 0) -> str:
@@ -287,7 +291,7 @@ def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int, ip_ad
     """Redeem an unlock code: grant prompt access (approved) on this server. Returns (ok, message)."""
     norm = normalize_access_code(code)
     if len(norm) < 8:
-        return (False, "Enter the full code the admin gave you (for example SYND-7K3P-9QXM-4T2R).", 0)
+        return (False, "Enter the full code the admin gave you (for example DAVID_5522-48271935).", 0)
     # One redemption per member: if they already have access, don't let them use another code.
     if uid not in discord_bot.OWNER_IDS and db.is_registered_approved(guild_id, uid):
         return (False, "You already have access - you don't need to redeem another code.", 0)
@@ -304,7 +308,7 @@ def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int, ip_ad
     db.set_registration_status(reg.id, "approved")
     db.set_access_code_number(ch, reg.number)
     suffix = norm[-4:] if len(norm) >= 4 else "****"
-    masked_code = f"SYND-****-****-{suffix}"
+    masked_code = (f"DAVID_5522-****{suffix}" if norm.startswith("DAVID5522") else f"SYND-****-****-{suffix}")
     try:
         db.add_redeem_log(guild_id, uid, name, masked_code, reg.number, ip_address)
     except Exception:

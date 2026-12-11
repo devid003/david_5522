@@ -36,29 +36,6 @@
   <div><h1>Prompts</h1><p>Manage the prompt collections used by the website Prompt Library. Members generate and download watermarked prompts directly from the site.</p></div>
 </div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
-<section class="card" id="access-keys" style="padding:16px 20px;margin-bottom:16px">
-  <h3 style="margin:0 0 4px">🔑 Access keys {% if tk_required %}<span class="small" style="color:var(--ok,#2f9e63)">· required</span>{% else %}<span class="small muted">· off</span>{% endif %}</h3>
-  <p class="small muted" style="margin:0 0 10px">Members must enter a key (DAVID_5522 + 8 random digits) once before they can generate prompts on the website. Each key works for one account. You never need one.</p>
-  <form method="post" action="/prompts/access-keys" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="required">
-    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if tk_required }}> Require an access key</label>
-    <button class="btn sm">Save</button>
-  </form>
-  <form method="post" action="/prompts/access-keys" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="make">
-    <input type="number" name="count" min="1" max="50" value="1" style="width:80px" aria-label="How many keys">
-    <input name="note" maxlength="60" placeholder="Note (optional), e.g. for Hahaharley" style="width:240px" aria-label="Note">
-    <button class="btn sm primary">Make keys</button>
-  </form>
-  {% if tk_new %}<div style="margin-top:10px">
-    <textarea readonly id="tkn" rows="{{ tk_new|length if tk_new|length < 8 else 8 }}" style="width:100%;font-family:ui-monospace,Consolas,monospace">{{ tk_new|join('\n') }}</textarea>
-    <button type="button" class="btn sm" onclick="var t=document.getElementById('tkn');t.select();navigator.clipboard&&navigator.clipboard.writeText(t.value);this.textContent='Copied'">Copy keys</button></div>{% endif %}
-  {% if tk_keys %}<details style="margin-top:10px"><summary class="small"><b>All keys ({{ tk_keys|length }}, {{ tk_keys|selectattr('used_by')|list|length }} used)</b></summary>
-    <table style="width:100%;margin-top:6px"><tr><th class="small">Key</th><th class="small">Note</th><th class="small">Used by</th><th></th></tr>
-    {% for k in tk_keys %}<tr><td class="small" style="font-family:ui-monospace,Consolas,monospace">{{ k.key }}</td><td class="small">{{ k.note }}</td><td class="small">{{ k.used_by or 'Not used yet' }}</td>
-      <td><form method="post" action="/prompts/access-keys" class="inline" onsubmit="return confirm('Delete this key? Whoever used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
-    </table></details>{% endif %}
-</section>
 <section class="card" id="spam" style="padding:16px 20px;margin-bottom:16px">
   <h3 style="margin:0 0 4px">🚫 Spam lock{% set pend = plocks|selectattr('appeal')|selectattr('appeal.status','equalto','pending')|list %}{% if pend %} <span class="small" style="color:var(--warn)">· {{ pend|length }} appeal{{ 's' if pend|length != 1 }} waiting</span>{% endif %}</h3>
   <p class="small muted" style="margin:0 0 10px">If a member asks for prompts too fast, their prompt access locks and they see a notice on the Prompts page. They can send an appeal explaining what happened. Lessons and the rest of the site keep working. You are never locked.</p>

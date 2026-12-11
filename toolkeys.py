@@ -26,7 +26,7 @@ def _save(tool: str, keys: dict) -> None:
 
 
 def required(tool: str) -> bool:
-    return db.get_setting(f"tk_on:{tool}", "1") == "1"
+    return db.get_setting(f"tk_on:{tool}", "0") == "1"   # off: the redeem access code already unlocks prompts
 
 
 def set_required(tool: str, on: bool) -> None:
