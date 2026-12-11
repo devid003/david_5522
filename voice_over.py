@@ -30,6 +30,34 @@ FISH_API = "https://api.fish.audio"
 
 
 _ELEVEN_CACHE = {"voices": [], "at": 0.0}
+# ElevenLabs' built-in voices: usable even when the key isn't allowed to list voices.
+_ELEVEN_DEFAULT = [
+    ("21m00Tcm4TlvDq8ikWAM", "Rachel", "calm female, American"), ("EXAVITQu4vr4xnSDxMaL", "Sarah", "soft female, American"),
+    ("FGY2WhTYpPnrIDTdsKH5", "Laura", "upbeat female, American"), ("XrExE9yKIg1WjnnlVkGX", "Matilda", "warm female, American"),
+    ("pFZP5JQG7iQjIQuC4Bku", "Lily", "warm female, British"), ("Xb7hH8MSUJpSbSDYk0k2", "Alice", "confident female, British"),
+    ("pNInz6obpgDQGcFmaJgB", "Adam", "deep male, American"), ("TX3LPaxmHKxFdv7VOQHJ", "Liam", "articulate male, American"),
+    ("nPczCjzI2devNBz1zQrb", "Brian", "deep male, American"), ("JBFqnCBsd6RMkjVDRZzb", "George", "warm male, British"),
+    ("onwK4e9ZLuTAKqWW03F9", "Daniel", "news male, British"), ("IKne3meq5aSn9XLyUdCD", "Charlie", "natural male, Australian"),
+    ("N2lVS1w4EtoT3dr4eOWO", "Callum", "intense male"), ("cjVigY5qzO86Huf0OWal", "Eric", "friendly male, American"),
+    ("bIHbv24MWmeRgasZH58o", "Will", "friendly male, American"), ("iP95p4xoKVk53GoZ742B", "Chris", "casual male, American"),
+]
+
+
+def _eleven_defaults():
+    return [{"id": i, "name": n, "author": "ElevenLabs", "description": d, "tags": ["built-in"]} for i, n, d in _ELEVEN_DEFAULT]
+
+
+def _eleven_http_reason(code: int, detail: str) -> str:
+    d = (detail or "").lower()
+    if "missing_permissions" in d or "permission" in d:
+        perm = "Voices (Read)" if "voices_read" in d else ("Text to Speech" if "text_to_speech" in d else "the needed permission")
+        return (f"Your ElevenLabs key isn't allowed to use {perm}. On elevenlabs.io → API Keys, edit the key and turn on "
+                "Text to Speech (Access) and Voices (Read), or make a new key with those on, then paste it on API keys.")
+    if code == 401:
+        return "ElevenLabs rejected the key (wrong or deleted). Paste a new key on the dashboard: API keys → ElevenLabs."
+    if code in (402, 429) or "quota" in d or "credits" in d:
+        return "Your ElevenLabs account is out of credits for this month, or hit its limit. Check your ElevenLabs plan."
+    return f"ElevenLabs error {code}."
 def _eleven_key():
     """Dashboard key first (API keys page), then the Render variable. Never logged or shown."""
     import apikeys
@@ -80,9 +108,13 @@ async def eleven_voices(request):
         return JSONResponse({"ok": True, "enabled": True, "voices": voices})
     except urllib.error.HTTPError as exc:
         detail = exc.read(400).decode("utf-8","replace")
-        return JSONResponse({"ok":False,"enabled":True,"voices":[],"message":f"ElevenLabs voice list HTTP {exc.code}: {detail[:250]}"},status_code=502)
+        log.warning("ElevenLabs voice list failed: %s %s", exc.code, detail[:200])
+        # Still offer the built-in voices: they work with a key that only has Text to Speech access.
+        return JSONResponse({"ok": True, "enabled": True, "voices": _eleven_defaults(), "limited": True,
+                             "message": _eleven_http_reason(exc.code, detail)})
     except Exception as exc:
-        return JSONResponse({"ok":False,"enabled":True,"voices":[],"message":f"ElevenLabs voice list error: {type(exc).__name__}"},status_code=502)
+        return JSONResponse({"ok": True, "enabled": True, "voices": _eleven_defaults(), "limited": True,
+                             "message": f"Couldn't load your ElevenLabs voice list ({type(exc).__name__}); showing built-in voices."})
 
 def _fish_key():
     import apikeys
@@ -240,9 +272,12 @@ async def _generate(request):
     if provider not in {"edge", "fish", "elevenlabs"}:
         _log(user, "ERROR", "Generation rejected · unsupported provider")
         return JSONResponse({"ok": False, "message": "Choose a supported provider."}, status_code=400)
-    if provider == "elevenlabs" and (not _eleven_key() or not voice or len(voice) > 100):
-        _log(user, "ERROR", "Generation rejected · ElevenLabs key missing or invalid voice")
+    if provider == "elevenlabs" and not _eleven_key():
+        _log(user, "ERROR", "Generation rejected · ElevenLabs key missing")
         return JSONResponse({"ok": False, "message": _eleven_missing_msg()}, status_code=400)
+    if provider == "elevenlabs" and (not voice or len(voice) > 100):
+        _log(user, "ERROR", "Generation rejected · no ElevenLabs voice selected")
+        return JSONResponse({"ok": False, "message": "Pick an ElevenLabs voice from the list first."}, status_code=400)
     if provider == "fish" and (not _fish_key() or not voice or len(voice) > 100):
         _log(user, "ERROR", "Generation rejected · Fish Audio unavailable or invalid voice selection")
         return JSONResponse({"ok": False, "message": "Fish Audio is not configured or the selected voice is invalid."}, status_code=400)
@@ -289,6 +324,19 @@ async def _generate(request):
             raise RuntimeError("TTS service returned an empty audio file.")
         _log(user, "SUCCESS", f"Audio generated · {size:,} bytes", elapsed)
         return FileResponse(tmp, media_type="audio/mpeg", filename="syndicate-voiceover.mp3", background=BackgroundTask(lambda: os.path.exists(tmp) and os.unlink(tmp)))
+    except urllib.error.HTTPError as exc:
+        elapsed = round((time.monotonic() - started) * 1000)
+        detail = ""
+        try:
+            detail = exc.read(400).decode("utf-8", "replace")
+        except Exception:
+            pass
+        _log(user, "ERROR", f"HTTP {exc.code}", elapsed)
+        if tmp:
+            try: os.unlink(tmp)
+            except OSError: pass
+        msg = _eleven_http_reason(exc.code, detail) if provider == "elevenlabs" else f"Fish Audio error {exc.code}."
+        return JSONResponse({"ok": False, "message": msg}, status_code=502)
     except Exception as exc:
         elapsed = round((time.monotonic() - started) * 1000)
         log.exception("Voice-over generation failed")

@@ -98,6 +98,15 @@ def test(name: str) -> str:
             return f"Works: {len(data.get('voices', []))} voices available."
         return "Works: Fish Audio accepted the key."
     except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read(400).decode("utf-8", "replace").lower()
+        except Exception:
+            pass
+        if name == "elevenlabs" and ("missing_permissions" in detail or "permission" in detail):
+            return ("Key is real, but it can't read your voice list. Text to speech may still work with the built-in "
+                    "voices. To use all your voices: elevenlabs.io → API Keys → edit the key → turn on Voices (Read) "
+                    "and Text to Speech (Access).")
         return {401: "Rejected: the key is wrong or was deleted.", 403: "Rejected: the key has no permission."}.get(
             e.code, f"The provider answered with error {e.code}.")
     except Exception as e:
