@@ -57,19 +57,16 @@ h2{font-size:18px;margin:34px 0 12px}
 <div class="top"><b>🖼 AI Image</b><span class="grow"></span><a class="lnk" href="/watch">← Member area</a></div>
 <main>
   <h1>Turn a sentence into an image</h1>
-  <p class="sub">Pick a Filipino drama preset or write your own scene. Most images are ready in 5 to 30 seconds.</p>
+  <p class="sub">Describe the scene, the people and the mood. Most images are ready in 5 to 30 seconds.</p>
 
   {% if not ready %}
   <div class="off">The image studio isn't switched on yet. Ask the owner.</div>
   {% else %}
   <div class="bar">
     <div class="row" style="margin:0 0 6px">
-      <label class="chip" title="Filipino drama presets">🎭
-        <select id="preset" aria-label="Drama preset"><option value="">Drama presets…</option>{% for k in presets %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select><span class="caret">▾</span>
-      </label>
       <label class="chip" style="gap:8px;cursor:pointer" title="Adds cinematic teleserye style words to your prompt"><input type="checkbox" id="enh" checked style="width:16px;height:16px;accent-color:#5b6cf0"> Enhance prompt</label>
     </div>
-    <textarea id="prompt" maxlength="2048" style="min-height:110px" placeholder="Describe your image... or pick a drama preset above and edit it" aria-label="Describe your image"></textarea>
+    <textarea id="prompt" maxlength="2048" style="min-height:110px" placeholder="Describe your image..." aria-label="Describe your image"></textarea>
     <div class="row">
       <label class="chip model" title="Model">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15l-5-5L5 21"/></svg>
@@ -117,8 +114,6 @@ h2{font-size:18px;margin:34px 0 12px}
   var pr=document.getElementById('prompt'), cnt=document.getElementById('cnt');
   pr.addEventListener('input',function(){ cnt.textContent=pr.value.length+' / 2048'; });
   var last='';
-  var presets={{ presets|tojson }};
-  document.getElementById('preset').addEventListener('change',function(){ if(this.value&&presets[this.value]){ pr.value=presets[this.value]; pr.dispatchEvent(new Event('input')); pr.focus(); } });
   document.getElementById('again').addEventListener('click',function(){ go.click(); });
   document.getElementById('cp').addEventListener('click',function(){ copy(last,this); });
   go.addEventListener('click',function(){
