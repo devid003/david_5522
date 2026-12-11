@@ -6547,6 +6547,7 @@ async def image_studio_page(request):
     cfg = await run(image_ai.settings)
     resp = templates.TemplateResponse(request=request, name="image_ai.html", context={
         "csrf": csrf_token(request), "username": user, "cfg": cfg, "models": image_ai.MODELS,
+        "choices": await run(image_ai.choices, cfg), "presets": image_ai.PRESETS,
         "ready": cfg["on"] and await run(image_ai.ready), "ratios": list(image_ai.SIZES),
         "left": max(0, cfg["limit"] - await run(image_ai.used_today, user)),
         "history": await run(image_ai.history, user),
@@ -6569,10 +6570,14 @@ async def image_studio_create(request):
     user = request.session.get("member", "")
     acct = await run(db.get_web_user, user)
     is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in discord_bot.OWNER_IDS
-    res = await run(image_ai.generate, user, str(body.get("prompt", ""))[:4000], str(body.get("model", ""))[:80],
+    prompt = str(body.get("prompt", ""))[:4000]
+    if body.get("enhance") is True and len(prompt.strip()) >= 3:
+        prompt = image_ai.enhance(prompt)
+    res = await run(image_ai.generate, user, prompt, str(body.get("model", ""))[:120],
                     str(body.get("ratio", ""))[:8], is_owner)
     if res.get("ok"):
         res["url"] = f"/watch/image/{res['id']}"
+        res["prompt"] = " ".join(prompt.split())
     resp = JSONResponse(res, status_code=200 if res.get("ok") else 400)
     _set_dev_cookie(resp, new)
     return resp
@@ -6606,6 +6611,8 @@ async def image_studio_settings(request):
     await run(db.set_setting, "istudio_limit", str(min(500, int(lim))) if lim.isdigit() else "20")
     chosen = [m for m in form.getlist("models") if m in image_ai.MODELS]
     await run(db.set_setting, "istudio_models", ",".join(chosen or list(image_ai.MODELS)))
+    poll = ", ".join(m.strip() for m in str(form.get("poll_models", "")).replace("\n", ",").split(",") if m.strip())[:800]
+    await run(db.set_setting, "istudio_poll_models", poll or image_ai.POLL_DEFAULT)
     flash(request, "Image studio settings saved.")
     return redirect("/api-keys#images")
 

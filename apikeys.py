@@ -20,6 +20,8 @@ KEYS = {
                    "where": "dash.cloudflare.com → Workers AI → Use REST API (Account ID)", "hint": "", "plain": True},
     "cf_token": {"label": "Cloudflare API Token (images)", "env": ["CLOUDFLARE_API_TOKEN"],
                  "where": "dash.cloudflare.com → Workers AI → Use REST API → Create a Workers AI API Token", "hint": ""},
+    "pollinations": {"label": "Pollinations (images)", "env": ["POLLINATIONS_API_KEY"],
+                     "where": "enter.pollinations.ai → Keys (use a secret key, sk_...)", "hint": "sk_..."},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
               "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }
@@ -92,6 +94,19 @@ def test(name: str) -> str:
     key = get(name)
     if not key:
         return "No key saved."
+    if name == "pollinations":
+        req = urllib.request.Request("https://gen.pollinations.ai/image/models",
+                                     headers={"Authorization": f"Bearer {key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read() or b"[]")
+            items = data if isinstance(data, list) else data.get("data", [])
+            ids = [(m.get("id") or m.get("name")) if isinstance(m, dict) else str(m) for m in items]
+            return f"Reached Pollinations: {len(ids)} image models listed. Generate one image to confirm the key."
+        except urllib.error.HTTPError as e:
+            return f"Pollinations answered with error {e.code}."
+        except Exception as e:
+            return f"Couldn't reach Pollinations: {type(e).__name__}."
     if name in ("cf_account", "cf_token"):
         acct, tok = get("cf_account"), get("cf_token")
         if not acct or not tok:

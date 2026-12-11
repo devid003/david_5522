@@ -31,6 +31,38 @@ MODELS = {
     "@cf/stabilityai/stable-diffusion-xl-base-1.0": {"label": "Stable Diffusion XL", "kind": "binary", "steps": None},
 }
 SIZES = {"1:1": (1024, 1024), "16:9": (1344, 768), "9:16": (768, 1344), "4:3": (1152, 896)}
+
+# Pollinations (gen.pollinations.ai). Model IDs come from Pollinations' live list; the owner can edit them.
+POLL_BASE = "https://gen.pollinations.ai"
+POLL_DEFAULT = ("black-forest-labs/flux.1-schnell, tongyi-mai/z-image-turbo, bytedance/seedream-4.0, "
+                "google/gemini-2.5-flash-image")
+
+# Filipino drama presets: a full starting prompt members can edit freely.
+PRESETS = {
+    "Poor Girl vs Billionaire": "A humble young Filipina in a faded dress standing in the rain outside a luxury mansion gate, "
+        "a cold billionaire in a tailored suit looking down at her from beside a black car, tears on her cheeks, defiant eyes",
+    "Secret DNA Test": "A shocked Filipino family gathered in a hospital hallway, a mother clutching an opened DNA test result "
+        "envelope, a young man staring in disbelief, a nurse in the background, tense silence",
+    "Cheating Husband": "A heartbroken Filipina wife in a dim bedroom holding her husband's phone showing another woman's "
+        "messages, the guilty husband frozen in the doorway, tears and anger",
+    "Rich Mistress Confrontation": "A glamorous mistress in designer clothes and the betrayed wife facing each other in a "
+        "luxury restaurant, a wine glass tipped over, onlookers gasping, intense eye contact",
+    "Hidden Inheritance": "A lawyer reading a will in an old Filipino ancestral house, greedy relatives in shock, a quiet "
+        "young caregiver realizing she inherited everything, sepia sunlight through capiz windows",
+    "Family Betrayal": "An elderly Filipino father on his knees in a rainy driveway as his own children drive away with his "
+        "belongings, a single daughter running back to him, heartbreaking moment",
+    "Mansion Confrontation": "A grand staircase inside a Filipino mansion, a rich matriarch in pearls pointing at a crying "
+        "young woman holding a baby, family members watching from the hall, dramatic tension",
+}
+ENHANCE = ("cinematic Filipino teleserye scene, photorealistic, emotional facial expressions, dramatic lighting, "
+           "shallow depth of field, 35mm film look, high detail, sharp focus, rich colors, viral Facebook drama "
+           "thumbnail composition")
+
+
+def enhance(prompt: str) -> str:
+    """Our own prompt booster (added on the server, shown to the member); not a provider feature."""
+    p = prompt.strip().rstrip(".")
+    return p if ENHANCE[:20].lower() in p.lower() else f"{p}, {ENHANCE}"
 MAX_PROMPT = 2048
 _last: dict = {}
 
@@ -54,12 +86,38 @@ def ensure() -> None:
 def settings() -> dict:
     v = db.get_setting("istudio_limit", "20")
     on = [m.strip() for m in (db.get_setting("istudio_models", "") or ",".join(MODELS)).split(",") if m.strip() in MODELS]
+    poll = [m.strip() for m in (db.get_setting("istudio_poll_models", "") or POLL_DEFAULT).split(",") if m.strip()][:12]
     return {"on": db.get_setting("istudio_on", "1") == "1", "limit": int(v) if str(v).isdigit() else 20,
-            "models": on or list(MODELS)}
+            "models": on or list(MODELS), "poll_models": poll}
+
+
+def cf_ready() -> bool:
+    return bool(apikeys.get("cf_account") and apikeys.get("cf_token"))
+
+
+def poll_ready() -> bool:
+    return bool(apikeys.get("pollinations"))
 
 
 def ready() -> bool:
-    return bool(apikeys.get("cf_account") and apikeys.get("cf_token"))
+    return cf_ready() or poll_ready()
+
+
+def choices(cfg: dict | None = None) -> list:
+    """[(value, label)] of every model members can pick right now, Pollinations first when set up."""
+    cfg = cfg or settings()
+    out = []
+    if poll_ready():
+        out += [("pollinations:" + m, "Pollinations · " + m.split("/")[-1]) for m in cfg["poll_models"]]
+    if cf_ready():
+        out += [(m, "Cloudflare · " + MODELS[m]["label"]) for m in cfg["models"]]
+    return out
+
+
+def label(model: str) -> str:
+    if model.startswith("pollinations:"):
+        return "Pollinations · " + model.split("/")[-1]
+    return MODELS.get(model, {}).get("label", model)
 
 
 def used_today(user: str) -> int:
@@ -72,7 +130,7 @@ def history(user: str, limit: int = 24) -> list:
     with db.Session() as s:
         rows = s.execute(select(GenImage.id, GenImage.prompt, GenImage.model, GenImage.ratio, GenImage.created_at)
                          .where(GenImage.username == user).order_by(GenImage.id.desc()).limit(limit)).all()
-    return [{"id": r[0], "prompt": r[1], "model": MODELS.get(r[2], {}).get("label", r[2]), "ratio": r[3], "at": r[4]}
+    return [{"id": r[0], "prompt": r[1], "model": label(r[2]), "ratio": r[3], "at": r[4]}
             for r in rows]
 
 
@@ -117,8 +175,11 @@ def generate(user: str, prompt: str, model: str, ratio: str, is_owner: bool = Fa
         return {"ok": False, "message": "Describe the image in a few words."}
     if len(prompt) > MAX_PROMPT:
         return {"ok": False, "message": f"Keep the prompt under {MAX_PROMPT} characters."}
-    if model not in cfg["models"]:
-        model = cfg["models"][0]
+    valid = [v for v, _ in choices(cfg)]
+    if not valid:
+        return {"ok": False, "message": "The image studio is switched off right now."}
+    if model not in valid:
+        model = valid[0]
     ratio = ratio if ratio in SIZES else "1:1"
     if not is_owner:
         if used_today(user) >= cfg["limit"]:
@@ -127,6 +188,11 @@ def generate(user: str, prompt: str, model: str, ratio: str, is_owner: bool = Fa
             return {"ok": False, "message": "Wait a few seconds between images."}
     _last[user] = time.monotonic()
 
+    if model.startswith("pollinations:"):
+        got = _poll_image(model.split(":", 1)[1], prompt, ratio)
+        if not got.get("ok"):
+            return got
+        return _store(user, prompt, model, ratio, got["mime"], got["data"])
     info = MODELS[model]
     w, h = SIZES[ratio]
     payload = {"prompt": prompt}
@@ -171,6 +237,56 @@ def generate(user: str, prompt: str, model: str, ratio: str, is_owner: bool = Fa
         except Exception:
             return {"ok": False, "message": "The image service sent a broken image. Try again."}
         mime = "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    return _store(user, prompt, model, ratio, mime, data)
+
+
+def _poll_reason(code: int, body: str) -> str:
+    b = (body or "").lower()
+    if code == 401:
+        return "The Pollinations key isn't working. Tell the owner (API keys → Pollinations)."
+    if code == 402 or "pollen" in b or "balance" in b or "insufficient" in b:
+        return "The Pollinations account is out of Pollen (credits). Tell the owner, or pick a Cloudflare model."
+    if code == 403:
+        return "The Pollinations key isn't allowed to use that model. Pick another model."
+    if code == 429:
+        return "Pollinations is busy (rate limit). Wait a minute and try again."
+    if code == 400:
+        return "Pollinations didn't accept that prompt or setting. Try rewording it or another shape."
+    if code >= 500:
+        return "Pollinations had a problem. Try again in a minute or pick another model."
+    return f"Pollinations answered with error {code}."
+
+
+def _poll_image(model: str, prompt: str, ratio: str) -> dict:
+    import random
+    import urllib.parse
+    w, h = SIZES[ratio]
+    q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "seed": random.randint(1, 2_000_000_000)})
+    url = f"{POLL_BASE}/image/{urllib.parse.quote(prompt[:1500], safe='')}?{q}"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {apikeys.get('pollinations')}",
+                                               "Accept": "image/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            ctype = (r.headers.get("Content-Type") or "").lower().split(";")[0]
+            raw = r.read(25 * 1024 * 1024)
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read(600).decode("utf-8", "replace")
+        except Exception:
+            pass
+        log.warning("Pollinations image failed %s: %s", e.code, body[:300])
+        return {"ok": False, "message": _poll_reason(e.code, body)}
+    except TimeoutError:
+        return {"ok": False, "message": "The image took too long. Try again."}
+    except Exception as e:
+        return {"ok": False, "message": f"Couldn't reach Pollinations ({type(e).__name__}). Try again."}
+    if not ctype.startswith("image/"):
+        return {"ok": False, "message": "Pollinations didn't send an image. Try another model."}
+    return {"ok": True, "mime": ctype, "data": raw}
+
+
+def _store(user: str, prompt: str, model: str, ratio: str, mime: str, data: bytes) -> dict:
     if len(data) < 1000:
         return {"ok": False, "message": "The image service sent an empty image. Try again."}
     with db.Session.begin() as s:
