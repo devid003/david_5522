@@ -31,12 +31,32 @@ FISH_API = "https://api.fish.audio"
 
 _ELEVEN_CACHE = {"voices": [], "at": 0.0}
 def _eleven_key():
-    # Accept common Render/env naming variants; never expose the secret in logs or responses.
-    for name in ("ELEVENLABS_API_KEY", "ELEVEN_LABS_API_KEY", "XI_API_KEY"):
-        value = os.getenv(name, "").strip().strip("\\\"").strip("\\'")
+    """The ElevenLabs key from the environment. Accepts the usual names, plus any variable whose name
+    contains ELEVEN and KEY (catches typos and stray spaces in the name). Never logged or shown."""
+    def clean(v):
+        return (v or "").strip().strip('"').strip("'").strip()
+    for name in ("ELEVENLABS_API_KEY", "ELEVEN_LABS_API_KEY", "ELEVENLABS_KEY", "XI_API_KEY"):
+        value = clean(os.getenv(name, ""))
         if value:
             return value
+    for name, value in os.environ.items():
+        n = name.strip().upper().replace(" ", "_")
+        if ("ELEVEN" in n or n.startswith("XI_")) and "KEY" in n and clean(value):
+            return clean(value)
     return ""
+
+
+def _eleven_missing_msg():
+    """Why the key wasn't found, naming only variable NAMES (never values)."""
+    near = [n for n in os.environ if "ELEVEN" in n.upper() or n.upper().startswith("XI_")]
+    if near:
+        return ("ElevenLabs key is empty. The variable " + ", ".join(sorted(near)[:3]) +
+                " exists on this service but has no value. Paste the key as its value in Render, then redeploy.")
+    return ("ElevenLabs isn't set on this service. In Render open the MAIN service (david_05522) → Environment, "
+            "add ELEVENLABS_API_KEY with your key, then click Save, rebuild and deploy.")
+
+
+
 def _eleven_request(url, method="GET", payload=None, timeout=60):
     headers = {"xi-api-key": _eleven_key(), "Accept": "application/json"}
     body = None
@@ -48,7 +68,7 @@ def _eleven_request(url, method="GET", payload=None, timeout=60):
         return response.read(), response.headers.get("Content-Type", "")
 async def eleven_voices(request):
     if not _eleven_key():
-        return JSONResponse({"ok": True, "enabled": False, "voices": [], "message": "Set ELEVENLABS_API_KEY in Render environment."})
+        return JSONResponse({"ok": True, "enabled": False, "voices": [], "message": _eleven_missing_msg()})
     if _ELEVEN_CACHE["voices"] and time.time() - _ELEVEN_CACHE["at"] < 1800:
         return JSONResponse({"ok": True, "enabled": True, "voices": _ELEVEN_CACHE["voices"]})
     try:
@@ -224,7 +244,7 @@ async def _generate(request):
         return JSONResponse({"ok": False, "message": "Choose a supported provider."}, status_code=400)
     if provider == "elevenlabs" and (not _eleven_key() or not voice or len(voice) > 100):
         _log(user, "ERROR", "Generation rejected · ElevenLabs key missing or invalid voice")
-        return JSONResponse({"ok": False, "message": "ElevenLabs is not configured. Set ELEVENLABS_API_KEY in Render."}, status_code=400)
+        return JSONResponse({"ok": False, "message": _eleven_missing_msg()}, status_code=400)
     if provider == "fish" and (not _fish_key() or not voice or len(voice) > 100):
         _log(user, "ERROR", "Generation rejected · Fish Audio unavailable or invalid voice selection")
         return JSONResponse({"ok": False, "message": "Fish Audio is not configured or the selected voice is invalid."}, status_code=400)
