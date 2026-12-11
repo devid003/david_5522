@@ -6755,7 +6755,8 @@ async def prompt_creator_redeem(request):
         flash(request, "Too many tries. Wait 10 minutes.")
         return redirect("/prompt-creator")
     _PC_TRIES[user] = tries + [now]
-    err = await run(prompt_creator.redeem, user, str(form.get("key", "")))
+    acct = await run(db.get_web_user, user)
+    err = await run(prompt_creator.redeem, user, str(form.get("key", "")), int(getattr(acct, "discord_user_id", 0) or 0))
     flash(request, err or "Key accepted. The Prompt Creator is unlocked.")
     return redirect("/prompt-creator")
 
@@ -6793,6 +6794,24 @@ async def prompt_creator_create(request):
     return resp
 
 
+async def _dm_embed(uid: int, title: str, text: str, fields: list) -> bool:
+    """DM a member a tidy embed. Returns False if Discord can't deliver it."""
+    import discord
+    b = discord_bot.bot
+    if not uid or not b.is_ready():
+        return False
+    try:
+        user = b.get_user(uid) or await b.fetch_user(uid)
+        e = discord.Embed(title=title, description=text, color=0x5B6CF0, timestamp=discord.utils.utcnow())
+        for n, v in fields:
+            e.add_field(name=n, value=v[:1020], inline=False)
+        await user.send(embed=e)
+        return True
+    except Exception as exc:
+        log.warning("Could not DM %s (%s): %s", uid, title, exc)
+        return False
+
+
 async def prompt_creator_admin(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -6806,10 +6825,26 @@ async def prompt_creator_admin(request):
         await run(db.set_setting, "pc_model", model or "gemini-2.5-flash")
         flash(request, "Prompt Creator settings saved.")
     elif action == "make":
-        n = str(form.get("count", "1")).strip()
-        keys = await run(prompt_creator.make_keys, int(n) if n.isdigit() else 1, str(form.get("note", "")))
-        request.session["pc_new_keys"] = keys
-        flash(request, f"Made {len(keys)} key{'s' if len(keys) != 1 else ''}. Copy them below.")
+        uid = parse_id(str(form.get("user_id", "")).strip().strip("<@!>"))
+        if not uid:
+            flash(request, "Paste the member's Discord user ID (right-click their name → Copy User ID).")
+            return redirect("/api-keys#prompt-creator")
+        key = await run(prompt_creator.make_key, uid, str(form.get("note", "")))
+        link = f"{_site_url(request)}/prompt-creator"
+        sent = await _dm_embed(uid, "🧠 Your Prompt Creator key",
+                               "You can now turn a raw video into AI image and video prompts on the website.",
+                               [("Your key", f"`{key}`"),
+                                ("Expires", f"In **5 minutes** (<t:{int(time.time()) + prompt_creator.KEY_TTL}:t>). "
+                                            "If it runs out, ask the owner for a new one."),
+                                ("How to use", f"1. Log in to the member area\n2. Open **🧠 Prompt Creator** ({link})\n"
+                                               "3. Paste the key and press **Unlock**\n"
+                                               "4. Upload one short raw video (MP4, under 19 MB) and press **Create prompts**"),
+                                ("Note", "The key only works on the website account linked to your Discord.")])
+        await run(prompt_creator.set_dm_result, key, "sent" if sent else "failed")
+        request.session["pc_new_keys"] = [key]
+        flash(request, f"Key made for {uid}, expires in 5 minutes. " +
+              ("The bot sent it to them by DM." if sent else
+               "The bot couldn't DM them (offline or DMs closed); send the key yourself."))
     elif action == "revoke":
         k = str(form.get("key", ""))
         flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(prompt_creator.revoke, k)
@@ -7018,6 +7053,7 @@ async def api_keys_page(request):
         "genlog_channel": await run(db.get_setting, "genlog_channel", ""),
         "genlog_last": await run(db.get_setting, "genlog_last", ""),
         "envkeys": await run(apikeys.env_status), "pcfg": await run(prompt_creator.settings), "pkeys": await run(prompt_creator.list_keys),
+        "pc_ts": lambda s: prompt_creator.stamp(int(s), TZ) if s else "", "tz": TZ_LABEL,
         "pc_new_keys": request.session.pop("pc_new_keys", None), "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 

@@ -43,31 +43,45 @@
 
 <section class="panel" id="prompt-creator"><div class="panel-body">
   <p style="margin:0 0 4px"><b>🧠 Prompt Creator (members)</b></p>
-  <p class="muted small" style="margin:0 0 10px">Members upload one raw video and get an image prompt and a video prompt, made by Google Gemini (key above, free). It's locked until they enter a key you give them. Every result goes to the AI studio log with a timestamp.</p>
-  <form method="post" action="/api-keys/prompt-creator" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+  <p class="muted small" style="margin:0 0 14px">Members upload one raw video and get an image prompt and a video prompt, made by Google Gemini (key above, free). It's locked until they enter a key you make for their Discord ID. The bot DMs them the key, it expires in 5 minutes, and every result goes to the AI studio log with a timestamp.</p>
+  <form method="post" action="/api-keys/prompt-creator" class="pcf">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
-    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="on" value="1" {{ 'checked' if pcfg.on }}> On</label>
-    <label class="small">Per member per 24 h<input type="number" name="limit" min="0" max="200" value="{{ pcfg.limit }}" style="width:90px;display:block;margin-top:4px"></label>
-    <label class="small">Gemini model<input name="model" value="{{ pcfg.model }}" style="width:200px;display:block;margin-top:4px"></label>
+    <label class="pcc"><input type="checkbox" name="on" value="1" {{ 'checked' if pcfg.on }}> On</label>
+    <label>Per member per 24 h<input type="number" name="limit" min="0" max="200" value="{{ pcfg.limit }}"></label>
+    <label>Gemini model<input name="model" value="{{ pcfg.model }}"></label>
     <button class="btn sm primary">Save</button>
   </form>
-  <form method="post" action="/api-keys/prompt-creator" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:14px">
+  <p style="margin:20px 0 8px"><b>Give a member a key</b></p>
+  <form method="post" action="/api-keys/prompt-creator" class="pcf">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="make">
-    <label class="small">How many keys<input type="number" name="count" min="1" max="50" value="1" style="width:90px;display:block;margin-top:4px"></label>
-    <label class="small">Note (optional)<input name="note" maxlength="60" placeholder="e.g. for Hahaharley" style="width:220px;display:block;margin-top:4px"></label>
-    <button class="btn sm primary">Make keys</button>
+    <label>Member's Discord user ID<input name="user_id" inputmode="numeric" required placeholder="e.g. 1572441951330897930"></label>
+    <label>Note (optional)<input name="note" maxlength="60" placeholder="e.g. paid 12/12"></label>
+    <button class="btn sm primary">Make key and DM it</button>
   </form>
-  {% if pc_new_keys %}<div style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">
-    <p class="small" style="margin:0 0 6px"><b>New keys</b> (one per member):</p>
-    <textarea readonly rows="{{ pc_new_keys|length if pc_new_keys|length < 8 else 8 }}" style="width:100%;font-family:ui-monospace,Consolas,monospace" id="pck">{{ pc_new_keys|join('\n') }}</textarea>
-    <button type="button" class="btn sm" onclick="var t=document.getElementById('pck');t.select();navigator.clipboard&&navigator.clipboard.writeText(t.value);this.textContent='Copied'">Copy keys</button></div>{% endif %}
-  {% if pkeys %}<details style="margin-top:12px"><summary class="small"><b>All keys ({{ pkeys|length }}, {{ pkeys|selectattr('used_by')|list|length }} used)</b></summary>
-    <table style="width:100%;margin-top:6px"><tr><th class="small">Key</th><th class="small">Note</th><th class="small">Used by</th><th></th></tr>
-    {% for k in pkeys %}<tr><td class="small" style="font-family:ui-monospace,Consolas,monospace">{{ k.key }}</td><td class="small">{{ k.note }}</td>
-      <td class="small">{{ k.used_by or 'Not used yet' }}</td>
-      <td><form method="post" action="/api-keys/prompt-creator" class="inline" onsubmit="return confirm('Delete this key? Whoever used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn sm bad">Delete</button></form></td></tr>{% endfor %}
-    </table></details>{% endif %}
+  {% if pc_new_keys %}<p class="small" style="margin:10px 0 0">New key: <b style="font-family:ui-monospace,Consolas,monospace;font-size:15px">{{ pc_new_keys[0] }}</b> · works for 5 minutes</p>{% endif %}
+  {% if pkeys %}
+  <p style="margin:20px 0 8px"><b>Key history</b> <span class="muted small">({{ tz }})</span></p>
+  <div class="scroll"><table style="width:100%">
+    <tr><th class="small">Key</th><th class="small">For (Discord ID)</th><th class="small">Made</th><th class="small">Status</th><th class="small">Used by / when</th><th class="small">DM</th><th></th></tr>
+    {% for k in pkeys[:100] %}<tr>
+      <td class="small" style="font-family:ui-monospace,Consolas,monospace">{{ k.key }}{% if k.note %}<div class="muted">{{ k.note }}</div>{% endif %}</td>
+      <td class="small">{{ k.for_uid or '—' }}</td>
+      <td class="small nowrap">{{ pc_ts(k.created) }}</td>
+      <td class="small nowrap">{% if k.status == 'used' %}✅ Used{% elif k.status == 'expired' %}⌛ Expired{% else %}⏳ {{ k.left // 60 }}m {{ k.left % 60 }}s left{% endif %}</td>
+      <td class="small">{% if k.used_by %}{{ k.used_by }}<div class="muted">{{ pc_ts(k.used_at) }}</div>{% else %}—{% endif %}</td>
+      <td class="small">{{ {'sent':'✅ Sent','failed':'❌ Not sent'}.get(k.dm, '—') }}</td>
+      <td><form method="post" action="/api-keys/prompt-creator" class="inline" onsubmit="return confirm('Delete this key? If it was used, that member loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn sm bad">Delete</button></form></td>
+    </tr>{% endfor %}
+  </table></div>
+  {% endif %}
 </div></section>
+<style>
+.pcf{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.pcf label{display:flex;flex-direction:column;gap:5px;font-size:13px;margin:0}
+.pcf label input{height:38px;min-width:170px}
+.pcf label.pcc{flex-direction:row;align-items:center;gap:6px;height:38px}
+.pcf .btn{height:38px}
+</style>
 
 <section class="panel" id="genlog"><div class="panel-body">
   <p style="margin:0 0 4px"><b>📜 AI studio log</b></p>

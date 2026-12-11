@@ -77,7 +77,7 @@ details.h summary{cursor:pointer;font-weight:600}
   {% elif not access %}
   <form class="off keybox" method="post" action="/watch/prompt-creator/redeem">
     <b>Enter your Prompt Creator key</b>
-    <p class="note" style="margin:4px 0 0">Get a key from the owner. It looks like DAVID_5522-12345678 and works for your account only.</p>
+    <p class="note" style="margin:4px 0 0">The owner sends your key by Discord DM. It looks like DAVID_5522-12345678, works only for your Discord account, and expires 5 minutes after it's made.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input name="key" required maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DAVID_5522-12345678" aria-label="Prompt Creator key">
     <button class="gen" style="margin:0">Unlock</button>

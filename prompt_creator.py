@@ -57,21 +57,39 @@ def _save_keys(keys: dict) -> None:
     db.set_setting("pc_keys", json.dumps(keys))
 
 
-def make_keys(n: int, note: str = "") -> list:
+KEY_TTL = 300          # a key must be redeemed within 5 minutes
+
+
+def make_key(for_uid: int, note: str = "") -> str:
+    """One key for one Discord user ID. It works only on the website account linked to that ID
+    and only within 5 minutes."""
     keys = _keys()
-    out = []
-    for _ in range(max(1, min(n, 50))):
+    k = KEY_PREFIX + f"{secrets.randbelow(10**8):08d}"
+    while k in keys:
         k = KEY_PREFIX + f"{secrets.randbelow(10**8):08d}"
-        while k in keys:
-            k = KEY_PREFIX + f"{secrets.randbelow(10**8):08d}"
-        keys[k] = {"created": int(time.time()), "note": note[:60], "used_by": "", "used_at": 0}
-        out.append(k)
+    now = int(time.time())
+    keys[k] = {"created": now, "expires": now + KEY_TTL, "for_uid": str(for_uid), "note": note[:60],
+               "used_by": "", "used_at": 0, "dm": ""}
+    # keep the list tidy: forget unused keys that expired more than a week ago
+    keys = {key: v for key, v in keys.items() if v.get("used_by") or v.get("expires", now) > now - 7 * 86400}
     _save_keys(keys)
-    return out
+    return k
+
+
+def set_dm_result(key: str, result: str) -> None:
+    keys = _keys()
+    if key in keys:
+        keys[key]["dm"] = result[:40]
+        _save_keys(keys)
 
 
 def list_keys() -> list:
-    return sorted(({"key": k, **v} for k, v in _keys().items()), key=lambda x: -x.get("created", 0))
+    now = int(time.time())
+    out = []
+    for k, v in _keys().items():
+        st = "used" if v.get("used_by") else ("expired" if v.get("expires") and v["expires"] <= now else "waiting")
+        out.append({"key": k, **v, "status": st, "left": max(0, int(v.get("expires", 0)) - now)})
+    return sorted(out, key=lambda x: -x.get("created", 0))
 
 
 def revoke(key: str) -> bool:
@@ -90,16 +108,22 @@ def has_access(user: str) -> bool:
     return bool(k) and k in _keys()
 
 
-def redeem(user: str, key: str) -> str:
+def redeem(user: str, key: str, user_discord_id: int = 0) -> str:
     key = (key or "").strip().upper().replace(" ", "")
-    if key.startswith("DAVID5522"):
-        key = KEY_PREFIX + key[len("DAVID5522"):].lstrip("-_")
+    for alias in ("DAVID5522", "DAVD_5522", "DAVD5522", "DAVID_5522"):
+        if key.startswith(alias):
+            key = KEY_PREFIX + key[len(alias):].lstrip("-_")
+            break
     keys = _keys()
     rec = keys.get(key)
     if rec is None:
         return "That key isn't valid. Check it and try again."
-    if rec.get("used_by") and rec["used_by"] != user:
-        return "That key was already used by another account."
+    if rec.get("used_by"):
+        return "That key was already used." if rec["used_by"] != user else ""
+    if rec.get("for_uid") and str(user_discord_id) != str(rec["for_uid"]):
+        return "This key isn't for your Discord account. Ask the owner for your own key."
+    if rec.get("expires") and rec["expires"] <= time.time():
+        return "That key expired (keys work for 5 minutes). Ask the owner for a new one."
     rec.update(used_by=user, used_at=int(time.time()))
     _save_keys(keys)
     db.set_setting(f"pc_access:{user}", key)
