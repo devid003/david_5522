@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}API keys{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+{% for k in keys %}
+<section class="panel"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>{{ k.label }}</b>
+    {% if k.source == 'dashboard' %}<span class="badge live">Saved here · …{{ k.last4 }}</span>
+    {% elif k.source == 'render' %}<span class="badge live">From Render · …{{ k.last4 }}</span>
+    {% else %}<span class="badge off">Not set</span>{% endif %}</p>
+  <p class="muted small" style="margin:0 0 10px">Get it at {{ k.where }}.{% if k.name == 'fish' %} Without a key, members can still use the free Edge voices.{% endif %}</p>
+  <form method="post" action="/api-keys" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ k.name }}">
+    <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if k.source else 'Paste your ' ~ k.label ~ ' key' }}" style="flex:1 1 320px" aria-label="{{ k.label }} key">
+    <button class="btn sm primary" name="action" value="save">Save key</button>
+    {% if k.source %}<button class="btn sm" name="action" value="test" formnovalidate>Test</button>{% endif %}
+    {% if k.source == 'dashboard' %}<button class="btn sm bad" name="action" value="clear" formnovalidate onclick="return confirm('Remove the {{ k.label }} key from the dashboard?')">Remove</button>{% endif %}
+  </form>
+</div></section>
+{% endfor %}
+
+<section class="panel"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>Free voices (Edge)</b> <span class="badge live">Always on</span></p>
+  <p class="muted small" style="margin:0">Hundreds of free voices in many languages. No key needed.</p>
+</div></section>
+{% endblock %}

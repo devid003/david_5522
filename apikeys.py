@@ -1,0 +1,104 @@
+"""API keys the owner pastes on the dashboard (API keys page) instead of Render.
+
+A key saved on the dashboard wins over the Render environment variable. Keys are stored
+scrambled with the site's SECRET_KEY (not readable in the database as plain text) and are
+never shown back in full: the page only shows the last 4 characters.
+"""
+import base64
+import hashlib
+import hmac
+import os
+
+import db
+
+KEYS = {
+    "elevenlabs": {"label": "ElevenLabs", "env": ["ELEVENLABS_API_KEY", "ELEVEN_LABS_API_KEY", "XI_API_KEY"],
+                   "where": "elevenlabs.io → Profile → API Keys", "hint": "sk_..."},
+    "fish": {"label": "Fish Audio", "env": ["FISH_API_KEY", "FISH_AUDIO_API_KEY"],
+             "where": "fish.audio → API → API Keys", "hint": ""},
+}
+
+
+def _stream(n: int, nonce: bytes) -> bytes:
+    seed = (os.getenv("SECRET_KEY", "") or "no-secret").encode()
+    out, i = b"", 0
+    while len(out) < n:
+        out += hmac.new(seed, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        i += 1
+    return out[:n]
+
+
+def _enc(value: str) -> str:
+    raw = value.encode()
+    nonce = os.urandom(12)
+    return "v1:" + base64.urlsafe_b64encode(nonce + bytes(a ^ b for a, b in zip(raw, _stream(len(raw), nonce)))).decode()
+
+
+def _dec(stored: str) -> str:
+    if not stored.startswith("v1:"):
+        return ""
+    try:
+        blob = base64.urlsafe_b64decode(stored[3:].encode())
+    except Exception:
+        return ""
+    nonce, data = blob[:12], blob[12:]
+    try:
+        return bytes(a ^ b for a, b in zip(data, _stream(len(data), nonce))).decode()
+    except UnicodeDecodeError:
+        return ""
+
+
+def _clean(v: str) -> str:
+    return (v or "").strip().strip('"').strip("'").strip()
+
+
+def get(name: str) -> str:
+    saved = _dec(db.get_setting(f"apikey:{name}", "") or "")
+    if saved:
+        return saved
+    for env in KEYS.get(name, {}).get("env", []):
+        v = _clean(os.getenv(env, ""))
+        if v:
+            return v
+    return ""
+
+
+def save(name: str, value: str) -> None:
+    db.set_setting(f"apikey:{name}", _enc(_clean(value)) if _clean(value) else "")
+
+
+def status() -> list:
+    out = []
+    for name, info in KEYS.items():
+        saved = _dec(db.get_setting(f"apikey:{name}", "") or "")
+        env = next((_clean(os.getenv(e, "")) for e in info["env"] if _clean(os.getenv(e, ""))), "")
+        key = saved or env
+        out.append({"name": name, **info, "source": "dashboard" if saved else ("render" if env else ""),
+                    "last4": key[-4:] if key else ""})
+    return out
+
+
+def test(name: str) -> str:
+    """Checks the key with the provider. Returns a short result line."""
+    import json
+    import urllib.error
+    import urllib.request
+    key = get(name)
+    if not key:
+        return "No key saved."
+    if name == "elevenlabs":
+        req = urllib.request.Request("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key})
+    else:
+        req = urllib.request.Request("https://api.fish.audio/model?page_size=1&self=true",
+                                     headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read() or b"{}")
+        if name == "elevenlabs":
+            return f"Works: {len(data.get('voices', []))} voices available."
+        return "Works: Fish Audio accepted the key."
+    except urllib.error.HTTPError as e:
+        return {401: "Rejected: the key is wrong or was deleted.", 403: "Rejected: the key has no permission."}.get(
+            e.code, f"The provider answered with error {e.code}.")
+    except Exception as e:
+        return f"Couldn't reach the provider: {type(e).__name__}."

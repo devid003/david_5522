@@ -31,14 +31,13 @@ FISH_API = "https://api.fish.audio"
 
 _ELEVEN_CACHE = {"voices": [], "at": 0.0}
 def _eleven_key():
-    """The ElevenLabs key from the environment. Accepts the usual names, plus any variable whose name
-    contains ELEVEN and KEY (catches typos and stray spaces in the name). Never logged or shown."""
+    """Dashboard key first (API keys page), then the Render variable. Never logged or shown."""
+    import apikeys
+    key = apikeys.get("elevenlabs")
+    if key:
+        return key
     def clean(v):
         return (v or "").strip().strip('"').strip("'").strip()
-    for name in ("ELEVENLABS_API_KEY", "ELEVEN_LABS_API_KEY", "ELEVENLABS_KEY", "XI_API_KEY"):
-        value = clean(os.getenv(name, ""))
-        if value:
-            return value
     for name, value in os.environ.items():
         n = name.strip().upper().replace(" ", "_")
         if ("ELEVEN" in n or n.startswith("XI_")) and "KEY" in n and clean(value):
@@ -50,10 +49,8 @@ def _eleven_missing_msg():
     """Why the key wasn't found, naming only variable NAMES (never values)."""
     near = [n for n in os.environ if "ELEVEN" in n.upper() or n.upper().startswith("XI_")]
     if near:
-        return ("ElevenLabs key is empty. The variable " + ", ".join(sorted(near)[:3]) +
-                " exists on this service but has no value. Paste the key as its value in Render, then redeploy.")
-    return ("ElevenLabs isn't set on this service. In Render open the MAIN service (david_05522) → Environment, "
-            "add ELEVENLABS_API_KEY with your key, then click Save, rebuild and deploy.")
+        return ("ElevenLabs key is empty. Ask the owner to paste it on the dashboard: API keys → ElevenLabs.")
+    return ("ElevenLabs isn't set up yet. Ask the owner to paste the key on the dashboard: API keys → ElevenLabs.")
 
 
 
@@ -88,7 +85,8 @@ async def eleven_voices(request):
         return JSONResponse({"ok":False,"enabled":True,"voices":[],"message":f"ElevenLabs voice list error: {type(exc).__name__}"},status_code=502)
 
 def _fish_key():
-    return os.getenv("FISH_API_KEY", "").strip()
+    import apikeys
+    return apikeys.get("fish")
 
 def _fish_request(url, method="GET", payload=None, timeout=45):
     headers = {"Authorization": "Bearer " + _fish_key(), "model": "s2.1-pro-free"}

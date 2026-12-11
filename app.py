@@ -128,7 +128,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -6536,6 +6536,40 @@ async def member_account_lock(request):
     return redirect(back)
 
 
+async def api_keys_page(request):
+    if not authed(request):
+        return redirect("/login")
+    import apikeys
+    if request.method == "POST":
+        form, resp = await guarded_post(request)
+        if resp:
+            return resp
+        name = str(form.get("name", ""))
+        if name not in apikeys.KEYS:
+            return redirect("/api-keys")
+        label = apikeys.KEYS[name]["label"]
+        action = form.get("action", "save")
+        if action == "clear":
+            await run(apikeys.save, name, "")
+            flash(request, f"{label} key removed from the dashboard.")
+        elif action == "test":
+            flash(request, f"{label}: " + await run(apikeys.test, name))
+        else:
+            value = str(form.get("key", "")).strip()
+            if len(value) < 10:
+                flash(request, f"That doesn't look like a {label} key. Paste the whole key.")
+            else:
+                await run(apikeys.save, name, value)
+                result = await run(apikeys.test, name)
+                flash(request, f"{label} key saved (ends in …{value[-4:]}). Test: {result}")
+                if name == "elevenlabs":
+                    voice_over._ELEVEN_CACHE.update({"voices": [], "at": 0.0})
+        return redirect("/api-keys")
+    return templates.TemplateResponse(request=request, name="api_keys.html", context={
+        "keys": await run(apikeys.status), "csrf": csrf_token(request),
+        "flash": request.session.pop("flash", None)})
+
+
 async def member_account_toggle(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8634,6 +8668,7 @@ app = Starlette(
         Route("/prompts/spam", prompt_spam_settings, methods=["POST"]),
         Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
+        Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
