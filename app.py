@@ -66,6 +66,7 @@ import voice_over  # noqa: E402  (free keyless voice-over studio)
 import video_ai  # noqa: E402  (AI video studio, Agnes AI)
 import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
+import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
 
 # Accept either POLLINATIONS_KEY or POLLINATIONS_TOKEN (render.yaml set TOKEN; the code reads KEY).
@@ -4601,6 +4602,8 @@ async def prompts_page(request):
     smult = prompt_guard.UNITS.get(scfg["unit"], 3600)
     ctx.update(spam=scfg, spam_amount=scfg["lock"] // smult, plocks=await run(prompt_guard.all_locks),
                fmt_left=prompt_guard.fmt_left)
+    ctx.update(tk_keys=await run(toolkeys.all_keys, "pg"), tk_required=await run(toolkeys.required, "pg"),
+               tk_new=request.session.pop("tk_new", None))
     return templates.TemplateResponse(request=request, name="prompts.html", context=ctx)
 
 
@@ -5746,12 +5749,59 @@ async def member_prompt_library(request):
     niches = await run(db.list_niches, True)
     import prompt_guard
     plock = None if uid in discord_bot.OWNER_IDS else await run(prompt_guard.get_lock, username)
+    need_key = uid not in discord_bot.OWNER_IDS and not await run(toolkeys.has_access, "pg", username)
     return templates.TemplateResponse(request=request, name="member_prompts.html", context={
+        "need_key": need_key,
         "plock": plock, "plock_left": prompt_guard.fmt_left(plock["left"]) if plock else "",
         "pflash": request.session.pop("flash", None),
         "username": username, "niches": niches, "csrf": csrf_token(request),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     })
+
+
+_TK_TRIES: dict = {}
+
+
+async def member_toolkey_redeem(request):
+    if not member_authed(request):
+        return redirect("/members/login")
+    form = await request.form()
+    back = "/watch/prompts"
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect(back)
+    user = request.session.get("member", "")
+    now = time.time()
+    tries = [x for x in _TK_TRIES.get(user, []) if now - x < 600]
+    if len(tries) >= 8:
+        flash(request, "Too many tries. Wait 10 minutes.")
+        return redirect(back)
+    _TK_TRIES[user] = tries + [now]
+    err = await run(toolkeys.redeem, "pg", user, str(form.get("key", "")))
+    flash(request, err or "Key accepted. Prompt generation is unlocked.")
+    return redirect(back)
+
+
+async def toolkeys_admin(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    action = form.get("action", "")
+    if action == "make":
+        n = str(form.get("count", "1")).strip()
+        keys = await run(toolkeys.make, "pg", int(n) if n.isdigit() else 1, str(form.get("note", "")))
+        request.session["tk_new"] = keys
+        flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.")
+    elif action == "delete":
+        k = str(form.get("key", ""))
+        flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(toolkeys.delete, "pg", k)
+              else "That key was already gone.")
+    elif action == "required":
+        on = form.get("on") == "1"
+        await run(toolkeys.set_required, "pg", on)
+        flash(request, "Prompt generation now needs an access key." if on else
+              "Access key turned off: every approved member can use prompt generation.")
+    return redirect("/prompts#access-keys")
 
 
 async def member_prompt_generate(request):
@@ -5782,6 +5832,9 @@ async def member_prompt_generate(request):
     niche = await run(db.get_niche, key)
     if not niche or not niche.active:
         return JSONResponse({"ok": False, "message": "This niche is unavailable."}, status_code=404)
+    if uid not in discord_bot.OWNER_IDS and not await run(toolkeys.has_access, "pg", username):
+        return JSONResponse({"ok": False, "locked": True,
+                             "message": "Enter your access key (DAVID_5522-…) to use prompt generation."}, status_code=403)
     if uid not in discord_bot.OWNER_IDS:
         import prompt_guard
         locked = await run(prompt_guard.get_lock, username)
@@ -9066,6 +9119,7 @@ app = Starlette(
         Route("/prompts/cooldown", prompt_cooldown_save, methods=["POST"]),
         Route("/prompts/spam", prompt_spam_settings, methods=["POST"]),
         Route("/prompts/lock", prompt_lock_action, methods=["POST"]),
+        Route("/prompts/access-keys", toolkeys_admin, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
@@ -9130,6 +9184,7 @@ app = Starlette(
         Route("/watch/prompts", member_prompt_library),
         Route("/watch/prompts/generate", member_prompt_generate, methods=["POST"]),
         Route("/watch/prompts/appeal", member_prompt_appeal, methods=["POST"]),
+        Route("/watch/prompts/key", member_toolkey_redeem, methods=["POST"]),
         Route("/watch/go/{token}", magic_login_page),
         Route("/watch/go/{token}", magic_login_submit, methods=["POST"]),
         Route("/watch/feedback", watch_feedback, methods=["GET", "POST"]),
