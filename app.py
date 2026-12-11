@@ -6570,7 +6570,11 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
                    image: bytes | None = None, mime: str = "", link: str = "") -> None:
     """Saves the event in the dashboard log and posts it to the owner's chosen Discord channel."""
     import discord
+    acct = await run(db.get_web_user, user) if user else None
+    duid = int(getattr(acct, "discord_user_id", 0) or 0)
+    dname = str(getattr(acct, "discord_name", "") or "")
     entry = {"t": dt.datetime.now(dt.timezone.utc).isoformat(), "tool": tool, "user": user, "model": model,
+             "discord": dname, "discord_id": str(duid) if duid else "",
              "prompt": (prompt or "")[:500], "ok": bool(ok), "detail": (detail or "")[:200], "link": link}
     await run(_genlog_sync, entry)
     ch_id = await run(db.get_setting, "genlog_channel", "")
@@ -6583,7 +6587,9 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
         e = discord.Embed(title=f"{icon} AI {tool}: {'done' if ok else 'failed'}",
                           color=0x2ECC71 if ok else 0xE74C3C, timestamp=discord.utils.utcnow(),
                           description=discord.utils.escape_markdown((prompt or "")[:1500]) or "(no prompt)")
-        e.add_field(name="Member", value=discord.utils.escape_markdown(user or "?"))
+        e.add_field(name="Website account", value=discord.utils.escape_markdown(user or "?"))
+        e.add_field(name="Discord", value=(f"<@{duid}>\n{discord.utils.escape_markdown(dname)}\n`{duid}`" if duid
+                                           else (discord.utils.escape_markdown(dname) or "not linked")))
         e.add_field(name="Model", value=(model or "?")[:100])
         if detail:
             e.add_field(name="Result" if ok else "Error", value=detail[:300], inline=False)
