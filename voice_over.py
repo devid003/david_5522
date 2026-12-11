@@ -31,7 +31,12 @@ FISH_API = "https://api.fish.audio"
 
 _ELEVEN_CACHE = {"voices": [], "at": 0.0}
 def _eleven_key():
-    return os.getenv("ELEVENLABS_API_KEY", "").strip()
+    # Accept common Render/env naming variants; never expose the secret in logs or responses.
+    for name in ("ELEVENLABS_API_KEY", "ELEVEN_LABS_API_KEY", "XI_API_KEY"):
+        value = os.getenv(name, "").strip().strip("\\\"").strip("\\'")
+        if value:
+            return value
+    return ""
 def _eleven_request(url, method="GET", payload=None, timeout=60):
     headers = {"xi-api-key": _eleven_key(), "Accept": "application/json"}
     body = None
