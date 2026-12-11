@@ -14,6 +14,7 @@ Environment variables:
   SMTP_HOST/PORT/USER/PASS/FROM - optional SMTP fallback (host must allow SMTP).
 """
 import os
+import apikeys  # dashboard keys (API keys page), Render as fallback
 
 FEEDBACK_TO = os.getenv("FEEDBACK_TO", "devidexplain@gmail.com").strip() or "devidexplain@gmail.com"
 FEEDBACK_FROM = os.getenv("FEEDBACK_FROM", "").strip() or "Syndicate Feedback <onboarding@resend.dev>"
@@ -21,9 +22,9 @@ FEEDBACK_FROM = os.getenv("FEEDBACK_FROM", "").strip() or "Syndicate Feedback <o
 
 def provider() -> str:
     """Which email provider is configured right now, or "" if none."""
-    if os.getenv("RESEND_API_KEY", "").strip():
+    if apikeys.env("RESEND_API_KEY"):
         return "resend"
-    if os.getenv("SMTP_USER", "").strip() and os.getenv("SMTP_PASS", "").strip():
+    if apikeys.env("SMTP_USER") and apikeys.env("SMTP_PASS"):
         return "smtp"
     return ""
 
@@ -35,7 +36,7 @@ def configured() -> bool:
 async def send_feedback_email(subject: str, body: str) -> tuple:
     """(ok, error). Tries Resend (HTTP) first, then SMTP. (False, reason) if not configured."""
     to = FEEDBACK_TO
-    api = os.getenv("RESEND_API_KEY", "").strip()
+    api = apikeys.env("RESEND_API_KEY")
     if api:
         import aiohttp
         payload = {"from": FEEDBACK_FROM, "to": [to], "subject": subject[:200], "text": body}
@@ -60,13 +61,13 @@ def _smtp_send(subject: str, body: str, to: str) -> tuple:
     import smtplib
     import ssl
     from email.message import EmailMessage
-    host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+    host = apikeys.env("SMTP_HOST", "smtp.gmail.com") or "smtp.gmail.com"
     try:
         port = int(os.getenv("SMTP_PORT", "587") or "587")
     except ValueError:
         port = 587
-    user = os.getenv("SMTP_USER", "").strip()
-    pw = os.getenv("SMTP_PASS", "").strip()
+    user = apikeys.env("SMTP_USER")
+    pw = apikeys.env("SMTP_PASS")
     frm = os.getenv("SMTP_FROM", "").strip() or user
     msg = EmailMessage()
     msg["Subject"] = subject[:200]

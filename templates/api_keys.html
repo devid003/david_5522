@@ -1,7 +1,27 @@
 {% extends "base.html" %}
-{% block title %}API keys{% endblock %}
+{% block title %}API keys
+<section class="panel" id="other"><div class="panel-body">
+  <p style="margin:0 0 4px"><b>🔧 Other keys and settings</b></p>
+  <p class="muted small" style="margin:0 0 6px">Everything that used to need Render. Saved here, it wins over Render; secrets are stored scrambled and only the last 4 characters are shown.</p>
+  <p class="small" style="margin:0 0 12px">🤖 <b>Discord bot token</b>: paste it on <a href="/">Overview</a> (already works without Render).</p>
+  <div class="scroll"><table style="width:100%">
+    <tr><th class="small">Setting</th><th class="small">Used for</th><th class="small">Now</th><th class="small">Change</th></tr>
+    {% for e in envkeys %}<tr>
+      <td class="small"><b>{{ e.label }}</b><div class="muted" style="font-family:ui-monospace,Consolas,monospace">{{ e.name }}</div></td>
+      <td class="small">{{ e.used }}</td>
+      <td class="small nowrap">{% if e.source == 'dashboard' %}<span class="badge live">Here · {{ e.shown }}</span>{% elif e.source == 'render' %}<span class="badge live">Render · {{ e.shown }}</span>{% else %}<span class="badge off">Not set</span>{% endif %}</td>
+      <td><form method="post" action="/api-keys/env" style="display:flex;gap:6px;flex-wrap:wrap">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ e.name }}">
+        <input type="{{ 'password' if e.secret else 'text' }}" name="value" autocomplete="off" spellcheck="false" placeholder="{{ 'Paste new value' if e.source else 'Paste value' }}" style="width:210px" aria-label="{{ e.label }}">
+        <button class="btn sm primary" name="action" value="save">Save</button>
+        {% if e.source == 'dashboard' %}<button class="btn sm" name="action" value="clear" formnovalidate>Remove</button>{% endif %}
+      </form></td></tr>{% endfor %}
+  </table></div>
+  <p class="muted small" style="margin:12px 0 0"><b>These 3 must stay in Render</b>, because the site needs them before it can open its database or let you log in: <code>DATABASE_URL</code> (where everything is saved), <code>SECRET_KEY</code> (logins, and unlocking the keys saved on this page) and <code>ADMIN_PASSWORD</code> (your dashboard login).</p>
+</div></section>
+{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste your voice-over, image and video keys here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
+<div class="page-head"><div><h1>API keys</h1><p class="sub">Paste every API key here instead of in Render. A key saved here works right away (no redeploy) and wins over Render. Keys are stored scrambled and only the last 4 characters are shown.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
 {% for k in keys %}

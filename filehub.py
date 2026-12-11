@@ -24,7 +24,8 @@ MAX_BYTES = 1024 ** 3            # 1 GB
 PART_BYTES = 16 * 1024 * 1024    # multipart chunk for the bucket upload
 
 def _clean(name: str) -> str:
-    return os.getenv(name, "").strip().strip('"').strip("'").strip()
+    import apikeys
+    return apikeys.env(name)
 
 
 # Accept the endpoint the way providers show it: with or without https://, with a trailing slash,

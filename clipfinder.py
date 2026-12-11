@@ -19,6 +19,7 @@ from sqlalchemy import BigInteger, DateTime, Integer, String, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 import db
+import apikeys  # dashboard keys (API keys page), Render as fallback
 
 log = logging.getLogger("clipfinder")
 
@@ -29,7 +30,7 @@ STATUS: dict = {"last_run": None, "last_error": "", "running": False}
 
 
 def api_key() -> str:
-    return (os.getenv("YOUTUBE_API_KEY") or "").strip()
+    return apikeys.env("YOUTUBE_API_KEY")
 
 
 class ClipTopic(db.Base):

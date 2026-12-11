@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 
 
 import db
+import apikeys  # dashboard keys (API keys page), Render as fallback
 
 load_dotenv()
 log = logging.getLogger("imagebot")
@@ -125,7 +126,7 @@ POLLINATIONS_TOKEN = os.getenv("POLLINATIONS_TOKEN", "").strip()
 POLLINATIONS_MODEL = os.getenv("POLLINATIONS_MODEL", "flux")
 POLLINATIONS_URL = os.getenv("POLLINATIONS_URL", "").strip()
 POLLINATIONS_BASES = ["https://gen.pollinations.ai/image", "https://image.pollinations.ai/prompt"]
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+OPENAI_API_KEY = apikeys.env("OPENAI_API_KEY")
 OPENAI_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1")
 MIN_INTERVAL_MIN = int(os.getenv("MIN_INTERVAL_MINUTES", "10"))
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT_PER_USER", "0"))

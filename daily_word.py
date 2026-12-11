@@ -19,6 +19,7 @@ import discord
 from discord.ext import tasks
 
 import db
+import apikeys  # dashboard keys (API keys page), Render as fallback
 import discord_bot
 from discord_bot import bot
 
@@ -245,7 +246,7 @@ async def make_picture(slot: str) -> bytes | None:
     model = (await run(db.get_setting, "img_model", "zimage")) or "zimage"
     params = {"model": model, "width": "1280", "height": "720", "seed": str(random.randint(1, 2_000_000_000)),
               "safe": "sexual"}             # same setting the website's image generator uses
-    key = os.getenv("POLLINATIONS_KEY", "").strip()
+    key = apikeys.env("POLLINATIONS_KEY")
     headers = {"Accept": "image/*", **({"Authorization": f"Bearer {key}"} if key else {})}
     try:
         timeout = aiohttp.ClientTimeout(total=float(os.getenv("DAILY_IMAGE_TIMEOUT", "120")))

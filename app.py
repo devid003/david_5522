@@ -132,7 +132,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -3835,7 +3835,7 @@ async def device_logs_ingest(request):
 
 
 async def android_logcat_ingest(request):
-    expected = os.getenv("ANDROID_LOGCAT_API_KEY", "")
+    expected = apikeys.env("ANDROID_LOGCAT_API_KEY")
     supplied = request.headers.get("x-logcat-key", "")
     if not expected or not supplied or not hmac.compare_digest(expected, supplied):
         return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
@@ -6624,6 +6624,28 @@ async def _gen_log(tool: str, user: str, model: str, prompt: str, ok: bool, deta
         await run(db.set_setting, "genlog_last", f"Not sent: {why}.")
 
 
+async def api_env_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    name = str(form.get("name", ""))
+    if name not in {n for n, *_ in apikeys.ENV_KEYS}:
+        return redirect("/api-keys#other")
+    if form.get("action") == "clear":
+        await run(apikeys.save_env, name, "")
+        flash(request, f"{name} removed from the dashboard (Render's value, if any, is used again).")
+    else:
+        val = str(form.get("value", "")).strip()
+        if not val:
+            flash(request, f"Paste a value for {name} first.")
+        else:
+            await run(apikeys.save_env, name, val)
+            note = " Takes effect after the next restart (Render → Manual Deploy → Restart service)." \
+                if name.startswith("FILES_S3_") or name == "OPENAI_API_KEY" else " Works right away."
+            flash(request, f"{name} saved.{note}")
+    return redirect("/api-keys#other")
+
+
 async def genlog_settings(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -6942,7 +6964,7 @@ async def api_keys_page(request):
         "imodels": image_ai.MODELS, "genlog": (await run(genlog_list))[:100],
         "genlog_channel": await run(db.get_setting, "genlog_channel", ""),
         "genlog_last": await run(db.get_setting, "genlog_last", ""),
-        "pcfg": await run(prompt_creator.settings), "pkeys": await run(prompt_creator.list_keys),
+        "envkeys": await run(apikeys.env_status), "pcfg": await run(prompt_creator.settings), "pkeys": await run(prompt_creator.list_keys),
         "pc_new_keys": request.session.pop("pc_new_keys", None), "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None)})
 
@@ -7752,7 +7774,7 @@ _IMG_SEM = asyncio.Semaphore(3)
 
 
 def _img_key() -> str:
-    return os.getenv("POLLINATIONS_KEY", "").strip()
+    return apikeys.env("POLLINATIONS_KEY") or apikeys.env("POLLINATIONS_TOKEN")
 
 
 IMG_PROVIDERS = [("monid", "Each member's own Monid key: ChatGPT pictures (they pay)"),
@@ -8406,7 +8428,7 @@ async def _whop_campaign_monitor():
                 log.warning("Whop monitor has no destination channel (dashboard setting and WHOP_ALERT_CHANNEL_ID are empty).")
             def fetch_feed():
                 headers = {"User-Agent": "SyndicateWhopCampaignMonitor/1.0", "Accept": "application/json"}
-                api_key = os.getenv("WHOP_SCRAPER_API_KEY", "").strip()
+                api_key = apikeys.env("WHOP_SCRAPER_API_KEY")
                 if api_key:
                     headers["API-Key"] = api_key
                 req = urllib.request.Request(WHOP_CAMPAIGN_FEED, headers=headers)
@@ -9049,6 +9071,7 @@ app = Starlette(
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
         Route("/api-keys/images", image_studio_settings, methods=["POST"]),
         Route("/api-keys/genlog", genlog_settings, methods=["POST"]),
+        Route("/api-keys/env", api_env_save, methods=["POST"]),
         Route("/api-keys/prompt-creator", prompt_creator_admin, methods=["POST"]),
         Route("/members/lock", member_account_lock, methods=["POST"]),
         Route("/member-accounts/report", member_days_report, methods=["POST"]),

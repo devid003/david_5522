@@ -29,6 +29,7 @@ from sqlalchemy import DateTime, Integer, String, Text, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 import db
+import apikeys  # dashboard keys (API keys page), Render as fallback
 
 log = logging.getLogger("autoedit")
 TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
@@ -270,7 +271,7 @@ def member_info(username: str) -> dict:
     """For the tutorials page: show the Auto edit tab? What may this member do right now?"""
     if not username or setting("ae_on") == "0":
         return {"show": False}
-    story, clips = bool(os.getenv("POLLINATIONS_KEY", "").strip()), clip_choices()
+    story, clips = bool(apikeys.env("POLLINATIONS_KEY")), clip_choices()
     if not story and not clips:
         return {"show": False}
     acc = access_get(username)
@@ -946,7 +947,7 @@ def _base() -> str:
 
 
 def _key() -> str:
-    return os.getenv("POLLINATIONS_KEY", "").strip()
+    return apikeys.env("POLLINATIONS_KEY")
 
 
 class Stop(Exception):

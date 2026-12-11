@@ -21,6 +21,7 @@ import aiohttp
 import discord
 
 import db
+import apikeys  # dashboard keys (API keys page), Render as fallback
 from discord_bot import bot, run
 
 log = logging.getLogger("ai_voice")
@@ -155,8 +156,8 @@ async def ask_ai(gid: int, question: str, about: str) -> str | None:
     # 2) Free providers with your own key: Google Gemini (free key at aistudio.google.com) or
     #    Groq (free key at console.groq.com). Pollinations is not used: its free service reads
     #    its own notices and ads into the answer, so the bot spoke them out loud.
-    gemini = (os.getenv("GEMINI_API_KEY") or "").strip()
-    groq = (os.getenv("GROQ_API_KEY") or "").strip()
+    gemini = (apikeys.get("gemini") or "").strip()
+    groq = apikeys.env("GROQ_API_KEY")
     attempts = []
     if gemini:
         attempts.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",

@@ -29,6 +29,60 @@ KEYS = {
 }
 
 
+# Other settings that used to live only in Render. Saved on the dashboard they win over Render.
+# (name, label, used for, secret?)
+ENV_KEYS = [
+    ("YOUTUBE_API_KEY", "YouTube Data API key", "Clip finder, Ranking mode, Top channels", True),
+    ("GROQ_API_KEY", "Groq API key", "AI voice chat (/ai)", True),
+    ("OPENAI_API_KEY", "OpenAI API key", "Discord image commands (OpenAI images)", True),
+    ("POLLINATIONS_KEY", "Pollinations key (old tools)", "Create images tab, Auto edit, Daily word", True),
+    ("WHOP_SCRAPER_API_KEY", "Whop scraper API key", "Whop campaign monitor", True),
+    ("ANDROID_LOGCAT_API_KEY", "Android logcat key", "Android logcat upload", True),
+    ("RESEND_API_KEY", "Resend API key", "Emails (feedback, reset)", True),
+    ("SMTP_HOST", "SMTP host", "Emails (if not using Resend)", False),
+    ("SMTP_USER", "SMTP user", "Emails (if not using Resend)", False),
+    ("SMTP_PASS", "SMTP password", "Emails (if not using Resend)", True),
+    ("FILES_S3_BUCKET", "Storage bucket name", "File uploader storage (B2 / R2 / S3)", False),
+    ("FILES_S3_ENDPOINT", "Storage endpoint", "File uploader storage", False),
+    ("FILES_S3_KEY_ID", "Storage key ID", "File uploader storage", True),
+    ("FILES_S3_SECRET", "Storage secret key", "File uploader storage", True),
+    ("FILES_S3_REGION", "Storage region", "File uploader storage", False),
+]
+_ENV_NAMES = {n for n, *_ in ENV_KEYS}
+
+
+def env(name: str, default: str = "") -> str:
+    """A setting from the dashboard (API keys page) if saved there, else the Render variable."""
+    if name in _ENV_NAMES:
+        try:
+            saved = _dec(db.get_setting(f"apikey:env:{name}", "") or "")
+        except Exception:          # database not ready yet (very first start)
+            saved = ""
+        if saved:
+            return saved
+    return _clean(os.getenv(name, "")) or default
+
+
+def save_env(name: str, value: str) -> None:
+    if name in _ENV_NAMES:
+        db.set_setting(f"apikey:env:{name}", _enc(_clean(value)) if _clean(value) else "")
+
+
+def env_status() -> list:
+    out = []
+    for name, label, used, secret in ENV_KEYS:
+        try:
+            saved = _dec(db.get_setting(f"apikey:env:{name}", "") or "")
+        except Exception:
+            saved = ""
+        ev = _clean(os.getenv(name, ""))
+        v = saved or ev
+        shown = (("…" + v[-4:]) if secret else v) if v else ""
+        out.append({"name": name, "label": label, "used": used, "secret": secret,
+                    "source": "dashboard" if saved else ("render" if ev else ""), "shown": shown})
+    return out
+
+
 def _stream(n: int, nonce: bytes) -> bytes:
     seed = (os.getenv("SECRET_KEY", "") or "no-secret").encode()
     out, i = b"", 0
