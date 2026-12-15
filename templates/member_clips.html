@@ -52,7 +52,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 <section class="card" style="max-width:520px;padding:20px">
   <h3 style="margin:0 0 6px">Unlock Raw clips</h3>
-  <p class="meta2" style="margin:0 0 14px">Raw clips is for members the owner added. Enter the key you got from the bot by DM. It only works for your own account.</p>
+  <p class="meta2" style="margin:0 0 14px">Raw clips is for members the owner added. Enter the key the owner gave you. It only works for your own account.</p>
   <form method="post" action="/watch/clips/redeem" class="bar" style="margin:0">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input name="key" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CLIP-XXXX-XXXX" aria-label="Clip finder key">

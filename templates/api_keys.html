@@ -85,14 +85,9 @@
 
 <section class="panel" id="genlog"><div class="panel-body">
   <p style="margin:0 0 4px"><b>📜 AI studio log</b></p>
-  <p class="muted small" style="margin:0 0 10px">Every AI image and AI video a member makes (and every failure) is saved here and posted to the Discord channel you pick, with the picture or video link. No IPs or passwords are included.</p>
-  <form method="post" action="/api-keys/genlog" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="channel_id" inputmode="numeric" value="{{ genlog_channel }}" placeholder="Discord channel ID (blank = off)" style="width:260px" aria-label="Log channel ID">
-    <button class="btn sm primary" name="action" value="save">Save channel</button>
-    <button class="btn sm" name="action" value="test">Send test</button>
-  </form>
-  {% if genlog_last %}<p class="small" style="margin:8px 0 0">Last Discord report: <b>{{ genlog_last }}</b></p>{% endif %}
+  <p class="muted small" style="margin:0 0 10px">Every AI image and AI video a member makes (and every failure) is saved here with the picture or video link. No IPs or passwords are included.</p>
+
+
   {% if genlog %}
   <details style="margin-top:12px" open><summary class="small"><b>Latest {{ genlog|length }} generations</b></summary>
   <div class="scroll"><table style="width:100%;margin-top:6px">

@@ -268,63 +268,10 @@ def human_size(n: int) -> str:
 POST_ERRORS: dict = {}   # file id -> why its last Discord post failed (shown on the Files page)
 
 
-async def post_to_discord(f: SharedFile, channel_id: int, site_url: str) -> str:
-    """Post the file announcement with a Download button. Returns '' or an error message."""
-    err = await _post(f, channel_id, site_url)
-    if err:
-        POST_ERRORS[f.id] = err
-        log.warning("File %s not posted to Discord: %s", f.id, err)
-    else:
-        POST_ERRORS.pop(f.id, None)
-    return err
 
 
-async def _post(f: SharedFile, channel_id: int, site_url: str) -> str:
-    import discord
-    import discord_bot
-    b = discord_bot.bot
-    if not channel_id:
-        return "No channel set for this category."
-    if not b.is_ready():
-        return "The bot is offline."
-    ch = b.get_channel(channel_id)
-    if ch is None:
-        try:
-            ch = await b.fetch_channel(channel_id)
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            return "The bot can't see that channel."
-    link = f"{site_url.rstrip('/')}/watch/files#file-{f.id}" if site_url else ""
-    e = discord.Embed(title=f.title[:250], description=(f.description or "")[:3500], color=0x2747C7)
-    e.add_field(name="File", value=f"`{f.filename[:90]}`", inline=True)
-    e.add_field(name="Size", value=human_size(f.size), inline=True)
-    if f.category:
-        e.add_field(name="Category", value=f.category[:100], inline=True)
-    e.set_footer(text="Members only: log in on the website to download.")
-    view = None
-    if link.startswith("http"):
-        view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="Download", url=link, emoji="⬇️"))
-    try:
-        msg = await ch.send(embed=e, view=view) if view else await ch.send(embed=e)
-    except discord.Forbidden:
-        return "The bot isn't allowed to post in that channel."
-    except discord.HTTPException as ex:
-        return f"Discord error: {ex}"
-    await db_run(set_post, f.id, ch.id, msg.id)
-    return ""
 
 
-async def delete_post(f: SharedFile) -> None:
-    import discord
-    import discord_bot
-    if not (f.channel_id and f.message_id and discord_bot.bot.is_ready()):
-        return
-    try:
-        ch = discord_bot.bot.get_channel(f.channel_id) or await discord_bot.bot.fetch_channel(f.channel_id)
-        msg = await ch.fetch_message(f.message_id)
-        await msg.delete()
-    except (discord.NotFound, discord.Forbidden, discord.HTTPException, AttributeError):
-        pass
 
 
 async def db_run(fn, *a):

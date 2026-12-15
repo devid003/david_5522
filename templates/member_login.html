@@ -2,7 +2,7 @@
 {% block title %}Log in - {{ public_name }}{% endblock %}
 {% block body %}
 <h1>Welcome back</h1>
-<p class="sub">Log in to watch the member tutorials.</p>
+<p class="sub">Log in to your {{ public_name }} account.</p>
 <p class="sub" style="font-size:12px">Created by: David_5522</p>
 <form method="post" action="/members/login" autocomplete="on">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -16,6 +16,5 @@
   <button class="btn">Log in</button>
 </form>
 <p class="alt">Forgot your password? <a href="/members/reset-password">Reset it with a key from the admin</a>.</p>
-<p class="alt">Have a Discord access key? <a href="/redeem">Redeem it on the website</a>.</p>
-<p class="alt">Easiest way: tap <b>Open tutorials</b> on the welcome panel in Discord. No password needed.</p>
+<p class="alt">New here? <a href="/join">Create an account</a> to join the Discord server.</p>
 {% endblock %}

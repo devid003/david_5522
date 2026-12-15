@@ -15,8 +15,6 @@ services:
         value: Asia/Manila
       - key: IMAGE_PROVIDER
         value: pollinations
-      - key: DISCORD_TOKEN
-        sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: ADMIN_PATH
@@ -25,19 +23,15 @@ services:
         sync: false
       - key: OWNER_IDS
         sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
       - key: ALLOWED_GUILD_IDS
         sync: false
       - key: POLLINATIONS_TOKEN
         sync: false
       - key: DATABASE_URL
         sync: false
-      - key: CHANNEL_ID
-        sync: false
-      - key: WHOP_ALERT_CHANNEL_ID
-        sync: false
-      - key: WHOP_SCRAPER_API_KEY
-        sync: false
-      - key: WHOP_CAMPAIGN_FEED_URL
-        sync: false
-      - key: WHOP_ALERT_POLL_SECONDS
-        value: 300

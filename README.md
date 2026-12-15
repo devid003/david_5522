@@ -1,30 +1,34 @@
-# Dabid Bots — Image Generator + Upload Times + USD/PHP (one bot, one dashboard)
+# Dabid Bots — Website gateway + member area (no Discord bot)
 
-One program runs the Discord bot **and** the web dashboard.
+One website runs everything. **There is no Discord bot anymore**, so Discord can't block the server's IP with a 429 for bot logins.
 
-**Image generator**
-- `/imagine`, `/autoimage start|stop|list`
-- Server approval + member approval (waiting list), usage report with CSV export
+**Gateway (how people get into your Discord server)**
+1. They create a website account on `/join`.
+2. They press **Link Discord account** (Discord login, OAuth2 `identify` only). Their IP address and its location (city, region, country, ISP) are saved.
+3. You approve or reject them on the dashboard **Gateway** page (also shown on Overview).
+4. Approved members see your **Discord invite link** on their gateway page and can open the member area. Nobody else ever sees the invite.
 
-**Upload-time reports (US audience)**
-- Every 10 min: a separate BEST TIME TO UPLOAD report per niche (YTA: Commentary, Ranking, Distortion, Ranking + Commentary · FBA: AI Drama Pinoy, AI Drama English, Home Tips, Cooking, Ghibli-Style)
-- Every hour: live USD ⇄ PHP exchange rate
-- Once a day: today's best upload times
-- `/report`, `/today`, `/rate`, `/niche`, `/hashtags`
+**Member area:** prompt library, AI image / video / voice-over studios, auto edit, raw clips, SFX, downloads, **Upload times + USD/PHP** (moved from the bot), feedback.
 
-**Dashboard pages:** Overview (servers + members) · Usage report · **Upload times** (channels per server, pause/resume, intervals, send now, today's schedule)
+**Dashboard:** Overview, Gateway, Access codes, IP Locator, Device Logs, Feedback, Website Accounts, Prompts, Member accounts, API keys, and the rest of the website tools.
 
-Everything is saved in the database (Postgres on Render), so nothing is lost on restart.
+## Gateway setup (once)
+1. Discord Developer Portal → your application → **OAuth2**. Copy the **Client ID** and **Client Secret**.
+2. Dashboard → **Gateway** → Settings: paste the Client ID, Client Secret and your server's **invite link** (`https://discord.gg/...`). Tip: make the invite never expire.
+3. In the Developer Portal under OAuth2 → **Redirects**, add the exact Redirect URL shown on the Gateway page (`https://YOUR-APP.onrender.com/gateway/discord/callback`).
+4. Optional: set `PUBLIC_URL` on Render to your site address so the redirect always uses it.
+
+Members who were approved under the old bot (Discord-linked and registered) keep working without doing anything. Linked members who were never approved show up in the Gateway waiting list the next time they log in.
 
 ## Files
 | File | What it does |
 |---|---|
-| `app.py` | Dashboard + starts the bot |
-| `discord_bot.py` | Bot, approval checks, image commands, automations |
-| `upload_reports.py` | Upload-time reports, exchange rate, their commands |
+| `app.py` | The website (dashboard + member area) |
+| `gateway.py` | Gateway: accounts, Discord link (OAuth2), approvals, IP location, access codes |
+| `webtimes.py` | Upload times + USD/PHP for the member page |
 | `niches.py` | Best upload windows (Mon–Sun, ET) + hashtags — edit here |
 | `db.py` | Database |
-| `templates/` | Dashboard pages |
+| `templates/` | Pages |
 
 ## Run on your PC
 ```
@@ -39,9 +43,8 @@ python app.py               # open http://localhost:8000
 - **Build Command:** `pip install -r requirements.txt`
 - **Start Command:** `uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"`
 - **Health Check Path:** `/health`
-- **Environment:** `PYTHON_VERSION=3.12.7`, `DISCORD_TOKEN`, `ADMIN_PASSWORD`, `SECRET_KEY`, `DATABASE_URL` (Neon/Supabase Postgres), `POLLINATIONS_TOKEN`, `OWNER_IDS`, `ALLOWED_GUILD_IDS`, `DISPLAY_TZ=Asia/Manila`
+- **Environment:** `PYTHON_VERSION=3.12.7`, `ADMIN_PASSWORD`, `SECRET_KEY`, `DATABASE_URL` (Neon/Supabase Postgres), `OWNER_IDS`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, `DISPLAY_TZ=Asia/Manila`. `DISCORD_TOKEN` is no longer used: delete it.
 - Free plan sleeps after ~15 min without traffic: ping `https://YOUR-APP.onrender.com/health` every 5 min with UptimeRobot.
-- If Discord answers 429 (shared Render IP temporarily blocked), the bot waits and retries automatically instead of crashing.
 
 ## Security
 - Never put real values in `.env.example` or any file in the repo. Secrets go only in `.env` (ignored by git) or Render's Environment tab.
