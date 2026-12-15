@@ -18,7 +18,9 @@ import db
 
 log = logging.getLogger("prompt_creator")
 KEY_PREFIX = "DAVID_5522-"
-MAX_VIDEO = 19 * 1024 * 1024          # Gemini accepts up to ~20 MB sent inline with the request
+MAX_VIDEO = 1024 * 1024 * 1024        # 1 GB. Big files go through Gemini's File API (up to 2 GB)
+INLINE_MAX = 19 * 1024 * 1024         # up to this size the video is sent inline with the request
+_CHUNK = 8 * 1024 * 1024              # upload big files in 8 MB pieces so memory stays low
 VIDEO_TYPES = {"video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/3gpp", "video/mpeg"}
 OUTPUTS = {"both": "Image + video prompt", "video": "Video prompt only", "image": "Image prompt only"}
 _last: dict = {}
@@ -161,7 +163,64 @@ def _reason(code: int, body: str) -> str:
     return f"The prompt creator answered with error {code}."
 
 
-def create(user: str, video: bytes, mime: str, filename: str, output: str, is_owner: bool = False) -> dict:
+_API = "https://generativelanguage.googleapis.com"
+
+
+def _upload_file(fileobj, size: int, mime: str, filename: str) -> dict:
+    """Resumable upload to the Gemini File API, in pieces. Returns the file resource (name, uri, state)."""
+    key = apikeys.get("gemini")
+    start = urllib.request.Request(f"{_API}/upload/v1beta/files", method="POST", data=json.dumps(
+        {"file": {"display_name": (filename or "video")[:100]}}).encode(), headers={
+        "x-goog-api-key": key, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": str(size), "X-Goog-Upload-Header-Content-Type": mime,
+        "Content-Type": "application/json"})
+    with urllib.request.urlopen(start, timeout=60) as r:
+        upload_url = r.headers.get("X-Goog-Upload-URL") or r.headers.get("x-goog-upload-url")
+    if not upload_url:
+        raise RuntimeError("no upload address")
+    fileobj.seek(0)
+    offset = 0
+    info = {}
+    while offset < size:
+        piece = fileobj.read(_CHUNK)
+        if not piece:
+            break
+        last = offset + len(piece) >= size
+        req = urllib.request.Request(upload_url, method="POST", data=piece, headers={
+            "Content-Length": str(len(piece)), "X-Goog-Upload-Offset": str(offset),
+            "X-Goog-Upload-Command": "upload, finalize" if last else "upload"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            body = r.read()
+        offset += len(piece)
+        if last:
+            info = (json.loads(body or b"{}") or {}).get("file", {})
+    if not info.get("name"):
+        raise RuntimeError("upload not finished")
+    # Wait until Gemini has processed the video.
+    for _ in range(120):
+        if info.get("state") == "ACTIVE":
+            return info
+        if info.get("state") == "FAILED":
+            raise RuntimeError("Gemini could not process the video")
+        time.sleep(3)
+        req = urllib.request.Request(f"{_API}/v1beta/{info['name']}", headers={"x-goog-api-key": key})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            info = json.loads(r.read() or b"{}")
+    raise TimeoutError()
+
+
+def _delete_file(name: str) -> None:
+    try:
+        req = urllib.request.Request(f"{_API}/v1beta/{name}", method="DELETE",
+                                     headers={"x-goog-api-key": apikeys.get("gemini")})
+        urllib.request.urlopen(req, timeout=30).close()
+    except Exception:  # noqa: BLE001
+        log.warning("Could not delete Gemini file %s", name)
+
+
+def create(user: str, video, mime: str, filename: str, output: str, is_owner: bool = False,
+           size: int | None = None) -> dict:
+    """video is the bytes, or an open file (then pass size). Files over 19 MB use the File API."""
     cfg = settings()
     if not cfg["on"] or not ready():
         return {"ok": False, "message": "The prompt creator is switched off right now."}
@@ -170,10 +229,12 @@ def create(user: str, video: bytes, mime: str, filename: str, output: str, is_ow
     mime = (mime or "").lower().split(";")[0]
     if mime not in VIDEO_TYPES:
         return {"ok": False, "message": "Upload a video file (MP4, MOV or WEBM)."}
-    if len(video) < 10_000:
+    fileobj = None if isinstance(video, (bytes, bytearray)) else video
+    size = len(video) if fileobj is None else int(size or 0)
+    if size < 10_000:
         return {"ok": False, "message": "That video looks empty. Try another file."}
-    if len(video) > MAX_VIDEO:
-        return {"ok": False, "message": "That video is too big. Use a clip under 19 MB (about 1 minute or less)."}
+    if size > MAX_VIDEO:
+        return {"ok": False, "message": "That video is too big. Use a video under 1 GB."}
     output = output if output in OUTPUTS else "both"
     if not is_owner:
         if used_today(user) >= cfg["limit"]:
@@ -182,16 +243,38 @@ def create(user: str, video: bytes, mime: str, filename: str, output: str, is_ow
             return {"ok": False, "message": "Wait a few seconds before the next video."}
     _last[user] = time.monotonic()
 
-    body = {"contents": [{"role": "user", "parts": [
-        {"inline_data": {"mime_type": mime, "data": base64.b64encode(video).decode()}},
-        {"text": INSTRUCTION}]}],
+    uploaded = None
+    if size <= INLINE_MAX:
+        raw = video if fileobj is None else (fileobj.seek(0) or fileobj.read())
+        part = {"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}
+    else:
+        try:
+            uploaded = _upload_file(fileobj or __import__("io").BytesIO(video), size, mime, filename)
+        except urllib.error.HTTPError as e:
+            log.warning("Gemini file upload failed %s", e.code)
+            return {"ok": False, "message": _reason(e.code, "")}
+        except TimeoutError:
+            return {"ok": False, "message": "Gemini took too long to process that video. Try a shorter one."}
+        except Exception as e:  # noqa: BLE001
+            log.warning("Gemini file upload failed: %s", e)
+            return {"ok": False, "message": f"Couldn't upload the video ({str(e)[:80]}). Try again."}
+        part = {"file_data": {"mime_type": uploaded.get("mimeType") or mime, "file_uri": uploaded["uri"]}}
+    try:
+        return _ask(user, part, mime, filename, output, cfg)
+    finally:
+        if uploaded:
+            _delete_file(uploaded["name"])
+
+
+def _ask(user: str, part: dict, mime: str, filename: str, output: str, cfg: dict) -> dict:
+    body = {"contents": [{"role": "user", "parts": [part, {"text": INSTRUCTION}]}],
         "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
         "x-goog-api-key": apikeys.get("gemini"), "Content-Type": "application/json"})
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=180) as r:
+        with urllib.request.urlopen(req, timeout=600) as r:
             data = json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         detail = ""

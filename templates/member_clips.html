@@ -99,6 +99,13 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
     <button>Send</button>
   </form>
 </section>
+<section class="card" id="skill" style="padding:16px;margin:0 0 16px">
+  <h3 style="margin:0 0 4px">Use Raw clips in Claude</h3>
+  <p class="meta2" style="margin:0 0 12px">Make your personal key, then add the Raw clips skill to Claude and give it the key. Claude can then search free clips, take them for you and list your clips. The key only works for your account; making a new one stops the old one.</p>
+  <form method="post" action="/watch/clips/skill-key" class="bar" style="margin:0" onsubmit="return confirm('Make a new key? Your old key stops working.')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button>Make my Claude key</button>
+  </form>
+</section>
 <nav class="tabs"><a href="/watch/clips" class="{{ '' if mine else 'on' }}">Free clips</a><a href="/watch/clips?view=mine" class="{{ 'on' if mine else '' }}">My clips</a><a href="/watch/top-channels">Top channels</a></nav>
 {% if not mine %}<form class="bar" method="get" action="/watch/clips">
   <select name="tag" aria-label="Topic"><option value="">All topics</option>{% for t, n in tags %}<option value="{{ t|e }}" {{ 'selected' if f.tag == t }}>{{ t }}</option>{% endfor %}</select>

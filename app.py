@@ -33,6 +33,7 @@ log = logging.getLogger("panel")
 import db  # noqa: E402
 import gateway  # noqa: E402  (website gateway: account + Discord link + owner approval)
 import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
+import activity  # noqa: E402  (owner's secret-link member activity page)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
 import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
@@ -82,7 +83,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -117,7 +118,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         }
         is_admin = request.session.get("auth") is True
         prompt_paths = path == "/prompts" or path.startswith("/prompts/") or path == "/api/prompts/live"
-        if maintenance_on and (prompt_paths or (not is_admin and path not in admin_paths and path not in {"/login", "/health"} and not path.startswith("/static/"))):
+        if maintenance_on and (prompt_paths or (not is_admin and path not in admin_paths and path not in {"/login", "/health"} and not path.startswith(("/static/", "/a/")))):
             page = """<!doctype html><html lang="en"><meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>OFFICIAL MAINTENANCE NOTICE</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#eef3ff;font:16px/1.65 system-ui;padding:24px;box-sizing:border-box">
@@ -1225,6 +1226,7 @@ async def index(request):
         "regs_total": data.get("regs_total", 0),
         "prompts_total": await run(db.prompt_use_total),
         "maintenance": await run(db.get_setting, "site_maintenance", "0") == "1",
+        "activity_url": _site_url(request) + "/a/" + await run(activity.token),
     }
     return templates.TemplateResponse(request=request, name="index.html", context=ctx)
 
@@ -2057,7 +2059,7 @@ async def android_logcat_page(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
-_PUBLIC = ("/gateway/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
+_PUBLIC = ("/gateway/", "/a/", "/api/rawclips/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -2659,6 +2661,11 @@ class DiscordBanWebsiteGate(BaseHTTPMiddleware):
     """Block banned Discord-linked member accounts across all member website routes."""
     async def dispatch(self, request, call_next):
         username = request.session.get("member") if hasattr(request, "session") else None
+        if username and request.method == "GET":
+            try:
+                await run(activity.touch, str(username), request.url.path)
+            except Exception:  # noqa: BLE001
+                log.warning("Could not record member activity", exc_info=True)
         if username:
             try:
                 web_user = await run(db.get_web_user, str(username))
@@ -3954,12 +3961,16 @@ async def prompt_creator_create(request):
     up = form.get("video")
     if up is None or not getattr(up, "filename", ""):
         return JSONResponse({"ok": False, "message": "Choose a video first."}, status_code=400)
-    data = await up.read(prompt_creator.MAX_VIDEO + 1)
+    size = int(getattr(up, "size", 0) or 0)
+    if not size:
+        up.file.seek(0, 2)
+        size = up.file.tell()
     user = request.session.get("member", "")
     acct = await run(db.get_web_user, user)
     is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
-    res = await run(prompt_creator.create, user, data, up.content_type or "", up.filename or "",
-                    str(form.get("output", "both")), is_owner)
+    # The upload stays in a temporary file on disk; it is read in pieces, never all at once.
+    res = await run(prompt_creator.create, user, up.file, up.content_type or "", up.filename or "",
+                    str(form.get("output", "both")), is_owner, size)
     if res.get("ok"):
         res["when"] = prompt_creator.stamp(res["at"], TZ)
         _bg_task(_gen_log("prompt", user, res["model"], res.get("video_prompt") or res.get("image_prompt"), True,
@@ -5168,6 +5179,120 @@ async def member_times_page(request):
     return resp
 
 
+
+async def activity_page(request):
+    """Owner's member-activity page, opened with a secret link (no login)."""
+    tok = str(request.path_params.get("token", ""))
+    if not hmac.compare_digest(tok, await run(activity.token)):
+        return PlainTextResponse("Not found", status_code=404)
+    d = await run(activity.build, set(OWNER_IDS))
+    return templates.TemplateResponse(request=request, name="activity.html", context={
+        "d": d, "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
+        "updated": dt.datetime.now(TZ).strftime("%b %d, %I:%M %p"),
+    }, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+async def activity_new_link(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    await run(activity.new_token)
+    flash(request, "New activity link made. The old link no longer works.")
+    return redirect("/dashboard")
+
+
+# ---------- Raw clips API for the Claude skill ----------
+def _skill_hash(key: str) -> str:
+    return hashlib.sha256(("rawclips-skill:" + key).encode()).hexdigest()
+
+
+async def member_clip_skill_key(request):
+    """A member makes (or replaces) their personal Raw clips key for the Claude skill."""
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        flash(request, "The page expired. Try again.")
+        return redirect("/watch/clips")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        flash(request, "Unlock Raw clips first.")
+        return redirect("/watch/clips")
+    old = await run(db.get_setting, f"skillkey_of:{username}", "")
+    if old:
+        await run(db.set_setting, f"skillkey:{old}", "")
+    key = "RCS-" + secrets.token_urlsafe(24)
+    h = _skill_hash(key)
+    await run(db.set_setting, f"skillkey:{h}", username)
+    await run(db.set_setting, f"skillkey_of:{username}", h)
+    flash(request, f"Your Claude skill key (copy it now, it's shown once): {key}")
+    return redirect("/watch/clips#skill")
+
+
+async def _skill_user(request):
+    """(username, error_response). The key comes as ?key=... or an Authorization: Bearer header."""
+    key = request.query_params.get("key", "") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if _too_many("rcapi:" + _client_ip(request), limit=120, window=300):
+        return None, JSONResponse({"ok": False, "error": "Too many requests. Wait a few minutes."}, status_code=429)
+    if not key.startswith("RCS-"):
+        return None, JSONResponse({"ok": False, "error": "Missing or wrong key. Make one on the Raw clips page."}, status_code=401)
+    username = await run(db.get_setting, f"skillkey:{_skill_hash(key)}", "")
+    if not username:
+        return None, JSONResponse({"ok": False, "error": "That key doesn't work anymore. Make a new one on the Raw clips page."}, status_code=401)
+    if await _member_access(username):
+        return None, JSONResponse({"ok": False, "error": "Your member access isn't active."}, status_code=403)
+    acct = await run(db.get_web_user, username)
+    if not await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0)):
+        return None, JSONResponse({"ok": False, "error": "Raw clips access was removed."}, status_code=403)
+    return username, None
+
+
+def _clip_json(c) -> dict:
+    return {"id": c.id, "title": c.title, "channel": c.channel, "url": f"https://www.youtube.com/watch?v={c.video_id}"
+            if c.platform == "youtube" else (c.source_url or ""), "seconds": c.seconds,
+            "length": clipfinder.fmt_len(c.seconds), "views": c.views, "topic": c.tag,
+            "platform": c.platform, "thumb": c.thumb,
+            "taken_at": c.claimed_at.isoformat() + "Z" if c.claimed_at else None}
+
+
+async def api_rawclips_search(request):
+    username, err = await _skill_user(request)
+    if err:
+        return err
+    qp = request.query_params
+    rows = await run(clipfinder.clips, qp.get("topic", "")[:60], qp.get("q", "")[:80], qp.get("sort", "new"),
+                     False, qp.get("length", ""), min(int(qp.get("limit", "20") or 20), 50), "free", "", "youtube")
+    limit = int(await run(db.get_setting, "clipfinder_daily", "10") or 10)
+    return JSONResponse({"ok": True, "clips": [_clip_json(c) for c in rows],
+                         "topics": [t for t, _n in await run(clipfinder.tags)],
+                         "can_take_today": max(0, limit - await run(clipfinder.taken_today, username))})
+
+
+async def api_rawclips_mine(request):
+    username, err = await _skill_user(request)
+    if err:
+        return err
+    rows = await run(clipfinder.clips, "", "", "claimed", False, "", 100, "", username)
+    return JSONResponse({"ok": True, "clips": [_clip_json(c) for c in rows]})
+
+
+async def api_rawclips_take(request):
+    username, err = await _skill_user(request)
+    if err:
+        return err
+    limit = int(await run(db.get_setting, "clipfinder_daily", "10") or 10)
+    if await run(clipfinder.taken_today, username) >= limit:
+        return JSONResponse({"ok": False, "error": f"You already took {limit} clips in the last 24 hours."}, status_code=429)
+    acct = await run(db.get_web_user, username)
+    clip, why = await run(clipfinder.claim, parse_int(request.query_params.get("id")) or 0, username,
+                          int(getattr(acct, "discord_user_id", 0) or 0))
+    if clip is None:
+        return JSONResponse({"ok": False, "error": why}, status_code=409)
+    await _record_member_activity(request, username, "rawclip_take_skill", "/api/rawclips/take", clip.title[:120])
+    return JSONResponse({"ok": True, "clip": _clip_json(clip)})
+
 @asynccontextmanager
 async def lifespan(app):
     from concurrent.futures import ThreadPoolExecutor
@@ -5345,6 +5470,12 @@ app = Starlette(
         Route("/gateway-admin/settings", gateway_admin_settings, methods=["POST"]),
         Route("/gateway-admin/decide", gateway_admin_decide, methods=["POST"]),
         Route("/watch/upload-times", member_times_page),
+        Route("/a/{token}", activity_page),
+        Route("/watch/clips/skill-key", member_clip_skill_key, methods=["POST"]),
+        Route("/api/rawclips/search", api_rawclips_search),
+        Route("/api/rawclips/mine", api_rawclips_mine),
+        Route("/api/rawclips/take", api_rawclips_take, methods=["GET", "POST"]),
+        Route("/activity/new-link", activity_new_link, methods=["POST"]),
         Route("/manifest-admin.webmanifest", manifest_admin),
         Route("/manifest.webmanifest", manifest_site),
         Mount("/static", app=StaticFiles(directory=str(Path(__file__).parent / "static")), name="static"),

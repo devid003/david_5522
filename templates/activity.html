@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0d14"><title>Member activity · {{ public_name }}</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0c13;--panel:#121725;--line:#253049;--text:#f2f5fc;--muted:#97a3ba;--ok:#3ccf7a;--accent:#7785ff;--warn:#f5b54a;--bad:#ff8080}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1300px;margin:auto;padding:22px 16px 60px}
+h1{margin:0;font-size:26px;letter-spacing:-.02em}.sub{color:var(--muted);margin:4px 0 18px;font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.card .v{font-size:24px;font-weight:800}.card .k{color:var(--muted);font-size:12px}
+h2{font-size:17px;margin:24px 0 10px}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+table{width:100%;border-collapse:collapse;min-width:980px}
+th,td{padding:9px 10px;text-align:left;border-bottom:1px solid #1c2438;white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;position:sticky;top:0;background:#151b2b}
+td.n{text-align:right;font-variant-numeric:tabular-nums}th.n{text-align:right}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4a5470;margin-right:6px}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.muted{color:var(--muted);font-size:12px}
+.pill{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px}
+.pill.approved{background:#3ccf7a22;color:var(--ok)}.pill.pending{background:#f5b54a22;color:var(--warn)}
+.pill.rejected{background:#ff808022;color:var(--bad)}.pill.nolink{background:#ffffff12;color:var(--muted)}
+.feed{border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.ev{display:grid;grid-template-columns:110px 150px 130px 1fr;gap:10px;padding:9px 12px;border-bottom:1px solid #1c2438;align-items:baseline}
+.ev .w{font-weight:700;color:#c3c9ff}.ev .d{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input.s{width:min(320px,100%);background:#0e1320;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 12px;font:inherit;margin-bottom:10px}
+@media(max-width:640px){.ev{grid-template-columns:1fr;gap:2px}}
+</style>
+</head>
+<body><main class="wrap">
+<h1>Member activity</h1>
+<p class="sub">{{ public_name }} · updated {{ updated }} · refreshes every 30 seconds. Private link: don't share it.</p>
+
+<div class="cards">
+  <div class="card"><div class="v" style="color:var(--ok)">{{ d.online }}</div><div class="k">Online now</div></div>
+  <div class="card"><div class="v">{{ d.active24 }}</div><div class="k">Active in 24 hrs</div></div>
+  <div class="card"><div class="v">{{ d.members }}</div><div class="k">Members</div></div>
+  <div class="card"><div class="v">{{ d.totals.prompts }}</div><div class="k">Prompts</div></div>
+  <div class="card"><div class="v">{{ d.totals.clips }}</div><div class="k">Raw clips</div></div>
+  <div class="card"><div class="v">{{ d.totals.create_images }}</div><div class="k">Create images</div></div>
+  <div class="card"><div class="v">{{ d.totals.ai_images }}</div><div class="k">AI images</div></div>
+  <div class="card"><div class="v">{{ d.totals.voice }}</div><div class="k">Voice overs</div></div>
+  <div class="card"><div class="v">{{ d.totals.ai_video }}</div><div class="k">AI videos</div></div>
+  <div class="card"><div class="v">{{ d.totals.prompt_creator }}</div><div class="k">Prompt creator</div></div>
+  <div class="card"><div class="v">{{ d.totals.auto_edit }}</div><div class="k">Auto edits</div></div>
+</div>
+
+<h2>Members</h2>
+<input class="s" id="q" placeholder="Search a member" oninput="f()">
+<div class="tbl"><table id="t">
+<tr><th>Member</th><th>Last online</th><th>Doing</th><th>Gateway</th><th class="n">Days on site</th><th class="n">Prompts</th><th class="n">Raw clips</th><th class="n">Create images</th><th class="n">AI images</th><th class="n">Voice over</th><th class="n">AI video</th><th class="n">Prompt creator</th><th class="n">Auto edit</th><th class="n">Lessons (min)</th></tr>
+{% for r in d.rows %}
+<tr data-q="{{ (r.username ~ ' ' ~ r.discord)|lower }}">
+  <td><span class="dot {{ 'on' if r.online }}"></span><b>{{ r.username }}</b>{% if r.discord %}<div class="muted">{{ r.discord }}</div>{% endif %}</td>
+  <td>{{ 'Online now' if r.online else r.last_txt }}</td>
+  <td class="muted">{{ r.page if r.online else '' }}</td>
+  <td><span class="pill {{ r.status }}">{{ {'approved':'Approved','pending':'Waiting','rejected':'Rejected','nolink':'Not linked'}[r.status] }}</span></td>
+  <td class="n">{{ r.days }}</td><td class="n">{{ r.prompts }}</td><td class="n">{{ r.clips }}</td><td class="n">{{ r.create_images }}</td>
+  <td class="n">{{ r.ai_images }}</td><td class="n">{{ r.voice }}</td><td class="n">{{ r.ai_video }}</td><td class="n">{{ r.prompt_creator }}</td>
+  <td class="n">{{ r.auto_edit }}</td><td class="n">{{ r.watch_min }}</td>
+</tr>
+{% else %}<tr><td colspan="14" class="muted">No members yet.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Live log (prompts, clips, images, voice, video, prompt creator)</h2>
+<div class="feed">
+{% for e in d.feed %}
+  <div class="ev"><span class="muted">{{ e.ago }}</span><b>{{ e.user }}</b><span class="w">{{ e.what }}</span><span class="d">{{ e.detail }}</span></div>
+{% else %}<div class="ev"><span class="muted">Nothing yet.</span></div>{% endfor %}
+</div>
+</main>
+<script>
+function f(){var q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('#t tr[data-q]').forEach(function(r){r.style.display=r.dataset.q.indexOf(q)>-1?'':'none'});}
+setTimeout(function(){if(!document.getElementById('q').value)location.reload()},30000);
+</script>
+</body></html>

@@ -22,6 +22,19 @@
 </div>
 
 <section class="panel">
+  <div class="panel-head"><div><h2>Member activity (secret link)</h2><p>Opens on any phone without logging in: who's online, last online, prompts, raw clips, images, voice over, AI video, prompt creator and a live log. Only people with this link can see it.</p></div>
+    <a class="btn primary" href="{{ activity_url }}" target="_blank" rel="noopener">Open</a></div>
+  <div class="panel-body">
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input type="text" readonly value="{{ activity_url }}" style="flex:1;min-width:260px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit" onclick="this.select()">
+      <button class="btn" type="button" onclick="navigator.clipboard.writeText('{{ activity_url }}');this.textContent='Copied'">Copy</button>
+      <form method="post" action="/activity/new-link" onsubmit="return confirm('Make a new link? The old one stops working.')" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">New link</button></form>
+    </div>
+  </div>
+</section>
+
+<section class="panel">
   <div class="panel-head"><div><h2>Waiting for approval</h2><p>Newest Discord links. Approve them on the Gateway page.</p></div>
     <a class="btn" href="/gateway-admin">Open Gateway</a></div>
   <div class="panel-body">
