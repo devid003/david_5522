@@ -50,7 +50,7 @@
         <select name="role"><option value="">No role</option>{% for sname, roles in role_opts %}<optgroup label="{{ sname }}">{% for val, rname in roles %}<option value="{{ val }}" {{ 'selected' if chosen_role == val }}>{{ rname }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
       <button class="btn">Save role</button>
     </form>
-    {% if not role_opts %}<p class="muted small" style="margin:8px 0 0">The role list appears when the bot is online.</p>{% endif %}
+    
     {% if access %}<table style="margin-top:14px"><thead><tr><th>Discord ID</th><th>Website account</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
     {% for a in access %}<tr><td><code>{{ a.discord_user_id }}</code></td><td>{{ a.username or '—' }}</td>
       <td>{% if a.redeemed_at %}<span class="badge live">Active</span> <span class="small muted">since {{ a.redeemed_at|local }}{{ ' · ' ~ a.role_note if a.role_note }}</span>{% else %}<span class="badge pending">Key sent, not redeemed</span> <span class="small muted">{{ a.created_at|local }}</span>{% endif %}</td>

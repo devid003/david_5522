@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Gateway{% endblock %}
+{% block head %}
+<style>
+.gw-tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.gw-tabs a{padding:7px 13px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--ink);font-size:13.5px}
+.gw-tabs a.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.gw-list{display:flex;flex-direction:column;gap:10px}
+.gw-card{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:14px 16px;display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center}
+.gw-card img,.gw-ph{width:44px;height:44px;border-radius:50%;background:var(--line)}
+.gw-name{font-weight:700}
+.gw-meta{color:var(--muted);font-size:12.5px;line-height:1.6}
+.gw-meta code{font-size:12px}
+.gw-act{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.gw-act form{margin:0}
+.gw-act input[type=text]{width:150px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px}
+.gw-set{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:16px;margin:0 0 20px}
+.gw-set label{display:block;font-size:13px;font-weight:600;margin:10px 0 5px}
+.gw-set input{width:100%;max-width:520px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.gw-set .hint{color:var(--muted);font-size:12.5px}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill.pending{background:var(--warn-soft);color:var(--warn)}
+.pill.approved{background:rgba(60,207,122,.15);color:#3ccf7a}
+.pill.rejected{background:rgba(255,128,128,.15);color:#ff8080}
+@media (max-width:700px){.gw-card{grid-template-columns:44px minmax(0,1fr)}.gw-act{grid-column:1/-1;justify-content:flex-start}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Gateway</h1><p>People who made a website account and linked Discord. Approve them to show them the Discord server invite and open the member area.</p></div>
+</div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<details class="gw-set" {% if not oauth_ready or not invite %}open{% endif %}>
+  <summary><b>Settings</b> {% if oauth_ready and invite %}<span class="pill approved">Ready</span>{% else %}<span class="pill pending">Needs setup</span>{% endif %}</summary>
+  <form method="post" action="/gateway-admin/settings">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Discord server invite link <span class="hint">only approved members see this</span></label>
+    <input type="text" name="invite" value="{{ invite }}" placeholder="https://discord.gg/yourcode">
+    <label>Discord OAuth2 Client ID</label>
+    <input type="text" name="client_id" value="{{ client_id }}" placeholder="From Developer Portal → your app → OAuth2">
+    <label>Discord OAuth2 Client Secret <span class="hint">{% if has_secret %}saved, leave empty to keep it{% else %}not saved yet{% endif %}</span></label>
+    <input type="password" name="client_secret" value="" autocomplete="off" placeholder="{{ '••••••••' if has_secret else 'Paste the client secret' }}">
+    <p class="hint">In the Discord Developer Portal, add this exact Redirect URL under OAuth2 → Redirects:<br><code>{{ redirect_uri }}</code></p>
+    <button class="btn primary">Save settings</button>
+  </form>
+</details>
+
+<div class="gw-tabs">
+  {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected')] %}
+  <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
+  {% endfor %}
+</div>
+
+<div class="gw-list">
+{% for r in rows %}
+  <div class="gw-card">
+    {% if r.discord_avatar %}<img src="{{ r.discord_avatar }}" alt="">{% else %}<div class="gw-ph"></div>{% endif %}
+    <div>
+      <div class="gw-name">{{ r.discord_name or '—' }} <span class="pill {{ r.status }}">{{ r.status }}</span></div>
+      <div class="gw-meta">
+        Website: <b>{{ r.username }}</b> · Discord ID <code>{{ r.discord_user_id }}</code><br>
+        IP <code>{{ r.ip_address or '—' }}</code> · 📍 {{ r.location or 'location unknown' }}{% if r.isp %} · {{ r.isp }}{% endif %}
+        {% if r.ip_address %} · <a href="/ip-locator?ip={{ r.ip_address }}">Locate</a>{% endif %}<br>
+        Linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}
+      </div>
+    </div>
+    <div class="gw-act">
+      {% if r.status != 'approved' %}
+      <form method="post" action="/gateway-admin/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="approve"><button class="btn ok">Approve</button></form>
+      {% endif %}
+      {% if r.status != 'rejected' %}
+      <form method="post" action="/gateway-admin/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="reject"><input type="text" name="note" placeholder="Reason (optional)"><button class="btn">Reject</button></form>
+      {% endif %}
+      {% if r.status != 'pending' %}
+      <form method="post" action="/gateway-admin/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="pending"><button class="btn">Move to waiting</button></form>
+      {% endif %}
+    </div>
+  </div>
+{% else %}
+  <p class="muted">Nobody here yet.</p>
+{% endfor %}
+</div>
+{% if tab == 'pending' and rows %}<script>setTimeout(function(){location.reload()},30000)</script>{% endif %}
+{% endblock %}

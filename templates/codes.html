@@ -44,49 +44,6 @@
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head"><div><h2>$yndicate redeem panel</h2><p>Post a Discord panel with a single <b>Redeem code</b> button. Members tap it, paste their code, and get access.</p></div><span class="badge">Discord</span></div>
-  <div class="panel-body">
-    {% if rpanel_ch %}<p class="muted small" style="margin:0 0 12px">Panel is live in channel <code>{{ rpanel_ch }}</code>.</p>{% endif %}
-    <p class="muted small" style="margin:0 0 12px">Enable Developer Mode in Discord, then right-click the channel and choose Copy ID.</p>
-    <form method="post" action="/codes/panel" style="display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:end">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="guild_id" value="{{ gid }}">
-      <label class="field" style="margin:0">Channel ID<input type="text" name="channel" value="{{ rpanel_ch }}" placeholder="Where to post the Redeem panel" inputmode="numeric" required></label>
-      <button class="btn primary">{{ 'Move panel' if rpanel_ch else 'Post panel' }}</button>
-      {% if rpanel_ch %}<button class="btn" formaction="/codes/panel/remove">Remove</button>{% endif %}
-    </form>
-  </div>
-</section>
-
-<section class="panel">
-  <div class="panel-head"><div><h2>Whop private-channel access on redeem</h2><p>After a valid one-time code is redeemed, automatically assign the configured role. Configure that role's channel permissions in Discord to allow access to your Whop/private channel.</p></div><span class="badge">Role gate</span></div>
-  <div class="panel-body">
-    {% if whop_access_role and whop_access_channel %}<p class="muted small">Saved role <code>{{ whop_access_role }}</code> · channel <code>{{ whop_access_channel }}</code></p>{% endif %}
-    <form method="post" action="/codes/whop-access/save" style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ gid }}">
-      <label class="field" style="margin:0">Access Role ID<input type="text" name="role_id" value="{{ whop_access_role }}" inputmode="numeric" pattern="[0-9]{15,22}" placeholder="Role ID to assign after redeem" required></label>
-      <label class="field" style="margin:0">Private Channel ID<input type="text" name="channel_id" value="{{ whop_access_channel }}" inputmode="numeric" pattern="[0-9]{15,22}" placeholder="Whop access channel" required></label>
-      <button class="btn primary">Save role gate</button>
-    </form>
-    <p class="muted small" style="margin:12px 0 0">The bot needs Manage Roles and its highest role must be above the configured access role. Set the channel's View Channel permission for this role. Saving IDs does not alter channel permissions automatically.</p>
-  </div>
-</section>
-
-<section class="panel">
-  <div class="panel-head"><div><h2>Redeem Logcat destination</h2><p>Choose where successful redeem notifications are posted. The same events are also saved in the website Logcat.</p></div><a class="btn" href="/redeem-logcat?guild_id={{ gid }}">Open Web Logcat</a></div>
-  <div class="panel-body">
-    <form method="post" action="/codes/log/save" style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="guild_id" value="{{ gid }}">
-      <label class="field" style="margin:0">Discord channel ID
-        <input type="text" name="channel" value="{{ redeem_log_ch }}" placeholder="Paste the channel ID" inputmode="numeric">
-      </label>
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="enabled" value="1" {{ "checked" if redeem_log_on else "" }}> Enable Discord Logcat</label>
-      <div style="grid-column:1/-1;display:flex;justify-content:flex-end"><button class="btn primary">Save Logcat settings</button></div>
-    </form>
-    <p class="muted small" style="margin:12px 0 0">The bot needs View Channel, Send Messages, and Embed Links permission. Turn off the checkbox to keep logs on the website only.</p>
-  </div>
-</section>
 
 <section class="panel print-codes-history">
   <div class="panel-head"><div><h2>Codes &amp; redeem history</h2><p>Unused codes can still be handed out. Used codes show who redeemed them, with their ID, time, and recorded IP address. A dash means no IP was captured.</p></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="badge">{{ counts.total }}</span><button class="btn" type="button" onclick="window.print()">Print history</button></div></div>

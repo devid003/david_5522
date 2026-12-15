@@ -493,41 +493,6 @@ def fmt_len(seconds: int) -> str:
     return f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s"
 
 
-async def post_claim_log(clip, username: str, uid: int, number: int, member_no: int) -> None:
-    """Live logcat in the channel the admin picked: who took which clip, with timestamps."""
-    import discord
-    import discord_bot
-    cid = int(db.get_setting("clipfinder_log_channel", "") or 0)
-    b = discord_bot.bot
-    if not cid or not b.is_ready():
-        return
-    ch = b.get_channel(cid)
-    if ch is None:
-        try:
-            ch = await b.fetch_channel(cid)
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            return
-    found = int(clip.found_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.found_at else 0
-    taken = int(clip.claimed_at.replace(tzinfo=dt.timezone.utc).timestamp()) if clip.claimed_at else 0
-    kind = "Short" if 0 < clip.seconds <= 60 else "Video"
-    e = discord.Embed(
-        title=f"\U0001f4e5 {clip.title[:200]}", url=clip.url, color=0x2FA37C,
-        description=(f"**{username}** picked this clip" + (f" (<@{uid}>)" if uid else "") +
-                     (f" <t:{taken}:R>." if taken else ".") + " It's theirs now and hidden from other members."))
-    e.add_field(name="Details", value=f"{kind} \u2022 {fmt_len(clip.seconds)} \u2022 {clip.views:,} views", inline=True)
-    e.add_field(name="Topic", value=clip.tag or "\u2014", inline=True)
-    e.add_field(name="Channel", value=clip.channel[:100] or "\u2014", inline=True)
-    e.add_field(name="Timeline", value=(f"Found <t:{found}:f>\n" if found else "") + (f"Picked <t:{taken}:f>" if taken else ""),
-                inline=False)
-    e.add_field(name="Counts", value=f"Picked in the last hour: {await asyncio.to_thread(claimed_last_hour)}\n"
-                                     f"All clips picked: {number:,}\n{username}'s clips: {member_no}", inline=False)
-    if clip.thumb:
-        e.set_thumbnail(url=clip.thumb)
-    e.set_footer(text="$yndicate clip log \u2022 Owner: David")
-    try:
-        await ch.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
-    except (discord.Forbidden, discord.HTTPException):
-        log.warning("Clip finder: could not post the claim log in %s", cid)
 
 
 
@@ -619,37 +584,6 @@ def set_role_note(aid: int, note: str) -> None:
             row.role_note = note[:200]
 
 
-async def set_role(uid: int, give: bool) -> str:
-    """Give or remove the clip-finder role in the configured server. Returns a short result."""
-    import discord
-    import discord_bot
-    gid = int(db.get_setting("clipfinder_role_guild", "") or 0)
-    rid = int(db.get_setting("clipfinder_role", "") or 0)
-    b = discord_bot.bot
-    if not (gid and rid):
-        return "no role set"
-    if not b.is_ready():
-        return "bot offline"
-    g = b.get_guild(gid)
-    role = g.get_role(rid) if g else None
-    if role is None:
-        return "role not found"
-    m = g.get_member(uid)
-    if m is None:
-        try:
-            m = await g.fetch_member(uid)
-        except (discord.NotFound, discord.HTTPException):
-            return "not in the server"
-    try:
-        if give:
-            await m.add_roles(role, reason="Clip finder access redeemed")
-        else:
-            await m.remove_roles(role, reason="Clip finder access removed")
-        return f"role {'given' if give else 'removed'}"
-    except discord.Forbidden:
-        return "bot can't manage that role (move the bot's role above it)"
-    except discord.HTTPException as ex:
-        return f"Discord error {ex.status}"
 
 
 

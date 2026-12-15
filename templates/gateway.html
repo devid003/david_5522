@@ -1,0 +1,60 @@
+{% extends "_auth_base.html" %}
+{% block title %}Gateway - {{ public_name }}{% endblock %}
+{% block body %}
+<style>
+.gw-step{display:flex;gap:12px;align-items:flex-start;padding:13px 0;border-top:1px solid var(--line)}
+.gw-step:first-of-type{border-top:0}
+.gw-ico{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;
+  background:rgba(255,255,255,.06);color:var(--muted)}
+.gw-step.done .gw-ico{background:rgba(60,207,122,.18);color:var(--ok)}
+.gw-step.now .gw-ico{background:rgba(88,101,242,.25);color:#c3c9ff}
+.gw-step.bad .gw-ico{background:rgba(255,128,128,.18);color:var(--bad)}
+.gw-step b{display:block;font-size:15px}
+.gw-step span{color:var(--muted);font-size:13.5px}
+.who{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
+.who img{width:32px;height:32px;border-radius:50%}
+a.btn{display:grid;place-items:center;text-decoration:none}
+.btn.ghost{background:transparent;border:1px solid var(--line2);box-shadow:none;color:var(--ink)}
+.flash{background:rgba(88,101,242,.12);border-color:rgba(88,101,242,.4);color:#d5daff}
+.logout{background:none;border:0;color:var(--faint);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
+</style>
+<h1>{% if status == 'approved' %}You're in{% elif status == 'rejected' %}Not approved{% else %}Almost there{% endif %}</h1>
+<p class="sub">Signed in as <b>{{ username }}</b>.</p>
+
+<div class="gw-step done"><div class="gw-ico">✓</div><div><b>Website account</b><span>Created.</span></div></div>
+
+<div class="gw-step {{ 'done' if linked else 'now' }}"><div class="gw-ico">{{ '✓' if linked else '2' }}</div><div style="flex:1">
+  <b>Link your Discord account</b>
+  {% if linked %}
+    <div class="who">{% if avatar %}<img src="{{ avatar }}" alt="">{% endif %}<div><div>{{ discord_name }}</div><span>ID {{ discord_id }}</span></div></div>
+    {% if status != 'approved' %}<span><a href="/gateway/discord/start" style="color:#aab4ff">Wrong account? Link a different one</a></span>{% endif %}
+  {% else %}
+    <span>So the owner knows who you are on Discord.</span>
+  {% endif %}
+</div></div>
+
+<div class="gw-step {{ 'done' if status == 'approved' else ('bad' if status == 'rejected' else ('now' if linked else '')) }}">
+  <div class="gw-ico">{{ '✓' if status == 'approved' else ('✕' if status == 'rejected' else '3') }}</div>
+  <div><b>Owner approval</b>
+  <span>{% if status == 'approved' %}Approved.{% elif status == 'rejected' %}The owner didn't approve this account.{% if note %} Reason: {{ note }}{% endif %}{% elif linked %}Waiting for the owner. This page updates by itself.{% else %}After you link Discord.{% endif %}</span></div>
+</div>
+
+<div class="gw-step {{ 'now' if status == 'approved' else '' }}"><div class="gw-ico">4</div><div><b>Join the Discord server</b>
+  <span>{% if status == 'approved' %}Use the button below.{% else %}The invite appears here once you're approved.{% endif %}</span></div></div>
+
+{% if not linked %}
+  {% if oauth_ready %}
+  <a class="btn" href="/gateway/discord/start">Link Discord account</a>
+  {% else %}
+  <p class="flash">Discord linking isn't set up yet. Please contact the owner.</p>
+  {% endif %}
+{% elif status == 'approved' %}
+  {% if invite %}<a class="btn" href="{{ invite }}" target="_blank" rel="noopener">Join the Discord server</a>{% else %}<p class="sub" style="margin-top:16px">The owner hasn't added the server invite yet. Check back soon.</p>{% endif %}
+  <a class="btn ghost" href="/watch">Open the member area</a>
+{% endif %}
+
+<form method="post" action="/members/logout" style="text-align:center;margin-top:16px">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="logout">Log out</button>
+</form>
+{% if linked and status == 'pending' %}<script>setTimeout(function(){location.reload()},20000)</script>{% endif %}
+{% endblock %}
