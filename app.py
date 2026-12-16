@@ -5306,6 +5306,10 @@ async def gateway_admin_linked_role(request):
     if resp:
         return resp
     token = str(form.get("bot_token", "")).strip()
+    if str(form.get("done_elsewhere", "")) == "1":
+        await run(db.set_setting, "gw_metadata_ok", "1")
+        flash(request, "Marked as registered. Now finish steps 2-5 below.")
+        return redirect("/gateway-admin")
     if not await run(gateway.oauth_ready):
         flash(request, "Save the Client ID and Client Secret first.")
         return redirect("/gateway-admin")

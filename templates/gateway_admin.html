@@ -55,6 +55,11 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="password" name="bot_token" autocomplete="off" placeholder="Bot token" style="max-width:360px">
         <button class="btn primary">Register</button>
+      </form>
+      <span class="hint">If Register says Discord is blocking this server (429), do it from your own computer instead (see the PowerShell command Claude gave you), then press:</span>
+      <form method="post" action="/gateway-admin/linked-role" style="margin:6px 0">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="done_elsewhere" value="1">
+        <button class="btn">I registered it on my computer</button>
       </form></li>
     <li><b>Developer Portal → General Information → Linked Roles Verification URL</b>: <code>{{ verify_url }}</code> → Save.</li>
     <li><b>Discord server → Server Settings → Roles → Create Role</b> (e.g. <i>Verified</i>) → <b>Links</b> tab → <b>Add requirement</b> → choose your app → <b>Approved by the owner</b>.</li>
