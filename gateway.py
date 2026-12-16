@@ -26,6 +26,7 @@ import os
 import secrets
 import urllib.error
 import urllib.parse
+import time
 import urllib.request
 
 from sqlalchemy import BigInteger, DateTime, Integer, String, func, select
@@ -41,6 +42,8 @@ DISCORD_API = "https://discord.com/api/v10"
 INVITE_KEY = "gw_invite_url"
 CLIENT_ID_KEY = "gw_client_id"
 CLIENT_SECRET_KEY = "gw_client_secret"
+PLATFORM_NAME = os.getenv("GATEWAY_PLATFORM_NAME", "Syndicate website")
+ROLE_KEY = "approved"            # the linked-role requirement Discord checks
 
 
 # ------------------------- database -------------------------
@@ -60,6 +63,150 @@ class GatewayRequest(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
     linked_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
     decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+
+class GatewayToken(db.Base):
+    """The member's Discord login, kept (encrypted) so the website can update their linked role
+    when the owner approves or rejects them later."""
+    __tablename__ = "gateway_tokens"
+    username: Mapped[str] = mapped_column(String(40), primary_key=True)
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    access: Mapped[str] = mapped_column(String(600), default="")
+    refresh: Mapped[str] = mapped_column(String(600), default="")
+    expires_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    synced: Mapped[str] = mapped_column(String(200), default="")   # last result of updating Discord
+
+
+_SEAL_KEY = hashlib.sha256(b"gw-token:" + (os.getenv("SECRET_KEY") or "dabid").encode()).digest()
+
+
+def _stream(nonce: bytes, n: int) -> bytes:
+    out = b""
+    i = 0
+    while len(out) < n:
+        out += hmac.new(_SEAL_KEY, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        i += 1
+    return out[:n]
+
+
+def _seal(text: str) -> str:
+    if not text:
+        return ""
+    import base64
+    nonce = secrets.token_bytes(12)
+    raw = text.encode()
+    ct = bytes(a ^ b for a, b in zip(raw, _stream(nonce, len(raw))))
+    tag = hmac.new(_SEAL_KEY, nonce + ct, hashlib.sha256).digest()[:12]
+    return base64.urlsafe_b64encode(nonce + tag + ct).decode()
+
+
+def _open(blob: str) -> str:
+    if not blob:
+        return ""
+    import base64
+    try:
+        d = base64.urlsafe_b64decode(blob.encode())
+        nonce, tag, ct = d[:12], d[12:24], d[24:]
+        if not hmac.compare_digest(tag, hmac.new(_SEAL_KEY, nonce + ct, hashlib.sha256).digest()[:12]):
+            return ""
+        return bytes(a ^ b for a, b in zip(ct, _stream(nonce, len(ct)))).decode()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def save_tokens(username: str, uid: int, tok: dict) -> None:
+    with db.Session.begin() as s:
+        row = s.get(GatewayToken, username) or GatewayToken(username=username)
+        row.discord_user_id = uid
+        row.access = _seal(tok.get("access_token", ""))
+        if tok.get("refresh_token"):
+            row.refresh = _seal(tok["refresh_token"])
+        row.expires_at = int(time.time()) + int(tok.get("expires_in") or 600) - 60
+        s.merge(row)
+
+
+def _set_synced(username: str, text: str) -> None:
+    with db.Session.begin() as s:
+        row = s.get(GatewayToken, username)
+        if row is not None:
+            row.synced = text[:200]
+
+
+def sync_state(username: str) -> str:
+    with db.Session() as s:
+        row = s.get(GatewayToken, username)
+        return row.synced if row else ""
+
+
+def _access_token(username: str) -> str:
+    with db.Session() as s:
+        row = s.get(GatewayToken, username)
+        if row is None:
+            return ""
+        access, refresh, exp, uid = _open(row.access), _open(row.refresh), row.expires_at, row.discord_user_id
+    if access and exp > time.time():
+        return access
+    if not refresh:
+        return ""
+    tok = _http_json(DISCORD_API + "/oauth2/token", data={
+        "client_id": client_id(), "client_secret": client_secret(),
+        "grant_type": "refresh_token", "refresh_token": refresh})
+    save_tokens(username, uid, tok)
+    return tok.get("access_token", "")
+
+
+def push_role(username: str, approved: bool) -> str:
+    """Tell Discord whether this member is approved. Their linked role follows it:
+    approved -> they can get the role and see the server; otherwise the role is taken away."""
+    try:
+        access = _access_token(username)
+        if not access:
+            msg = "Not synced: the member must press Link Discord again."
+            _set_synced(username, msg)
+            return msg
+        body = json.dumps({"platform_name": PLATFORM_NAME[:50],
+                           "platform_username": username[:100],
+                           "metadata": {ROLE_KEY: 1 if approved else 0}}).encode()
+        req = urllib.request.Request(f"{DISCORD_API}/users/@me/applications/{client_id()}/role-connection",
+                                     data=body, method="PUT", headers={
+                                         "Authorization": "Bearer " + access, "Content-Type": "application/json",
+                                         "User-Agent": "DabidGateway/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read(2000)
+        msg = "Synced to Discord: " + ("approved" if approved else "not approved")
+    except urllib.error.HTTPError as e:
+        msg = f"Discord sync failed ({e.code})."
+        if e.code == 401:
+            msg += " The member must press Link Discord again."
+    except Exception as e:  # noqa: BLE001
+        msg = f"Discord sync failed: {str(e)[:120]}"
+    log.info("Gateway sync %s: %s", username, msg)
+    _set_synced(username, msg)
+    return msg
+
+
+def register_metadata(bot_token: str) -> str:
+    """One time: tell Discord about the 'Approved by the owner' requirement for linked roles.
+    Discord only accepts this with the application's bot token (a single web request; no bot goes online)."""
+    body = json.dumps([{"type": 7, "key": ROLE_KEY, "name": "Approved by the owner",
+                        "description": "Approved on the website gateway"}]).encode()
+    req = urllib.request.Request(f"{DISCORD_API}/applications/{client_id()}/role-connections/metadata",
+                                 data=body, method="PUT", headers={
+                                     "Authorization": "Bot " + bot_token.strip(), "Content-Type": "application/json",
+                                     "User-Agent": "DabidGateway/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read(2000)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise RuntimeError("Discord didn't accept that bot token (401). Copy it again from the Bot page.")
+        raise RuntimeError(f"Discord answered {e.code}.")
+    db.set_setting("gw_metadata_ok", "1")
+    return "ok"
+
+
+def metadata_ready() -> bool:
+    return db.get_setting("gw_metadata_ok", "") == "1"
 
 
 def get(username: str):
@@ -189,7 +336,7 @@ def redirect_uri(site_url: str) -> str:
 # ------------------------- Discord OAuth2 -------------------------
 def authorize_url(site_url: str, state: str) -> str:
     q = urllib.parse.urlencode({
-        "client_id": client_id(), "response_type": "code", "scope": "identify",
+        "client_id": client_id(), "response_type": "code", "scope": "identify role_connections.write",
         "redirect_uri": redirect_uri(site_url), "state": state, "prompt": "consent",
     })
     return "https://discord.com/oauth2/authorize?" + q
@@ -212,7 +359,7 @@ def _http_json(url: str, data: dict | None = None, headers: dict | None = None) 
 
 
 def exchange_code(code: str, site_url: str) -> dict:
-    """Trade the OAuth code for the Discord user. Returns {id, name, avatar}."""
+    """Trade the OAuth code for the Discord user. Returns {id, name, avatar, token}."""
     tok = _http_json(DISCORD_API + "/oauth2/token", data={
         "client_id": client_id(), "client_secret": client_secret(), "grant_type": "authorization_code",
         "code": code, "redirect_uri": redirect_uri(site_url)})
@@ -228,7 +375,7 @@ def exchange_code(code: str, site_url: str) -> dict:
         name = f"{me['global_name']} (@{me['username']})"
     avatar = (f"https://cdn.discordapp.com/avatars/{uid}/{me['avatar']}.png?size=128"
               if me.get("avatar") else "")
-    return {"id": uid, "name": name[:200], "avatar": avatar}
+    return {"id": uid, "name": name[:200], "avatar": avatar, "token": tok}
 
 
 # ------------------------- IP location -------------------------

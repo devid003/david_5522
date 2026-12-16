@@ -83,7 +83,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -5082,6 +5082,8 @@ async def gateway_discord_callback(request):
         return redirect("/gateway")
     status = await run(gateway.save_link, username, uid, me["name"], me["avatar"], ip,
                        gateway.location_text(geo), str(geo.get("isp") or ""))
+    await run(gateway.save_tokens, username, uid, me.get("token") or {})
+    await run(gateway.push_role, username, status == "approved")
     if status == "approved":
         await run(gateway.grant_member_access, uid, me["name"])
     platform, browser, device, ua = _login_device_details(request)
@@ -5114,7 +5116,10 @@ async def gateway_admin_page(request):
         "tab": tab, "rows": await run(gateway.list_requests, tab, 500), "counts": await run(gateway.counts),
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
-        "redirect_uri": gateway.redirect_uri(_site_url(request)), "when": _gw_when})
+        "redirect_uri": gateway.redirect_uri(_site_url(request)), "when": _gw_when,
+        "verify_url": _site_url(request) + "/gateway",
+        "metadata_ready": await run(gateway.metadata_ready),
+        "sync": {r.username: await run(gateway.sync_state, r.username) for r in await run(gateway.list_requests, tab, 500)}})
 
 
 async def gateway_admin_settings(request):
@@ -5152,9 +5157,10 @@ async def gateway_admin_decide(request):
     if row is None:
         flash(request, "That request was not found.")
     else:
-        flash(request, {"approved": f"Approved {row.discord_name or username}. They can now see the invite link.",
+        sync = await run(gateway.push_role, username, status == "approved")
+        flash(request, {"approved": f"Approved {row.discord_name or username}.",
                         "rejected": f"Rejected {row.discord_name or username}.",
-                        "pending": f"Moved {row.discord_name or username} back to waiting."}[status])
+                        "pending": f"Moved {row.discord_name or username} back to waiting."}[status] + " " + sync)
     return redirect(f"/gateway-admin?s={'pending' if status != 'pending' else 'pending'}")
 
 
@@ -5292,6 +5298,50 @@ async def api_rawclips_take(request):
         return JSONResponse({"ok": False, "error": why}, status_code=409)
     await _record_member_activity(request, username, "rawclip_take_skill", "/api/rawclips/take", clip.title[:120])
     return JSONResponse({"ok": True, "clip": _clip_json(clip)})
+
+
+async def gateway_admin_linked_role(request):
+    """One time: register the 'Approved by the owner' linked-role requirement with Discord."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    token = str(form.get("bot_token", "")).strip()
+    if not await run(gateway.oauth_ready):
+        flash(request, "Save the Client ID and Client Secret first.")
+        return redirect("/gateway-admin")
+    if not token:
+        flash(request, "Paste the bot token from the Developer Portal → Bot page.")
+        return redirect("/gateway-admin")
+    try:
+        await run(gateway.register_metadata, token)
+    except Exception as ex:  # noqa: BLE001
+        flash(request, f"Couldn't set up the linked role: {str(ex)[:160]}")
+        return redirect("/gateway-admin")
+    flash(request, "Linked role requirement saved in Discord. The token was not stored. Now finish steps 3-5 below.")
+    return redirect("/gateway-admin")
+
+
+_BLACK = HTMLResponse('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+                      '<meta name="robots" content="noindex"><title></title></head>'
+                      '<body style="margin:0;background:#000;min-height:100vh"></body></html>', status_code=403)
+
+
+class GatewayBlackScreen(BaseHTTPMiddleware):
+    """Anyone who reaches a member page without passing the gateway (no Discord link, not approved,
+    or rejected) only gets a black screen. The gateway page itself and logging in stay open."""
+    OPEN = {"/gateway", "/members/login", "/members/logout", "/members/reset-password", "/join", "/manifest.webmanifest"}
+
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if _is_member_path(path) and path not in self.OPEN and not path.startswith("/gateway/"):
+            user = request.session.get("member")
+            if user and not authed(request):
+                why = await _member_access(str(user))
+                if why in _GW_REASONS:
+                    if path.startswith("/watch/api") or request.headers.get("accept", "").startswith("application/json"):
+                        return JSONResponse({"ok": False}, status_code=403)
+                    return HTMLResponse(_BLACK.body, status_code=403)
+        return await call_next(request)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -5469,6 +5519,7 @@ app = Starlette(
         Route("/gateway-admin", gateway_admin_page),
         Route("/gateway-admin/settings", gateway_admin_settings, methods=["POST"]),
         Route("/gateway-admin/decide", gateway_admin_decide, methods=["POST"]),
+        Route("/gateway-admin/linked-role", gateway_admin_linked_role, methods=["POST"]),
         Route("/watch/upload-times", member_times_page),
         Route("/a/{token}", activity_page),
         Route("/watch/clips/skill-key", member_clip_skill_key, methods=["POST"]),
@@ -5554,7 +5605,8 @@ app = Starlette(
     # Session first (outermost) so the gates below can see who is logged in.
     middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
-                Middleware(DiscordBanWebsiteGate)],   # banned Discord members lose website access
+                Middleware(DiscordBanWebsiteGate),
+                Middleware(GatewayBlackScreen)],     # not through the gateway -> black screen   # banned Discord members lose website access
     lifespan=lifespan,
 )
 

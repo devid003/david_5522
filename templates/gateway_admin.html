@@ -46,6 +46,24 @@
   </form>
 </details>
 
+<details class="gw-set" {% if not metadata_ready %}open{% endif %}>
+  <summary><b>Lock the Discord server (Linked Role)</b> {% if metadata_ready %}<span class="pill approved">Step 1 done</span>{% else %}<span class="pill pending">Not set up — anyone with an invite gets in</span>{% endif %}</summary>
+  <p class="hint">Without a bot, Discord itself hides the server from people you haven't approved: they only see an empty, black server. The website tells Discord who is approved.</p>
+  <ol style="line-height:1.8;padding-left:18px;margin:10px 0">
+    <li><b>Register the requirement (once).</b> Developer Portal → your app → <b>Bot</b> → Reset Token → copy. Paste it here. It's used for this one request and <u>not saved</u>; no bot goes online.
+      <form method="post" action="/gateway-admin/linked-role" class="row" style="gap:8px;margin:6px 0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="password" name="bot_token" autocomplete="off" placeholder="Bot token" style="max-width:360px">
+        <button class="btn primary">Register</button>
+      </form></li>
+    <li><b>Developer Portal → General Information → Linked Roles Verification URL</b>: <code>{{ verify_url }}</code> → Save.</li>
+    <li><b>Discord server → Server Settings → Roles → Create Role</b> (e.g. <i>Verified</i>) → <b>Links</b> tab → <b>Add requirement</b> → choose your app → <b>Approved by the owner</b>.</li>
+    <li><b>Hide everything from everyone else:</b> Roles → <b>@everyone</b> → turn <b>off</b> "View Channels". Then on the <i>Verified</i> role turn <b>on</b> "View Channels". Check that no channel gives @everyone access by itself.</li>
+    <li>Optional: keep one channel like <i>#start-here</i> visible to @everyone that says "Go to {{ verify_url }} to get in".</li>
+  </ol>
+  <p class="hint">Approving here turns the requirement on for that member; rejecting or moving back to waiting turns it off and Discord removes the role. Members who were already in the server lose access until they link and are approved.</p>
+</details>
+
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
@@ -62,7 +80,7 @@
         Website: <b>{{ r.username }}</b> · Discord ID <code>{{ r.discord_user_id }}</code><br>
         IP <code>{{ r.ip_address or '—' }}</code> · 📍 {{ r.location or 'location unknown' }}{% if r.isp %} · {{ r.isp }}{% endif %}
         {% if r.ip_address %} · <a href="/ip-locator?ip={{ r.ip_address }}">Locate</a>{% endif %}<br>
-        Linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}
+        Linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}{% if sync.get(r.username) %}<br>🔗 {{ sync[r.username] }}{% endif %}
       </div>
     </div>
     <div class="gw-act">

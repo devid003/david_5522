@@ -49,7 +49,8 @@ a.btn{display:grid;place-items:center;text-decoration:none}
   <p class="flash">Discord linking isn't set up yet. Please contact the owner.</p>
   {% endif %}
 {% elif status == 'approved' %}
-  {% if invite %}<a class="btn" href="{{ invite }}" target="_blank" rel="noopener">Join the Discord server</a>{% else %}<p class="sub" style="margin-top:16px">The owner hasn't added the server invite yet. Check back soon.</p>{% endif %}
+  {% if invite %}<a class="btn" href="{{ invite }}" target="_blank" rel="noopener">Join the Discord server</a>
+  <p class="sub" style="margin-top:12px;font-size:13px">In the server, tap the <b>server name</b> → <b>Linked Roles</b> → pick the role → <b>Finish</b>. Until you do, the server looks empty.</p>{% else %}<p class="sub" style="margin-top:16px">The owner hasn't added the server invite yet. Check back soon.</p>{% endif %}
   <a class="btn ghost" href="/watch">Open the member area</a>
 {% endif %}
 
