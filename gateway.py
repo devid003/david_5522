@@ -170,7 +170,7 @@ def push_role(username: str, approved: bool) -> str:
         req = urllib.request.Request(f"{DISCORD_API}/users/@me/applications/{client_id()}/role-connection",
                                      data=body, method="PUT", headers={
                                          "Authorization": "Bearer " + access, "Content-Type": "application/json",
-                                         "User-Agent": "DabidGateway/1.0"})
+                                         "User-Agent": "DiscordBot (https://github.com/devid003/david_5522, 1.1)"})
         with urllib.request.urlopen(req, timeout=15) as r:
             r.read(2000)
         msg = "Synced to Discord: " + ("approved" if approved else "not approved")
@@ -185,22 +185,52 @@ def push_role(username: str, approved: bool) -> str:
     return msg
 
 
+def _token_app_id(bot_token: str) -> str:
+    """A bot token starts with the application ID in base64."""
+    import base64
+    first = bot_token.split(".")[0]
+    try:
+        return base64.b64decode(first + "=" * (-len(first) % 4)).decode()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def register_metadata(bot_token: str) -> str:
     """One time: tell Discord about the 'Approved by the owner' requirement for linked roles.
     Discord only accepts this with the application's bot token (a single web request; no bot goes online)."""
+    bot_token = bot_token.strip().strip('"').strip("'")
+    if bot_token.lower().startswith("bot "):
+        bot_token = bot_token[4:].strip()
+    if bot_token.count(".") != 2:
+        raise RuntimeError("That doesn't look like a bot token. Copy it from Developer Portal → Bot → Reset Token.")
+    app_id = _token_app_id(bot_token)
+    if app_id and app_id.isdigit() and client_id() and app_id != client_id():
+        raise RuntimeError(f"That bot token belongs to a different app ({app_id}) than the Client ID saved here "
+                           f"({client_id()}). Use the token and Client ID of the same app.")
     body = json.dumps([{"type": 7, "key": ROLE_KEY, "name": "Approved by the owner",
                         "description": "Approved on the website gateway"}]).encode()
     req = urllib.request.Request(f"{DISCORD_API}/applications/{client_id()}/role-connections/metadata",
                                  data=body, method="PUT", headers={
-                                     "Authorization": "Bot " + bot_token.strip(), "Content-Type": "application/json",
-                                     "User-Agent": "DabidGateway/1.0"})
+                                     "Authorization": "Bot " + bot_token, "Content-Type": "application/json",
+                                     "User-Agent": "DiscordBot (https://github.com/devid003/david_5522, 1.1)"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:
             r.read(2000)
     except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(400).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            detail = ""
+        log.warning("Linked role metadata failed %s: %s", e.code, detail[:300])
         if e.code == 401:
-            raise RuntimeError("Discord didn't accept that bot token (401). Copy it again from the Bot page.")
-        raise RuntimeError(f"Discord answered {e.code}.")
+            raise RuntimeError("Discord didn't accept that bot token (401). Reset it on the Bot page and paste the new one.")
+        if e.code == 429:
+            raise RuntimeError("Discord is still blocking this server for a while (429). Try again in 30-60 minutes.")
+        if e.code in (403, 429) and ("1015" in detail or "cloudflare" in detail.lower()):
+            raise RuntimeError("Discord's firewall blocked this server's IP for now. Try again in 30-60 minutes.")
+        raise RuntimeError(f"Discord answered {e.code}: {detail[:160]}")
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"Couldn't reach Discord ({type(e).__name__}). Try again.")
     db.set_setting("gw_metadata_ok", "1")
     return "ok"
 
@@ -344,7 +374,7 @@ def authorize_url(site_url: str, state: str) -> str:
 
 def _http_json(url: str, data: dict | None = None, headers: dict | None = None) -> dict:
     body = urllib.parse.urlencode(data).encode() if data is not None else None
-    h = {"User-Agent": "DabidGateway/1.0", "Accept": "application/json"}
+    h = {"User-Agent": "DiscordBot (https://github.com/devid003/david_5522, 1.1)", "Accept": "application/json"}
     h.update(headers or {})
     if body is not None:
         h["Content-Type"] = "application/x-www-form-urlencoded"
