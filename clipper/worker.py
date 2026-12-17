@@ -127,10 +127,15 @@ def download(job, kind, url):
 
 
 def transcribe(src, lang):
-    sh("ffmpeg", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "audio.wav")
+    # Decode the audio with ffmpeg ourselves (16 kHz mono float) and hand Whisper the samples,
+    # so it never needs PyAV to open the file (newer PyAV broke faster-whisper's open()).
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    audio = np.frombuffer(raw, dtype=np.float32).copy()
     from faster_whisper import WhisperModel
     model = WhisperModel("small", device="cpu", compute_type="int8")
-    segs, info = model.transcribe("audio.wav", language=None if lang in ("", "auto") else lang,
+    segs, info = model.transcribe(audio, language=None if lang in ("", "auto") else lang,
                                   word_timestamps=True, vad_filter=True)
     out = []
     for s in segs:
