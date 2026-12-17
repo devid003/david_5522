@@ -54,10 +54,9 @@ class ClipJob(Base):
 
 # ---------- settings ----------
 def neon_url() -> str:
-    u = os.getenv("NEON_DATABASE_URL") or db.get_setting("clip_neon_url", "")
-    if u.startswith("postgres://"):
-        u = "postgresql://" + u[len("postgres://"):]
-    return u
+    """The clip database new jobs go to (first one on the Databases page that isn't full)."""
+    import databases
+    return databases.active_clip_url()
 
 
 def gh_token() -> str:
@@ -78,7 +77,7 @@ def secret() -> str:
 
 def ready() -> tuple[bool, str]:
     if not neon_url():
-        return False, "Neon database URL not set"
+        return False, "No clip database (add one on the Databases page)"
     if not gh_token():
         return False, "GitHub token not set"
     if not apikeys.get("gemini"):
@@ -86,98 +85,141 @@ def ready() -> tuple[bool, str]:
     return True, ""
 
 
-# ---------- Neon ----------
-_ENG = {"url": None, "eng": None, "S": None}
+# ---------- clip databases (one or many) ----------
+_MADE: dict = {}
+_WHERE: dict = {}          # job id -> database url
 
 
-def _session():
-    url = neon_url()
+def _session(url: str | None = None):
+    import databases
+    url = url or neon_url()
     if not url:
-        raise RuntimeError("Neon database URL not set")
-    if _ENG["url"] != url:
-        eng_url = url
-        if eng_url.startswith("postgresql://"):       # newer SQLAlchemy defaults to psycopg 3; we ship psycopg2
-            eng_url = "postgresql+psycopg2://" + eng_url[len("postgresql://"):]
-        eng = create_engine(eng_url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_recycle=240,
-                            connect_args={"sslmode": "require"} if url.startswith("postgresql") and "sslmode" not in url else {})
+        raise RuntimeError("No clip database")
+    if url not in _MADE:
+        eng = databases.engine(url)
         Base.metadata.create_all(eng)
-        _ENG.update(url=url, eng=eng, S=sessionmaker(eng, expire_on_commit=False))
-    return _ENG["S"]
+        _MADE[url] = sessionmaker(eng, expire_on_commit=False)
+    return _MADE[url]
+
+
+def _urls() -> list:
+    import databases
+    return databases.clip_urls()
 
 
 def _now():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def test_neon() -> tuple[bool, str]:
-    try:
-        S = _session()
-        with S() as s:
-            n = len(list(s.scalars(select(ClipJob.id).limit(1))))
-        return True, f"Connected (table ready{', has jobs' if n else ''})"
-    except Exception as e:  # noqa: BLE001
-        return False, f"{type(e).__name__}: {str(e)[:200]}"
-
-
-def create_job(user, discord_id, kind, url, filename, opts) -> str:
-    jid = uuid.uuid4().hex[:16]
-    S = _session()
-    with S.begin() as s:
-        s.add(ClipJob(id=jid, username=user, discord_id=str(discord_id or ""), source_type=kind, source_url=url or "",
-                      filename=(filename or "")[:200], options=json.dumps(opts), status="queued", progress=1,
-                      message="Waiting for the clip server…", created_at=_now(), updated_at=_now()))
-    return jid
-
-
-def get(jid):
-    def q():
-        with _session()() as s:
-            return s.get(ClipJob, jid)
-    return _retry(q)
-
-
-def set_status(jid, **f):
-    f["updated_at"] = _now()
-    with _session().begin() as s:
-        j = s.get(ClipJob, jid)
-        if j:
-            for k, v in f.items():
-                setattr(j, k, v)
-
-
 def _retry(fn):
-    """Neon sleeps after 5 idle minutes; the first query after that can fail. Try again before giving up."""
+    """Free databases sleep when idle; the first query after that can fail. Try again before giving up."""
+    import databases
     for i in range(3):
         try:
             return fn()
         except Exception as e:  # noqa: BLE001
             if i == 2:
                 raise
-            log.warning("Neon query failed (%s), retrying", type(e).__name__)
-            if _ENG["eng"] is not None:
-                _ENG["eng"].dispose()
+            log.warning("clip database query failed (%s), retrying", type(e).__name__)
+            for eng in databases._ENGINES.values():
+                eng.dispose()
             time.sleep(1.5 * (i + 1))
 
 
-def jobs_of(user, limit=20):
+def _each(fn) -> list:
+    """Run fn(session) on every clip database and join the results (a database that's down is skipped)."""
+    out, errors = [], 0
+    urls = _urls()
+    for url in urls:
+        try:
+            def q(u=url):
+                with _session(u)() as s:
+                    return fn(s, u)
+            out.extend(_retry(q))
+        except Exception as e:  # noqa: BLE001
+            errors += 1
+            log.warning("clip database skipped: %s", e)
+    if urls and errors == len(urls):
+        raise RuntimeError("no clip database answered")
+    return out
+
+
+def test_neon() -> tuple[bool, str]:
+    import databases
+    es = [e for e in databases.entries() if e.get("use", "clips") == "clips"]
+    if not es:
+        return False, "No clip database"
+    bad = [e["name"] for e in es if not databases.test(e["url"])[0]]
+    for e in es:
+        if e["name"] not in bad:
+            _session(e["url"])
+    return (not bad), (f"{len(es) - len(bad)}/{len(es)} database(s) connected" + (f" · down: {', '.join(bad)}" if bad else ""))
+
+
+def create_job(user, discord_id, kind, url, filename, opts) -> str:
+    jid = uuid.uuid4().hex[:16]
+    dburl = neon_url()
+    with _session(dburl).begin() as s:
+        s.add(ClipJob(id=jid, username=user, discord_id=str(discord_id or ""), source_type=kind, source_url=url or "",
+                      filename=(filename or "")[:200], options=json.dumps(opts), status="queued", progress=1,
+                      message="Waiting for the clip server…", created_at=_now(), updated_at=_now()))
+    _WHERE[jid] = dburl
+    return jid
+
+
+def url_of(jid) -> str:
+    """Which database holds this job."""
+    if jid in _WHERE:
+        return _WHERE[jid]
+    for u in _urls():
+        try:
+            def q(u=u):
+                with _session(u)() as s:
+                    return s.get(ClipJob, jid)
+            if _retry(q):
+                _WHERE[jid] = u
+                return u
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+def get(jid):
+    u = url_of(jid)
+    if not u:
+        return None
     def q():
-        with _session()() as s:
-            return list(s.scalars(select(ClipJob).where(ClipJob.username == user).order_by(ClipJob.created_at.desc()).limit(limit)))
+        with _session(u)() as s:
+            return s.get(ClipJob, jid)
     return _retry(q)
+
+
+def set_status(jid, **f):
+    f["updated_at"] = _now()
+    u = url_of(jid)
+    if not u:
+        return
+    with _session(u).begin() as s:
+        j = s.get(ClipJob, jid)
+        if j:
+            for k, v in f.items():
+                setattr(j, k, v)
+
+
+def jobs_of(user, limit=20):
+    rows = _each(lambda s, u: list(s.scalars(select(ClipJob).where(ClipJob.username == user)
+                                             .order_by(ClipJob.created_at.desc()).limit(limit))))
+    return sorted(rows, key=lambda j: j.created_at or "", reverse=True)[:limit]
 
 
 def used_today(user) -> int:
     day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    with _session()() as s:
-        return len([j for j in s.scalars(select(ClipJob).where(ClipJob.username == user))
-                    if (j.created_at or "").startswith(day) and j.status != "failed"])
+    return len([j for j in jobs_of(user, 200) if (j.created_at or "").startswith(day) and j.status != "failed"])
 
 
 def recent(limit=40):
-    def q():
-        with _session()() as s:
-            return list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit)))
-    return _retry(q)
+    rows = _each(lambda s, u: list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit))))
+    return sorted(rows, key=lambda j: j.created_at or "", reverse=True)[:limit]
 
 
 def as_dict(j) -> dict:

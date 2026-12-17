@@ -37,6 +37,7 @@ import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
+import databases  # the owner's databases (Neon, Supabase, ...) with how full each one is
 import autoclipper  # free auto clipper: Render + Neon + GitHub Actions worker + Discord DM
 import namehist  # Discord name history per member (catches name-changers)
 import promptmeta  # noqa: E402  (prompt origin: original / leaked from someone)
@@ -1289,6 +1290,14 @@ def _overview_health() -> list:
                         f"Last jobs failing: {len(bad)}/{len(last)}" if bad else "Ready (Neon + GitHub)"))
         except Exception as e:  # noqa: BLE001
             out.append(("Auto clipper", "down", f"Neon not reachable ({type(e).__name__})"))
+    try:
+        dbl = [databases.main_db()] + databases.entries()
+        for e in dbl:
+            st = databases.status(e)
+            out.append((f"DB · {e['name']}", st["state"] if st["state"] != "full" else "down",
+                        f"{st['used_mb']} / {st['limit_mb']} MB ({st['pct']}%) · {st['why']}" if st["state"] != "down" else st["why"]))
+    except Exception as e:  # noqa: BLE001
+        log.warning("db health failed: %s", e)
     out.append(("Gateway login (Discord)", "ok" if gateway.oauth_ready() else "down",
                 "Discord link works" if gateway.oauth_ready() else "Client ID/Secret missing"))
     maint = db.get_setting("site_maintenance", "0") == "1"
@@ -6117,7 +6126,9 @@ def _clip_ok(request) -> bool:
 async def clipper_config(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    return JSONResponse({"neon_url": await run(autoclipper.neon_url), "gemini_key": await run(apikeys.get, "gemini"),
+    jid = request.query_params.get("job", "")[:32]
+    url = (await run(autoclipper.url_of, jid) if jid else "") or await run(autoclipper.neon_url)
+    return JSONResponse({"neon_url": url, "gemini_key": await run(apikeys.get, "gemini"),
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
@@ -6347,7 +6358,10 @@ async def clipper_admin_save(request):
         if not neon.startswith(("postgres://", "postgresql://")):
             flash(request, "The Neon URL should start with postgresql://")
             return redirect("/clipper-admin")
-        await run(db.set_setting, "clip_neon_url", neon)
+        err = await run(databases.add, "Neon (Auto clipper)", "neon", neon, "", "clips")
+        if err and "already" not in err:
+            flash(request, err)
+            return redirect("/clipper-admin")
     tok = str(form.get("gh_token", "")).strip()
     if tok:
         await run(db.set_setting, "clip_gh_token", tok)
@@ -6359,6 +6373,50 @@ async def clipper_admin_save(request):
     request.session["clip_test"] = {"neon": n, "github": g}
     flash(request, "✅ Saved. Connection test results are below.")
     return redirect("/clipper-admin")
+
+
+# ---------- Databases page ----------
+async def databases_page(request):
+    if not authed(request):
+        return redirect("/login")
+    fresh = request.query_params.get("refresh") == "1"
+    rows = []
+    main = await run(databases.main_db)
+    rows.append({**main, "s": await run(databases.status, main, fresh), "main": True})
+    for e in await run(databases.entries):
+        rows.append({**e, "s": await run(databases.status, e, fresh), "main": False})
+    for r in rows:
+        r["safe_url"] = _mask_url(r["url"]) if r["url"].startswith("postgres") else r["url"][:60]
+    active = await run(databases.active_clip_url)
+    return templates.TemplateResponse(request=request, name="databases.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "rows": rows, "active": active,
+        "providers": databases.PROVIDERS, "recommended": databases.RECOMMENDED, "uses": databases.USES})
+
+
+async def databases_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    act = form.get("action", "")
+    if act == "add":
+        err = await run(databases.add, str(form.get("name", "")), str(form.get("provider", "other")),
+                        str(form.get("url", "")), str(form.get("limit_mb", "")), str(form.get("use", "clips")))
+        flash(request, err or "✅ Database added and connected.")
+    elif act == "remove":
+        await run(databases.remove, str(form.get("id", "")))
+        flash(request, "Database removed from the list (nothing inside it was deleted).")
+    elif act == "edit":
+        did = str(form.get("id", ""))
+        lim = str(form.get("limit_mb", "")).strip()
+        if did == "main":
+            if lim.isdigit():
+                await run(db.set_setting, "main_db_limit_mb", lim)
+        else:
+            await run(databases.update, did, limit_mb=int(lim) if lim.isdigit() else None,
+                      use=str(form.get("use")) if form.get("use") in databases.USES else None,
+                      name=str(form.get("name", "")).strip()[:60] or None)
+        flash(request, "Saved.")
+    return redirect("/databases?refresh=1")
 
 
 _SKILL_JOBS: dict = {}
@@ -6743,6 +6801,8 @@ app = Starlette(
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),
+        Route("/databases", databases_page),
+        Route("/databases", databases_save, methods=["POST"]),
         Route("/clipper-admin", clipper_admin_page),
         Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),

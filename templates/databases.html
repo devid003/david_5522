@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Databases{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Databases</h1><p>Add as many free databases as you need. Each one shows how full it is. Auto clip saves new jobs in the first clip database that isn't full, and reads from all of them, so nothing stops when one fills up.</p></div>
+  <a class="btn" href="/databases?refresh=1">Refresh</a></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">Your databases ({{ rows|length }})</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px">
+  {% for r in rows %}
+    {% set st = r.s.state %}{% set col = {'ok':'#3ccf7a','warn':'#f5b54a','full':'#ef4b5f','down':'#ef4b5f'}[st] %}
+    <div style="border:1px solid {{ col }}55;background:{{ col }}10;border-radius:12px;padding:12px">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:700">
+        <span style="width:9px;height:9px;border-radius:50%;background:{{ col }}"></span>{{ r.name }}
+        <span style="margin-left:auto;font-size:11px;font-weight:800;color:{{ col }}">{{ {'ok':'OKAY','warn':'WARNING','full':'FULL','down':'DOWN'}[st] }}</span></div>
+      <div class="muted small" style="margin-top:3px">{{ providers.get(r.provider, (r.provider|capitalize, 0))[0] }} · {{ 'Website data' if r.main else uses.get(r.use, r.use) }}{% if r.url == active %} · <b style="color:#8ea0ff">new clip jobs go here</b>{% endif %}</div>
+      {% if st != 'down' %}
+      <div style="height:8px;border-radius:99px;background:#ffffff14;overflow:hidden;margin:9px 0 4px"><i style="display:block;height:100%;width:{{ [r.s.pct,100]|min }}%;background:{{ col }}"></i></div>
+      <div class="small">{{ r.s.used_mb }} MB of {{ r.s.limit_mb }} MB used ({{ r.s.pct }}%)</div>
+      {% endif %}
+      <div class="muted small" style="margin-top:3px">{{ r.s.why }}</div>
+      <div class="muted small" style="margin-top:3px;word-break:break-all"><code>{{ r.safe_url }}</code></div>
+      <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Edit</summary>
+        <form method="post" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="{{ r.id }}">
+          {% if not r.main %}<label class="muted small">Name<br><input name="name" value="{{ r.name }}" style="width:150px"></label>
+          <label class="muted small">Use<br><select name="use">{% for k, v in uses.items() %}<option value="{{ k }}" {{ 'selected' if r.use == k }}>{{ v }}</option>{% endfor %}</select></label>{% endif %}
+          <label class="muted small">Free limit (MB)<br><input name="limit_mb" value="{{ r.s.limit_mb }}" style="width:90px"></label>
+          <button class="btn">Save</button></form>
+        {% if not r.main %}<form method="post" style="margin-top:6px" onsubmit="return confirm('Remove this database from the list? Its data is not deleted, but clip jobs saved there will stop showing.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="{{ r.id }}"><button class="btn">Remove</button></form>{% endif %}
+      </details>
+    </div>
+  {% endfor %}
+  </div>
+  <p class="muted small" style="margin:10px 0 0">OKAY = under 80% · WARNING = 80-99%, add another database soon · FULL = 100%, new data goes to the next database · DOWN = can't connect.</p>
+</section>
+
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">➕ Add database</h2>
+  <form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+    <label class="muted small">Provider<br><select name="provider" id="dbprov" onchange="var l={{ providers|tojson }};document.getElementById('dblim').placeholder=l[this.value][1]+' MB'">{% for k, v in providers.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></label>
+    <label class="muted small">Name<br><input name="name" placeholder="e.g. Neon 2" style="width:140px"></label>
+    <label class="muted small" style="flex:1;min-width:260px">Connection link<br><input name="url" type="text" required placeholder="postgresql://user:password@host/db?sslmode=require" style="width:100%" autocomplete="off" spellcheck="false"></label>
+    <label class="muted small">Free limit (MB)<br><input name="limit_mb" id="dblim" placeholder="1024 MB" style="width:100px"></label>
+    <label class="muted small">Use<br><select name="use">{% for k, v in uses.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <button class="btn primary">Add database</button>
+  </form>
+  <p class="muted small" style="margin:8px 0 0">The link is tested before it's saved. Only Postgres databases work here. Don't paste the link in chats; only here.</p>
+</section>
+
+<section class="panel" style="padding:16px">
+  <h2 style="margin:0 0 10px;font-size:16px">⭐ Recommended free databases</h2>
+  {% for name, url, why in recommended %}
+  <div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid #ffffff12">
+    <b style="min-width:130px">{{ name }}</b><span class="small" style="flex:1">{{ why }}</span><a class="btn" href="{{ url }}" target="_blank" rel="noopener">Open</a></div>
+  {% endfor %}
+  <p class="muted small" style="margin:8px 0 0">Tip: with Neon you can make up to 100 free projects. When one gets to WARNING, make a new project and add its link here.</p>
+</section>
+{% endblock %}

@@ -35,9 +35,12 @@ def site(path, data=None, timeout=60):
 CFG = {}
 
 
+JOB = {"id": ""}
+
+
 def config():
     if not CFG:
-        CFG.update(site("/bridge/clipper/config"))
+        CFG.update(site("/bridge/clipper/config?job=" + JOB["id"]))
         for v in (CFG.get("neon_url"), CFG.get("gemini_key")):
             if v:
                 print(f"::add-mask::{v}")
@@ -306,6 +309,7 @@ def run(job):
 
 def main():
     action, job = sys.argv[1], sys.argv[2]
+    JOB["id"] = job
     if action == "run":
         try:
             run(job)
