@@ -1004,19 +1004,22 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 <script>
 (function(){
   var MSG=["If the website is slow when requesting, there may be a DDoS attack or a server outage. Please wait a few minutes and refresh."];
-  var KEY='sysAlertAt', EVERY=2*60*1000;
+  // PC: every 2 minutes. Phone / tablet: every 10 minutes and shown a bit shorter (small screens, it covers more).
+  var MOBILE=(window.matchMedia && matchMedia('(pointer:coarse)').matches) || /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent)
+    || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  var KEY='sysAlertAt', EVERY=(MOBILE?10:2)*60*1000, SHOW_MS=MOBILE?10000:15000;
   var box=document.getElementById('sys-alert'), t=null, showing=false;
   function lastShown(){ try{ return +localStorage.getItem(KEY)||0; }catch(e){ return 0; } }
   function hide(){ clearTimeout(t); box.classList.remove('show'); box.classList.add('hide');
     setTimeout(function(){ box.classList.remove('hide'); box.style.display='none'; showing=false; },460); }
   function show(){ if(showing) return; showing=true;
     document.getElementById('sys-alert-text').textContent=MSG[0];
-    box.classList.remove('hide'); box.style.display=''; void box.offsetWidth; box.classList.add('show');
+    box.classList.remove('hide'); box.style.display=''; var bb=box.querySelector('.bar'); if(bb) bb.style.animationDuration=(SHOW_MS/1000)+'s'; void box.offsetWidth; box.classList.add('show');
     try{ localStorage.setItem(KEY,String(Date.now())); }catch(e){}
-    t=setTimeout(hide,15000); }
+    t=setTimeout(hide,SHOW_MS); }
   document.getElementById('sys-alert-x').onclick=hide;
   var force=/[?&]alert=1/.test(location.search);
-  // every 2 minutes, also while the page stays open (checked every 10 s)
+  // also while the page stays open (checked every 10 s)
   function check(){ if(force || Date.now()-lastShown()>=EVERY){ force=false; show(); } }
   setTimeout(check,2500); setInterval(check,10000);
 })();
