@@ -50,6 +50,26 @@
 {% endfor %}
 </div>
 
+<section class="panel" style="padding:16px;margin-bottom:16px">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+    <h2 style="margin:0;font-size:16px">👥 All members ({{ all_members|length }})</h2>
+    <input type="search" placeholder="Search name, Discord ID, IP, device…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#allm tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})" style="margin-left:auto;min-width:240px">
+  </div>
+  <div style="max-height:460px;overflow:auto">
+  <table id="allm" style="width:100%;border-collapse:collapse;font-size:13.5px">
+    <tr style="text-align:left;opacity:.7;position:sticky;top:0;background:var(--panel,#111725)"><th style="padding:6px 4px">Website</th><th>Discord</th><th>ID</th><th>Status</th><th>IP / location</th><th>Device</th><th>Joined</th></tr>
+    {% for m in all_members %}
+    <tr data-q="{{ (m.username ~ ' ' ~ m.discord ~ ' ' ~ m.discord_id ~ ' ' ~ m.ip ~ ' ' ~ m.location ~ ' ' ~ m.device)|lower }}" style="border-top:1px solid #ffffff12">
+      <td style="padding:6px 4px"><b>{{ m.username }}</b>{% if not m.active %} <span class="muted small">(off)</span>{% endif %}</td>
+      <td>{% if m.discord_id %}<a href="/gateway-admin/lookup?id={{ m.discord_id }}">{{ m.discord or m.discord_id }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{{ ('ID%03d'|format(m.num|int)) if m.num else '—' }}</td>
+      <td style="color:{{ {'approved':'#3ccf7a','pending':'#f5b54a','rejected':'#ef4b5f'}.get(m.status,'#9aa6bc') }}">{{ m.status }}</td>
+      <td>{% if m.ip %}<code>{{ m.ip }}</code>{% if m.location %} · {{ m.location }}{% endif %}{% if m.isp %} · <span class="muted">{{ m.isp }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="small">{{ m.device or '—' }}</td><td class="muted small">{{ m.created }}</td>
+    </tr>{% else %}<tr><td colspan="7" class="muted">No members yet.</td></tr>{% endfor %}
+  </table></div>
+</section>
+
 <div class="strip">
   <div><div class="v" id="ov-gw-pending" style="{{ 'color:var(--warn)' if gw.pending }}">{{ gw.pending }}</div><div class="k">Waiting for approval</div></div>
   <div><div class="v" id="ov-gw-approved">{{ gw.approved }}</div><div class="k">Approved</div></div>

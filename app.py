@@ -1240,8 +1240,37 @@ async def index(request):
         "activity_url": _site_url(request) + "/a/" + await run(activity.token),
     }
     ctx["charts"] = await run(_overview_charts, gw)
+    ctx["all_members"] = await run(_overview_members)
     ctx["health"] = await run(_overview_health)
     return templates.TemplateResponse(request=request, name="index.html", context=ctx)
+
+
+def _overview_members() -> list:
+    """Every website account with Discord, status, member ID, IP / location and device (owner only)."""
+    reqs = {r.username: r for r in gateway.list_requests(None, 100000)}
+    sign = gateway.signup_info()
+    devs = db.device_map()
+    acts = {}
+    try:
+        for m in activity.build().get("members", []):
+            acts[m.get("username")] = m.get("last_seen_text") or m.get("last") or ""
+    except Exception:  # noqa: BLE001
+        pass
+    out = []
+    for u in db.list_web_users(100000):
+        r = reqs.get(u.username)
+        sd = sign.get(u.username)
+        dv = devs.get(u.username) or {}
+        out.append({"username": u.username, "discord": (r.discord_name if r else "") or (u.discord_name or ""),
+                    "discord_id": str((r.discord_user_id if r else 0) or u.discord_user_id or "") if ((r and r.discord_user_id) or u.discord_user_id) else "",
+                    "status": r.status if r else "no Discord", "num": db.get_setting(f"gw_num:{u.username}", ""),
+                    "ip": (r.ip_address if r and r.ip_address else (sd.ip_address if sd else "")),
+                    "location": (r.location if r else "") or "", "isp": (r.isp if r else "") or "",
+                    "device": (sd.device if sd else "") or dv.get("label", "") or "",
+                    "created": u.created_at.strftime("%Y-%m-%d") if getattr(u, "created_at", None) else "",
+                    "active": bool(getattr(u, "active", True))})
+    out.sort(key=lambda x: x["created"], reverse=True)
+    return out
 
 
 def _overview_health() -> list:
