@@ -197,7 +197,7 @@ def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bo
             part = {"file_data": {"mime_type": uploaded.get("mimeType") or mime, "file_uri": uploaded["uri"]}}
         body = {"contents": [{"role": "user", "parts": [part, {"text": INSTRUCTION}]}],
                 "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
-        data = pc.gemini_generate(cfg["model"], body)
+        data = pc.gemini_generate(cfg["model"], body, timeout=240 if size <= pc.INLINE_MAX else 600)
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         out = json.loads(text[text.find("{"): text.rfind("}") + 1])
     except urllib.error.HTTPError as e:

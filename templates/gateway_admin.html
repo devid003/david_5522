@@ -80,14 +80,18 @@
 
 {% if tab == 'server' %}
 <div class="card" style="padding:14px">
-  <p class="hint" style="margin:0 0 10px">Everyone in the Discord server (updates on every bot sync, about every 5 min). ❌ = no website account yet. ✅ = has account and ID.</p>
+  <p class="hint" style="margin:0 0 10px">Everyone in the Discord server (updates on every bot sync, about every 5 min). ❌ = no website account yet. ✅ = has account and ID. ⚠ = changed their Discord name (open "Name history" to see every name from the first one until now, tracked from the day this was added).</p>
   <input type="search" id="srvq" placeholder="Search name..." style="width:100%;max-width:320px;margin-bottom:10px" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#srv tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})">
   {% if server %}
   <table id="srv" style="width:100%;border-collapse:collapse;font-size:14px">
     <tr style="text-align:left;opacity:.7"><th>Discord</th><th>Discord ID</th><th>Website account</th><th>Member ID</th><th>Status</th></tr>
     {% for m in server %}
     <tr data-q="{{ (m.name ~ ' ' ~ m.nick ~ ' ' ~ m.account ~ ' ' ~ m.id)|lower }}" style="border-top:1px solid #ffffff14">
-      <td style="padding:7px 4px">{{ '✅' if m.account else '❌' }} <b>{{ m.name }}</b>{% if m.nick %} <span class="hint">({{ m.nick }})</span>{% endif %}</td>
+      <td style="padding:7px 4px">{{ '✅' if m.account else '❌' }} <b>{{ m.name }}</b>{% if m.nick %} <span class="hint">({{ m.nick }})</span>{% endif %}
+        {% if m.changes %}<span style="background:#f5b54a22;color:#f5b54a;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700">⚠ changed name {{ m.changes }}×</span>{% endif %}
+        {% if m.hist %}<details style="margin-top:3px"><summary class="hint" style="cursor:pointer">Name history ({{ m.hist|length }})</summary>
+          {% for un, disp, at in m.hist %}<div class="hint" style="font-size:12.5px">{{ at }} UTC — @{{ un }}{% if disp %} · {{ disp }}{% endif %}{{ ' (first)' if loop.first }}{{ ' (now)' if loop.last and not loop.first }}</div>{% endfor %}
+        </details>{% endif %}</td>
       <td class="hint">{{ m.id }}</td>
       <td>{{ m.account or '— not created' }}</td>
       <td>{{ ('ID%03d'|format(m.num|int)) if m.num else '—' }}</td>

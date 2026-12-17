@@ -139,6 +139,24 @@ export async function GET(request) {
                                                          graph: `${cfg.site_url}/bot/status.png?v=${Date.now()}` }) })
       .catch((e) => { notes.push(`panel ${p.message_id}: ${e.message}`); if (e.status === 404) (report.dead_panels ||= []).push(p.message_id); });
   }
+  // 5. message counter: reads up to 100 new messages in up to 8 channels per run (oldest first),
+  //    so the total catches up slowly without hitting Discord's rate limits.
+  if (guild) {
+    try {
+      const chans = (await discord("GET", `/guilds/${guild}/channels`)).filter((c) => [0, 5, 11, 12].includes(c.type));
+      const cur = cfg.msg_cursor || {};
+      const order = chans.sort((a, b) => (cur[a.id] ? 1 : 0) - (cur[b.id] ? 1 : 0) || Math.random() - 0.5).slice(0, 8);
+      report.msg_counts = {};
+      for (const c of order) {
+        try {
+          const batch = await discord("GET", `/channels/${c.id}/messages?limit=100&after=${cur[c.id] || "0"}`);
+          if (!batch.length) { report.msg_counts[c.id] = { last: cur[c.id] || "0", add: 0 }; continue; }
+          const last = batch.reduce((m, x) => (BigInt(x.id) > BigInt(m) ? x.id : m), "0");
+          report.msg_counts[c.id] = { last, add: batch.length };
+        } catch (e) { /* no access to this channel */ }
+      }
+    } catch (e) { notes.push("messages: " + e.message); }
+  }
   try { await sitePost("/bridge/report", report); } catch (e) { notes.push("report: " + e.message); }
   return json({ ok: true, jobs: report.jobs.length, joins: report.joins.length, notes });
 }

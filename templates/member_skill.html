@@ -145,7 +145,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     function studying(){ if(timer)return; timer=setInterval(function(){ if(pct<95) setP(pct+(95-pct)*0.03,'Studying your video…'); },400); }
     x.upload.onprogress=function(e){ if(e.lengthComputable){ setP(e.loaded/e.total*40,'Uploading…'); if(e.loaded>=e.total) studying(); } };
     x.upload.onload=studying;
-    x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){}
+    function finish(d){
       clearInterval(timer); go.disabled=false;
       if(!d.ok){ bar.style.display='none'; st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
       setP(100,'Downloading your skill…'); setTimeout(function(){ bar.style.display='none'; st.textContent='✅ Done — saved in History below.'; },1500);
@@ -154,7 +154,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       var dl=document.getElementById('dl'); dl.href=url; dl.download=d.name+'.skill'; dl.click();
       document.getElementById('rTitle').textContent=d.title; document.getElementById('md').textContent=d.md;
       document.getElementById('copy').onclick=function(){ navigator.clipboard.writeText(d.md); this.textContent='Copied'; };
-      var r=document.getElementById('result'); r.style.display='block'; r.scrollIntoView({behavior:'smooth'}); };
+      var r=document.getElementById('result'); r.style.display='block'; r.scrollIntoView({behavior:'smooth'}); }
+    function poll(jid){ fetch('/watch/raw-clips-skill/job/'+jid,{cache:'no-store'}).then(function(r){return r.json();})
+      .then(function(j){ if(j.state==='done') finish(j.res||{}); else setTimeout(function(){poll(jid);},3000); })
+      .catch(function(){ setTimeout(function(){poll(jid);},5000); }); }
+    x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){}
+      if(d.ok&&d.job){ studying(); poll(d.job); } else finish(d); };
     x.onerror=function(){ clearInterval(timer); bar.style.display='none'; st.textContent=''; go.disabled=false; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.send(fd);
   };

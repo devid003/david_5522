@@ -37,6 +37,7 @@ import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
+import namehist  # Discord name history per member (catches name-changers)
 import promptmeta  # noqa: E402  (prompt origin: original / leaked from someone)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
@@ -1290,6 +1291,7 @@ def _overview_charts(gw: dict) -> list:
     linked = {str(r.discord_user_id) for r in gateway.list_requests(None, 100000) if r.discord_user_id}
     no_acct = sum(1 for x in names if str(x[0]) not in linked)
     banned = len(gateway.list_bans()) + len(gateway.list_device_bans())
+    msgs = int(db.get_setting("bot_msg_total", "0") or 0)
     members = [("Approved", gw.get("approved", 0), "#3ccf7a"), ("Waiting", gw.get("pending", 0), "#f5b54a"),
                ("Rejected", gw.get("rejected", 0), "#8b93a7"), ("Banned", banned, "#ef4b5f"),
                ("In Discord, no account", no_acct, "#5865f2")]
@@ -1311,7 +1313,10 @@ def _overview_charts(gw: dict) -> list:
             at += pct
         grad = ", ".join(f"{x['color']} {x['from']:.2f}% {x['to']:.2f}%" for x in segs if x["v"]) or "#ffffff14 0 100%"
         return {"title": title, "total": total, "rows": segs, "grad": grad}
-    return [pack("Members", members), pack("Database", data)]
+    m = pack("Members", members)
+    m["extra"] = [("Total members in Discord", len(names)), ("Total messages overall", msgs)]
+    m["total"] = len(names) or m["total"]
+    return [m, pack("Database", data)]
 
 
 
@@ -5387,11 +5392,15 @@ async def gateway_admin_page(request):
     for r in await run(gateway.list_requests, None, 100000):
         if r.discord_user_id:
             _linked[str(r.discord_user_id)] = r
+    _hist = await run(namehist.all_history)
     for uid, uname, nick in _names:
         r = _linked.get(uid)
+        h = _hist.get(uid, [])
         num = await run(db.get_setting, f"gw_num:{r.username}", "") if r else ""
         server.append({"id": uid, "name": uname, "nick": nick, "account": r.username if r else "",
-                       "status": r.status if r else "", "num": num})
+                       "status": r.status if r else "", "num": num,
+                       "hist": [(x.username, x.display, x.first_seen.strftime("%Y-%m-%d %H:%M") if x.first_seen else "") for x in h],
+                       "changes": max(0, len(h) - 1)})
     server.sort(key=lambda x: (bool(x["account"]), x["name"].lower()))
     counts["server"] = len(server)
     counts["server_with"] = sum(1 for x in server if x["account"])
@@ -5848,6 +5857,7 @@ async def bridge_config(request):
         "site_url": gateway.PUBLIC_URL or _site_url(request),
         "invite_snapshot": json.loads(await run(db.get_setting, "bot_invite_snapshot", "{}") or "{}"),
         "known_members": json.loads(await run(db.get_setting, "bot_known_members", "[]") or "[]"),
+        "msg_cursor": json.loads(await run(db.get_setting, "bot_msg_cursor", "{}") or "{}"),
         "jobs": await run(bridge.pending),
         "panels": json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]"),
         "panel_note": await run(db.get_setting, "bot_panel_note", ""),
@@ -5877,7 +5887,18 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_invite_snapshot", json.dumps(data["invite_snapshot"])[:200000])
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
+    if isinstance(data.get("msg_counts"), dict):
+        cur = json.loads(await run(db.get_setting, "bot_msg_cursor", "{}") or "{}")
+        tot = int(await run(db.get_setting, "bot_msg_total", "0") or 0)
+        for ch, v in list(data["msg_counts"].items())[:50]:
+            if isinstance(v, dict) and str(v.get("last", "0")).isdigit():
+                if int(v["last"]) > int(cur.get(str(ch), "0") or 0):
+                    tot += max(0, min(100, int(v.get("add") or 0)))
+                    cur[str(ch)] = str(v["last"])
+        await run(db.set_setting, "bot_msg_cursor", json.dumps(cur))
+        await run(db.set_setting, "bot_msg_total", str(tot))
     if isinstance(data.get("member_names"), list):
+        await run(namehist.record, data["member_names"])
         await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40]] for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
@@ -6008,10 +6029,56 @@ async def member_skill_create(request):
     user = request.session.get("member", "")
     acct = await run(db.get_web_user, user)
     is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
-    res = await run(videoskill.create, user, up.file, size, up.content_type or "", up.filename or "", is_owner)
-    await _gen_log("video-skill", user, "gemini", up.filename or "", res.get("ok", False),
-                   res.get("title", "") if res.get("ok") else res.get("message", ""))
-    return JSONResponse(res, headers={"Cache-Control": "no-store"})
+    # Copy the upload to disk and work in the background, so a slow Gemini answer can't time out the request.
+    import tempfile as _tf
+    import threading as _th
+    import uuid as _uuid
+    tmp = _tf.NamedTemporaryFile(delete=False, suffix=".video")
+    up.file.seek(0)
+    while True:
+        chunk = await run(up.file.read, 8 * 1024 * 1024)
+        if not chunk:
+            break
+        tmp.write(chunk)
+    tmp.close()
+    jid = _uuid.uuid4().hex
+    _SKILL_JOBS[jid] = {"user": user, "state": "working", "at": time.time(), "res": None}
+    fname, ctype = up.filename or "", up.content_type or ""
+    loop = asyncio.get_running_loop()
+
+    def work():
+        try:
+            with open(tmp.name, "rb") as fh:
+                res = videoskill.create(user, fh, size, ctype, fname, is_owner)
+        except Exception as e:  # noqa: BLE001
+            res = {"ok": False, "message": f"Something went wrong ({type(e).__name__}). Try again."}
+        finally:
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
+        _SKILL_JOBS[jid].update(state="done", res=res)
+        try:
+            asyncio.run_coroutine_threadsafe(_gen_log("video-skill", user, "gemini", fname, res.get("ok", False),
+                                                      res.get("title", "") if res.get("ok") else res.get("message", "")), loop)
+        except RuntimeError:
+            pass
+    _th.Thread(target=work, daemon=True).start()
+    for k in [k for k, v in _SKILL_JOBS.items() if time.time() - v["at"] > 3600]:
+        _SKILL_JOBS.pop(k, None)
+    return JSONResponse({"ok": True, "job": jid}, headers={"Cache-Control": "no-store"})
+
+
+_SKILL_JOBS: dict = {}
+
+
+async def member_skill_job(request):
+    j = _SKILL_JOBS.get(request.path_params.get("jid", ""))
+    if not j or j["user"] != request.session.get("member", ""):
+        return JSONResponse({"state": "done", "res": {"ok": False, "message": "That job was lost (the server restarted). Try again."}})
+    if j["state"] == "working" and time.time() - j["at"] > 900:
+        return JSONResponse({"state": "done", "res": {"ok": False, "message": "Gemini took too long. Try a shorter video."}})
+    return JSONResponse({"state": j["state"], "res": j["res"]}, headers={"Cache-Control": "no-store"})
 
 
 def _device_hash(request) -> str:
@@ -6375,6 +6442,7 @@ app = Starlette(
         Route("/watch/raw-clips-skill/download", member_skill_download),
         Route("/watch/raw-clips-skill/create", member_skill_create, methods=["POST"]),
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
+        Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/a/{token}", activity_page),
         Route("/bot/status.png", bot_status_png),
         Route("/status", status_page),

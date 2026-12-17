@@ -43,6 +43,8 @@
       <span style="width:10px;height:10px;border-radius:50%;background:{{ r.color }};flex:0 0 10px"></span>
       <span style="flex:1">{{ r.label }}</span><b>{{ r.v }}</b>
     </div>{% endfor %}
+    {% for label, v in c.extra or [] %}
+    <div style="display:flex;gap:8px;font-size:13.5px;padding:5px 0 0;margin-top:4px;border-top:1px solid #ffffff14"><span style="flex:1;font-weight:700">{{ label }}</span><b>{{ v }}</b></div>{% endfor %}
   </div>
 </section>
 {% endfor %}
