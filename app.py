@@ -5614,7 +5614,7 @@ async def gateway_admin_bot(request):
         ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1",
                             status={"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"],
                                     "uptime": _uptime(await run(bridge.ping_history)),
-                                    "graph": f"{gateway.PUBLIC_URL or _site_url(request)}/bot/status.png?v={int(time.time())}"})
+                                    "graph": f"{gateway.PUBLIC_URL or _site_url(request)}/bot/status.png?v={int(time.time())}", "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
         if ok and isinstance(msg, dict) and msg.get("message_id"):
             panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
             panels = [p for p in panels if p.get("channel_id") != ch][-9:] + [msg]
@@ -5918,7 +5918,7 @@ async def _bot_ping_loop():
                         okp, res = await run(bridge.call, "update_panels", panels=panels, status={
                             "online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"],
                             "uptime": _uptime(await run(bridge.ping_history)),
-                            "graph": f"{site}/bot/status.png?v={int(time.time())}" if site else None})
+                            "graph": f"{site}/bot/status.png?v={int(time.time())}" if site else None, "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
                         dead = {str(x) for x in (res.get("dead") or [])} if okp and isinstance(res, dict) else set()
                         if dead:       # a status post was deleted: forget it and post a fresh one
                             await run(db.set_setting, "bot_panels", json.dumps(
@@ -5953,7 +5953,7 @@ async def _auto_post_status(request, site: str = "") -> str:
     site = site or gateway.PUBLIC_URL or (_site_url(request) if request is not None else "")
     ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind="full", pin=True, status={
         "online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "uptime": _uptime(await run(bridge.ping_history)),
-        "graph": f"{site}/bot/status.png?v={int(time.time())}"})
+        "graph": f"{site}/bot/status.png?v={int(time.time())}", "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
     if ok and isinstance(msg, dict) and msg.get("message_id"):
         await run(db.set_setting, "bot_panels", json.dumps(panels[-9:] + [msg]))
         return " The status post is up in your status channel."
@@ -5970,7 +5970,7 @@ async def status_json(request):
     hist = await run(bridge.ping_history)
     return JSONResponse({"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "checked": BOT_STATUS["at"],
                          "uptime": _uptime(hist), "now": time.time(),
-                         "hist": [[t, ms] for t, ms in hist[-288:]]}, headers={"Cache-Control": "no-store"})
+                         "hist": [[t, ms] for t, ms in hist[-1500:]]}, headers={"Cache-Control": "no-store"})
 
 @asynccontextmanager
 async def lifespan(app):

@@ -241,10 +241,10 @@ def add_ping(ms) -> None:
     except ValueError:
         hist = []
     now = int(_t.time())
-    if hist and now - hist[-1][0] < 270:
+    if hist and now - hist[-1][0] < 55:
         return
     hist.append([now, ms])
-    hist = [h for h in hist if now - h[0] <= 86400][-300:]
+    hist = [h for h in hist if now - h[0] <= 86400][-1500:]
     db.set_setting(HIST_KEY, json.dumps(hist))
 
 
@@ -256,48 +256,56 @@ def ping_history() -> list:
 
 
 def status_png() -> bytes:
-    """A small dark line chart of the bot ping over the last 24 hours."""
+    """Dark line chart of the bot ping (window grows from 1 hour up to 24 hours as data comes in)."""
     import io
     import time as _t
     from PIL import Image, ImageDraw, ImageFont
-    W, H, L, R, T, B = 900, 300, 64, 24, 56, 40
+    W, H, L, R, T, B = 1000, 340, 74, 28, 64, 46
     img = Image.new("RGB", (W, H), (17, 21, 33))
-    d = ImageDraw.Draw(img)
+    d = ImageDraw.Draw(img, "RGBA")
     try:
-        f_big, f_small = ImageFont.load_default(size=22), ImageFont.load_default(size=15)
+        f_big, f_small = ImageFont.load_default(size=26), ImageFont.load_default(size=17)
     except TypeError:
         f_big = f_small = ImageFont.load_default()
-    hist = ping_history()
     now = int(_t.time())
-    pts = [(t, ms) for t, ms in hist if now - t <= 86400]
+    pts = [(t, ms) for t, ms in ping_history() if now - t <= 86400]
+    span = min(86400, max(3600, now - pts[0][0] if pts else 3600))
     ok = [ms for _, ms in pts if ms is not None]
     up = (100 * len(ok) / len(pts)) if pts else 0
     cur = pts[-1][1] if pts else None
-    title = "Bot ping · last 24 hours"
-    d.text((L, 16), title, fill=(242, 245, 252), font=f_big)
-    d.text((W - 300, 20), f"now: {cur if cur is not None else 'offline'}{' ms' if cur is not None else ''}   "
-                          f"uptime: {up:.0f}%", fill=(60, 207, 122) if cur is not None else (255, 128, 128), font=f_small)
-    top = max([100] + ok) * 1.15
-    for i in range(5):                                   # grid + labels
+    label = f"{span // 3600}h" if span >= 3600 else "1h"
+    d.text((L, 18), f"Bot ping · last {label}", fill=(242, 245, 252), font=f_big)
+    txt = (f"{cur} ms" if cur is not None else "offline") + f"   ·   uptime {up:.0f}%"
+    d.text((W - R - 8 * len(txt) - 40, 24), txt, fill=(60, 207, 122) if cur is not None else (255, 128, 128), font=f_small)
+    top = max([60] + ok) * 1.25
+    for i in range(5):
         y = T + (H - T - B) * i / 4
-        d.line([(L, y), (W - R, y)], fill=(37, 48, 73))
-        d.text((8, y - 8), f"{int(top * (1 - i / 4))}ms", fill=(151, 163, 186), font=f_small)
-    for h in range(0, 25, 6):
-        x = L + (W - L - R) * h / 24
-        d.text((x - 14, H - B + 10), f"-{24 - h}h" if h < 24 else "now", fill=(151, 163, 186), font=f_small)
-    prev = None
+        d.line([(L, y), (W - R, y)], fill=(37, 48, 73), width=1)
+        d.text((10, y - 9), f"{int(top * (1 - i / 4))}ms", fill=(151, 163, 186), font=f_small)
+    for k in range(5):
+        x = L + (W - L - R) * k / 4
+        secs = span * (1 - k / 4)
+        lab = "now" if k == 4 else (f"-{secs / 3600:.0f}h" if secs >= 3600 else f"-{secs / 60:.0f}m")
+        d.text((x - 16, H - B + 12), lab, fill=(151, 163, 186), font=f_small)
+    xy = []
     for t, ms in pts:
-        x = L + (W - L - R) * (1 - (now - t) / 86400)
+        x = L + (W - L - R) * (1 - (now - t) / span)
         if ms is None:
-            d.line([(x, T), (x, H - B)], fill=(120, 40, 40))
-            prev = None
+            d.rectangle([x - 2, T, x + 2, H - B], fill=(255, 92, 92, 90))
+            if len(xy) > 1:
+                d.polygon(xy + [(xy[-1][0], H - B), (xy[0][0], H - B)], fill=(119, 133, 255, 40))
+                d.line(xy, fill=(119, 133, 255), width=4, joint="curve")
+            xy = []
             continue
-        y = T + (H - T - B) * (1 - ms / top)
-        if prev:
-            d.line([prev, (x, y)], fill=(119, 133, 255), width=3)
-        prev = (x, y)
+        xy.append((x, T + (H - T - B) * (1 - ms / top)))
+    if len(xy) > 1:
+        d.polygon(xy + [(xy[-1][0], H - B), (xy[0][0], H - B)], fill=(119, 133, 255, 40))
+        d.line(xy, fill=(119, 133, 255), width=4, joint="curve")
+    if xy:
+        x, y = xy[-1]
+        d.ellipse([x - 6, y - 6, x + 6, y + 6], fill=(60, 207, 122))
     if not pts:
-        d.text((W / 2 - 170, H / 2), "No data yet. First points appear within 5 minutes.", fill=(151, 163, 186), font=f_small)
+        d.text((W / 2 - 200, H / 2), "No data yet. The graph fills in over the next minutes.", fill=(151, 163, 186), font=f_small)
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
