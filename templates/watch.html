@@ -935,7 +935,8 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
            "Reminder: never share your account or log in for someone else. One account per person, one device."];
   var KEY='sysAlertAt', EVERY=30*60*1000, last=0;
   try{ last=+localStorage.getItem(KEY)||0; }catch(e){}
-  if(Date.now()-last<EVERY) return;
+  var force=/[?&]alert=1/.test(location.search);
+  if(!force && Date.now()-last<EVERY) return;
   var i=Math.floor(Date.now()/EVERY)%MSG.length;
   setTimeout(function(){
     var box=document.getElementById('sys-alert'); document.getElementById('sys-alert-text').textContent=MSG[i];
