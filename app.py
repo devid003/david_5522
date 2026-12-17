@@ -5938,7 +5938,6 @@ async def gateway_admin_ban(request):
         if await run(bridge.ready):
             ok, msg = await run(bridge.ban, uid, reason)
             result = "banned in Discord" if ok else ("Discord: " + msg)
-            await run(bridge.log_line, "hopin", f"🔨 **{name}** (<@{uid}>) was banned · {reason}", 0xFF4D4D)
         else:
             result = "website only: connect the bot to also ban in Discord"
     nets = await run(gateway.known_networks, username, uid)
@@ -5947,6 +5946,12 @@ async def gateway_admin_ban(request):
                   "Hardware ban: " + reason)
     if nets:
         result += f" · hardware ban: {len(nets)} device(s)/IP(s)"
+    if uid and await run(bridge.ready):
+        _bg(bridge.log_line, "hopin",
+            f"🔨 **BANNED** · **{name or username}** (<@{uid}>)\n"
+            + (f"🚫 **HARDWARE BAN** · {len(nets)} device(s) / network(s) blocked on the website\n" if nets else
+               "🚫 Hardware ban: no device known yet (never used the website)\n")
+            + f"Reason: {reason}", 0xFF4D4D)
     if uid:
         await run(namehist.log_kick, uid, name or username, "manual", reason, "ban")
     await run(gateway.set_ban_result, bid, result)
@@ -5967,11 +5972,16 @@ async def gateway_admin_unban(request):
         await run(gateway.decide, b.username, "pending", "Unbanned")
         _ACCESS_CACHE.pop(b.username, None)
     note = ""
+    hw = await run(gateway.remove_device_bans_of, b.username, int(b.discord_user_id or 0))
+    if hw:
+        note += f" Hardware ban lifted ({hw} device(s)/IP(s))."
     if b.discord_user_id and await run(bridge.ready):
         ok, msg = await run(bridge.unban, b.discord_user_id)
-        note = " Unbanned in Discord." if ok else f" Discord: {msg}"
+        note += " Unbanned in Discord." if ok else f" Discord: {msg}"
+        _bg(bridge.log_line, "hopin", f"✅ **{b.discord_name or b.username}** (<@{b.discord_user_id}>) was UNBANNED"
+            + (f" · hardware ban lifted ({hw} device(s)/network(s))" if hw else ""), 0x3CCF7A)
     flash(request, f"Unbanned {b.discord_name or b.username}. They're back in the waiting list.{note}")
-    return redirect("/gateway-admin?s=banned")
+    return redirect(request.headers.get("referer") or "/gateway-admin?s=banned")
 
 
 # ---------- gateway: Discord bot (Vercel) settings ----------

@@ -791,6 +791,22 @@ def list_device_bans() -> list:
         return list(s.scalars(select(DeviceBan).order_by(DeviceBan.created_at.desc())))
 
 
+def remove_device_bans_of(username: str, uid: int) -> int:
+    """Lift every hardware ban made for this account / Discord ID."""
+    from sqlalchemy import delete, or_
+    conds = []
+    if username:
+        conds.append(DeviceBan.username == username)
+    if uid:
+        conds.append(DeviceBan.discord_user_id == int(uid))
+    if not conds:
+        return 0
+    with db.Session.begin() as s:
+        n = s.execute(delete(DeviceBan).where(or_(*conds))).rowcount or 0
+    _DEVBAN_CACHE["at"] = 0
+    return n
+
+
 def remove_device_ban(bid: int):
     with db.Session.begin() as s:
         b = s.get(DeviceBan, bid)

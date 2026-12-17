@@ -14,6 +14,10 @@
     Website account: {% if i.username %}<b>{{ i.username }}</b>{% if i.num %} · Member ID{{ '%03d'|format(i.num|int) }}{% endif %}{% else %}<span class="muted">none</span>{% endif %}<br>
     {% for r in i.reqs %}Gateway: <b>{{ r.status }}</b> · linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}<br>{% endfor %}
   </div>
+  {% for b in i.bans %}
+  <form method="post" action="/gateway-admin/unban" style="margin-top:10px" onsubmit="return confirm('Unban? This also lifts the hardware ban on their devices and IPs and unbans them in Discord.')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ b.id }}"><button class="btn" style="color:#3ccf7a">✅ Unban (+ lift hardware ban)</button></form>
+  {% endfor %}
   {% if not i.banned %}
   <form method="post" action="/gateway-admin/ban" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap" onsubmit="return confirm('Ban this person? This also hardware-bans every IP and device listed below and removes them from Discord.')">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="target" value="{{ i.id }}">
