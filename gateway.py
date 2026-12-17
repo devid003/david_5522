@@ -804,3 +804,33 @@ def nick_for(username: str, discord_name: str) -> str:
     nick = fmt.replace("{num}", num).replace("{username}", username)
     room = 32 - len(nick.replace("{name}", ""))
     return nick.replace("{name}", base[:max(1, room)])[:32]
+
+
+def in_server(username: str, uid: int) -> bool:
+    """Linked to the server: joined through the website, or seen in the server by the bot's sync."""
+    if not uid:
+        return False
+    if joined(username) == uid or uid in OWNER_IDS:
+        return True
+    try:
+        known = set(json.loads(db.get_setting("bot_known_members", "[]") or "[]"))
+    except ValueError:
+        known = set()
+    if str(uid) in known:
+        set_joined(username, uid)          # remember it (and lock the account to this Discord)
+        return True
+    return False
+
+
+def linked_count() -> int:
+    with db.Session() as s:
+        return s.scalar(select(func.count()).select_from(GatewayRequest).where(GatewayRequest.discord_user_id != 0)) or 0
+
+
+def nicks_map() -> dict:
+    """Discord ID -> server name, for every linked member (the bot applies them on its sync)."""
+    out = {}
+    for r in list_requests(None, 100000):
+        if r.discord_user_id and r.status != "rejected":
+            out[str(r.discord_user_id)] = nick_for(r.username, r.discord_name)
+    return out

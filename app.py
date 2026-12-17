@@ -1223,7 +1223,7 @@ async def index(request):
     ctx = {
         "csrf": csrf_token(request),
         "flash": request.session.pop("flash", None),
-        "gw": gw,
+        "gw": gw, "linked": await run(gateway.linked_count),
         "gw_pending": (await run(gateway.list_requests, "pending", 8)),
         "oauth_ready": await run(gateway.oauth_ready),
         "invite_set": bool(await run(gateway.invite_url)),
@@ -5125,6 +5125,9 @@ async def gateway_page(request):
         "discord_id": uid, "avatar": row.discord_avatar if row else "",
         "note": row.note if row and status == "rejected" else "",
         "invite": await run(gateway.invite_url) if status == "approved" else "",
+        "in_server": await run(gateway.in_server, username, uid) if status == "approved" else False,
+        "can_join": bool(await run(bridge.ready)) and bool(await run(bridge.setting, bridge.ROLE_KEY)),
+        "member_no": f"ID{int(await run(db.get_setting, f'gw_num:{username}', '0') or 0):03d}" if linked else "",
         "oauth_ready": await run(gateway.oauth_ready),
     }, headers={"Cache-Control": "no-store"})
 
@@ -5208,6 +5211,9 @@ async def gateway_discord_callback(request):
     status = await run(gateway.save_link, username, uid, me["name"], me["avatar"], ip,
                        gateway.location_text(geo), str(geo.get("isp") or ""))
     await run(gateway.save_tokens, username, uid, me.get("token") or {})
+    nick = await run(gateway.nick_for, username, me["name"])           # member number is given here
+    if await run(bridge.ready):
+        _bg(bridge.set_nick, uid, nick)        # works if they're already in the server; otherwise the sync does it
     await run(gateway.push_role, username, status == "approved")
     if status == "approved":
         await run(gateway.grant_member_access, uid, me["name"])
@@ -5258,6 +5264,7 @@ async def gateway_admin_page(request):
     bans = await run(gateway.list_bans)
     device_bans = await run(gateway.list_device_bans)
     counts["banned"] = len(bans) + len(device_bans)
+    counts["linked"] = await run(gateway.linked_count)
     extra = {}
     for r in rows:
         d = devices.get(r.username)
@@ -5528,6 +5535,14 @@ class GatewayBlackScreen(BaseHTTPMiddleware):
                     if path.startswith("/watch/api") or request.headers.get("accept", "").startswith("application/json"):
                         return JSONResponse({"ok": False}, status_code=403)
                     return HTMLResponse(_BLACK.body, status_code=403)
+                if not why and await run(bridge.ready):
+                    u = await run(db.get_web_user, str(user))
+                    uid = int(getattr(u, "discord_user_id", 0) or 0)
+                    if uid not in OWNER_IDS and not await run(gateway.in_server, str(user), uid):
+                        # Approved, but the account isn't linked to the server yet: lessons stay locked.
+                        if path.startswith("/watch/api") or request.headers.get("accept", "").startswith("application/json"):
+                            return JSONResponse({"ok": False, "error": "join the server first"}, status_code=403)
+                        return RedirectResponse("/gateway", status_code=303)
         return await call_next(request)
 
 
@@ -5724,6 +5739,7 @@ async def bridge_config(request):
         "panels": json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]"),
         "panel_note": await run(db.get_setting, "bot_panel_note", ""),
         "nick_reset": await run(db.get_setting, "bot_nick_reset", "") == "1",
+        "nicks": {} if await run(db.get_setting, "bot_nick_reset", "") == "1" else await run(gateway.nicks_map),
         "uptime": _uptime(await run(bridge.ping_history)),
     }, headers={"Cache-Control": "no-store"})
 

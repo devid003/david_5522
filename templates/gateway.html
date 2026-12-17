@@ -41,7 +41,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
 </div>
 
 <div class="gw-step {{ 'now' if status == 'approved' else '' }}"><div class="gw-ico">4</div><div><b>Join the Discord server</b>
-  <span>{% if status == 'approved' %}Use the button below.{% else %}The invite appears here once you're approved.{% endif %}</span></div></div>
+  <span>{% if status == 'approved' %}{% if in_server %}Done — you're in the server.{% else %}Use the button below.{% endif %}{% else %}Unlocks once you're approved.{% endif %}</span></div></div>
 
 {% if not linked %}
   {% if oauth_ready %}
@@ -50,9 +50,20 @@ a.btn{display:grid;place-items:center;text-decoration:none}
   <p class="flash">Discord linking isn't set up yet. Please contact the owner.</p>
   {% endif %}
 {% elif status == 'approved' %}
-  {% if invite %}<a class="btn" href="{{ invite }}" target="_blank" rel="noopener">Join the Discord server</a>
-  <p class="sub" style="margin-top:12px;font-size:13px">In the server, tap the <b>server name</b> → <b>Linked Roles</b> → pick the role → <b>Finish</b>. Until you do, the server looks empty.</p>{% else %}<p class="sub" style="margin-top:16px">The owner hasn't added the server invite yet. Check back soon.</p>{% endif %}
-  <a class="btn ghost" href="/watch">Open the member area</a>
+  {% if member_no %}<p class="sub" style="margin-top:14px">Your member number: <b>{{ member_no }}</b></p>{% endif %}
+  {% if in_server %}
+  <a class="btn" href="/watch">Open the lessons</a>
+  {% elif can_join %}
+  <p class="sub" style="margin-top:14px">Last step: link your account to the server. Lessons unlock after this.</p>
+  <button class="btn" type="button" id="gw-join2" style="-webkit-user-select:none;user-select:none;-webkit-touch-callout:none">Tap to authorize &amp; join</button>
+  <script>
+  (function(){var b=document.getElementById('gw-join2');b.addEventListener('contextmenu',function(e){e.preventDefault();});
+   b.addEventListener('click',function(){if(!confirm('Authorize your Discord account and join the server? This connection is permanent.'))return;
+     b.disabled=true;b.textContent='Opening Discord…';window.location.assign(['/gateway','discord','start'].join('/')+'?join=1');});})();
+  </script>
+  {% else %}
+  <p class="sub" style="margin-top:16px">The owner is still setting up the server link. Check back soon.</p>
+  {% endif %}
 {% endif %}
 
 <form method="post" action="/members/logout" style="text-align:center;margin-top:16px">

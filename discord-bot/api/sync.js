@@ -98,6 +98,20 @@ export async function GET(request) {
           await new Promise((r) => setTimeout(r, 250));   // gentle pace between role changes
         }
       }
+      // 3c. server names ("David ID001") for linked members, a few per run
+      const nicks = cfg.nicks || {};
+      let named = 0;
+      for (const m of members) {
+        if (named >= 10 || changes >= 15) break;
+        const want = nicks[m.user.id];
+        if (!want || m.nick === want || m.user.bot) continue;
+        let limited = false;
+        await discord("PATCH", `/guilds/${guild}/members/${m.user.id}`, { nick: want }, { reason: "Member name from the website" })
+          .then(() => named++).catch((e) => { limited = e.status === 429; if (e.status !== 403) notes.push(`name ${m.user.id}: ${e.message}`); });
+        if (limited) break;
+        await new Promise((r) => setTimeout(r, 1100));
+      }
+      if (named) notes.push(`names: ${named} set`);
       if (firstRun) notes.push(`first run: saved ${members.length} members and ${invites.length} invites`);
     } catch (e) {
       notes.push("server: " + e.message);

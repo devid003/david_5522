@@ -69,6 +69,7 @@
   <p class="hint">Approving here turns the requirement on for that member; rejecting or moving back to waiting turns it off and Discord removes the role. Members who were already in the server lose access until they link and are approved.</p>
 </details>
 
+<p class="hint" style="margin:0 0 10px">📊 Registered (website linked to Discord): <b>{{ counts.linked }}</b> · approved: <b>{{ counts.approved }}</b> · waiting: <b>{{ counts.pending }}</b></p>
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
