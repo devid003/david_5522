@@ -758,48 +758,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 {% endif %}
 
 <div class="page lgal cp" id="lessons-view">
-<style>
-#verse-card{position:relative;overflow:hidden;margin:0 0 16px;display:flex;gap:12px;align-items:flex-start;padding:14px 16px 17px;border-radius:14px;
-  background:linear-gradient(135deg,#141a33,#0f1326);border:1px solid #4a52a8;color:#dfe3ff;font-size:13px;line-height:1.45;
-  box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;transform:translateX(-40px);animation:vcIn .7s cubic-bezier(.2,1.4,.4,1) .2s forwards,vcGlow 2.4s ease-in-out 1s infinite}
-#verse-card .vic{font-size:22px;display:inline-block;animation:vcSway 3s ease-in-out 1s infinite;transform-origin:50% 90%}
-#verse-card .vttl{display:block;font-weight:800;color:#9aa6ff;letter-spacing:.08em;font-size:12px;margin-bottom:3px}
-#verse-card .vttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffd36e;margin-right:6px;vertical-align:middle;animation:vcDot 1.4s ease-in-out infinite}
-#verse-card .vscan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(154,166,255,.13) 50%,transparent 70%);transform:translateX(-100%);animation:vcScan 3.2s ease-in-out 1.2s infinite}
-#verse-card .vbar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#7785ff,#ffd36e);transform-origin:left}
-#verse-card .vtxt{font-size:15px;line-height:1.55;font-style:italic;color:#f2f4ff;transition:opacity .45s ease}
-#verse-card .vtxt.fade{opacity:0}
-@keyframes vcIn{to{opacity:1;transform:none}}
-@keyframes vcGlow{0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 0 rgba(119,133,255,0)}50%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 22px 2px rgba(119,133,255,.35)}}
-@keyframes vcSway{0%,60%,100%{transform:rotate(0)}70%{transform:rotate(-8deg)}80%{transform:rotate(6deg)}90%{transform:rotate(-3deg)}}
-@keyframes vcDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
-@keyframes vcScan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
-@media (prefers-reduced-motion:reduce){ #verse-card,#verse-card .vic,#verse-card .vttl i,#verse-card .vscan{animation:none;opacity:1;transform:none} }
-</style>
-<div id="verse-card" role="note">
-  <div class="vscan" aria-hidden="true"></div>
-  <span class="vic" aria-hidden="true">✝️</span>
-  <div style="flex:1;min-width:0">
-    <span class="vttl"><i aria-hidden="true"></i>VERSE OF THE HOUR</span>
-    <div id="verse-text" class="vtxt"></div>
-    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible <span id="verse-next" style="opacity:.75"></span></div>
-  </div>
-  <div class="vbar" id="verse-bar" aria-hidden="true"></div>
-</div>
-<script>
-(function(){
-  var V=[["Jeremiah 29:11", "“For I know the thoughts that I think toward you,” says the LORD, “thoughts of peace, and not of evil, to give you hope and a future.”"], ["Romans 8:28", "We know that all things work together for good for those who love God, for those who are called according to his purpose."], ["Philippians 4:13", "I can do all things through Christ, who strengthens me."], ["Isaiah 40:31", "But those who wait for the LORD will renew their strength. They will mount up with wings like eagles. They will run, and not be weary. They will walk, and not faint."], ["Galatians 6:9", "Let’s not be weary in doing good, for we will reap in due season, if we don’t give up."], ["Joshua 1:9", "Haven’t I commanded you? Be strong and courageous. Don’t be afraid. Don’t be dismayed, for the LORD your God is with you wherever you go."], ["Proverbs 3:5-6", "Trust in the LORD with all your heart, and don’t lean on your own understanding. In all your ways acknowledge him, and he will make your paths straight."], ["Proverbs 16:9", "A man’s heart plans his course, but the LORD directs his steps."], ["Philippians 1:6", "Being confident of this very thing, that he who began a good work in you will complete it until the day of Jesus Christ."], ["Isaiah 41:10", "Don’t you be afraid, for I am with you. Don’t be dismayed, for I am your God. I will strengthen you. Yes, I will help you. Yes, I will uphold you with the right hand of my righteousness."], ["Psalm 46:1", "God is our refuge and strength, a very present help in trouble."], ["Matthew 11:28", "Come to me, all you who labor and are heavily burdened, and I will give you rest."], ["Lamentations 3:22-23", "It is because of the LORD’s loving kindnesses that we are not consumed, because his compassion doesn’t fail. They are new every morning. Great is your faithfulness."], ["Romans 5:3-4", "Not only this, but we also rejoice in our sufferings, knowing that suffering produces perseverance; and perseverance, proven character; and proven character, hope."], ["1 Corinthians 15:58", "Therefore, my beloved brothers, be steadfast, immovable, always abounding in the Lord’s work, because you know that your labor is not in vain in the Lord."], ["Deuteronomy 31:6", "Be strong and courageous. Don’t be afraid or scared of them, for the LORD your God himself is who goes with you. He will not fail you nor forsake you."], ["Psalm 23:1", "The LORD is my shepherd; I shall lack nothing."], ["2 Corinthians 4:16", "Therefore we don’t faint, but though our outward person is decaying, yet our inward person is renewed day by day."]], last=-1;
-  function show(){ var h=Math.floor(Date.now()/3600000), i=((h*7)%V.length+V.length)%V.length, v=V[i];
-    var t=document.getElementById('verse-text'), r=document.getElementById('verse-ref');
-    function put(){ t.textContent=v[1]; r.textContent=v[0]; t.classList.remove('fade'); }
-    if(last!==-1 && last!==i){ t.classList.add('fade'); setTimeout(put,450); } else put();
-    last=i;
-    var d=new Date(), left=60-d.getMinutes();
-    document.getElementById('verse-next').textContent='· new verse in '+left+' min';
-    document.getElementById('verse-bar').style.transform='scaleX('+(1-(d.getMinutes()*60+d.getSeconds())/3600)+')'; }
-  show(); setInterval(show,30000);
-})();
-</script>
+
 {% if vids %}
   <div class="cp-grid">
     <div class="cp-main">
@@ -971,6 +930,52 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 })();
 </script>
 {% endif %}
+<style>
+#verse-card{position:fixed;left:18px;bottom:18px;z-index:64;width:min(330px,calc(100vw - 36px));overflow:hidden;margin:0;display:flex;gap:12px;align-items:flex-start;padding:14px 16px 17px;border-radius:14px;
+  background:linear-gradient(135deg,#141a33,#0f1326);border:1px solid #4a52a8;color:#dfe3ff;font-size:13px;line-height:1.45;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;transform:translateX(-40px);animation:vcIn .7s cubic-bezier(.2,1.4,.4,1) .2s forwards,vcGlow 2.4s ease-in-out 1s infinite}
+#verse-card .vic{font-size:22px;display:inline-block;animation:vcSway 3s ease-in-out 1s infinite;transform-origin:50% 90%}
+#verse-card .vttl{display:block;font-weight:800;color:#9aa6ff;letter-spacing:.08em;font-size:12px;margin-bottom:3px}
+#verse-card .vttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffd36e;margin-right:6px;vertical-align:middle;animation:vcDot 1.4s ease-in-out infinite}
+#verse-card .vscan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(154,166,255,.13) 50%,transparent 70%);transform:translateX(-100%);animation:vcScan 3.2s ease-in-out 1.2s infinite}
+#verse-card .vbar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#7785ff,#ffd36e);transform-origin:left}
+#verse-card .vtxt{font-size:14px;line-height:1.55;font-style:italic;color:#f2f4ff;transition:opacity .45s ease}
+#verse-card .vtxt.fade{opacity:0}
+@keyframes vcIn{to{opacity:1;transform:none}}
+@keyframes vcGlow{0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 0 rgba(119,133,255,0)}50%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 22px 2px rgba(119,133,255,.35)}}
+@keyframes vcSway{0%,60%,100%{transform:rotate(0)}70%{transform:rotate(-8deg)}80%{transform:rotate(6deg)}90%{transform:rotate(-3deg)}}
+@keyframes vcDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes vcScan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+@media (max-width:640px){ #verse-card{bottom:84px;padding:11px 13px 14px} #verse-card .vtxt{font-size:13px} }
+@media (prefers-reduced-motion:reduce){ #verse-card,#verse-card .vic,#verse-card .vttl i,#verse-card .vscan{animation:none;opacity:1;transform:none} }
+</style>
+<div id="verse-card" role="note">
+  <div class="vscan" aria-hidden="true"></div>
+  <span class="vic" aria-hidden="true">✝️</span>
+  <div style="flex:1;min-width:0">
+    <span class="vttl"><i aria-hidden="true"></i>VERSE OF THE HOUR</span>
+    <div id="verse-text" class="vtxt"></div>
+    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible <span id="verse-next" style="opacity:.75"></span></div>
+  </div>
+  <div class="vbar" id="verse-bar" aria-hidden="true"></div>
+</div>
+<script>
+(function(){
+  var V=[["Jeremiah 29:11", "“For I know the thoughts that I think toward you,” says the LORD, “thoughts of peace, and not of evil, to give you hope and a future.”"], ["Romans 8:28", "We know that all things work together for good for those who love God, for those who are called according to his purpose."], ["Philippians 4:13", "I can do all things through Christ, who strengthens me."], ["Isaiah 40:31", "But those who wait for the LORD will renew their strength. They will mount up with wings like eagles. They will run, and not be weary. They will walk, and not faint."], ["Galatians 6:9", "Let’s not be weary in doing good, for we will reap in due season, if we don’t give up."], ["Joshua 1:9", "Haven’t I commanded you? Be strong and courageous. Don’t be afraid. Don’t be dismayed, for the LORD your God is with you wherever you go."], ["Proverbs 3:5-6", "Trust in the LORD with all your heart, and don’t lean on your own understanding. In all your ways acknowledge him, and he will make your paths straight."], ["Proverbs 16:9", "A man’s heart plans his course, but the LORD directs his steps."], ["Philippians 1:6", "Being confident of this very thing, that he who began a good work in you will complete it until the day of Jesus Christ."], ["Isaiah 41:10", "Don’t you be afraid, for I am with you. Don’t be dismayed, for I am your God. I will strengthen you. Yes, I will help you. Yes, I will uphold you with the right hand of my righteousness."], ["Psalm 46:1", "God is our refuge and strength, a very present help in trouble."], ["Matthew 11:28", "Come to me, all you who labor and are heavily burdened, and I will give you rest."], ["Lamentations 3:22-23", "It is because of the LORD’s loving kindnesses that we are not consumed, because his compassion doesn’t fail. They are new every morning. Great is your faithfulness."], ["Romans 5:3-4", "Not only this, but we also rejoice in our sufferings, knowing that suffering produces perseverance; and perseverance, proven character; and proven character, hope."], ["1 Corinthians 15:58", "Therefore, my beloved brothers, be steadfast, immovable, always abounding in the Lord’s work, because you know that your labor is not in vain in the Lord."], ["Deuteronomy 31:6", "Be strong and courageous. Don’t be afraid or scared of them, for the LORD your God himself is who goes with you. He will not fail you nor forsake you."], ["Psalm 23:1", "The LORD is my shepherd; I shall lack nothing."], ["2 Corinthians 4:16", "Therefore we don’t faint, but though our outward person is decaying, yet our inward person is renewed day by day."]], last=-1;
+  function show(){ var h=Math.floor(Date.now()/3600000), i=((h*7)%V.length+V.length)%V.length, v=V[i];
+    var t=document.getElementById('verse-text'), r=document.getElementById('verse-ref');
+    function put(){ t.textContent=v[1]; r.textContent=v[0]; t.classList.remove('fade'); }
+    if(last!==-1 && last!==i){ t.classList.add('fade'); setTimeout(put,450); } else put();
+    last=i;
+    var d=new Date(), left=60-d.getMinutes();
+    document.getElementById('verse-next').textContent='· new verse in '+left+' min';
+    document.getElementById('verse-bar').style.transform='scaleX('+(1-(d.getMinutes()*60+d.getSeconds())/3600)+')'; }
+  show(); setInterval(show,30000);
+  function lift(){ var c=document.getElementById('verse-card'), a=document.getElementById('sys-alert'); if(!c||!a) return;
+    a.style.bottom=(parseInt(getComputedStyle(c).bottom)||18)+c.offsetHeight+12+'px'; }
+  lift(); window.addEventListener('resize',lift); setInterval(lift,2000);
+})();
+</script>
 <style>
 #sys-alert{position:fixed;left:18px;bottom:18px;z-index:65;width:min(340px,calc(100vw - 36px));display:none;gap:11px;align-items:flex-start;padding:13px 14px 16px;border-radius:14px;
   background:linear-gradient(135deg,#21150c,#160f0a);border:1px solid #7a4a14;color:#ffd9a8;font-size:13px;line-height:1.45;overflow:hidden;
