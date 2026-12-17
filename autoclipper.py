@@ -95,7 +95,10 @@ def _session():
     if not url:
         raise RuntimeError("Neon database URL not set")
     if _ENG["url"] != url:
-        eng = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_recycle=240,
+        eng_url = url
+        if eng_url.startswith("postgresql://"):       # newer SQLAlchemy defaults to psycopg 3; we ship psycopg2
+            eng_url = "postgresql+psycopg2://" + eng_url[len("postgresql://"):]
+        eng = create_engine(eng_url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_recycle=240,
                             connect_args={"sslmode": "require"} if url.startswith("postgresql") and "sslmode" not in url else {})
         Base.metadata.create_all(eng)
         _ENG.update(url=url, eng=eng, S=sessionmaker(eng, expire_on_commit=False))
