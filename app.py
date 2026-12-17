@@ -86,7 +86,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -5222,7 +5222,8 @@ async def gateway_discord_callback(request):
             return redirect("/gateway")
         tok = (me.get("token") or {}).get("access_token", "")
         ok, msg = await run(bridge.call, "join_guild", guild_id=await run(bridge.setting, bridge.GUILD_KEY),
-                            user_id=str(uid), access_token=tok, role_id=await run(bridge.setting, bridge.ROLE_KEY))
+                            user_id=str(uid), access_token=tok, role_id=await run(bridge.setting, bridge.ROLE_KEY),
+                            nick=await run(gateway.nick_for, username, me["name"]))
         if ok:
             await run(gateway.set_joined, username, uid)
             _bg(bridge.log_line, "hopin", f"🚪 <@{uid}> **{me['name']}** joined the server from the website", 0x3CCF7A)
@@ -5266,12 +5267,14 @@ async def gateway_admin_page(request):
             "device": d.device if d else "",
             "inviter": (inv.inviter_name or inv.inviter_username) if inv else "",
             "dups": await run(gateway.duplicates_of, r.username),
+            "nick": await run(gateway.nick_for, r.username, r.discord_name) if r.status == "approved" else "",
         }
     bot = {"url": await run(bridge.bot_url), "has_secret": len(await run(bridge.secret)) >= 16,
            "secret": await run(bridge.secret) if tab == "bot" else "",
            "guild": await run(bridge.setting, bridge.GUILD_KEY), "role": await run(bridge.setting, bridge.ROLE_KEY),
            "ch": {k: await run(bridge.setting, v) for k, v in bridge.CH_KEYS.items()},
            "last_sync": await run(db.get_setting, "bot_last_sync", ""),
+           "nick_format": await run(db.get_setting, gateway.NICK_FORMAT_KEY, "") or gateway.DEFAULT_NICK_FORMAT,
            "jobs": await run(bridge.recent_jobs, 15) if tab == "bot" else []}
     if tab == "bot" and bot["url"] and bot["has_secret"]:
         bot["channels"], bot["channels_error"] = await run(bridge.channels, request.query_params.get("refresh") == "1")
@@ -5329,6 +5332,9 @@ async def gateway_admin_decide(request):
         ok, msg = await run(bridge.set_member_role, uid, status == "approved")
         notes.append("Bot role: " + ("done" if ok else msg))
         if status == "approved":
+            nick = await run(gateway.nick_for, username, row.discord_name)
+            okn, msgn = await run(bridge.set_nick, uid, nick)
+            notes.append(f"Name: {nick}" if okn else f"Name not changed ({msgn})")
             invite = await run(gateway.invite_url)
             await run(bridge.dm, uid, "You're approved! ✅",
                       "The owner approved your account." + (f"\nJoin the server: {invite}" if invite else ""))
@@ -5605,6 +5611,25 @@ async def gateway_admin_bot(request):
         await run(db.set_setting, bridge.SECRET_KEY, secrets.token_urlsafe(32))
         flash(request, "New bridge secret made. Put the same secret in Vercel (BRIDGE_SECRET) and redeploy the bot.")
         return redirect("/gateway-admin?s=bot")
+    if str(form.get("action", "")) == "nick_format":
+        fmt = str(form.get("nick_format", "")).strip()[:40] or gateway.DEFAULT_NICK_FORMAT
+        if "{name}" not in fmt and "{username}" not in fmt:
+            flash(request, "The name format needs {name} or {username}, for example: {name} ID{num}")
+            return redirect("/gateway-admin?s=bot#names")
+        await run(db.set_setting, gateway.NICK_FORMAT_KEY, fmt)
+        flash(request, f"Name format saved: {fmt}")
+        return redirect("/gateway-admin?s=bot#names")
+    if str(form.get("action", "")) in ("nick_all", "nick_default_all"):
+        reset = str(form.get("action")) == "nick_default_all"
+        rows = [r for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
+        done = 0
+        for r in rows[:200]:
+            nick = None if reset else await run(gateway.nick_for, r.username, r.discord_name)
+            ok, _m = await run(bridge.set_nick, int(r.discord_user_id), nick)
+            done += 1 if ok else 0
+        flash(request, (f"Changed {done} members back to their default name." if reset else
+                        f"Gave {done} approved members their ID name.") + " (Done in the background by the bot if it was busy.)")
+        return redirect("/gateway-admin?s=bot#names")
     if str(form.get("action", "")) == "post_panel":
         ch = str(form.get("channel_id", "")).strip()
         kind = "login" if str(form.get("kind", "")) == "login" else "full"
@@ -5612,9 +5637,7 @@ async def gateway_admin_bot(request):
             flash(request, "Pick a channel first.")
             return redirect("/gateway-admin?s=bot#post")
         ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1",
-                            status={"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"],
-                                    "uptime": _uptime(await run(bridge.ping_history)),
-                                    "graph": f"{gateway.PUBLIC_URL or _site_url(request)}/bot/status.png?v={int(time.time())}", "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
+                            status=await _status_payload(gateway.PUBLIC_URL or _site_url(request)))
         if ok and isinstance(msg, dict) and msg.get("message_id"):
             panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
             panels = [p for p in panels if p.get("channel_id") != ch][-9:] + [msg]
@@ -5736,7 +5759,8 @@ async def bridge_member(request):
         status = await run(gateway.status_for, wu.username, uid)
     if uid and await run(gateway.is_banned, uid):
         status = "banned"
-    return JSONResponse({"ok": True, "status": status, "username": wu.username if wu else "",
+    nick = await run(gateway.nick_for, wu.username, wu.discord_name) if wu is not None and status == "approved" else ""
+    return JSONResponse({"ok": True, "status": status, "username": wu.username if wu else "", "nick": nick,
                          "gateway_url": (gateway.PUBLIC_URL or _site_url(request)) + "/join"})
 
 
@@ -5915,10 +5939,7 @@ async def _bot_ping_loop():
                     panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
                     if panels:
                         site = gateway.PUBLIC_URL or await run(db.get_setting, "site_public_url", "")
-                        okp, res = await run(bridge.call, "update_panels", panels=panels, status={
-                            "online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"],
-                            "uptime": _uptime(await run(bridge.ping_history)),
-                            "graph": f"{site}/bot/status.png?v={int(time.time())}" if site else None, "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
+                        okp, res = await run(bridge.call, "update_panels", panels=panels, status=await _status_payload(site))
                         dead = {str(x) for x in (res.get("dead") or [])} if okp and isinstance(res, dict) else set()
                         if dead:       # a status post was deleted: forget it and post a fresh one
                             await run(db.set_setting, "bot_panels", json.dumps(
@@ -5942,22 +5963,31 @@ async def bot_status_png(request):
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=120"})
 
 
+async def _status_payload(site: str) -> dict:
+    return {"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "uptime": _uptime(await run(bridge.ping_history)),
+            "graph": f"{site}/bot/status.png?v={int(time.time())}" if site else None,
+            "title": await run(db.get_setting, "site_title", "") or SITE_NAME,
+            "verify_elsewhere": bool(await run(bridge.setting, bridge.CH_KEYS["verify"]))}
+
+
 async def _auto_post_status(request, site: str = "") -> str:
-    """Post the status + Create account panel in the status channel (once; later syncs keep it updated)."""
-    ch = await run(bridge.setting, bridge.CH_KEYS["status"])
-    if not ch:
-        return ""
-    panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
-    if any(p.get("channel_id") == ch for p in panels):
-        return ""
+    """Post the status panel (status channel) and the one-click Verify panel (verify channel), once each.
+    Later the bot keeps them updated; a deleted one is posted again."""
     site = site or gateway.PUBLIC_URL or (_site_url(request) if request is not None else "")
-    ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind="full", pin=True, status={
-        "online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "uptime": _uptime(await run(bridge.ping_history)),
-        "graph": f"{site}/bot/status.png?v={int(time.time())}", "title": await run(db.get_setting, "site_title", "") or SITE_NAME})
-    if ok and isinstance(msg, dict) and msg.get("message_id"):
-        await run(db.set_setting, "bot_panels", json.dumps(panels[-9:] + [msg]))
-        return " The status post is up in your status channel."
-    return f" Couldn't post in the status channel: {msg}"
+    panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
+    notes = []
+    for key, kind, label in (("status", "full", "status channel"), ("verify", "verify", "verify channel")):
+        ch = await run(bridge.setting, bridge.CH_KEYS[key])
+        if not ch or any(p.get("channel_id") == ch and p.get("kind", "full") == kind for p in panels):
+            continue
+        ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=True, status=await _status_payload(site))
+        if ok and isinstance(msg, dict) and msg.get("message_id"):
+            panels = panels[-9:] + [msg]
+            await run(db.set_setting, "bot_panels", json.dumps(panels))
+            notes.append(f"Posted in your {label}.")
+        else:
+            notes.append(f"Couldn't post in the {label}: {msg}")
+    return (" " + " ".join(notes)) if notes else ""
 
 
 async def status_page(request):
@@ -5971,6 +6001,24 @@ async def status_json(request):
     return JSONResponse({"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "checked": BOT_STATUS["at"],
                          "uptime": _uptime(hist), "now": time.time(),
                          "hist": [[t, ms] for t, ms in hist[-1500:]]}, headers={"Cache-Control": "no-store"})
+
+
+async def gateway_admin_nick(request):
+    """One member: give their ID name, or change back to their default Discord name."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    username = str(form.get("username", "")).strip()
+    row = await run(gateway.get, username)
+    if row is None or not row.discord_user_id:
+        flash(request, "That member has no linked Discord account.")
+        return redirect("/gateway-admin?s=approved")
+    default = str(form.get("action", "")) == "default"
+    nick = None if default else await run(gateway.nick_for, username, row.discord_name)
+    ok, msg = await run(bridge.set_nick, int(row.discord_user_id), nick)
+    flash(request, (f"{row.discord_name or username} is back to their default name." if default else
+                    f"{row.discord_name or username} is now '{nick}'.") if ok else f"Couldn't change the name: {msg}")
+    return redirect("/gateway-admin?s=approved")
 
 @asynccontextmanager
 async def lifespan(app):
@@ -6153,6 +6201,7 @@ app = Starlette(
         Route("/gateway-admin/ban", gateway_admin_ban, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
+        Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
         Route("/gateway-admin/bot", gateway_admin_bot, methods=["POST"]),
         Route("/bridge/config", bridge_config),
         Route("/bridge/report", bridge_report, methods=["POST"]),

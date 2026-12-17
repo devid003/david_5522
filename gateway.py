@@ -779,3 +779,28 @@ def joined(username: str) -> int:
 
 def set_joined(username: str, uid: int) -> None:
     db.set_setting(f"gw_joined:{username}", str(uid))
+
+
+# ------------------------- member ID numbers + server nicknames ("David ID001") -------------------------
+NICK_FORMAT_KEY = "gw_nick_format"
+DEFAULT_NICK_FORMAT = "{name} ID{num}"
+
+
+def member_number(username: str) -> int:
+    """A permanent member number (1, 2, 3, ...) given the first time someone is approved."""
+    v = db.get_setting(f"gw_num:{username}", "")
+    if v.isdigit():
+        return int(v)
+    nxt = int(db.get_setting("gw_num_next", "1") or 1)
+    db.set_setting("gw_num_next", str(nxt + 1))
+    db.set_setting(f"gw_num:{username}", str(nxt))
+    return nxt
+
+
+def nick_for(username: str, discord_name: str) -> str:
+    fmt = db.get_setting(NICK_FORMAT_KEY, "") or DEFAULT_NICK_FORMAT
+    base = (discord_name or username).split(" (@")[0].strip() or username
+    num = f"{member_number(username):03d}"
+    nick = fmt.replace("{num}", num).replace("{username}", username)
+    room = 32 - len(nick.replace("{name}", ""))
+    return nick.replace("{name}", base[:max(1, room)])[:32]

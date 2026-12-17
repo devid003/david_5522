@@ -36,6 +36,7 @@ CH_KEYS = {                           # log channels
     "feedback": "bot_ch_feedback",
     "codes": "bot_ch_codes",
     "status": "bot_ch_status",        # the bot posts (and keeps updating) the status + Create account panel here
+    "verify": "bot_ch_verify",        # the bot posts the one-click Verify button here
 }
 
 
@@ -309,3 +310,11 @@ def status_png() -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
+
+
+def set_nick(uid: int, nick) -> tuple[bool, str]:
+    """Change a member's server nickname (None = back to their own Discord name)."""
+    guild = setting(GUILD_KEY)
+    if not guild:
+        return False, "No server set for the bot."
+    return send("set_nick", guild_id=guild, user_id=str(uid), nick=nick)

@@ -117,6 +117,7 @@
     <label>Bot URL (from Vercel)</label><input type="text" name="bot_url" value="{{ bot.url }}" placeholder="https://your-bot.vercel.app">
     <label>Server ID</label><input type="text" name="guild" value="{{ bot.guild }}" placeholder="Right-click the server → Copy Server ID">
     <label>Member role ID <span class="hint">given to approved members</span></label><input type="text" name="role" value="{{ bot.role }}">
+    <label>✅ Verify channel ID <span class="hint">the bot posts a one-click Verify button here (and removes Verify from the status post)</span></label><input type="text" name="ch_verify" value="{{ bot.ch.verify }}">
     <label>📣 Status channel ID <span class="hint">the bot posts here by itself: bot status with a 24h graph, then Create account / Log in / Verify buttons, and keeps it updated</span></label><input type="text" name="ch_status" value="{{ bot.ch.status }}">
     <label>Prompt Logcat channel ID</label><input type="text" name="ch_prompts" value="{{ bot.ch.prompts }}">
     <label>Hop-in channel ID <span class="hint">joins, approvals, bans</span></label><input type="text" name="ch_hopin" value="{{ bot.ch.hopin }}">
@@ -137,6 +138,19 @@
   <p class="hint" style="margin-top:12px">Website address for the bot (Vercel env WEBSITE_URL): <code>{{ site_url }}</code></p>
   {% if bot.url and bot.secret %}<p class="hint">UptimeRobot link (every 5 minutes): <input type="text" readonly value="{{ bot.url }}/api/sync?key={{ bot.secret }}" onclick="this.select()"></p>{% endif %}
 </div>
+<div class="gw-set" id="names"><b>🏷️ Member names in the server</b>
+  <p class="hint">Approved members get this nickname automatically (when you approve them, when they press Verify, and when they join from the website). <code>{name}</code> = their Discord name, <code>{num}</code> = their member number (001, 002…), <code>{username}</code> = website username. Example: <b>David ID001</b>. The bot can't rename the server owner or people with a higher role than the bot.</p>
+  <form method="post" action="/gateway-admin/bot" class="row" style="gap:8px;flex-wrap:wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="nick_format">
+    <input type="text" name="nick_format" value="{{ bot.nick_format }}" style="max-width:260px">
+    <button class="btn primary">Save format</button>
+  </form>
+  <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+    <form method="post" action="/gateway-admin/bot" onsubmit="return confirm('Rename every approved member with the format above?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="nick_all"><button class="btn">Apply to everyone</button></form>
+    <form method="post" action="/gateway-admin/bot" onsubmit="return confirm('Change every approved member back to their own Discord name?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="nick_default_all"><button class="btn">Change everyone to default name</button></form>
+  </div>
+</div>
+
 <div class="gw-set" id="post"><b>📣 Post again in another channel</b> <span class="hint">(optional — the status channel above is posted automatically)</span>
   <p class="hint">The bot posts a message with <b>Create account</b>, <b>Log in</b> and <b>My status</b> buttons (and, for the welcome panel, <b>Verify</b> — which gives the member role — plus <b>Open ticket</b> and <b>Feedback</b>). Make sure @everyone can see the channel you pick.</p>
   {% if bot.channels %}
@@ -182,6 +196,7 @@
         {% if r.ip_address %} · <a href="/ip-locator?ip={{ r.ip_address }}">Locate</a>{% endif %}<br>
         Linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}
         {% set x = extra[r.username] %}
+        {% if x.nick %}<br>🏷️ Server name: <b>{{ x.nick }}</b>{% endif %}
         {% if x.inviter %}<br>🤝 Invited by <b>{{ x.inviter }}</b>{% endif %}
         {% if x.device %}<br>📱 {{ x.device }}{% endif %}
         {% if x.dups %}<br><b style="color:#ff8080">⚠ Same device or WiFi as: {{ x.dups|join(', ') }}</b>{% endif %}
@@ -194,6 +209,10 @@
       {% endif %}
       {% if r.status != 'rejected' %}
       <form method="post" action="/gateway-admin/decide"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="reject"><input type="text" name="note" placeholder="Reason (optional)"><button class="btn">Reject</button></form>
+      {% endif %}
+      {% if r.status == 'approved' and r.discord_user_id %}
+      <form method="post" action="/gateway-admin/nick"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="id"><button class="btn">Give ID name</button></form>
+      <form method="post" action="/gateway-admin/nick"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="action" value="default"><button class="btn">Change to default name</button></form>
       {% endif %}
       <form method="post" action="/gateway-admin/ban" onsubmit="return confirm('Ban {{ r.discord_name or r.username }} from the website and the Discord server?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="reason" value=""><button class="btn" style="color:#ff8080">Ban</button></form>
       {% if r.status != 'pending' %}

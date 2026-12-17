@@ -20,14 +20,23 @@ export async function runAction(job) {
     }
     return { updated: done, dead };
   }
+  if (a === "set_nick") {
+    await discord("PATCH", `/guilds/${job.guild_id}/members/${job.user_id}`, { nick: job.nick || null },
+                  { reason: job.nick ? "Member name from the website" : "Back to the default name" });
+    return job.nick ? `nickname: ${job.nick}` : "nickname removed";
+  }
   if (a === "join_guild") {
     // Adds the member to the server with their OAuth token (scope guilds.join), with the member role.
     const body = { access_token: job.access_token };
     if (job.role_id) body.roles = [job.role_id];
+    if (job.nick) body.nick = job.nick;
     const res = await discord("PUT", `/guilds/${job.guild_id}/members/${job.user_id}`, body);
-    if (!res && job.role_id) {          // already in the server: just give the role
+    if (!res && job.role_id) {          // already in the server: just give the role (and the name)
       await discord("PUT", `/guilds/${job.guild_id}/members/${job.user_id}/roles/${job.role_id}`, undefined,
                     { reason: "Joined from the website" });
+    }
+    if (!res && job.nick) {
+      await discord("PATCH", `/guilds/${job.guild_id}/members/${job.user_id}`, { nick: job.nick }).catch(() => {});
     }
     return res ? "joined" : "already in the server";
   }

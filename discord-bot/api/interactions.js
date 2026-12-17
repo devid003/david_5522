@@ -40,7 +40,12 @@ async function doVerify(i) {
   if (cfg.role_id && i.guild_id) {
     await discord("PUT", `/guilds/${i.guild_id}/members/${u.id}/roles/${cfg.role_id}`, undefined, { reason: "Verified (approved on the website)" });
   }
-  return editReply(i, { content: "✅ You're verified. Welcome!" });
+  let named = "";
+  if (m.nick && i.guild_id) {
+    named = await discord("PATCH", `/guilds/${i.guild_id}/members/${u.id}`, { nick: m.nick }, { reason: "Member name" })
+      .then(() => ` Your name here is **${m.nick}**.`).catch(() => "");
+  }
+  return editReply(i, { content: `✅ You're verified. Welcome!${named}` });
 }
 
 async function doTicket(i, topic) {
