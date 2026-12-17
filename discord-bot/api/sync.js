@@ -103,6 +103,16 @@ export async function GET(request) {
       notes.push("server: " + e.message);
     }
   }
+  // 3b. a "reset all names" the owner started that isn't finished yet
+  if (guild && cfg.nick_reset) {
+    try {
+      const { runAction: run } = await import("../lib/actions.js");
+      const r = await run({ action: "reset_all_nicks", guild_id: guild });
+      report.nick_reset_left = r.left;
+      notes.push(`names reset: ${r.done} done, ${r.left} left`);
+    } catch (e) { notes.push("names reset: " + e.message); }
+  }
+
   // 4. bot status on the posted panels
   const t0 = Date.now();
   let ms = null;

@@ -198,7 +198,7 @@ def recent_joins(limit: int = 100) -> list:
         return list(s.scalars(select(GuildJoin).order_by(GuildJoin.joined_at.desc()).limit(limit)))
 
 
-def call(action: str, **payload) -> tuple[bool, object]:
+def call(action: str, _timeout: int = 15, **payload) -> tuple[bool, object]:
     """Ask the bot something and get its full answer back (not queued)."""
     if not ready():
         return False, "The Discord bot isn't connected yet."
@@ -206,7 +206,7 @@ def call(action: str, **payload) -> tuple[bool, object]:
     req = urllib.request.Request(bot_url() + "/api/do", data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": "Bearer " + secret(), "User-Agent": "DabidWebsite/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=_timeout) as r:
             res = json.loads(r.read(400000) or b"{}")
         return bool(res.get("ok")), res.get("result") if res.get("ok") else res.get("error")
     except Exception as e:  # noqa: BLE001

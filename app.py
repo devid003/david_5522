@@ -5619,6 +5619,19 @@ async def gateway_admin_bot(request):
         await run(db.set_setting, gateway.NICK_FORMAT_KEY, fmt)
         flash(request, f"Name format saved: {fmt}")
         return redirect("/gateway-admin?s=bot#names")
+    if str(form.get("action", "")) == "nick_reset_server":
+        guild = await run(bridge.setting, bridge.GUILD_KEY)
+        ok, res = await run(bridge.call, "reset_all_nicks", 70, guild_id=guild)
+        if ok and isinstance(res, dict):
+            left = int(res.get("left") or 0)
+            await run(db.set_setting, "bot_nick_reset", "1" if left else "")
+            flash(request, f"Removed {res.get('done', 0)} nicknames." +
+                  (f" {res.get('skipped')} couldn't be changed (server owner or a role above the bot)." if res.get("skipped") else "") +
+                  (f" {left} more will be done by the bot over the next few minutes." if left else " Everyone has their default name now."))
+        else:
+            await run(db.set_setting, "bot_nick_reset", "1")
+            flash(request, "The bot is resetting everyone's name. It finishes over the next few minutes.")
+        return redirect("/gateway-admin?s=bot#names")
     if str(form.get("action", "")) in ("nick_all", "nick_default_all"):
         reset = str(form.get("action")) == "nick_default_all"
         rows = [r for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
@@ -5710,6 +5723,7 @@ async def bridge_config(request):
         "jobs": await run(bridge.pending),
         "panels": json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]"),
         "panel_note": await run(db.get_setting, "bot_panel_note", ""),
+        "nick_reset": await run(db.get_setting, "bot_nick_reset", "") == "1",
         "uptime": _uptime(await run(bridge.ping_history)),
     }, headers={"Cache-Control": "no-store"})
 
@@ -5735,6 +5749,8 @@ async def bridge_report(request):
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
+    if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
+        await run(db.set_setting, "bot_nick_reset", "")
     if data.get("ping_ms") is not None:
         BOT_STATUS.update(online=True, ms=int(data["ping_ms"]), at=time.time())
         await run(bridge.add_ping, int(data["ping_ms"]))

@@ -20,6 +20,32 @@ export async function runAction(job) {
     }
     return { updated: done, dead };
   }
+  if (a === "reset_all_nicks") {
+    // Removes every nickname in the server (paced so Discord never rate-limits us). Returns how many are left.
+    const members = [];
+    let after = "0";
+    for (let page = 0; page < 20; page++) {
+      const batch = await discord("GET", `/guilds/${job.guild_id}/members?limit=1000&after=${after}`);
+      members.push(...batch);
+      if (batch.length < 1000) break;
+      after = batch[batch.length - 1].user.id;
+    }
+    const todo = members.filter((m) => m.nick && !m.user.bot);
+    let done = 0, skipped = 0;
+    const started = Date.now();
+    for (const m of todo) {
+      if (Date.now() - started > 40000) break;          // stay inside the function time limit
+      try {
+        await discord("PATCH", `/guilds/${job.guild_id}/members/${m.user.id}`, { nick: null }, { reason: "Reset all names" });
+        done++;
+      } catch (e) {
+        if (e.status === 429) break;
+        skipped++;                                       // owner / higher role: can't be renamed
+      }
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+    return { done, skipped, left: Math.max(0, todo.length - done - skipped) };
+  }
   if (a === "set_nick") {
     await discord("PATCH", `/guilds/${job.guild_id}/members/${job.user_id}`, { nick: job.nick || null },
                   { reason: job.nick ? "Member name from the website" : "Back to the default name" });

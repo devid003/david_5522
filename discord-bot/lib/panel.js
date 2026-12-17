@@ -8,7 +8,7 @@ export function panelMessage(kind = "full", st = null) {
   const name = (st && st.title) || process.env.SERVER_NAME || "Syndicate";
   const when = Math.floor(Date.now() / 1000);
   const online = st ? st.online : null;
-  const verifyHere = !(st && st.verify_elsewhere);
+  const verifyHere = false;   // Verify lives only in its own channel (kind "verify")
   const statusLine = st
     ? `${online ? "🟢 **Bot online**" : "🔴 **Bot offline**"}  ·  ping **${st.ms ?? "—"} ms**` +
       (st.uptime != null ? `  ·  uptime **${st.uptime}%**` : "") + `  ·  <t:${when}:R>`
