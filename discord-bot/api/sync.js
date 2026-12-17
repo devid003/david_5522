@@ -142,10 +142,15 @@ export async function GET(request) {
   // 5. message counter: reads up to 100 new messages in up to 8 channels per run (oldest first),
   //    so the total catches up slowly without hitting Discord's rate limits.
   if (guild) {
+    // Exact total from Discord's search (works when the bot is allowed to search; otherwise the counter below is used).
+    try {
+      const sr = await discord("GET", `/guilds/${guild}/messages/search?include_nsfw=true`);
+      if (sr && Number.isFinite(sr.total_results)) report.msg_total_exact = sr.total_results;
+    } catch (e) { notes.push("search: " + e.message); }
     try {
       const chans = (await discord("GET", `/guilds/${guild}/channels`)).filter((c) => [0, 5, 11, 12].includes(c.type));
       const cur = cfg.msg_cursor || {};
-      const order = chans.sort((a, b) => (cur[a.id] ? 1 : 0) - (cur[b.id] ? 1 : 0) || Math.random() - 0.5).slice(0, 8);
+      const order = chans.sort((a, b) => (cur[a.id] ? 1 : 0) - (cur[b.id] ? 1 : 0) || Math.random() - 0.5).slice(0, 15);
       report.msg_counts = {};
       for (const c of order) {
         try {

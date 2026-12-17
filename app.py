@@ -1314,8 +1314,12 @@ def _overview_charts(gw: dict) -> list:
         grad = ", ".join(f"{x['color']} {x['from']:.2f}% {x['to']:.2f}%" for x in segs if x["v"]) or "#ffffff14 0 100%"
         return {"title": title, "total": total, "rows": segs, "grad": grad}
     m = pack("Members", members)
-    m["extra"] = [("Total members in Discord", len(names)), ("Total messages overall", msgs)]
-    m["total"] = len(names) or m["total"]
+    known = len(json.loads(db.get_setting("bot_known_members", "[]") or "[]"))
+    total_dc = len(names) or known
+    exact = db.get_setting("bot_msg_exact", "")
+    m["extra"] = [("Total members in Discord", total_dc),
+                  ("Total messages overall", int(exact) if exact.isdigit() else msgs)]
+    m["total"] = total_dc or m["total"]
     return [m, pack("Database", data)]
 
 
@@ -5887,6 +5891,8 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_invite_snapshot", json.dumps(data["invite_snapshot"])[:200000])
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
+    if str(data.get("msg_total_exact", "")).isdigit():
+        await run(db.set_setting, "bot_msg_exact", str(int(data["msg_total_exact"])))
     if isinstance(data.get("msg_counts"), dict):
         cur = json.loads(await run(db.get_setting, "bot_msg_cursor", "{}") or "{}")
         tot = int(await run(db.get_setting, "bot_msg_total", "0") or 0)

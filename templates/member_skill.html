@@ -85,7 +85,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 <main class="wrap">
   <div class="eyebrow">Video → Claude skill</div>
   <h1>Turn a video into a Claude skill</h1>
-  <p class="lead">Upload a video (up to 1 GB). The website studies its style and makes a <b>.skill</b> file you can add to your own Claude. Then ask Claude for new videos, shot lists, prompts and captions in that exact style. No subscription needed — once you download it, it's yours. You can make {{ left }} more today.</p>
+  <p class="lead">Upload a video (up to 1 GB). The website studies its style and makes a <b>.skill</b> file you can add to your own Claude. Then ask Claude for new videos, shot lists, prompts and captions in that exact style. No subscription needed - once you download it, it's yours. You can make {{ left }} more today.</p>
 
   {% if not ready %}<div class="fxcard" style="margin:20px 0">The video tools aren't set up yet. Please tell the owner.</div>{% endif %}
 
@@ -97,7 +97,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     </div>
     <input type="file" id="vid" accept="video/mp4,video/quicktime,video/webm,video/*" hidden>
     <div class="chatbox" style="margin-top:14px">
-      <div class="chat-head">💬 Tell the skill maker what you want <span class="s">— everything you write here is followed</span></div>
+      <div class="chat-head">💬 Tell the skill maker what you want <span class="s">- everything you write here is followed</span></div>
       <div id="chatlog" class="chatlog"><div class="bub bot">Hi! Describe the skill you want: style, niche, language, length, rules, what Claude should always or never do. Add a video above if you have one, or just type and press <b>Make my skill</b>.</div></div>
       <div class="chatin"><textarea id="notes" rows="3" maxlength="4000" placeholder="e.g. Tagalog captions, 60-second Roblox shorts, always start with a shocking hook, never use real names…"></textarea></div>
     </div>
@@ -156,7 +156,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   go.onclick=function(){
     var n=notes.value.trim(); if(!file && n.length<10) return;
     go.disabled=true; err.textContent=''; bar.style.display='block'; fill.style.width='0'; st.textContent='Uploading…';
-    if(n) bubble('me',n); bubble('bot', file ? 'Got it — studying your video and following your instructions…' : 'Got it — making your skill from your instructions…');
+    if(n) bubble('me',n); bubble('bot', file ? 'Got it, studying your video and following your instructions…' : 'Got it, making your skill from your instructions…');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}'); if(file) fd.append('video',file); fd.append('notes',n);
     var x=new XMLHttpRequest(); x.open('POST','/watch/raw-clips-skill/create');
     var pct=0, timer=null;
@@ -168,7 +168,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       clearInterval(timer); go.disabled=false;
       if(!d.ok){ bar.style.display='none'; st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; bubble('bot','❌ '+(d.message||'Something went wrong.')); return; }
       bubble('bot','✅ Done: "'+d.title+'". Downloading your .skill now. Type more and press Make my skill again to make another version.'); notes.value='';
-      setP(100,'Downloading your skill…'); setTimeout(function(){ bar.style.display='none'; st.textContent='✅ Done — saved in History below.'; },1500);
+      setP(100,'Downloading your skill…'); setTimeout(function(){ bar.style.display='none'; st.textContent='✅ Done, saved in History below.'; },1500);
       var bin=atob(d.zip), arr=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
       var url=URL.createObjectURL(new Blob([arr],{type:'application/zip'}));
       var dl=document.getElementById('dl'); dl.href=url; dl.download=d.name+'.skill'; dl.click();
