@@ -15,11 +15,42 @@ import urllib.error
 import urllib.request
 import zipfile
 
+import datetime as dt
+
+from sqlalchemy import Column, DateTime, Integer, String, Text, select
+
 import apikeys
 import db
 import prompt_creator as pc
 
 log = logging.getLogger("videoskill")
+
+
+class SkillHistory(db.Base):
+    __tablename__ = "video_skill_history"
+    id = Column(Integer, primary_key=True)
+    username = Column(String(64), index=True)
+    name = Column(String(80))
+    title = Column(String(120))
+    source = Column(String(120))
+    md = Column(Text)
+    created_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+
+def save_history(user, name, title, source, md):
+    with db.Session.begin() as s:
+        s.add(SkillHistory(username=user, name=name, title=title[:120], source=(source or "")[:120], md=md))
+
+
+def history(user, limit=50):
+    with db.Session() as s:
+        return list(s.scalars(select(SkillHistory).where(SkillHistory.username == user)
+                              .order_by(SkillHistory.id.desc()).limit(limit)))
+
+
+def get_history(user, hid):
+    with db.Session() as s:
+        return s.scalar(select(SkillHistory).where(SkillHistory.id == hid, SkillHistory.username == user))
 
 MAX_VIDEO = pc.MAX_VIDEO
 DAILY = 5                      # skills per member per day (owner: no limit)
@@ -166,12 +197,7 @@ def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bo
             part = {"file_data": {"mime_type": uploaded.get("mimeType") or mime, "file_uri": uploaded["uri"]}}
         body = {"contents": [{"role": "user", "parts": [part, {"text": INSTRUCTION}]}],
                 "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
-        req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent",
-            data=json.dumps(body).encode(), method="POST",
-            headers={"x-goog-api-key": apikeys.get("gemini"), "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=600) as r:
-            data = json.loads(r.read() or b"{}")
+        data = pc.gemini_generate(cfg["model"], body)
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         out = json.loads(text[text.find("{"): text.rfind("}") + 1])
     except urllib.error.HTTPError as e:
@@ -193,5 +219,9 @@ def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bo
             pc._delete_file(uploaded["name"])
     name, md = build_skill_md(out, (filename or "video")[:80])
     _count(user)
+    try:
+        save_history(user, name, str(out.get("title") or name)[:80], filename, md)
+    except Exception as e:  # noqa: BLE001
+        log.warning("skill history save failed: %s", e)
     return {"ok": True, "name": name, "title": str(out.get("title") or name)[:80], "md": md,
             "zip": base64.b64encode(make_zip(name, md)).decode()}

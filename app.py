@@ -1236,7 +1236,39 @@ async def index(request):
         "maintenance": await run(db.get_setting, "site_maintenance", "0") == "1",
         "activity_url": _site_url(request) + "/a/" + await run(activity.token),
     }
+    ctx["charts"] = await run(_overview_charts, gw)
     return templates.TemplateResponse(request=request, name="index.html", context=ctx)
+
+
+def _overview_charts(gw: dict) -> list:
+    """Data for the two circle charts on the Overview page."""
+    from sqlalchemy import func as _f, select as _sel
+    names = json.loads(db.get_setting("bot_member_names", "[]") or "[]")
+    linked = {str(r.discord_user_id) for r in gateway.list_requests(None, 100000) if r.discord_user_id}
+    no_acct = sum(1 for x in names if str(x[0]) not in linked)
+    banned = len(gateway.list_bans()) + len(gateway.list_device_bans())
+    members = [("Approved", gw.get("approved", 0), "#3ccf7a"), ("Waiting", gw.get("pending", 0), "#f5b54a"),
+               ("Rejected", gw.get("rejected", 0), "#8b93a7"), ("Banned", banned, "#ef4b5f"),
+               ("In Discord, no account", no_acct, "#5865f2")]
+    prompts = 0
+    for n in db.list_niches(False):
+        prompts += len(db.list_prompts(n.key, False))
+    with db.Session() as s_:
+        skills = s_.scalar(_sel(_f.count()).select_from(videoskill.SkillHistory)) or 0
+    data = [("Website accounts", len(db.list_web_users(100000)), "#7a85ff"), ("Prompts saved", prompts, "#49c6d8"),
+            ("Prompts sent", db.prompt_use_total() or 0, "#f47742"), ("Niches", len(db.list_niches(False)), "#c06cf0"),
+            ("Video skills made", skills, "#3ccf7a")]
+
+    def pack(title, rows):
+        total = sum(v for _, v, _ in rows)
+        segs, at = [], 0.0
+        for label, v, color in rows:
+            pct = (v / total * 100) if total else 0
+            segs.append({"label": label, "v": v, "color": color, "from": at, "to": at + pct})
+            at += pct
+        grad = ", ".join(f"{x['color']} {x['from']:.2f}% {x['to']:.2f}%" for x in segs if x["v"]) or "#ffffff14 0 100%"
+        return {"title": title, "total": total, "rows": segs, "grad": grad}
+    return [pack("Members", members), pack("Database", data)]
 
 
 
@@ -5873,6 +5905,7 @@ async def member_skill_page(request):
     resp = templates.TemplateResponse(request=request, name="member_skill.html", context={
         "username": username, "has_access": has, "csrf": csrf_token(request),
         "has_key": bool(await run(db.get_setting, f"skillkey_of:{username}", "")),
+        "history": await run(videoskill.history, username),
         "ready": await run(prompt_creator.ready), "left": max(0, videoskill.DAILY - await run(videoskill.used_today, username)),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
@@ -5892,6 +5925,21 @@ async def member_skill_download(request):
         z.write(path, "raw-clips/SKILL.md")
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="raw-clips.skill"', "Cache-Control": "no-store"})
+
+
+async def member_skill_history_download(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    try:
+        hid = int(request.path_params["hid"])
+    except ValueError:
+        return Response("Not found", status_code=404)
+    h = await run(videoskill.get_history, request.session.get("member", ""), hid)
+    if not h:
+        return Response("Not found", status_code=404)
+    return Response(videoskill.make_zip(h.name, h.md), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{h.name}.skill"', "Cache-Control": "no-store"})
 
 
 async def member_skill_create(request):
@@ -6283,6 +6331,7 @@ app = Starlette(
         Route("/watch/raw-clips-skill", member_skill_page),
         Route("/watch/raw-clips-skill/download", member_skill_download),
         Route("/watch/raw-clips-skill/create", member_skill_create, methods=["POST"]),
+        Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/a/{token}", activity_page),
         Route("/bot/status.png", bot_status_png),
         Route("/status", status_page),

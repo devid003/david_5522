@@ -106,6 +106,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <pre class="md" id="md"></pre>
   </div>
 
+  <h2 class="sec">History</h2>
+  <div class="fxcard" style="max-width:760px;margin-bottom:22px">
+    {% for h in history %}
+    <div style="display:flex;align-items:center;gap:10px;padding:9px 0;{{ 'border-top:1px solid #ffffff12' if not loop.first }}">
+      <div style="flex:1;min-width:0"><b>{{ h.title or h.name }}</b><div class="s" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🎬 {{ h.source }} · {{ h.created_at.strftime('%b %d, %Y %H:%M') if h.created_at else '' }} UTC</div></div>
+      <a class="btn2" href="/watch/raw-clips-skill/history/{{ h.id }}">⬇ .skill</a>
+    </div>
+    {% else %}<div class="s">No skills yet. The ones you make will show here so you can download them again.</div>{% endfor %}
+  </div>
+
   <h2 class="sec">Also: Raw clips in Claude</h2>
   <div class="fx" style="flex-direction:column;align-items:stretch;max-width:760px">
     <div class="fxcard"><div class="s" style="margin-bottom:10px">Let Claude search and take free raw clips for you. {% if not has_access %}You need Raw clips access first.{% endif %}</div>
