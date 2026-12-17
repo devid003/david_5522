@@ -184,8 +184,11 @@ Each clip must be {lo}-{hi} seconds, start at the beginning of a sentence with a
 thought, and make sense on its own. Clips must not overlap. Rank by how likely they are to go viral.
 {('Extra instructions from the member (follow them): ' + opts['notes']) if opts.get('notes') else ''}
 Return ONLY JSON: {{"clips": [{{"start": seconds, "end": seconds, "title": "short catchy title",
-"hook": "the first line that grabs attention", "score": 0-100, "reason": "why it works"}}]}}
-Write titles in the same language as the transcript.
+"hook": "the first line that grabs attention", "score": 0-100, "reason": "why it works",
+"description": "a ready-to-post caption, 1-3 short sentences, with a call to action",
+"hashtags": ["5-8 relevant hashtags without spaces, each starting with #"]}}]}}
+Titles must be short, curiosity-driven and clickable (like the best Opus Clip titles), no clickbait lies.
+Write titles and descriptions in the same language as the transcript.
 
 TRANSCRIPT:
 {lines}"""
@@ -207,7 +210,9 @@ TRANSCRIPT:
             b = a + hi
         good.append({"start": a, "end": b, "title": str(c.get("title") or "Clip")[:90],
                      "hook": str(c.get("hook") or "")[:200], "score": int(c.get("score") or 0),
-                     "reason": str(c.get("reason") or "")[:300]})
+                     "reason": str(c.get("reason") or "")[:300],
+                     "description": str(c.get("description") or "")[:600],
+                     "hashtags": [("#" + str(h).lstrip("#").replace(" ", ""))[:40] for h in (c.get("hashtags") or [])][:10]})
     if not good:          # no AI: the most talkative windows
         win = (lo + hi) / 2
         cands = []

@@ -6251,7 +6251,7 @@ async def member_autoclip_jobs(request):
     if not ok:
         return JSONResponse({"jobs": []}, status_code=401)
     try:
-        rows = await run(autoclipper.jobs_of, request.session.get("member", ""))
+        rows = await run(autoclipper.jobs_of, request.session.get("member", ""), 100)
     except Exception:  # noqa: BLE001
         return JSONResponse({"jobs": [], "error": "database"})
     return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})

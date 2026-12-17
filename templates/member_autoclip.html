@@ -125,8 +125,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="msg" id="err"></div>
   </div>
 
-  <h2 class="sec">Your clip jobs</h2>
-  <div id="jobs" style="max-width:980px"><div class="s">Loading…</div></div>
+  <div class="acgrid">
+    <section><h2 class="sec">Your clip jobs</h2><div id="jobs"><div class="s">Loading…</div></div></section>
+    <aside class="saved"><h2 class="sec" style="margin-top:0">💾 Saved clips <span class="s" id="savedCount"></span></h2>
+      <input id="sq" class="inp" type="search" placeholder="Search titles, captions, hashtags…" style="margin:0 0 10px">
+      <div id="savedList"><div class="s">Your generated titles, captions and hashtags are saved here.</div></div></aside>
+  </div>
 </main>
 <style>
 .tabs2{display:flex;gap:6px;margin-bottom:12px}.t2{background:#171e2e;border:1px solid #273149;color:#cdd5e6;border-radius:99px;padding:7px 14px;font:inherit;font-weight:700;cursor:pointer}.t2.on{background:#5865f2;border-color:#5865f2;color:#fff}
@@ -137,6 +141,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .job{border:1px solid #273149;background:#121725;border-radius:14px;padding:14px;margin-bottom:12px}
 .jh{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.jh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{font-size:11.5px;font-weight:800;border-radius:99px;padding:3px 10px}.p-done{background:#3ccf7a22;color:#3ccf7a}.p-failed{background:#ef4b5f22;color:#ff8a8a}.p-run{background:#7785ff22;color:#aab3ff}
+.acgrid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;align-items:start;max-width:1320px}
+@media(max-width:980px){.acgrid{grid-template-columns:1fr}}
+.saved{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow-y:auto;border:1px solid #273149;background:#0f1422;border-radius:14px;padding:14px;scrollbar-width:none}
+.saved::-webkit-scrollbar{display:none}
+.sv{border-top:1px solid #1e2639;padding:10px 0}.sv:first-child{border-top:0}.sv b{font-size:13.5px}
+.tags{color:#8ea0ff;font-size:12.5px;margin-top:4px;word-break:break-word}
+.cp{background:#1d2539;border:1px solid #2c3754;color:#cdd5e6;border-radius:7px;font:inherit;font-size:11.5px;font-weight:700;padding:3px 8px;cursor:pointer;margin:6px 6px 0 0}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:12px}
 .clip{background:#0b101b;border:1px solid #1e2639;border-radius:12px;overflow:hidden}.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block;object-fit:contain}
 .clip .ci{padding:8px 10px;font-size:13px}.clip .sc{color:#3ccf7a;font-weight:800}.clip a{display:inline-block;margin-top:6px;font-weight:700;color:#aab3ff}
@@ -177,6 +188,22 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     x.send(fd);
   };
   function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  var COPY={};
+  function copyBtns(c){ var id='c'+Math.random().toString(36).slice(2); COPY[id]=c;
+    return '<button type="button" class="cp" data-c="'+id+'" data-k="title">Copy title</button>'+(c.description?'<button type="button" class="cp" data-c="'+id+'" data-k="description">Copy caption</button>':'')+((c.hashtags||[]).length?'<button type="button" class="cp" data-c="'+id+'" data-k="hashtags">Copy #</button>':'')+'<button type="button" class="cp" data-c="'+id+'" data-k="all">Copy all</button>'; }
+  document.addEventListener('click',function(e){ var b=e.target.closest('.cp'); if(!b)return; var c=COPY[b.dataset.c]; if(!c)return;
+    var tags=(c.hashtags||[]).join(' '), t={title:c.title,description:c.description||'',hashtags:tags,all:c.title+'\n\n'+(c.description||'')+(tags?'\n\n'+tags:'')}[b.dataset.k];
+    navigator.clipboard.writeText(t); var o=b.textContent; b.textContent='Copied ✓'; setTimeout(function(){b.textContent=o;},1200); });
+  var SAVED=[];
+  function drawSaved(){ var q=(document.getElementById('sq').value||'').toLowerCase();
+    var list=SAVED.filter(function(x){ return !q||(x.c.title+' '+(x.c.description||'')+' '+(x.c.hashtags||[]).join(' ')).toLowerCase().indexOf(q)>=0; });
+    document.getElementById('savedCount').textContent='('+SAVED.length+')';
+    document.getElementById('savedList').innerHTML=list.length?list.map(function(x){ var u='/watch/autoclip/clip/'+x.j+'/'+x.c.file;
+      return '<div class="sv"><b>'+esc(x.c.title)+'</b>'+(x.c.score?' <span class="sc" style="color:#3ccf7a;font-size:12px;font-weight:800">'+x.c.score+'</span>':'')+
+        (x.c.description?'<div style="font-size:12.5px;margin-top:4px;color:#cdd5e6">'+esc(x.c.description)+'</div>':'')+((x.c.hashtags||[]).length?'<div class="tags">'+esc(x.c.hashtags.join(' '))+'</div>':'')+
+        '<div class="s" style="font-size:11.5px;margin-top:4px">'+esc(x.src).slice(0,60)+' · '+esc(x.at)+'</div><div>'+copyBtns(x.c)+'<a class="cp" style="text-decoration:none;display:inline-block" href="'+u+'?dl=1">⬇</a></div></div>'; }).join('')
+      :'<div class="s">'+(SAVED.length?'Nothing matches.':'Your generated titles, captions and hashtags are saved here.')+'</div>'; }
+  document.getElementById('sq').addEventListener('input',drawSaved);
   var timer=null;
   function load(){
     fetch('/watch/autoclip/jobs',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
@@ -187,8 +214,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span></div>';
         if(!done) h+='<div class="vbar" style="display:block"><i style="width:'+(failed?100:j.progress)+'%;'+(failed?'background:#ef4b5f':'')+'"></i></div><div class="s" style="margin-top:6px">'+esc(j.message)+'</div>';
         if(done){ h+='<div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
-          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+'<a href="'+u+'?dl=1">⬇ Download</a></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 7 days.</div>'; }
+          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><a href="'+u+'?dl=1">⬇ Download</a></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 7 days.</div>'; }
         return h+'</div>'; }).join('');
+      SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);
     }).catch(function(){ clearTimeout(timer); timer=setTimeout(load,10000); });
   }
