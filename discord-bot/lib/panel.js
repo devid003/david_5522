@@ -3,7 +3,14 @@ const btn = (custom_id, label, style = 2, emoji) => ({ type: 2, style, custom_id
 const link = (url, label, emoji) => ({ type: 2, style: 5, url, label, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...components) => ({ type: 1, components });
 
-export function panelMessage(kind = "full") {
+function statusField(st) {
+  if (!st) return [];
+  const when = Math.floor(Date.now() / 1000);
+  return [{ name: "Bot status", value: `${st.online ? "🟢 Online" : "🔴 Offline"} · ping **${st.ms ?? "?"} ms** · checked <t:${when}:R>` +
+           (st.note ? `\n${st.note}` : ""), inline: false }];
+}
+
+export function panelMessage(kind = "full", status = null) {
   const site = (process.env.WEBSITE_URL || "").replace(/\/$/, "");
   const loginRow = site ? [row(link(`${site}/join`, "Create account", "📝"), link(`${site}/members/login`, "Log in", "🔐"),
                                link(`${site}/gateway`, "My status", "⏳"))] : [];
@@ -19,6 +26,7 @@ export function panelMessage(kind = "full") {
           "• Then press **Link Discord account** and wait for approval\n\n" +
           "**Already a member?** Press **Log in** to open the lessons, prompts, raw clips and tools.\n" +
           "**Waiting?** Press **My status** to see if you're approved.",
+        fields: statusField(status),
       }],
       components: loginRow,
       allowed_mentions: { parse: [] },
@@ -34,6 +42,7 @@ export function panelMessage(kind = "full") {
         "4. Come back here and press **Verify** — you get the member role and the server opens up.\n\n" +
         "Already approved but can't see the channels? Press **Verify**.\n" +
         "Need help? **Open ticket**. Ideas? **Feedback**.",
+      fields: statusField(status),
     }],
     components: [...loginRow, row(btn("verify", "Verify", 3, "✅"), btn("ticket_open", "Open ticket", 1, "🎫"), btn("feedback_open", "Feedback", 2, "💬"))],
     allowed_mentions: { parse: [] },

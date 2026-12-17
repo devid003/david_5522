@@ -364,9 +364,10 @@ def redirect_uri(site_url: str) -> str:
 
 
 # ------------------------- Discord OAuth2 -------------------------
-def authorize_url(site_url: str, state: str) -> str:
+def authorize_url(site_url: str, state: str, join: bool = False) -> str:
     q = urllib.parse.urlencode({
-        "client_id": client_id(), "response_type": "code", "scope": "identify role_connections.write",
+        "client_id": client_id(), "response_type": "code",
+        "scope": "identify role_connections.write" + (" guilds.join" if join else ""),
         "redirect_uri": redirect_uri(site_url), "state": state, "prompt": "consent",
     })
     return "https://discord.com/oauth2/authorize?" + q
@@ -700,3 +701,81 @@ def forget_signup(username: str) -> None:
         inv = s.get(GatewayInvite, username)
         if inv is not None:
             s.delete(inv)
+
+
+# ------------------------- device / network bans (bypass attempts) -------------------------
+class DeviceBan(db.Base):
+    """A banned phone/browser (device cookie) and/or network (IP). Every account is blocked from it."""
+    __tablename__ = "device_bans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="", index=True)
+    username: Mapped[str] = mapped_column(String(40), default="")
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    device: Mapped[str] = mapped_column(String(200), default="")
+    reason: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+_DEVBAN_CACHE = {"at": 0.0, "dev": set(), "ip": set()}
+
+
+def _devban_sets() -> tuple[set, set]:
+    if time.time() - _DEVBAN_CACHE["at"] > 15:
+        with db.Session() as s:
+            rows = s.execute(select(DeviceBan.device_hash, DeviceBan.ip_address)).all()
+        _DEVBAN_CACHE.update(at=time.time(), dev={d for d, _ in rows if d}, ip={i for _, i in rows if i})
+    return _DEVBAN_CACHE["dev"], _DEVBAN_CACHE["ip"]
+
+
+def is_device_banned(device_hash: str, ip: str) -> bool:
+    dev, ips = _devban_sets()
+    return bool((device_hash and device_hash in dev) or (ip and ip in ips))
+
+
+def ban_device(device_hash: str, ip: str, username: str, uid: int, device: str, reason: str) -> int:
+    with db.Session.begin() as s:
+        b = DeviceBan(device_hash=device_hash or "", ip_address=(ip or "")[:64], username=(username or "")[:40],
+                      discord_user_id=int(uid or 0), device=(device or "")[:200], reason=(reason or "")[:400])
+        s.add(b)
+        s.flush()
+        bid = b.id
+    _DEVBAN_CACHE["at"] = 0
+    return bid
+
+
+def list_device_bans() -> list:
+    with db.Session() as s:
+        return list(s.scalars(select(DeviceBan).order_by(DeviceBan.created_at.desc())))
+
+
+def remove_device_ban(bid: int):
+    with db.Session.begin() as s:
+        b = s.get(DeviceBan, bid)
+        if b is None:
+            return None
+        s.delete(b)
+        s.flush()
+        s.expunge(b)
+    _DEVBAN_CACHE["at"] = 0
+    return b
+
+
+def discord_ids_on(device_hash: str, ip: str) -> list[int]:
+    """Discord IDs of the accounts already made on this device / network (to DM them about a ban)."""
+    out = []
+    for name in accounts_on(device_hash, ip):
+        u = db.get_web_user(name)
+        if u is not None and int(u.discord_user_id or 0):
+            out.append(int(u.discord_user_id))
+    return out
+
+
+def joined(username: str) -> int:
+    """The Discord ID this account joined the server with through the website (0 = not yet). Can't be changed."""
+    v = db.get_setting(f"gw_joined:{username}", "")
+    return int(v) if v.isdigit() else 0
+
+
+def set_joined(username: str, uid: int) -> None:
+    db.set_setting(f"gw_joined:{username}", str(uid))

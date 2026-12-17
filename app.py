@@ -86,7 +86,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -154,10 +154,14 @@ _REMOTE_CACHE = {"at": 0.0, "data": None}
 
 
 
+BOT_STATUS = {"ms": None, "online": False, "at": 0.0}   # filled by the ping loop (website -> Vercel bot -> Discord)
+
+
 def shell_context(request) -> dict:
-    """Bot status shown in the sidebar of every page."""
+    """Bot status shown on every page."""
     return {
         "nav_path": request.url.path,
+        "nav_bot_ping": BOT_STATUS["ms"] if BOT_STATUS["online"] else None,
     }
 
 
@@ -2763,11 +2767,11 @@ async def join_submit(request):
         return r
     existing = await run(gateway.accounts_on, dev_hash, ip)
     if existing:
-        platform, browser, device, ua = _login_device_details(request)
-        await run(db.add_device_log, platform, browser, device, "web_signup_blocked",
-                  f"Second account blocked (device/network already has: {', '.join(existing)[:150]})", "/join", ua, ip)
-        return back("This phone or network already has an account. Only one account is allowed per device and "
-                    "network. Log in to that account instead.")
+        # A second account on the same phone or WiFi is a bypass: ban this device and network.
+        r = await _ban_bypass(request, str(form.get("username", ""))[:40], 0,
+                              f"Tried to make a second account (this device/network already has: {', '.join(existing)[:150]})")
+        _set_dev_cookie(r, new)
+        return r
     left = await run(gateway.cooldown_left, dev_hash, ip)
     if left:
         return back(f"Wait {_hours(left)} before trying again.")
@@ -2906,6 +2910,9 @@ async def watch_page(request):
         "resources": [{"id": r.id, "name": r.name, "url": r.url, "description": r.description,
                        "host": (r.url.split("//", 1)[-1].split("/", 1)[0].replace("www.", ""))}
                       for r in await run(db.list_resources, True)],
+        "gw_joined": bool(await run(gateway.joined, username)),
+        "can_join": bool(await run(bridge.ready)) and bool(await run(bridge.setting, bridge.ROLE_KEY)),
+        "flash": request.session.pop("flash", None),
     })
 
 
@@ -5130,7 +5137,9 @@ async def gateway_discord_start(request):
         return redirect("/gateway")
     state = secrets.token_urlsafe(24)
     request.session["gw_state"] = state
-    return RedirectResponse(gateway.authorize_url(_site_url(request), state), status_code=302)
+    join = request.query_params.get("join") == "1"
+    request.session["gw_join"] = "1" if join else ""
+    return RedirectResponse(gateway.authorize_url(_site_url(request), state, join), status_code=302)
 
 
 async def gateway_discord_callback(request):
@@ -5178,9 +5187,15 @@ async def gateway_discord_callback(request):
         return redirect("/gateway")
     other = await run(db.get_web_user_by_discord, uid)
     if other is not None and other.username != username:
-        flash(request, "That Discord account is already linked to another website account. Log in with that one, "
-                       "or ask the owner for help.")
-        return redirect("/gateway")
+        # One Discord = one website account. Trying a second one is a bypass: ban this device and network.
+        return await _ban_bypass(request, username, uid, f"Tried to link Discord {uid} that already belongs to "
+                                                          f"'{other.username}' (second account)")
+    locked = await run(gateway.joined, username)
+    cur = await run(gateway.get, username)
+    if (locked and locked != uid) or (cur is not None and cur.status == "approved" and cur.discord_user_id
+                                      and int(cur.discord_user_id) != uid):
+        flash(request, "This account is locked to the Discord account it was approved with. It can't be changed.")
+        return redirect("/gateway" if not request.session.get("gw_join") else "/watch")
     if await run(db.discord_user_is_banned, uid) or await run(gateway.is_banned, uid):
         flash(request, "That Discord account is banned from this server.")
         return redirect("/gateway")
@@ -5201,6 +5216,20 @@ async def gateway_discord_callback(request):
               f"Member {username} linked Discord {uid} ({me['name']}) · {gateway.location_text(geo) or 'location unknown'}",
               "/gateway", ua, ip)
     _ACCESS_CACHE.pop(username, None)
+    if request.session.pop("gw_join", "") == "1":
+        if status != "approved":
+            flash(request, "You can join the server once the owner approves you.")
+            return redirect("/gateway")
+        tok = (me.get("token") or {}).get("access_token", "")
+        ok, msg = await run(bridge.call, "join_guild", guild_id=await run(bridge.setting, bridge.GUILD_KEY),
+                            user_id=str(uid), access_token=tok, role_id=await run(bridge.setting, bridge.ROLE_KEY))
+        if ok:
+            await run(gateway.set_joined, username, uid)
+            _bg(bridge.log_line, "hopin", f"🚪 <@{uid}> **{me['name']}** joined the server from the website", 0x3CCF7A)
+            flash(request, "✅ You're in the server now with your member role. Open Discord.")
+        else:
+            flash(request, f"Couldn't add you to the server ({msg}). Try again in a minute or open a ticket.")
+        return redirect("/watch")
     flash(request, "Discord linked. You're approved!" if status == "approved" else
           "Discord linked. Now wait for the owner to approve you.")
     return redirect("/gateway")
@@ -5226,7 +5255,8 @@ async def gateway_admin_page(request):
     invites = await run(gateway.invites_map)
     counts = await run(gateway.counts)
     bans = await run(gateway.list_bans)
-    counts["banned"] = len(bans)
+    device_bans = await run(gateway.list_device_bans)
+    counts["banned"] = len(bans) + len(device_bans)
     extra = {}
     for r in rows:
         d = devices.get(r.username)
@@ -5249,7 +5279,7 @@ async def gateway_admin_page(request):
         bot["channels"], bot["channels_error"] = [], ""
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "tab": tab, "rows": rows, "counts": counts, "bans": bans, "extra": extra, "bot": bot,
+        "tab": tab, "rows": rows, "counts": counts, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
         "redirect_uri": gateway.redirect_uri(_site_url(request)), "when": _gw_when,
@@ -5581,7 +5611,12 @@ async def gateway_admin_bot(request):
         if not ch.isdigit():
             flash(request, "Pick a channel first.")
             return redirect("/gateway-admin?s=bot#post")
-        ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1")
+        ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1",
+                            status={"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"]})
+        if ok and isinstance(msg, dict) and msg.get("message_id"):
+            panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
+            panels = [p for p in panels if p.get("channel_id") != ch][-9:] + [msg]
+            await run(db.set_setting, "bot_panels", json.dumps(panels))
         flash(request, ("✅ Posted the " + ("login guide" if kind == "login" else "welcome panel") + " in the channel you picked.")
               if ok else f"Couldn't post: {msg}. Check that the bot can see and send messages in that channel.")
         return redirect("/gateway-admin?s=bot#post")
@@ -5646,6 +5681,8 @@ async def bridge_config(request):
         "invite_snapshot": json.loads(await run(db.get_setting, "bot_invite_snapshot", "{}") or "{}"),
         "known_members": json.loads(await run(db.get_setting, "bot_known_members", "[]") or "[]"),
         "jobs": await run(bridge.pending),
+        "panels": json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]"),
+        "panel_note": await run(db.get_setting, "bot_panel_note", ""),
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -5670,6 +5707,8 @@ async def bridge_report(request):
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
+    if data.get("ping_ms") is not None:
+        BOT_STATUS.update(online=True, ms=int(data["ping_ms"]), at=time.time())
     return JSONResponse({"ok": True})
 
 
@@ -5776,6 +5815,90 @@ async def member_skill_create(request):
                    res.get("title", "") if res.get("ok") else res.get("message", ""))
     return JSONResponse(res, headers={"Cache-Control": "no-store"})
 
+
+def _device_hash(request) -> str:
+    tok = request.cookies.get(_DEV_COOKIE, "")
+    return hashlib.sha256(tok.encode()).hexdigest() if 20 <= len(tok) <= 100 else ""
+
+
+_BANNED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Banned</title></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#f2f5fc;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<div style="max-width:440px;padding:28px;text-align:center">
+<div style="font-size:46px">🚫</div>
+<h1 style="font-size:22px;margin:10px 0">This device is banned</h1>
+<p style="color:#97a3ba">Your phone / network was banned for trying to get around the one-account rule.
+You can't use this website with any account from here.</p>
+<p style="color:#5d6880;font-size:13px">Only the owner can lift this ban.</p>
+</div></body></html>"""
+
+
+async def _ban_bypass(request, username: str, uid: int, reason: str):
+    """Ban this device and network, tell the owner and the people involved, show the banned page."""
+    dev, ip = _device_hash(request), _client_ip(request)
+    platform, browser, device, ua = _login_device_details(request)
+    label = f"{device} · {platform} · {browser}"
+    await run(gateway.ban_device, dev, ip, username, uid, label, reason)
+    await run(db.add_device_log, platform, browser, device, "device_banned", f"Device/network banned: {reason}"[:300],
+              request.url.path, ua, ip)
+    request.session.pop("member", None)
+    targets = set(await run(gateway.discord_ids_on, dev, ip))
+    if uid:
+        targets.add(uid)
+    if await run(bridge.ready):
+        for t in targets:
+            _bg(bridge.dm, t, "🚫 You are banned from the website",
+                "Your device / network was banned for trying to make or use a second account. "
+                "Only the owner can lift this ban.")
+        _bg(bridge.log_line, "hopin", f"🚫 Device/network banned · {label}\n{reason}", 0xFF4D4D)
+    return HTMLResponse(_BANNED_PAGE, status_code=403)
+
+
+class DeviceBanGate(BaseHTTPMiddleware):
+    """A banned device or network sees only the banned page on the whole website (any account)."""
+    OPEN = ("/static/", "/health", "/bridge/", "/a/", "/login", "/gateway-admin", "/dashboard")
+
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if path.startswith(self.OPEN) or path == "/" and authed(request) or authed(request):
+            return await call_next(request)
+        if await run(gateway.is_device_banned, _device_hash(request), _client_ip(request)):
+            if path.startswith(("/watch/api", "/api/")):
+                return JSONResponse({"ok": False, "error": "banned"}, status_code=403)
+            return HTMLResponse(_BANNED_PAGE, status_code=403)
+        return await call_next(request)
+
+
+async def gateway_admin_unban_device(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    b = await run(gateway.remove_device_ban, parse_int(form.get("id")) or 0)
+    if b is None:
+        flash(request, "That device ban was not found.")
+    else:
+        flash(request, f"Unbanned the device/network ({b.device or b.ip_address}).")
+        if b.discord_user_id and await run(bridge.ready):
+            _bg(bridge.dm, b.discord_user_id, "✅ Your ban was lifted", "The owner lifted the ban on your device/network.")
+    return redirect("/gateway-admin?s=banned")
+
+
+async def _bot_ping_loop():
+    """Every minute: ask the Vercel bot to ping Discord, and keep the result for the BOT PING display."""
+    while True:
+        try:
+            if await run(bridge.ready):
+                t = time.monotonic()
+                ok, res = await run(bridge.call, "ping")
+                total = int((time.monotonic() - t) * 1000)
+                ms = res.get("discord_ms") if ok and isinstance(res, dict) else None
+                BOT_STATUS.update(online=bool(ok), ms=(ms if ms is not None else total) if ok else None, at=time.time())
+            else:
+                BOT_STATUS.update(online=False, ms=None, at=time.time())
+        except Exception:  # noqa: BLE001
+            BOT_STATUS.update(online=False, ms=None, at=time.time())
+        await asyncio.sleep(60)
+
 @asynccontextmanager
 async def lifespan(app):
     from concurrent.futures import ThreadPoolExecutor
@@ -5790,9 +5913,10 @@ async def lifespan(app):
     # Website only: no Discord bot connects, so Discord can never block a bot login (429).
     clipfinder_task = asyncio.create_task(clipfinder.monitor())
     ytch_task = asyncio.create_task(ytchannels.weekly_refresh())
+    ping_task = asyncio.create_task(_bot_ping_loop())
     log.info("Startup: website ready (no Discord bot).")
     yield
-    for t in (clipfinder_task, ytch_task):
+    for t in (clipfinder_task, ytch_task, ping_task):
         t.cancel()
 
 
@@ -5955,6 +6079,7 @@ app = Starlette(
         Route("/gateway-admin/linked-role", gateway_admin_linked_role, methods=["POST"]),
         Route("/gateway-admin/ban", gateway_admin_ban, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
+        Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/bot", gateway_admin_bot, methods=["POST"]),
         Route("/bridge/config", bridge_config),
         Route("/bridge/report", bridge_report, methods=["POST"]),
@@ -6050,7 +6175,8 @@ app = Starlette(
     middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
                 Middleware(DiscordBanWebsiteGate),
-                Middleware(GatewayBlackScreen)],     # not through the gateway -> black screen   # banned Discord members lose website access
+                Middleware(GatewayBlackScreen),
+                Middleware(DeviceBanGate)],          # banned device/network -> banned page, any account     # not through the gateway -> black screen   # banned Discord members lose website access
     lifespan=lifespan,
 )
 

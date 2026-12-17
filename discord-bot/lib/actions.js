@@ -4,7 +4,22 @@ import { panelMessage } from "./panel.js";
 
 export async function runAction(job) {
   const a = job.action;
-  if (a === "ping") return "pong";
+  if (a === "ping") {
+    const t = Date.now();
+    await discord("GET", "/gateway");
+    return { pong: true, discord_ms: Date.now() - t };
+  }
+  if (a === "join_guild") {
+    // Adds the member to the server with their OAuth token (scope guilds.join), with the member role.
+    const body = { access_token: job.access_token };
+    if (job.role_id) body.roles = [job.role_id];
+    const res = await discord("PUT", `/guilds/${job.guild_id}/members/${job.user_id}`, body);
+    if (!res && job.role_id) {          // already in the server: just give the role
+      await discord("PUT", `/guilds/${job.guild_id}/members/${job.user_id}/roles/${job.role_id}`, undefined,
+                    { reason: "Joined from the website" });
+    }
+    return res ? "joined" : "already in the server";
+  }
   if (a === "channels") {
     const all = await discord("GET", `/guilds/${job.guild_id}/channels`);
     const cats = Object.fromEntries(all.filter((c) => c.type === 4).map((c) => [c.id, c.name]));
@@ -13,9 +28,9 @@ export async function runAction(job) {
       .map((c) => ({ id: c.id, name: c.name, category: cats[c.parent_id] || "", announcement: c.type === 5 }));
   }
   if (a === "post_panel") {
-    const msg = await post(job.channel_id, panelMessage(job.kind || "full"));
+    const msg = await post(job.channel_id, panelMessage(job.kind || "full", job.status));
     if (job.pin) await discord("PUT", `/channels/${job.channel_id}/pins/${msg.id}`).catch(() => {});
-    return `posted in #${job.channel_id}`;
+    return { channel_id: job.channel_id, message_id: msg.id, kind: job.kind || "full" };
   }
   if (a === "register") {
     const { registerCommands } = await import("../api/register.js");

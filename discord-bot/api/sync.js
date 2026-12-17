@@ -4,6 +4,7 @@
 // 3. gives the member role to approved members, takes it from everyone else, bans banned people
 // 4. reports everything back to the website (and keeps Render awake)
 import { discord, post } from "../lib/discord.js";
+import { panelMessage } from "../lib/panel.js";
 import { runAction } from "../lib/actions.js";
 import { siteGet, sitePost, secretOk, json, whyUnauthorized } from "../lib/site.js";
 
@@ -97,6 +98,16 @@ export async function GET(request) {
     } catch (e) {
       notes.push("server: " + e.message);
     }
+  }
+  // 4. bot status on the posted panels
+  const t0 = Date.now();
+  let ms = null;
+  try { await discord("GET", "/gateway"); ms = Date.now() - t0; } catch (e) { notes.push("ping: " + e.message); }
+  report.ping_ms = ms;
+  for (const p of cfg.panels || []) {
+    await discord("PATCH", `/channels/${p.channel_id}/messages/${p.message_id}`,
+                  { ...panelMessage(p.kind || "full", { online: ms !== null, ms, note: cfg.panel_note || "" }) })
+      .catch((e) => notes.push(`panel ${p.message_id}: ${e.message}`));
   }
   try { await sitePost("/bridge/report", report); } catch (e) { notes.push("report: " + e.message); }
   return json({ ok: true, jobs: report.jobs.length, joins: report.joins.length, notes });
