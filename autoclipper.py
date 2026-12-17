@@ -130,8 +130,10 @@ def create_job(user, discord_id, kind, url, filename, opts) -> str:
 
 
 def get(jid):
-    with _session()() as s:
-        return s.get(ClipJob, jid)
+    def q():
+        with _session()() as s:
+            return s.get(ClipJob, jid)
+    return _retry(q)
 
 
 def set_status(jid, **f):
@@ -143,9 +145,25 @@ def set_status(jid, **f):
                 setattr(j, k, v)
 
 
+def _retry(fn):
+    """Neon sleeps after 5 idle minutes; the first query after that can fail. Try again before giving up."""
+    for i in range(3):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            if i == 2:
+                raise
+            log.warning("Neon query failed (%s), retrying", type(e).__name__)
+            if _ENG["eng"] is not None:
+                _ENG["eng"].dispose()
+            time.sleep(1.5 * (i + 1))
+
+
 def jobs_of(user, limit=20):
-    with _session()() as s:
-        return list(s.scalars(select(ClipJob).where(ClipJob.username == user).order_by(ClipJob.created_at.desc()).limit(limit)))
+    def q():
+        with _session()() as s:
+            return list(s.scalars(select(ClipJob).where(ClipJob.username == user).order_by(ClipJob.created_at.desc()).limit(limit)))
+    return _retry(q)
 
 
 def used_today(user) -> int:
@@ -156,8 +174,10 @@ def used_today(user) -> int:
 
 
 def recent(limit=40):
-    with _session()() as s:
-        return list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit)))
+    def q():
+        with _session()() as s:
+            return list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit)))
+    return _retry(q)
 
 
 def as_dict(j) -> dict:

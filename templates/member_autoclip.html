@@ -214,7 +214,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   document.getElementById('sq').addEventListener('input',drawSaved);
   var timer=null;
   function load(){
-    fetch('/watch/autoclip/jobs',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+    fetch('/watch/autoclip/jobs',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+      if(d.error) throw new Error(d.error);
+      try{ localStorage.setItem('ac_jobs_{{ username }}', JSON.stringify(d)); }catch(e){}
+      draw(d); }).catch(function(){ clearTimeout(timer); timer=setTimeout(load,8000); });
+  }
+  function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
       if(!d.jobs||!d.jobs.length){ box.innerHTML='<div class="s">No clip jobs yet.</div>'; return; }
       box.innerHTML=d.jobs.map(function(j){
@@ -226,10 +231,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         return h+'</div>'; }).join('');
       SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);
-    }).catch(function(){ clearTimeout(timer); timer=setTimeout(load,10000); });
-  }
+    })(); }
+  try{ var c0=JSON.parse(localStorage.getItem('ac_jobs_{{ username }}')||'null'); if(c0) draw(c0); }catch(e){}
   load();
-  function feed(){ fetch('/watch/autoclip/feed',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+  function feed(){ fetch('/watch/autoclip/feed',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+      try{ localStorage.setItem('ac_feed', JSON.stringify(d)); }catch(e){} drawFeed(d); }).catch(function(){}); }
+  function drawFeed(d){
       var b=document.getElementById('logbox');
       if(!d.items||!d.items.length){ b.innerHTML='<div class="s">No events yet.</div>'; return; }
       b.innerHTML=d.items.map(function(x){ var cls=x.status==='done'?'ok':x.status==='failed'?'bad':'run';
@@ -237,8 +244,15 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         return '<div class="ll">['+esc(x.when)+' UTC] <span class="u'+(x.me?' me':'')+'">'+esc(x.user)+(x.me?' (you)':'')+'</span> · '+esc(x.source)+' · <span class="'+cls+'">'+st+'</span>'+
           (x.status==='done'?' · '+x.clips.length+' clips: '+x.clips.map(function(c){return '“'+esc(c.title)+'”'+(c.score?' '+c.score:'');}).join(', '):'')+
           (x.status!=='done'?'<br><span class="s">'+esc(x.message)+'</span>':'')+'</div>'; }).join('');
-    }).catch(function(){}); }
+  }
+  try{ var f0=JSON.parse(localStorage.getItem('ac_feed')||'null'); if(f0) drawFeed(f0); }catch(e){}
   feed(); setInterval(feed,5000);
+  // remember the settings and notes
+  var KEEP=['count','len','lang','crop','caps','cstyle','notes'];
+  try{ var sv=JSON.parse(localStorage.getItem('ac_opts')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
+    document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
+  KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
+    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts',JSON.stringify(o)); }catch(e){} }); });
 })();
 </script>
 </body>

@@ -6252,8 +6252,9 @@ async def member_autoclip_jobs(request):
         return JSONResponse({"jobs": []}, status_code=401)
     try:
         rows = await run(autoclipper.jobs_of, request.session.get("member", ""), 100)
-    except Exception:  # noqa: BLE001
-        return JSONResponse({"jobs": [], "error": "database"})
+    except Exception as e:  # noqa: BLE001
+        log.warning("autoclip jobs failed: %s", e)
+        return JSONResponse({"jobs": [], "error": "database"}, status_code=503)
     return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})
 
 
@@ -6292,7 +6293,7 @@ async def member_autoclip_feed(request):
     try:
         rows = await run(autoclipper.recent, 60)
     except Exception:  # noqa: BLE001
-        return JSONResponse({"items": []})
+        return JSONResponse({"items": [], "error": "database"}, status_code=503)
     owners = {str(x) for x in OWNER_IDS}
     me = request.session.get("member", "")
     items = []
