@@ -34,6 +34,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .cats{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}.cat{border:1px solid var(--line);background:#151b2a;border-radius:999px;padding:7px 13px;color:var(--muted);font:600 13px Inter;cursor:pointer}.cat[aria-pressed=true]{background:#6574f5;border-color:#6574f5;color:#fff}
 .note{border:1px solid #f4774255;background:#f477420f;border-radius:12px;padding:12px 14px;color:#f3c6b3;font-size:13px;margin:0 0 18px}.flash{border:1px solid var(--line);background:#151b2a;border-radius:12px;padding:12px 14px;margin:0 0 18px}
 @media(max-width:580px){.file{grid-template-columns:auto 1fr}.file .dl{grid-column:1/-1;justify-content:center}}
+*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
 </style></head>
 <body>
 <header class="top"><a class="brand" href="/watch"><span class="mark">⬇</span><span>{{ public_name }} <span style="color:#9aa6bc;font-weight:500">/ Downloads</span></span></a><div class="topright"><span>Signed in as {{ username }}</span><a class="back" href="/watch">← Back to Lessons</a></div></header>

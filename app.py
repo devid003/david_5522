@@ -5243,6 +5243,10 @@ async def gateway_admin_page(request):
            "ch": {k: await run(bridge.setting, v) for k, v in bridge.CH_KEYS.items()},
            "last_sync": await run(db.get_setting, "bot_last_sync", ""),
            "jobs": await run(bridge.recent_jobs, 15) if tab == "bot" else []}
+    if tab == "bot" and bot["url"] and bot["has_secret"]:
+        bot["channels"], bot["channels_error"] = await run(bridge.channels, request.query_params.get("refresh") == "1")
+    else:
+        bot["channels"], bot["channels_error"] = [], ""
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "tab": tab, "rows": rows, "counts": counts, "bans": bans, "extra": extra, "bot": bot,
@@ -5571,6 +5575,16 @@ async def gateway_admin_bot(request):
         await run(db.set_setting, bridge.SECRET_KEY, secrets.token_urlsafe(32))
         flash(request, "New bridge secret made. Put the same secret in Vercel (BRIDGE_SECRET) and redeploy the bot.")
         return redirect("/gateway-admin?s=bot")
+    if str(form.get("action", "")) == "post_panel":
+        ch = str(form.get("channel_id", "")).strip()
+        kind = "login" if str(form.get("kind", "")) == "login" else "full"
+        if not ch.isdigit():
+            flash(request, "Pick a channel first.")
+            return redirect("/gateway-admin?s=bot#post")
+        ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1")
+        flash(request, ("✅ Posted the " + ("login guide" if kind == "login" else "welcome panel") + " in the channel you picked.")
+              if ok else f"Couldn't post: {msg}. Check that the bot can see and send messages in that channel.")
+        return redirect("/gateway-admin?s=bot#post")
     if str(form.get("action", "")) == "register":
         ok, msg = await run(bridge.send, "register")
         flash(request, f"✅ Slash commands added ({msg})." if ok else f"Couldn't add the commands: {msg}")

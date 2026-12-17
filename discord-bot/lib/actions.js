@@ -1,9 +1,22 @@
 // The things the website can ask the bot to do in Discord.
 import { discord, sendDM, post } from "./discord.js";
+import { panelMessage } from "./panel.js";
 
 export async function runAction(job) {
   const a = job.action;
   if (a === "ping") return "pong";
+  if (a === "channels") {
+    const all = await discord("GET", `/guilds/${job.guild_id}/channels`);
+    const cats = Object.fromEntries(all.filter((c) => c.type === 4).map((c) => [c.id, c.name]));
+    return all.filter((c) => c.type === 0 || c.type === 5)
+      .sort((x, y) => (cats[x.parent_id] || "").localeCompare(cats[y.parent_id] || "") || x.position - y.position)
+      .map((c) => ({ id: c.id, name: c.name, category: cats[c.parent_id] || "", announcement: c.type === 5 }));
+  }
+  if (a === "post_panel") {
+    const msg = await post(job.channel_id, panelMessage(job.kind || "full"));
+    if (job.pin) await discord("PUT", `/channels/${job.channel_id}/pins/${msg.id}`).catch(() => {});
+    return `posted in #${job.channel_id}`;
+  }
   if (a === "register") {
     const { registerCommands } = await import("../api/register.js");
     return "commands: " + (await registerCommands()).join(", ");

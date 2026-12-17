@@ -194,3 +194,36 @@ def record_join(uid: int, name: str, code: str, inviter_id: int, inviter_name: s
 def recent_joins(limit: int = 100) -> list:
     with db.Session() as s:
         return list(s.scalars(select(GuildJoin).order_by(GuildJoin.joined_at.desc()).limit(limit)))
+
+
+def call(action: str, **payload) -> tuple[bool, object]:
+    """Ask the bot something and get its full answer back (not queued)."""
+    if not ready():
+        return False, "The Discord bot isn't connected yet."
+    body = json.dumps({"action": action, **payload}).encode()
+    req = urllib.request.Request(bot_url() + "/api/do", data=body, method="POST", headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + secret(), "User-Agent": "DabidWebsite/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            res = json.loads(r.read(400000) or b"{}")
+        return bool(res.get("ok")), res.get("result") if res.get("ok") else res.get("error")
+    except Exception as e:  # noqa: BLE001
+        return False, f"bot not reachable ({type(e).__name__})"
+
+
+_CH_CACHE = {"at": 0.0, "guild": "", "list": []}
+
+
+def channels(force: bool = False) -> tuple[list, str]:
+    """Text channels of the server, grouped by category (cached 5 minutes)."""
+    import time as _t
+    guild = setting(GUILD_KEY)
+    if not guild:
+        return [], "Save the Server ID first."
+    if not force and _CH_CACHE["guild"] == guild and _t.time() - _CH_CACHE["at"] < 300 and _CH_CACHE["list"]:
+        return _CH_CACHE["list"], ""
+    ok, res = call("channels", guild_id=guild)
+    if not ok or not isinstance(res, list):
+        return [], str(res)[:200]
+    _CH_CACHE.update(at=_t.time(), guild=guild, list=res)
+    return res, ""

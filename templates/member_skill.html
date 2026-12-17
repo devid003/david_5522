@@ -35,6 +35,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .play{flex:0 0 46px;height:46px;border-radius:50%;border:0;background:#6574f5;color:#fff;font-size:18px;cursor:pointer;display:grid;place-items:center}.play.on{background:#f0b44c;color:#1b1404}
 .meta{flex:1;min-width:0}.meta h3{margin:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta p{margin:2px 0 0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:#dfe5f2;font-size:13px;font-weight:700}.dl:hover{border-color:#6574f5}
+*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
 </style>
 <style>
 .fx{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0 30px}
@@ -57,15 +58,16 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .hours{display:flex;justify-content:space-between;color:#5d6880;font-size:11px;margin-top:3px}
 html,body{scrollbar-width:none;-ms-overflow-style:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0}
-.drop{border:2px dashed #34406a;border-radius:16px;padding:26px;text-align:center;background:#0f1422;cursor:pointer}
-.drop.on{border-color:#7785ff;background:#141a2e}
-.bar{height:10px;border-radius:99px;background:#0b101b;border:1px solid #1e2639;overflow:hidden;margin-top:12px;display:none}
-.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5865f2,#3ccf7a);transition:width .2s}
+.vdrop{display:block;width:100%;box-sizing:border-box;border:2px dashed #34406a;border-radius:16px;padding:26px;text-align:center;background:#0f1422;cursor:pointer}
+.vdrop.on{border-color:#7785ff;background:#141a2e}
+.vbar{height:10px;border-radius:99px;background:#0b101b;border:1px solid #1e2639;overflow:hidden;margin-top:12px;display:none}
+.vbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5865f2,#3ccf7a);transition:width .2s}
 .btnp{display:inline-block;background:#5865f2;color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:700;border:0;font:inherit;font-weight:700;cursor:pointer}
 .btnp[disabled]{opacity:.5;cursor:default}
 .btn2{display:inline-block;background:#2a3350;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700}
 pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-radius:12px;padding:14px;max-height:420px;overflow:auto;font-size:12.5px;color:#cdd5e6}
 .msg{margin-top:12px;color:#ff9a9a}
+#vid{display:none!important}
 </style>
 </head>
 <body>
@@ -81,14 +83,14 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% if not ready %}<div class="fxcard" style="margin:20px 0">The video tools aren't set up yet. Please tell the owner.</div>{% endif %}
 
   <div class="fxcard" style="margin:22px 0;max-width:760px">
-    <label class="drop" id="drop" for="vid">
+    <div class="vdrop" id="drop" role="button" tabindex="0" onclick="document.getElementById('vid').click()">
       <div style="font-size:30px">🎬</div>
       <div style="font-weight:700;margin-top:6px" id="dropText">Tap to choose a video</div>
       <div class="s">MP4, MOV or WEBM · up to 1 GB</div>
-    </label>
+    </div>
     <input type="file" id="vid" accept="video/mp4,video/quicktime,video/webm,video/*" hidden>
     <div style="margin-top:14px"><button class="btnp" id="go" disabled>Make my skill</button></div>
-    <div class="bar" id="bar"><i id="barFill"></i></div>
+    <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
     <div class="msg" id="err"></div>
   </div>

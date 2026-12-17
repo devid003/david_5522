@@ -4,6 +4,7 @@ import { waitUntil } from "@vercel/functions";
 import { verifyDiscord } from "../lib/verify.js";
 import { discord, post } from "../lib/discord.js";
 import { siteGet, sitePost, json } from "../lib/site.js";
+import { panelMessage } from "../lib/panel.js";
 
 const EPHEMERAL = 64;
 const VIEW = 1024n, SEND = 2048n, HISTORY = 65536n, ATTACH = 32768n, MANAGE_CHANNELS = 16n;
@@ -93,20 +94,7 @@ function closeTicket(i) {
 }
 
 function panel() {
-  const site = (process.env.WEBSITE_URL || "").replace(/\/$/, "");
-  const rows = [row(btn("verify", "Verify", 3, "✅"), btn("ticket_open", "Open ticket", 1, "🎫"), btn("feedback_open", "Feedback", 2, "💬"))];
-  if (site) rows.unshift(row(linkBtn(`${site}/join`, "Create account"), linkBtn(`${site}/members/login`, "Log in"),
-                             linkBtn(`${site}/gateway`, "My gateway status")));
-  return json({ type: 4, data: {
-    embeds: [{ title: "Welcome! 👋", color: 0x5865f2, description:
-      "**How to get in**\n" +
-      "1. Press **Create account**. Use your exact Discord **username** (not your display name) and say who invited you.\n" +
-      "2. Press **Link Discord account** on the website.\n" +
-      "3. Wait for the owner to approve you.\n" +
-      "4. Come back here and press **Verify** to get your role.\n\n" +
-      "**Already have an account?** Press **Log in**.\nNeed help? Open a **ticket**. Ideas? Send **feedback**." }],
-    components: rows,
-  }});
+  return json({ type: 4, data: panelMessage("full") });
 }
 
 export async function POST(request) {

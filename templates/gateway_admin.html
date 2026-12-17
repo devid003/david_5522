@@ -125,6 +125,34 @@
   <p class="hint" style="margin-top:12px">Website address for the bot (Vercel env WEBSITE_URL): <code>{{ site_url }}</code></p>
   {% if bot.url and bot.secret %}<p class="hint">UptimeRobot link (every 5 minutes): <input type="text" readonly value="{{ bot.url }}/api/sync?key={{ bot.secret }}" onclick="this.select()"></p>{% endif %}
 </div>
+<div class="gw-set" id="post"><b>📣 Post where members log in</b>
+  <p class="hint">The bot posts a message with <b>Create account</b>, <b>Log in</b> and <b>My status</b> buttons (and, for the welcome panel, <b>Verify</b> — which gives the member role — plus <b>Open ticket</b> and <b>Feedback</b>). Make sure @everyone can see the channel you pick.</p>
+  {% if bot.channels %}
+  <form method="post" action="/gateway-admin/bot">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="post_panel">
+    <label>Channel</label>
+    <select name="channel_id" required style="width:100%;max-width:520px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit">
+      <option value="">Choose a channel…</option>
+      {% set ns = namespace(cat=None) %}
+      {% for c in bot.channels %}
+        {% if c.category != ns.cat %}{% if ns.cat is not none %}</optgroup>{% endif %}<optgroup label="{{ c.category or 'No category' }}">{% set ns.cat = c.category %}{% endif %}
+        <option value="{{ c.id }}">{{ '📣' if c.announcement else '#' }} {{ c.name }}</option>
+      {% endfor %}{% if ns.cat is not none %}</optgroup>{% endif %}
+    </select>
+    <label>What to post</label>
+    <select name="kind" style="width:100%;max-width:520px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit">
+      <option value="full">Welcome panel: how to get in + Create account / Log in + Verify (role) / Ticket / Feedback</option>
+      <option value="login">Login guide only: where to make an account and log in</option>
+    </select>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="pin" value="1" style="width:auto" checked> Pin the message</label>
+    <button class="btn primary" style="margin-top:10px">Post it</button>
+    <a class="btn" href="/gateway-admin?s=bot&refresh=1#post" style="margin-top:10px">Refresh channels</a>
+  </form>
+  {% else %}
+  <p class="hint">{{ bot.channels_error or 'Connect the bot and save the Server ID to see your channels.' }} <a href="/gateway-admin?s=bot&refresh=1#post">Try again</a></p>
+  {% endif %}
+</div>
+
 <div class="gw-set"><b>Last bot jobs</b>
   {% for j in bot.jobs %}<div class="gw-meta">#{{ j.id }} · {{ j.action }} · <span class="pill {{ 'approved' if j.status == 'done' else ('rejected' if j.status == 'failed' else 'pending') }}">{{ j.status }}</span> {{ j.result }} · {{ when(j.created_at) }}</div>
   {% else %}<p class="hint">Nothing sent yet.</p>{% endfor %}

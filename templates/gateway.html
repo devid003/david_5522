@@ -17,6 +17,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
 .btn.ghost{background:transparent;border:1px solid var(--line2);box-shadow:none;color:var(--ink)}
 .flash{background:rgba(88,101,242,.12);border-color:rgba(88,101,242,.4);color:#d5daff}
 .logout{background:none;border:0;color:var(--faint);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
+*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
 </style>
 <h1>{% if status == 'approved' %}You're in{% elif status == 'rejected' %}Not approved{% else %}Almost there{% endif %}</h1>
 <p class="sub">Signed in as <b>{{ username }}</b>.</p>
