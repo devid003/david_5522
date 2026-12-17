@@ -14,13 +14,16 @@
 
 <section class="panel" style="padding:16px;margin-bottom:14px">
   <h2 style="margin:0 0 10px;font-size:16px">1. Neon database</h2>
-  <p class="muted small">Make a free project at neon.com, then copy the connection string (starts with postgresql://). {% if neon_env %}Set from the NEON_DATABASE_URL environment variable on Render.{% elif has_neon %}Saved ✅ (paste a new one to change it).{% endif %}</p>
+  <p class="muted small">Make a free project at neon.com, then copy the connection string (starts with postgresql://). </p>
+  {% if has_neon %}<div style="background:#3ccf7a18;border:1px solid #3ccf7a55;border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:13.5px">✅ Saved: <code style="word-break:break-all">{{ neon_hint }}</code>{% if neon_env %} (from Render environment){% endif %}</div>{% endif %}
   <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="neon_url" type="password" placeholder="postgresql://user:password@ep-xxxx.neon.tech/neondb?sslmode=require" style="width:100%" autocomplete="off">
+    <input name="neon_url" type="text" spellcheck="false" placeholder="postgresql://user:password@ep-xxxx.neon.tech/neondb?sslmode=require" style="width:100%" autocomplete="off">
   <h2 style="margin:18px 0 10px;font-size:16px">2. GitHub token (starts the worker)</h2>
-  <p class="muted small">GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository: only <b>{{ repo }}</b>. Permissions: <b>Actions: Read and write</b>. {% if has_token %}Saved ✅ (paste a new one to change it).{% endif %}</p>
-    <input name="gh_token" type="password" placeholder="github_pat_…" style="width:100%" autocomplete="off">
+  <p class="muted small">GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository: only <b>{{ repo }}</b>. Permissions: <b>Actions: Read and write</b>. </p>
+  {% if has_token %}<div style="background:#3ccf7a18;border:1px solid #3ccf7a55;border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:13.5px">✅ Saved: <code>{{ token_hint }}</code></div>{% endif %}
+    <input name="gh_token" type="text" spellcheck="false" placeholder="github_pat_…" style="width:100%" autocomplete="off">
     <p class="muted small" style="margin-top:10px">Repository</p><input name="repo" value="{{ repo }}" style="width:100%;max-width:320px">
+    <p class="muted small" style="margin-top:10px">The boxes are empty again after saving. That's normal: the saved value is shown in the green box (hidden part = ••••). Leave a box empty to keep what's saved.</p>
     <div style="margin-top:12px"><button class="btn primary">Save</button></div>
   </form>
 </section>

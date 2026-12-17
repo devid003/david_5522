@@ -6256,6 +6256,11 @@ async def member_autoclip_clip(request):
                                                             "Cache-Control": "private, max-age=3600"})
 
 
+def _mask_url(u: str) -> str:
+    """postgresql://user:secret@host/db -> postgresql://user:••••@host/db (safe to show)."""
+    return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1••••@", u or "")[:120]
+
+
 async def clipper_admin_page(request):
     if not authed(request):
         return redirect("/login")
@@ -6267,7 +6272,9 @@ async def clipper_admin_page(request):
     rdy, why = await run(autoclipper.ready)
     return templates.TemplateResponse(request=request, name="clipper_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "ready": rdy, "why": why,
-        "has_neon": bool(await run(autoclipper.neon_url)), "neon_env": bool(os.getenv("NEON_DATABASE_URL")),
+        "has_neon": bool(await run(autoclipper.neon_url)),
+        "neon_hint": _mask_url(await run(autoclipper.neon_url)),
+        "token_hint": (lambda t: (t[:11] + "…" + t[-4:]) if t else "")(await run(autoclipper.gh_token)), "neon_env": bool(os.getenv("NEON_DATABASE_URL")),
         "has_token": bool(await run(autoclipper.gh_token)), "repo": await run(autoclipper.gh_repo),
         "secret": await run(autoclipper.secret), "site_url": gateway.PUBLIC_URL or _site_url(request), "rows": rows,
         "test": request.session.pop("clip_test", None)})
@@ -6299,7 +6306,10 @@ async def clipper_admin_save(request):
     repo = str(form.get("repo", "")).strip()
     if re.match(r"^[\w.-]+/[\w.-]+$", repo):
         await run(db.set_setting, "clip_gh_repo", repo)
-    flash(request, "Saved. Press Test connections.")
+    n = await run(autoclipper.test_neon) if await run(autoclipper.neon_url) else (False, "not set")
+    g = await run(autoclipper.test_github) if await run(autoclipper.gh_token) else (False, "not set")
+    request.session["clip_test"] = {"neon": n, "github": g}
+    flash(request, "✅ Saved. Connection test results are below.")
     return redirect("/clipper-admin")
 
 
