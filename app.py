@@ -5311,6 +5311,7 @@ async def gateway_discord_callback(request):
         return redirect("/gateway")
     uid = me["id"]
     dname = str(me.get("username") or "")
+    await run(namehist.record_tags, [[str(uid), dname, "", me.get("tag", ""), me.get("tag_guild", "")]], "link")
     tb = _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}"))
     if tb["on"] and uid not in OWNER_IDS and me.get("tag"):
         own = str(await run(bridge.setting, bridge.GUILD_KEY) or "")
@@ -5407,7 +5408,7 @@ async def gateway_admin_page(request):
     if not authed(request):
         return redirect("/login")
     tab = request.query_params.get("s", "pending")
-    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server"):
+    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server", "tags"):
         tab = "pending"
     cid = await run(gateway.client_id)
     rows = await run(gateway.list_requests, tab, 500) if tab in ("pending", "approved", "rejected") else []
@@ -5419,6 +5420,8 @@ async def gateway_admin_page(request):
     counts["banned"] = len(bans) + len(device_bans)
     counts["linked"] = await run(gateway.linked_count)
     extra = {}
+    _tags = await run(namehist.tags_by_member)
+    _own_guild = str(await run(bridge.setting, bridge.GUILD_KEY) or "")
     for r in rows:
         d = devices.get(r.username)
         inv = invites.get(r.username)
@@ -5428,6 +5431,8 @@ async def gateway_admin_page(request):
             "inviter": (inv.inviter_name or inv.inviter_username) if inv else "",
             "dups": await run(gateway.duplicates_of, r.username),
             "nick": await run(gateway.nick_for, r.username, r.discord_name) if r.status == "approved" else "",
+            "tags": [(t.tag, t.tag_guild, t.first_seen.strftime("%Y-%m-%d %H:%M") if t.first_seen else "", t.source)
+                     for t in _tags.get(str(r.discord_user_id or ""), [])],
         }
     bot = {"url": await run(bridge.bot_url), "has_secret": len(await run(bridge.secret)) >= 16,
            "secret": await run(bridge.secret) if tab == "bot" else "",
@@ -5463,7 +5468,9 @@ async def gateway_admin_page(request):
         bot["channels"], bot["channels_error"] = [], ""
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "tab": tab, "rows": rows, "counts": counts, "server": server,
+        "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
+        "tag_log": [(t.discord_id, t.username, t.tag, t.tag_guild, t.first_seen.strftime("%Y-%m-%d %H:%M") if t.first_seen else "", t.source)
+                    for t in await run(namehist.tag_history, "", 2000)] if tab == "tags" else [],
         "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
@@ -6068,6 +6075,7 @@ async def bridge_report(request):
                                                                    str(x[3] if len(x) > 3 else "")[:12], str(x[4] if len(x) > 4 else "")[:22]]
                                                                   for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
         await run(namehist.record, data["member_names"])
+        await run(namehist.record_tags, data["member_names"])
     for k in (data.get("tag_hits") or [])[:20]:
         if isinstance(k, list) and len(k) >= 4:
             act = "banned" if k[3] == "ban" else "kicked"

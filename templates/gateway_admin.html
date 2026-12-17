@@ -112,10 +112,27 @@
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
   {% endfor %}
   <a href="/gateway-admin?s=server" class="{{ 'on' if tab == 'server' }}">👥 Server members ({{ counts.server }})</a>
+  <a href="/gateway-admin?s=tags" class="{{ 'on' if tab == 'tags' }}">🏷️ Tag history</a>
   <a href="/gateway-admin?s=bot" class="{{ 'on' if tab == 'bot' }}">🤖 Discord bot (Vercel){% if not bot.url %} · not connected{% endif %}</a>
 </div>
 
-{% if tab == 'server' %}
+{% if tab == 'tags' %}
+<div class="card" style="padding:14px">
+  <p class="hint" style="margin:0 0 10px">Every Server Tag change seen, newest first: from the bot's sync (about every 30 s) and when someone links Discord on the website. Tracked from the day this was added.</p>
+  <input type="search" placeholder="Search name, tag or ID…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#tagl tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})" style="width:100%;max-width:320px;margin-bottom:10px">
+  {% if tag_log %}
+  <table id="tagl" style="width:100%;border-collapse:collapse;font-size:14px">
+    <tr style="text-align:left;opacity:.7"><th>When (UTC)</th><th>Discord</th><th>Discord ID</th><th>Tag</th><th>Tag's server</th><th>Seen by</th></tr>
+    {% for did, un, tg, gid, at, src in tag_log %}
+    <tr data-q="{{ (un ~ ' ' ~ tg ~ ' ' ~ did ~ ' ' ~ gid)|lower }}" style="border-top:1px solid #ffffff14">
+      <td style="padding:6px 4px;white-space:nowrap">{{ at }}</td><td><b>{{ un }}</b></td><td class="hint">{{ did }}</td>
+      <td>{% if tg %}<b style="{{ 'color:#ff8a8a' if gid != own_guild else 'color:#3ccf7a' }}">🏷️ {{ tg }}</b>{% else %}<span class="hint">took tag off</span>{% endif %}</td>
+      <td class="hint">{{ 'your server' if gid and gid == own_guild else (gid or '—') }}</td><td class="hint">{{ 'website link' if src == 'link' else 'bot sync' }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% else %}<p class="hint">No tags seen yet. They show up after the next bot sync.</p>{% endif %}
+</div>
+{% elif tab == 'server' %}
 <div class="card" style="padding:14px">
   <p class="hint" style="margin:0 0 10px">Everyone in the Discord server (updates on every bot sync, about every 5 min). ❌ = no website account yet. ✅ = has account and ID. ⚠ = changed their Discord name (open "Name history" to see every name from the first one until now, tracked from the day this was added).</p>
 
@@ -263,7 +280,13 @@
         {% if r.ip_address %} · <a href="/ip-locator?ip={{ r.ip_address }}">Locate</a>{% endif %}<br>
         Linked {{ when(r.linked_at) }}{% if r.decided_at %} · decided {{ when(r.decided_at) }}{% endif %}{% if r.note %} · note: {{ r.note }}{% endif %}
         {% set x = extra[r.username] %}
-        {% if x.nick %}<br>🏷️ Server name: <b>{{ x.nick }}</b>{% endif %}
+        {% if x.nick %}<br>🪪 Server name: <b>{{ x.nick }}</b>{% endif %}
+        <br>🏷️ Server tags: {% if x.tags %}{% set cur = x.tags[-1] %}
+          now <b style="{{ 'color:#ff8a8a' if cur[0] and cur[1] != own_guild else '' }}">{{ cur[0] or 'none' }}</b>{% if cur[0] and cur[1] == own_guild %} (your server){% elif cur[0] %} ⚠ other server{% endif %}
+          {% if x.tags|length > 1 or x.tags[0][0] %}<details style="display:inline-block;margin-left:6px"><summary style="cursor:pointer" class="hint">history ({{ x.tags|length }})</summary>
+            {% for tg, gid, at, src in x.tags %}<div class="hint" style="font-size:12.5px">{{ at }} UTC · {{ tg or '(took tag off)' }}{% if gid %} · server {{ gid }}{% endif %} · {{ 'on link' if src == 'link' else 'bot sync' }}</div>{% endfor %}
+          </details>{% endif %}
+        {% else %}<span class="hint">no tag seen</span>{% endif %}
         {% if x.inviter %}<br>🤝 Invited by <b>{{ x.inviter }}</b>{% endif %}
         {% if x.device %}<br>📱 {{ x.device }}{% endif %}
         {% if x.dups %}<br><b style="color:#ff8080">⚠ Same device or WiFi as: {{ x.dups|join(', ') }}</b>{% endif %}
