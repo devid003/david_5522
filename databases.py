@@ -4,6 +4,7 @@ and let the Auto clipper spread its jobs over them so one free database filling 
 status: ok (<80%), warn (80-99%), full (>=100%), down (can't connect).
 """
 import json
+import re
 import os
 import secrets
 import time
@@ -27,7 +28,11 @@ USES = {"clips": "Auto clip storage", "monitor": "Watch only"}
 
 
 def _norm(url: str) -> str:
+    """Accepts the link as providers show it, e.g. psql 'postgres://...' or "postgresql://..." with quotes."""
     url = (url or "").strip()
+    m = re.search(r"postgres(?:ql)?(?:\+psycopg2)?://[^\s'\"]+", url)
+    if m:
+        url = m.group(0)
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     return url
