@@ -1004,7 +1004,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 <script>
 (function(){
   var MSG=["If the website is slow when requesting, there may be a DDoS attack or a server outage. Please wait a few minutes and refresh."];
-  var KEY='sysAlertAt', EVERY=30*60*1000;
+  var KEY='sysAlertAt', EVERY=2*60*1000;
   var box=document.getElementById('sys-alert'), t=null, showing=false;
   function lastShown(){ try{ return +localStorage.getItem(KEY)||0; }catch(e){ return 0; } }
   function hide(){ clearTimeout(t); box.classList.remove('show'); box.classList.add('hide');
@@ -1016,9 +1016,9 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     t=setTimeout(hide,15000); }
   document.getElementById('sys-alert-x').onclick=hide;
   var force=/[?&]alert=1/.test(location.search);
-  // every 30 minutes, also while the page stays open (checked every 30 s)
+  // every 2 minutes, also while the page stays open (checked every 10 s)
   function check(){ if(force || Date.now()-lastShown()>=EVERY){ force=false; show(); } }
-  setTimeout(check,2500); setInterval(check,30000);
+  setTimeout(check,2500); setInterval(check,10000);
 })();
 </script>
 {% if flash %}<div id="watch-flash" role="status" style="position:fixed;left:50%;top:78px;transform:translateX(-50%);z-index:80;max-width:min(560px,calc(100vw - 32px));padding:12px 16px;border-radius:12px;background:#151b2b;border:1px solid #2c3754;color:#f2f5fc;font-size:14px;box-shadow:0 12px 32px rgba(0,0,0,.45)" onclick="this.remove()">{{ flash }}</div><script>setTimeout(function(){var f=document.getElementById('watch-flash');if(f)f.remove();},9000)</script>{% endif %}
