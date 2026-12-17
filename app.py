@@ -6139,6 +6139,11 @@ async def clipper_callback(request):
     j = await run(autoclipper.get, jid)
     if not j:
         return JSONResponse({"ok": False})
+    if data.get("status") == "starting":
+        if j.status == "queued":
+            await run(autoclipper.set_status, jid, status="starting", progress=3,
+                      message="Clip server started. Installing tools (1-3 min)…")
+        return JSONResponse({"ok": True})
     await run(autoclipper.drop_src, jid)
     if j.discord_id and j.discord_id.isdigit():
         base = _site_url(request)

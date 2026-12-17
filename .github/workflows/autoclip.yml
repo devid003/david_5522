@@ -20,6 +20,11 @@ jobs:
       SITE_URL: ${{ secrets.SITE_URL }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
     steps:
+      - name: Tell the website the server started
+        run: |
+          curl -s -m 20 -X POST "${SITE_URL:-https://david-05522.onrender.com}/bridge/clipper/callback" \
+            -H "Authorization: Bearer $CLIPPER_SECRET" -H "Content-Type: application/json" \
+            -d '{"job":"${{ inputs.job_id }}","status":"starting"}' || true
       - uses: actions/checkout@v4
         with:
           sparse-checkout: clipper
