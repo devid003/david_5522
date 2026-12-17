@@ -262,14 +262,19 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     else:
         w, h = (sw - sw % 2), (sh_ - sh_ % 2)
         vf = f"scale={w}:{h}"
+    def enc(filters, out):
+        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, out))
+    name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:
             f.write(make_ass(segs, a, b, w, h, opts.get("caption_style", "yellow")))
-        vf += f",subtitles=c{i}.ass"
-    name = f"clip_{i:02d}.mp4"
-    sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-       "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, name))
-    return name
+        enc(vf + f",subtitles=c{i}.ass", name)
+        raw = f"clip_{i:02d}_raw.mp4"          # same clip without captions, for members who add their own
+        enc(vf, raw)
+    else:
+        enc(vf, name)
+    return name, raw
 
 
 def run(job):
@@ -292,7 +297,7 @@ def run(job):
     done = []
     for i, c in enumerate(clips, 1):
         update(job, status="cutting", progress=60 + int(35 * (i - 1) / len(clips)), message=f"Making clip {i} of {len(clips)}…")
-        c["file"] = cut(src, c, i, segs, opts, sw, sh_)
+        c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
         c["dur"] = round(c["end"] - c["start"], 1)
         done.append(c)
     update(job, status="uploading", progress=97, message="Saving your clips…", clips=done,

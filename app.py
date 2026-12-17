@@ -6262,7 +6262,7 @@ async def member_autoclip_clip(request):
     if not ok:
         return redirect("/members/login")
     jid, name = request.path_params["jid"], request.path_params["name"]
-    if not re.match(r"^clip_\d{2}\.mp4$", name):
+    if not re.match(r"^clip_\d{2}(_raw)?\.mp4$", name):
         return Response("Not found", status_code=404)
     j = await run(autoclipper.get, jid)
     if not j or j.username != request.session.get("member", "") or j.status != "done":
@@ -6282,6 +6282,28 @@ async def member_autoclip_clip(request):
 def _mask_url(u: str) -> str:
     """postgresql://user:secret@host/db -> postgresql://user:••••@host/db (safe to show)."""
     return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1••••@", u or "")[:120]
+
+
+async def member_autoclip_feed(request):
+    """Live log of everyone's clip jobs (all members), newest first. Owner jobs are hidden like the other logs."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"items": []}, status_code=401)
+    try:
+        rows = await run(autoclipper.recent, 60)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"items": []})
+    owners = {str(x) for x in OWNER_IDS}
+    me = request.session.get("member", "")
+    items = []
+    for j in rows:
+        if j.discord_id in owners and j.username != me:
+            continue
+        d = autoclipper.as_dict(j)
+        items.append({"user": j.username, "me": j.username == me, "when": d["created"], "status": d["status"],
+                      "progress": d["progress"], "message": d["message"], "source": (d["source"] or "")[:90],
+                      "clips": [{"title": c.get("title", ""), "score": c.get("score", 0)} for c in d["clips"]][:15]})
+    return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
 
 
 async def clipper_admin_page(request):
@@ -6715,6 +6737,7 @@ app = Starlette(
         Route("/watch/autoclip", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
+        Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/src/{jid}", clipper_src),
