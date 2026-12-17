@@ -19,7 +19,7 @@ function statusEmbed(st) {
 export function panelMessage(kind = "full", status = null) {
   const site = (process.env.WEBSITE_URL || "").replace(/\/$/, "");
   const loginRow = site ? [row(link(`${site}/join`, "Create account", "📝"), link(`${site}/members/login`, "Log in", "🔐"),
-                               link(`${site}/gateway`, "My status", "⏳"))] : [];
+                               link(`${site}/gateway`, "My status", "⏳"), link(`${site}/status`, "Live status", "📈"))] : [];
   if (kind === "login") {
     return {
       embeds: [...statusEmbed(status), {

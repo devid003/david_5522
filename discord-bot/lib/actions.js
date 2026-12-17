@@ -9,6 +9,17 @@ export async function runAction(job) {
     await discord("GET", "/gateway");
     return { pong: true, discord_ms: Date.now() - t };
   }
+  if (a === "update_panels") {
+    let done = 0;
+    const dead = [];
+    for (const p of job.panels || []) {
+      try {
+        await discord("PATCH", `/channels/${p.channel_id}/messages/${p.message_id}`, panelMessage(p.kind || "full", job.status));
+        done++;
+      } catch (e) { if (e.status === 404) dead.push(p.message_id); }
+    }
+    return { updated: done, dead };
+  }
   if (a === "join_guild") {
     // Adds the member to the server with their OAuth token (scope guilds.join), with the member role.
     const body = { access_token: job.access_token };

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a0c13"><title>Live status · {{ public_name }}</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;scrollbar-width:none}*::-webkit-scrollbar{display:none}
+body{margin:0;background:#0a0c13;color:#f2f5fc;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:900px;margin:auto;padding:28px 16px}
+h1{margin:0 0 4px;font-size:26px}.sub{color:#97a3ba;margin:0 0 20px;font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+.card{background:#121725;border:1px solid #253049;border-radius:14px;padding:14px}
+.card .v{font-size:28px;font-weight:800}.card .k{color:#97a3ba;font-size:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;vertical-align:middle}
+canvas{width:100%;height:260px;background:#111521;border:1px solid #253049;border-radius:14px}
+a.btn{display:inline-block;margin-top:18px;background:#5865f2;color:#fff;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700}
+</style></head><body><main class="wrap">
+<h1>Live status</h1><p class="sub">{{ public_name }} · updates every second</p>
+<div class="cards">
+  <div class="card"><div class="v" id="st">…</div><div class="k">Discord bot</div></div>
+  <div class="card"><div class="v" id="ms">…</div><div class="k">Ping</div></div>
+  <div class="card"><div class="v" id="up">…</div><div class="k">Uptime (24 h)</div></div>
+  <div class="card"><div class="v" id="ago">…</div><div class="k">Last check</div></div>
+</div>
+<canvas id="g" width="1700" height="520"></canvas>
+<a class="btn" href="/join">Create account</a> <a class="btn" href="/members/login" style="background:#2a3350">Log in</a>
+</main>
+<script>
+var D=null, skew=0;
+function draw(){
+  var c=document.getElementById('g'),x=c.getContext('2d'),W=c.width,H=c.height,L=90,R=30,T=30,B=50;
+  x.clearRect(0,0,W,H); if(!D) return;
+  var now=Date.now()/1000+skew, pts=D.hist.filter(function(p){return now-p[0]<=86400});
+  var ok=pts.map(function(p){return p[1]}).filter(function(v){return v!=null}), top=Math.max.apply(null,[100].concat(ok))*1.15;
+  x.font='24px system-ui'; x.fillStyle='#97a3ba'; x.strokeStyle='#253049'; x.lineWidth=2;
+  for(var i=0;i<5;i++){var y=T+(H-T-B)*i/4; x.beginPath(); x.moveTo(L,y); x.lineTo(W-R,y); x.stroke(); x.fillText(Math.round(top*(1-i/4))+'ms',8,y+8);}
+  ['-24h','-18h','-12h','-6h','now'].forEach(function(t,i){x.fillText(t,L+(W-L-R)*i/4-20,H-12);});
+  x.strokeStyle='#7785ff'; x.lineWidth=4; x.beginPath(); var on=false;
+  pts.forEach(function(p){var px=L+(W-L-R)*(1-(now-p[0])/86400);
+    if(p[1]==null){x.stroke(); x.fillStyle='rgba(255,92,92,.35)'; x.fillRect(px-2,T,4,H-T-B); x.beginPath(); on=false; return;}
+    var py=T+(H-T-B)*(1-p[1]/top); if(on) x.lineTo(px,py); else {x.moveTo(px,py); on=true;}});
+  x.stroke();
+}
+function tick(){
+  if(!D) return; var now=Date.now()/1000+skew, age=Math.max(0,Math.round(now-D.checked));
+  document.getElementById('st').innerHTML='<span class="dot" style="background:'+(D.online?'#3ccf7a':'#ff5c5c')+'"></span>'+(D.online?'Online':'Offline');
+  document.getElementById('ms').textContent=D.ms!=null?D.ms+' ms':'—';
+  document.getElementById('up').textContent=D.uptime!=null?D.uptime+'%':'—';
+  document.getElementById('ago').textContent=D.checked?age+'s ago':'—';
+}
+function pull(){fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){D=d; skew=d.now-Date.now()/1000; tick(); draw();}).catch(function(){});}
+pull(); setInterval(pull,1000); setInterval(tick,1000);
+</script></body></html>
