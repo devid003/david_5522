@@ -128,6 +128,35 @@ export async function GET(request) {
         }
         if (kicked) notes.push(`auto-kick: ${kicked}`);
       }
+      // 3a. website-only join: people who got in with a Discord invite link (not approved on the website) are removed.
+      //     Approved members join through the website's "Authorize & join" button, so they are in cfg.approved.
+      if (cfg.web_only) {
+        const ok = new Set([...(cfg.approved || []), ...(cfg.owners || [])]);
+        const since = Date.parse(cfg.web_only_since || 0) || 0;
+        let out = 0;
+        for (const m of members) {
+          if (out >= 8 || changes >= 15) break;
+          if (m.user.bot || ok.has(m.user.id) || (m.roles || []).length) continue;
+          if (Date.parse(m.joined_at) < since) continue;             // people already here before this was turned on stay
+          await sendDM(m.user.id, { embeds: [{ title: "Join through the website", color: 0xF5B54A,
+            description: `This server can only be joined through the website. Make an account, link Discord and get approved, then tap **Authorize & join**:\n${cfg.site_url}/join` }] }).catch(() => {});
+          let limited = false;
+          await discord("DELETE", `/guilds/${guild}/members/${m.user.id}`, undefined, { reason: "Joined with an invite link, not the website" })
+            .then(() => { out++; changes++; (report.web_only_kicked ||= []).push([m.user.id, m.user.username]); })
+            .catch((e) => { limited = e.status === 429; notes.push(`web-only ${m.user.id}: ${e.message}`); });
+          if (limited) break;
+          await new Promise((r) => setTimeout(r, 1100));
+        }
+        if (out) notes.push(`website-only: removed ${out}`);
+        if (cfg.delete_invites) {                                      // no invite links at all: only the website
+          let del = 0;
+          for (const inv of invites) {
+            if (del >= 10) break;
+            await discord("DELETE", `/invites/${inv.code}`, undefined, { reason: "Website-only join" }).then(() => del++).catch(() => {});
+          }
+          if (del) notes.push(`invites deleted: ${del}`);
+        }
+      }
       // 3b2. tag ban: members wearing a blocked Server Tag (another server's tag) get banned or kicked
       const tb = cfg.tag_ban || {};
       if (tb.on) {

@@ -2640,7 +2640,8 @@ async def _site_ctx() -> dict:
     return {
         "title": g["site_title"] or SITE_NAME,
         "desc": g["site_desc"] or "A free creator community. Join us and start creating.",
-        "links": [("Discord", g["link_discord"], "#5865F2"), ("TikTok", g["link_tiktok"], "#000000"),
+        "links": [("Discord", "/join" if (await run(db.get_setting, "gw_web_only", "1")) == "1" else g["link_discord"], "#5865F2"),
+                  ("TikTok", g["link_tiktok"], "#000000"),
                   ("YouTube", g["link_youtube"], "#FF0000"), ("Facebook", g["link_facebook"], "#1877F2")],
         "stats": stats,
         "contact": await run(contact_info),
@@ -5466,6 +5467,8 @@ async def gateway_admin_page(request):
         "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
+        "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
+        "del_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
@@ -5519,9 +5522,9 @@ async def gateway_admin_decide(request):
             nick = await run(gateway.nick_for, username, row.discord_name)
             okn, msgn = await run(bridge.set_nick, uid, nick)
             notes.append(f"Name: {nick}" if okn else f"Name not changed ({msgn})")
-            invite = await run(gateway.invite_url)
             await run(bridge.dm, uid, "You're approved! ✅",
-                      "The owner approved your account." + (f"\nJoin the server: {invite}" if invite else ""))
+                      "The owner approved your account.\nJoin the server from the website (tap **Authorize & join**): "
+                      + (gateway.PUBLIC_URL or _site_url(request)) + "/watch")
             await run(bridge.log_line, "hopin", f"✅ **{row.discord_name or username}** (<@{uid}>) was approved", 0x3CCF7A)
         elif status == "rejected":
             await run(bridge.log_line, "hopin", f"⛔ **{row.discord_name or username}** (<@{uid}>) was rejected", 0xFF8080)
@@ -5764,6 +5767,29 @@ async def gateway_admin_kick(request):
     return redirect("/gateway-admin?s=server")
 
 
+def _web_only_since() -> str:
+    v = db.get_setting("gw_web_only_since", "")
+    if not v:
+        v = dt.datetime.now(dt.timezone.utc).isoformat()
+        db.set_setting("gw_web_only_since", v)
+    return v
+
+
+async def gateway_admin_webonly(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    on = form.get("on") == "1"
+    was = (await run(db.get_setting, "gw_web_only", "1")) == "1"
+    await run(db.set_setting, "gw_web_only", "1" if on else "0")
+    if on and not was:
+        await run(db.set_setting, "gw_web_only_since", dt.datetime.now(dt.timezone.utc).isoformat())
+    await run(db.set_setting, "gw_del_invites", "1" if form.get("del_inv") == "1" else "0")
+    flash(request, "🌐 Website-only join is ON: anyone who joins Discord without being approved on the website is removed."
+          if on else "🌐 Website-only join is OFF.")
+    return redirect(request.headers.get("referer") or "/gateway-admin")
+
+
 def _tag_ban_cfg(raw: str) -> dict:
     try:
         c = json.loads(raw or "{}")
@@ -5987,6 +6013,9 @@ async def bridge_config(request):
         "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
         "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
+        "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
+        "web_only_since": await run(_web_only_since),
+        "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "owners": [str(x) for x in OWNER_IDS],
         "site_url": gateway.PUBLIC_URL or _site_url(request),
@@ -6045,6 +6074,9 @@ async def bridge_report(request):
             _bg(bridge.log_line, "hopin", f"🏷️ **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was {act}: wears server tag **{str(k[2])[:12]}**", 0xEF4B5F)
             if k[3] == "ban":
                 _bg(gateway.add_ban, int(k[0]) if str(k[0]).isdigit() else 0, "", str(k[1])[:40], f"Tag ban: {str(k[2])[:12]}")
+    for k in (data.get("web_only_kicked") or [])[:20]:
+        if isinstance(k, list) and len(k) >= 2:
+            _bg(bridge.log_line, "hopin", f"🌐 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) joined with a Discord link, not the website: removed", 0xF5B54A)
     for k in (data.get("kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
             _bg(bridge.log_line, "hopin", f"{'🔨' if (len(k) > 2 and k[2] == 'ban') else '👢'} **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-{'banned' if (len(k) > 2 and k[2] == 'ban') else 'kicked'}: no website account in time", 0xF5B54A)
@@ -6912,6 +6944,7 @@ app = Starlette(
         Route("/gateway-admin/kick", gateway_admin_kick, methods=["POST"]),
         Route("/gateway-admin/autokick", gateway_admin_autokick, methods=["POST"]),
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
+        Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
