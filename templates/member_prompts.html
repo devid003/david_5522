@@ -28,6 +28,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:580px){.top{height:62px;padding:0 15px}.topright span{display:none}.wrap{padding:32px 15px 60px}.tools{align-items:stretch;flex-direction:column}.search{width:100%}.grid{grid-template-columns:1fr;gap:12px}.card{min-height:160px}.result-head{align-items:flex-start;flex-direction:column}}
 *{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
 .ofb{border:1px solid #2c3754;background:#121826;color:#cdd5e6;border-radius:999px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}.ofb.on{background:#5865f2;border-color:#5865f2;color:#fff}.obadge{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;vertical-align:middle}.obadge.original{background:#3ccf7a22;color:#3ccf7a}.obadge.leaked{background:#f5b54a22;color:#f5b54a}
+.pgroup{font-size:12px;font-weight:800;letter-spacing:.12em;color:#8ea0ff;margin:22px 0 10px}
 </style></head>
 <body>
 <header class="top"><a class="brand" href="/watch"><span class="mark">✦</span><span>{{ public_name }} <span style="color:#9aa6bc;font-weight:500">/ Prompts</span></span></a><div class="topright"><span>Signed in as {{ username }}</span><a class="back" href="/watch">← Back to Lessons</a></div></header>
@@ -69,27 +70,32 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 </section>
 {% endif %}
 <div class="tools"><h2>Explore prompt niches</h2>
-<div class="ofilter" role="radiogroup" aria-label="Prompt source" style="display:flex;gap:6px;flex-wrap:wrap">
-  <button type="button" class="ofb on" data-o="">All</button><button type="button" class="ofb" data-o="original">✨ Original</button><button type="button" class="ofb" data-o="leaked">🕵️ Leaked from others</button>
-</div><input id="search" class="search" type="search" placeholder="Search niches..." aria-label="Search niches"></div>
-<section class="grid" id="grid">
-{% for n in niches %}<button class="card" type="button" data-key="{{ n.key }}" data-label="{{ n.label|e }}" data-search="{{ (n.label ~ ' ' ~ n.key)|lower|e }}" style="text-align:left;color:inherit;font:inherit;cursor:pointer;--glow:{% if loop.index % 3 == 0 %}#49c6d8{% elif loop.index % 3 == 1 %}#7785ff{% else %}#f47742{% endif %}">
-<span class="icon">{{ n.emoji or '✦' }}</span><h3>{{ n.label }}</h3><span class="meta">Creative prompt collection</span><span class="generate">Generate a prompt <span class="arrow">↗</span></span></button>{% else %}<div class="empty">No active niches available right now. Please check back later.</div>{% endfor %}
+<input id="search" class="search" type="search" placeholder="Search niches..." aria-label="Search niches"></div>
+<h3 class="pgroup">✨ DAVID_5522 PROMPTS</h3>
+<section class="grid">
+{% for n in niches_own %}<button class="card" type="button" data-key="{{ n.key }}" data-o="original" data-label="{{ n.label|e }}" data-search="{{ (n.label ~ ' ' ~ n.key)|lower|e }}" style="text-align:left;color:inherit;font:inherit;cursor:pointer;--glow:{% if loop.index % 3 == 0 %}#49c6d8{% elif loop.index % 3 == 1 %}#7785ff{% else %}#f47742{% endif %}">
+<span class="icon">{{ n.emoji or '✦' }}</span><h3>{{ n.label }}</h3><span class="meta">Creative prompt collection</span><span class="generate">Generate a prompt <span class="arrow">↗</span></span></button>{% else %}<div class="empty">None yet.</div>{% endfor %}
 </section>
+<h3 class="pgroup">🕵️ LEAKED PROMPTS</h3>
+<section class="grid">
+{% for n in niches_leaked %}<button class="card" type="button" data-key="{{ n.key }}" data-o="leaked" data-label="{{ n.label|e }}" data-search="{{ (n.label ~ ' ' ~ n.key)|lower|e }}" style="text-align:left;color:inherit;font:inherit;cursor:pointer;--glow:{% if loop.index % 3 == 0 %}#49c6d8{% elif loop.index % 3 == 1 %}#7785ff{% else %}#f47742{% endif %}">
+<span class="icon">{{ n.emoji or '✦' }}</span><h3>{{ n.label }}</h3><span class="meta">Creative prompt collection</span><span class="generate">Generate a prompt <span class="arrow">↗</span></span></button>{% else %}<div class="empty">None yet.</div>{% endfor %}
+</section>
+
 <section class="result" id="result"><div class="result-head"><h2 id="result-title">Generated prompt</h2><span id="obadge" class="obadge" hidden></span><span class="meta">Ready to use</span></div><div class="result-body"><div class="prompt" id="prompt-text"></div><div class="actions"><button class="btn primary" id="copy">Copy prompt</button><button class="btn" id="download">Download .txt</button><button class="btn" id="again">Generate another</button></div><div class="status" id="status" role="status"></div></div></section>
 </main>
 <script>
 (function(){
 const cards=[...document.querySelectorAll('.card')],search=document.getElementById('search'),result=document.getElementById('result'),out=document.getElementById('prompt-text'),title=document.getElementById('result-title'),status=document.getElementById('status');
-let current='',lastKey='',origin='';document.querySelectorAll('.ofb').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.ofb').forEach(x=>x.classList.remove('on'));b.classList.add('on');origin=b.dataset.o;}));
+let current='',lastKey='',lastO='',origin='';
 search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();cards.forEach(c=>c.hidden=!c.dataset.search.includes(q));});
 async function generate(key,btn){lastKey=key;current='';cards.forEach(x=>x.disabled=true);if(btn)btn.disabled=true;status.textContent='Generating your prompt…';result.classList.add('show');result.scrollIntoView({behavior:'smooth',block:'nearest'});
 try{const r=await fetch('/watch/prompts/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niche:key,origin:origin})});const d=await r.json();if(d&&d.locked){location.reload();return;}if(!r.ok||!d.ok)throw new Error(d.message||'Unable to generate prompt.');current=d.preview||d.prompt;out.textContent=current;title.textContent=d.niche+' · Watermarked prompt';{const ob=document.getElementById('obadge');ob.hidden=false;ob.className='obadge '+(d.origin||'original');ob.textContent=d.origin==='leaked'?('🕵️ Leaked · from '+(d.source||'unknown')):'✨ Original';}status.textContent='Watermarked prompt ready. Copy or download the branded version.';result.dataset.download=d.download;result.dataset.filename=d.filename;}
 catch(e){status.textContent=e.message;out.textContent='';}
 finally{cards.forEach(x=>x.disabled=false);if(btn)btn.disabled=false;}}
-cards.forEach(c=>c.addEventListener('click',()=>generate(c.dataset.key,c)));
+cards.forEach(c=>c.addEventListener('click',()=>{origin=c.dataset.o||'';lastO=origin;generate(c.dataset.key,c);}));
 document.getElementById('copy').addEventListener('click',async()=>{if(!current)return;try{await navigator.clipboard.writeText(current);status.textContent='Copied to clipboard.'}catch(e){status.textContent='Copy is unavailable in this browser.'}});
 document.getElementById('download').addEventListener('click',()=>{if(!current)return;const encoded=result.dataset.download||'';if(!encoded){status.textContent='Watermarked download is unavailable. Generate the prompt again.';return;}const raw=atob(encoded);const bytes=Uint8Array.from(raw,ch=>ch.charCodeAt(0));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'text/plain;charset=utf-8'}));a.download=result.dataset.filename||'prompt.txt';a.click();URL.revokeObjectURL(a.href);});
-document.getElementById('again').addEventListener('click',()=>{if(lastKey)generate(lastKey,null);});
+document.getElementById('again').addEventListener('click',()=>{if(lastKey){origin=lastO;generate(lastKey,null);}});
 })();
 </script></body></html>

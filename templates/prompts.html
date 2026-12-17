@@ -11,6 +11,7 @@
 .prow{border-top:1px solid var(--line);padding:14px 20px}
 .prow:first-of-type{border-top:0}
 .pmeta{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.ngroup{font-size:11px;font-weight:800;letter-spacing:.12em;color:#8ea0ff;padding:14px 16px 0}
 </style>
 <style>
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-bottom:1px solid var(--line)}
@@ -109,10 +110,17 @@
 </section>
 
 <section class="panel">
+  <div class="ngroup">✨ DAVID_5522 PROMPTS</div>
   <div class="ntabs">
-    {% for n in niches %}
+    {% for n in niches_own %}
     <a class="ntab {{ 'on' if n.key == sel }}" href="/prompts?n={{ n.key }}">{{ n.emoji }} {{ n.label }} <span class="c">{{ n.active }}/{{ n.total }} &middot; {{ n.uses }} sent{% if not n.active_niche %} &middot; hidden{% endif %}</span></a>
-    {% endfor %}
+    {% else %}<span class="muted small">None yet.</span>{% endfor %}
+  </div>
+  <div class="ngroup">🕵️ LEAKED PROMPTS</div>
+  <div class="ntabs">
+    {% for n in niches_leaked %}
+    <a class="ntab {{ 'on' if n.key == sel }}" href="/prompts?n={{ n.key }}">{{ n.emoji }} {{ n.label }} <span class="c">{{ n.active }}/{{ n.total }} &middot; {{ n.uses }} sent{% if not n.active_niche %} &middot; hidden{% endif %}</span></a>
+    {% else %}<span class="muted small">None yet.</span>{% endfor %}
   </div>
   <div class="panel-body" style="border-bottom:1px solid var(--line)">
     <form method="post" action="/prompts/niche/add" class="row" style="align-items:flex-end">

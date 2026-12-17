@@ -2321,6 +2321,9 @@ async def prompts_page(request):
            "origins": await run(promptmeta.origins, [p.id for p in rows]),
            "prompt_meta": {p.id: {"created": (p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "best": _us_posting_recommendation(p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at)} for p in rows}}
     ctx.update(stats)
+    _nk = await run(promptmeta.niche_kinds, keys)
+    ctx["niches_own"] = [x for x in stats["niches"] if _nk[x["key"]]["original"] or not _nk[x["key"]]["leaked"]]
+    ctx["niches_leaked"] = [x for x in stats["niches"] if _nk[x["key"]]["leaked"]]
     secs = int(await run(db.get_setting, "prompt_cooldown_secs", "0") or 0)
     unit = await run(db.get_setting, "prompt_cooldown_unit", "hours") or "hours"
     div = {"minutes": 60, "hours": 3600, "days": 86400, "months": 2592000}.get(unit, 3600)
@@ -3454,6 +3457,9 @@ async def member_prompt_library(request):
         "plock": plock, "plock_left": prompt_guard.fmt_left(plock["left"]) if plock else "",
         "pflash": request.session.pop("flash", None),
         "username": username, "niches": niches, "csrf": csrf_token(request),
+        **(lambda nk: {"niches_own": [n for n in niches if nk[n.key]["original"]],
+                        "niches_leaked": [n for n in niches if nk[n.key]["leaked"]]})(
+            await run(promptmeta.niche_kinds, [n.key for n in niches])),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     })
 

@@ -45,3 +45,8 @@ def counts(niche: str) -> dict:
     for p in rows:
         out[meta[p.id]["kind"]] += 1
     return out
+
+
+def niche_kinds(keys) -> dict:
+    """{niche_key: {'original': n, 'leaked': n}} counting active prompts."""
+    return {k: counts(k) for k in keys}
