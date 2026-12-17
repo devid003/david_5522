@@ -35,6 +35,7 @@ CH_KEYS = {                           # log channels
     "tickets": "bot_ch_tickets",      # category ID for ticket channels
     "feedback": "bot_ch_feedback",
     "codes": "bot_ch_codes",
+    "status": "bot_ch_status",        # the bot posts (and keeps updating) the status + Create account panel here
 }
 
 
@@ -227,3 +228,76 @@ def channels(force: bool = False) -> tuple[list, str]:
         return [], str(res)[:200]
     _CH_CACHE.update(at=_t.time(), guild=guild, list=res)
     return res, ""
+
+
+HIST_KEY = "bot_ping_hist"
+
+
+def add_ping(ms) -> None:
+    """Keep one ping point every ~5 minutes for the last 24 hours (None = offline)."""
+    import time as _t
+    try:
+        hist = json.loads(db.get_setting(HIST_KEY, "[]") or "[]")
+    except ValueError:
+        hist = []
+    now = int(_t.time())
+    if hist and now - hist[-1][0] < 270:
+        return
+    hist.append([now, ms])
+    hist = [h for h in hist if now - h[0] <= 86400][-300:]
+    db.set_setting(HIST_KEY, json.dumps(hist))
+
+
+def ping_history() -> list:
+    try:
+        return json.loads(db.get_setting(HIST_KEY, "[]") or "[]")
+    except ValueError:
+        return []
+
+
+def status_png() -> bytes:
+    """A small dark line chart of the bot ping over the last 24 hours."""
+    import io
+    import time as _t
+    from PIL import Image, ImageDraw, ImageFont
+    W, H, L, R, T, B = 900, 300, 64, 24, 56, 40
+    img = Image.new("RGB", (W, H), (17, 21, 33))
+    d = ImageDraw.Draw(img)
+    try:
+        f_big, f_small = ImageFont.load_default(size=22), ImageFont.load_default(size=15)
+    except TypeError:
+        f_big = f_small = ImageFont.load_default()
+    hist = ping_history()
+    now = int(_t.time())
+    pts = [(t, ms) for t, ms in hist if now - t <= 86400]
+    ok = [ms for _, ms in pts if ms is not None]
+    up = (100 * len(ok) / len(pts)) if pts else 0
+    cur = pts[-1][1] if pts else None
+    title = "Bot ping · last 24 hours"
+    d.text((L, 16), title, fill=(242, 245, 252), font=f_big)
+    d.text((W - 300, 20), f"now: {cur if cur is not None else 'offline'}{' ms' if cur is not None else ''}   "
+                          f"uptime: {up:.0f}%", fill=(60, 207, 122) if cur is not None else (255, 128, 128), font=f_small)
+    top = max([100] + ok) * 1.15
+    for i in range(5):                                   # grid + labels
+        y = T + (H - T - B) * i / 4
+        d.line([(L, y), (W - R, y)], fill=(37, 48, 73))
+        d.text((8, y - 8), f"{int(top * (1 - i / 4))}ms", fill=(151, 163, 186), font=f_small)
+    for h in range(0, 25, 6):
+        x = L + (W - L - R) * h / 24
+        d.text((x - 14, H - B + 10), f"-{24 - h}h" if h < 24 else "now", fill=(151, 163, 186), font=f_small)
+    prev = None
+    for t, ms in pts:
+        x = L + (W - L - R) * (1 - (now - t) / 86400)
+        if ms is None:
+            d.line([(x, T), (x, H - B)], fill=(120, 40, 40))
+            prev = None
+            continue
+        y = T + (H - T - B) * (1 - ms / top)
+        if prev:
+            d.line([prev, (x, y)], fill=(119, 133, 255), width=3)
+        prev = (x, y)
+    if not pts:
+        d.text((W / 2 - 170, H / 2), "No data yet. First points appear within 5 minutes.", fill=(151, 163, 186), font=f_small)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()

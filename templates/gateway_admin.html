@@ -117,6 +117,7 @@
     <label>Bot URL (from Vercel)</label><input type="text" name="bot_url" value="{{ bot.url }}" placeholder="https://your-bot.vercel.app">
     <label>Server ID</label><input type="text" name="guild" value="{{ bot.guild }}" placeholder="Right-click the server → Copy Server ID">
     <label>Member role ID <span class="hint">given to approved members</span></label><input type="text" name="role" value="{{ bot.role }}">
+    <label>📣 Status channel ID <span class="hint">the bot posts here by itself: bot status with a 24h graph, then Create account / Log in / Verify buttons, and keeps it updated</span></label><input type="text" name="ch_status" value="{{ bot.ch.status }}">
     <label>Prompt Logcat channel ID</label><input type="text" name="ch_prompts" value="{{ bot.ch.prompts }}">
     <label>Hop-in channel ID <span class="hint">joins, approvals, bans</span></label><input type="text" name="ch_hopin" value="{{ bot.ch.hopin }}">
     <label>Invites channel ID <span class="hint">who invited who</span></label><input type="text" name="ch_invites" value="{{ bot.ch.invites }}">
@@ -136,7 +137,7 @@
   <p class="hint" style="margin-top:12px">Website address for the bot (Vercel env WEBSITE_URL): <code>{{ site_url }}</code></p>
   {% if bot.url and bot.secret %}<p class="hint">UptimeRobot link (every 5 minutes): <input type="text" readonly value="{{ bot.url }}/api/sync?key={{ bot.secret }}" onclick="this.select()"></p>{% endif %}
 </div>
-<div class="gw-set" id="post"><b>📣 Post where members log in</b>
+<div class="gw-set" id="post"><b>📣 Post again in another channel</b> <span class="hint">(optional — the status channel above is posted automatically)</span>
   <p class="hint">The bot posts a message with <b>Create account</b>, <b>Log in</b> and <b>My status</b> buttons (and, for the welcome panel, <b>Verify</b> — which gives the member role — plus <b>Open ticket</b> and <b>Feedback</b>). Make sure @everyone can see the channel you pick.</p>
   {% if bot.channels %}
   <form method="post" action="/gateway-admin/bot">

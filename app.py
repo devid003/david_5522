@@ -2075,7 +2075,7 @@ async def android_logcat_page(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
-_PUBLIC = ("/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
+_PUBLIC = ("/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -5612,7 +5612,9 @@ async def gateway_admin_bot(request):
             flash(request, "Pick a channel first.")
             return redirect("/gateway-admin?s=bot#post")
         ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind=kind, pin=str(form.get("pin", "")) == "1",
-                            status={"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"]})
+                            status={"online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"],
+                                    "uptime": _uptime(await run(bridge.ping_history)),
+                                    "graph": f"{gateway.PUBLIC_URL or _site_url(request)}/bot/status.png?v={int(time.time())}"})
         if ok and isinstance(msg, dict) and msg.get("message_id"):
             panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
             panels = [p for p in panels if p.get("channel_id") != ch][-9:] + [msg]
@@ -5651,7 +5653,8 @@ async def gateway_admin_bot(request):
             flash(request, f"'{val}' isn't an ID. Turn on Developer Mode in Discord, then right-click → Copy ID.")
             return redirect("/gateway-admin?s=bot")
         await run(db.set_setting, key, val)
-    flash(request, "Bot settings saved.")
+    note = await _auto_post_status(request) if await run(bridge.ready) else ""
+    flash(request, "Bot settings saved." + note)
     return redirect("/gateway-admin?s=bot")
 
 
@@ -5683,6 +5686,7 @@ async def bridge_config(request):
         "jobs": await run(bridge.pending),
         "panels": json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]"),
         "panel_note": await run(db.get_setting, "bot_panel_note", ""),
+        "uptime": _uptime(await run(bridge.ping_history)),
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -5709,6 +5713,12 @@ async def bridge_report(request):
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("ping_ms") is not None:
         BOT_STATUS.update(online=True, ms=int(data["ping_ms"]), at=time.time())
+        await run(bridge.add_ping, int(data["ping_ms"]))
+    dead = {str(x) for x in (data.get("dead_panels") or [])}
+    if dead:     # someone deleted a status post: forget it and post a fresh one
+        panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
+        await run(db.set_setting, "bot_panels", json.dumps([p for p in panels if str(p.get("message_id")) not in dead]))
+        _bg_task(_auto_post_status(request))
     return JSONResponse({"ok": True})
 
 
@@ -5893,11 +5903,40 @@ async def _bot_ping_loop():
                 total = int((time.monotonic() - t) * 1000)
                 ms = res.get("discord_ms") if ok and isinstance(res, dict) else None
                 BOT_STATUS.update(online=bool(ok), ms=(ms if ms is not None else total) if ok else None, at=time.time())
+                await run(bridge.add_ping, BOT_STATUS["ms"])
             else:
                 BOT_STATUS.update(online=False, ms=None, at=time.time())
         except Exception:  # noqa: BLE001
             BOT_STATUS.update(online=False, ms=None, at=time.time())
         await asyncio.sleep(60)
+
+
+def _uptime(hist: list):
+    return round(100 * sum(1 for _, ms in hist if ms is not None) / len(hist)) if hist else None
+
+
+async def bot_status_png(request):
+    """The 24-hour ping graph shown in the Discord status post."""
+    png = await run(bridge.status_png)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=120"})
+
+
+async def _auto_post_status(request, site: str = "") -> str:
+    """Post the status + Create account panel in the status channel (once; later syncs keep it updated)."""
+    ch = await run(bridge.setting, bridge.CH_KEYS["status"])
+    if not ch:
+        return ""
+    panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
+    if any(p.get("channel_id") == ch for p in panels):
+        return ""
+    site = site or gateway.PUBLIC_URL or _site_url(request)
+    ok, msg = await run(bridge.call, "post_panel", channel_id=ch, kind="full", pin=True, status={
+        "online": BOT_STATUS["online"], "ms": BOT_STATUS["ms"], "uptime": _uptime(await run(bridge.ping_history)),
+        "graph": f"{site}/bot/status.png?v={int(time.time())}"})
+    if ok and isinstance(msg, dict) and msg.get("message_id"):
+        await run(db.set_setting, "bot_panels", json.dumps(panels[-9:] + [msg]))
+        return " The status post is up in your status channel."
+    return f" Couldn't post in the status channel: {msg}"
 
 @asynccontextmanager
 async def lifespan(app):
@@ -6090,6 +6129,7 @@ app = Starlette(
         Route("/watch/raw-clips-skill/download", member_skill_download),
         Route("/watch/raw-clips-skill/create", member_skill_create, methods=["POST"]),
         Route("/a/{token}", activity_page),
+        Route("/bot/status.png", bot_status_png),
         Route("/a/{token}/data", activity_data),
         Route("/watch/clips/skill-key", member_clip_skill_key, methods=["POST"]),
         Route("/api/rawclips/search", api_rawclips_search),

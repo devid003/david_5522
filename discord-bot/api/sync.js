@@ -106,8 +106,9 @@ export async function GET(request) {
   report.ping_ms = ms;
   for (const p of cfg.panels || []) {
     await discord("PATCH", `/channels/${p.channel_id}/messages/${p.message_id}`,
-                  { ...panelMessage(p.kind || "full", { online: ms !== null, ms, note: cfg.panel_note || "" }) })
-      .catch((e) => notes.push(`panel ${p.message_id}: ${e.message}`));
+                  { ...panelMessage(p.kind || "full", { online: ms !== null, ms, uptime: cfg.uptime, note: cfg.panel_note || "",
+                                                         graph: `${cfg.site_url}/bot/status.png?v=${Date.now()}` }) })
+      .catch((e) => { notes.push(`panel ${p.message_id}: ${e.message}`); if (e.status === 404) (report.dead_panels ||= []).push(p.message_id); });
   }
   try { await sitePost("/bridge/report", report); } catch (e) { notes.push("report: " + e.message); }
   return json({ ok: true, jobs: report.jobs.length, joins: report.joins.length, notes });
