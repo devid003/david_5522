@@ -412,7 +412,7 @@ def exchange_code(code: str, site_url: str) -> dict:
         name = f"{me['global_name']} (@{me['username']})"
     avatar = (f"https://cdn.discordapp.com/avatars/{uid}/{me['avatar']}.png?size=128"
               if me.get("avatar") else "")
-    return {"id": uid, "name": name[:200], "avatar": avatar, "token": tok}
+    return {"id": uid, "name": name[:200], "avatar": avatar, "token": tok, "username": (me.get("username") or "")[:40]}
 
 
 # ------------------------- IP location -------------------------
@@ -690,3 +690,13 @@ def search_linked(text: str):
         return None
     with db.Session() as s:
         return s.scalars(select(GatewayRequest).where(func.lower(GatewayRequest.discord_name).contains(t))).first()
+
+
+def forget_signup(username: str) -> None:
+    """Remove the device/network record of an account that was deleted, so that person can sign up again."""
+    with db.Session.begin() as s:
+        for r in s.scalars(select(SignupDevice).where(SignupDevice.username == username)):
+            s.delete(r)
+        inv = s.get(GatewayInvite, username)
+        if inv is not None:
+            s.delete(inv)

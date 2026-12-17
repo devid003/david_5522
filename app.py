@@ -5154,6 +5154,27 @@ async def gateway_discord_callback(request):
         flash(request, f"Couldn't link Discord: {str(ex)[:160]}")
         return redirect("/gateway")
     uid = me["id"]
+    dname = str(me.get("username") or "")
+    if uid not in OWNER_IDS and dname and dname.lower() != username.lower():
+        # The website username must be the Discord username. Wrong one: no account.
+        u = await run(db.get_web_user, username)
+        row = await run(gateway.get, username)
+        if u is not None and not int(u.discord_user_id or 0) and (row is None or row.status == "pending"):
+            await run(gateway.forget_signup, username)
+            await run(gateway.delete, username)
+            await run(db.delete_web_user, u.id)
+            request.session.pop("member", None)
+            platform, browser, device, ua = _login_device_details(request)
+            await run(db.add_device_log, platform, browser, device, "gateway_name_mismatch",
+                      f"Account '{username}' removed: Discord username is '{dname}' ({uid})", "/gateway", ua,
+                      _client_ip(request))
+            flash(request, f"Your website username must be your Discord username. Your Discord username is "
+                           f"'{dname}', but this account was '{username}', so it was removed. "
+                           f"Create a new account with the username '{dname}'.")
+            return redirect("/join")
+        flash(request, f"This Discord account (@{dname}) doesn't match this website account ({username}). "
+                       f"Link the Discord account named '{username}'.")
+        return redirect("/gateway")
     other = await run(db.get_web_user_by_discord, uid)
     if other is not None and other.username != username:
         flash(request, "That Discord account is already linked to another website account. Log in with that one, "
