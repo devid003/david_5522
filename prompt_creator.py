@@ -317,33 +317,36 @@ def gemini_generate(model: str, body: dict, timeout: int = 600) -> dict:
             db.set_setting("gemini_health", json.dumps({"ok": ok, "msg": msg[:200], "at": int(time.time())}))
         except Exception:  # noqa: BLE001
             pass
-    try:
-        out = call(model)
-        mark(True)
-        return out
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            mark(e.code == 429, f"error {e.code}")
-            raise
-        last = e
-    for m in _candidates():
-        if m == model:
-            continue
-        try:
-            data = call(m)
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+    # Busy (503/500/502/504) -> wait and retry, then move to other models. Gone (404) -> other models.
+    last = None
+    tried = [model] + [m for m in _candidates() if m != model]
+    for i, m in enumerate(tried[:6]):
+        for attempt in range(3 if i == 0 else 2):
+            try:
+                out = call(m)
+                if m != model:
+                    log.warning("Gemini %s failed; now using %s", model, m)
+                    try:
+                        db.set_setting("pc_model", m)
+                    except Exception:  # noqa: BLE001
+                        pass
+                mark(True)
+                return out
+            except urllib.error.HTTPError as e:
                 last = e
-                continue
-            mark(False, f"error {e.code}")
-            raise
-        log.warning("Gemini model %s is gone; now using %s", model, m)
-        mark(True)
-        try:
-            db.set_setting("pc_model", m)
-        except Exception:  # noqa: BLE001
-            pass
-        return data
+                if e.code in (500, 502, 503, 504):
+                    time.sleep(2 + attempt * 4)
+                    continue
+                if e.code == 404:
+                    break
+                mark(e.code == 429, f"error {e.code}")
+                raise
+            except TimeoutError as e:
+                last = e
+                break
+    if isinstance(last, urllib.error.HTTPError) and last.code != 404:
+        mark(True, f"Google busy (error {last.code}) — retried, try again soon")
+        raise last
     mark(False, "no working model (404)")
     raise last
 
