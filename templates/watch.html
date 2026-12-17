@@ -953,9 +953,8 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   <div class="vscan" aria-hidden="true"></div>
   <span class="vic" aria-hidden="true">✝️</span>
   <div style="flex:1;min-width:0">
-    <span class="vttl"><i aria-hidden="true"></i>VERSE OF THE HOUR</span>
     <div id="verse-text" class="vtxt"></div>
-    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible <span id="verse-next" style="opacity:.75"></span></div>
+    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible</div>
   </div>
   <div class="vbar" id="verse-bar" aria-hidden="true"></div>
 </div>
@@ -968,7 +967,6 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     if(last!==-1 && last!==i){ t.classList.add('fade'); setTimeout(put,450); } else put();
     last=i;
     var d=new Date(), left=60-d.getMinutes();
-    document.getElementById('verse-next').textContent='· new verse in '+left+' min';
     document.getElementById('verse-bar').style.transform='scaleX('+(1-(d.getMinutes()*60+d.getSeconds())/3600)+')'; }
   show(); setInterval(show,30000);
   function lift(){ var c=document.getElementById('verse-card'), a=document.getElementById('sys-alert'); if(!c||!a) return;
