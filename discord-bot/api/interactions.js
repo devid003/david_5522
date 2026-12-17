@@ -93,11 +93,19 @@ function closeTicket(i) {
 }
 
 function panel() {
+  const site = (process.env.WEBSITE_URL || "").replace(/\/$/, "");
+  const rows = [row(btn("verify", "Verify", 3, "✅"), btn("ticket_open", "Open ticket", 1, "🎫"), btn("feedback_open", "Feedback", 2, "💬"))];
+  if (site) rows.unshift(row(linkBtn(`${site}/join`, "Create account"), linkBtn(`${site}/members/login`, "Log in"),
+                             linkBtn(`${site}/gateway`, "My gateway status")));
   return json({ type: 4, data: {
     embeds: [{ title: "Welcome! 👋", color: 0x5865f2, description:
-      "**New here?** Make an account on the website, link your Discord, and wait for approval.\n" +
-      "**Already approved?** Press **Verify** to get your role.\n\nNeed help? Open a **ticket**. Ideas? Send **feedback**." }],
-    components: [row(btn("verify", "Verify", 3, "✅"), btn("ticket_open", "Open ticket", 1, "🎫"), btn("feedback_open", "Feedback", 2, "💬"))],
+      "**How to get in**\n" +
+      "1. Press **Create account**. Use your exact Discord **username** (not your display name) and say who invited you.\n" +
+      "2. Press **Link Discord account** on the website.\n" +
+      "3. Wait for the owner to approve you.\n" +
+      "4. Come back here and press **Verify** to get your role.\n\n" +
+      "**Already have an account?** Press **Log in**.\nNeed help? Open a **ticket**. Ideas? Send **feedback**." }],
+    components: rows,
   }});
 }
 

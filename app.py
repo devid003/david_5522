@@ -5700,6 +5700,37 @@ async def activity_data(request):
         return JSONResponse({"error": "not found"}, status_code=404)
     return JSONResponse(await run(activity.build, set(OWNER_IDS)), headers={"Cache-Control": "no-store"})
 
+
+async def member_skill_page(request):
+    """Lessons page card: how to use Raw clips inside Claude (download the .skill + get your key)."""
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    username = request.session.get("member", "")
+    acct = await run(db.get_web_user, username)
+    has = await run(clipfinder.has_access, int(getattr(acct, "discord_user_id", 0) or 0))
+    resp = templates.TemplateResponse(request=request, name="member_skill.html", context={
+        "username": username, "has_access": has, "csrf": csrf_token(request),
+        "has_key": bool(await run(db.get_setting, f"skillkey_of:{username}", "")),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_skill_download(request):
+    """The Raw clips skill as a .skill file (a zip with SKILL.md) to add to Claude."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    import io as _io
+    import zipfile as _zip
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills", "raw-clips", "SKILL.md")
+    buf = _io.BytesIO()
+    with _zip.ZipFile(buf, "w", _zip.ZIP_DEFLATED) as z:
+        z.write(path, "raw-clips/SKILL.md")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="raw-clips.skill"', "Cache-Control": "no-store"})
+
 @asynccontextmanager
 async def lifespan(app):
     from concurrent.futures import ThreadPoolExecutor
@@ -5885,6 +5916,8 @@ app = Starlette(
         Route("/bridge/member", bridge_member),
         Route("/bridge/event", bridge_event, methods=["POST"]),
         Route("/watch/upload-times", member_times_page),
+        Route("/watch/raw-clips-skill", member_skill_page),
+        Route("/watch/raw-clips-skill/download", member_skill_download),
         Route("/a/{token}", activity_page),
         Route("/a/{token}/data", activity_data),
         Route("/watch/clips/skill-key", member_clip_skill_key, methods=["POST"]),
