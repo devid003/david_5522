@@ -78,6 +78,16 @@
     <label class="hint">Action<br><select name="mode"><option value="kick" {{ 'selected' if auto_mode != 'ban' }}>Kick (can join again)</option><option value="ban" {{ 'selected' if auto_mode == 'ban' }}>Ban (can't come back)</option></select></label>
     <button class="btn primary">Save</button>
   </form>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px">
+  <div style="flex:1;min-width:220px"><b>⚡ Kick or ban someone now</b><div class="hint">Type a Discord ID, @username or website username, then press Kick or Ban.</div></div>
+  <form method="post" action="/gateway-admin/kick" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end" id="qform">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reason" value="">
+    <label class="hint">Who<br><input name="target" required placeholder="123456789012345678 or @name" style="width:230px" autocomplete="off"></label>
+    <label class="hint">Reason (for ban)<br><input name="why" placeholder="e.g. scam" style="width:160px"></label>
+    <button class="btn" type="submit" onclick="this.form.action='/gateway-admin/kick'">👢 Kick</button>
+    <button class="btn" type="submit" style="color:#ff8a8a" onclick="this.form.action='/gateway-admin/ban';this.form.reason.value=this.form.why.value||'Banned by the owner'">🔨 Ban</button>
+  </form>
+</div>
 <form method="post" action="/gateway-admin/tagban" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#ef4b5f66' if tag_ban.on else '#ffffff1c' }};border-radius:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div style="flex:1;min-width:220px"><b>🏷️ Tag ban</b> {% if tag_ban.on %}<span style="color:#ef4b5f;font-weight:700">ON · {{ tag_ban.action }}</span>{% else %}<span class="hint">OFF</span>{% endif %}

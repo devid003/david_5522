@@ -5720,10 +5720,30 @@ async def gateway_admin_kick(request):
     if resp:
         return resp
     uid = str(form.get("uid", "")).strip()
-    name = str(form.get("name", "")).strip()[:40] or uid
+    name = str(form.get("name", "")).strip()[:40]
+    target = str(form.get("target", "")).strip()
+    if not uid and target:                      # typed in the "Kick or ban someone now" box
+        if target.isdigit():
+            uid = target
+        else:
+            t = target.lstrip("@").lower()
+            for row_ in json.loads(await run(db.get_setting, "bot_member_names", "[]") or "[]"):
+                if t in (str(row_[1]).lower(), str(row_[2]).lower()):
+                    uid, name = str(row_[0]), str(row_[1])
+                    break
+            if not uid:
+                row = await run(gateway.search_linked, target)
+                if row is None:
+                    row = await run(gateway.get, target)
+                if row is not None and row.discord_user_id:
+                    uid, name = str(row.discord_user_id), row.discord_name or row.username
+        if not uid:
+            flash(request, f"No member matches '{target}'. Use their Discord ID (17-20 digits).")
+            return redirect(request.headers.get("referer") or "/gateway-admin")
+    name = name or uid
     if not (uid.isdigit() and 15 <= len(uid) <= 22):
         flash(request, "That isn't a Discord ID.")
-        return redirect("/gateway-admin?s=server")
+        return redirect(request.headers.get("referer") or "/gateway-admin")
     if int(uid) in OWNER_IDS:
         flash(request, "You can't kick the owner.")
         return redirect("/gateway-admin?s=server")
