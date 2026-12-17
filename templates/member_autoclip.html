@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0d14"><title>Auto clip · {{ public_name }}</title>
+<meta name="theme-color" content="#0b0d14"><title>{{ 'Auto edit' if mode == 'edit' else 'Auto clip' }} · {{ public_name }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -83,9 +83,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="topright"><span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
-  <div class="eyebrow">Auto clip</div>
-  <h1>Long video in, viral clips out</h1>
-  <p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready. {% if ready %}You can start {{ left }} more today.{% endif %}</p>
+  {% if mode == 'edit' %}<div class="eyebrow">Auto edit</div>
+  <h1>Whop clips and meme edits, done for you</h1>
+  {% else %}<div class="eyebrow">Auto clip</div>
+  <h1>Long video in, viral clips out</h1>{% endif %}
+  {% if mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
+  {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
+  {% if ready %}<p class="s" style="margin-top:-6px">You can start {{ left }} more today.</p>{% endif %}
   {% if pflash %}<div class="fxcard" style="margin:16px 0;border-color:#7785ff">{{ pflash }}</div>{% endif %}
   {% if need_key %}
   <div class="fxcard" style="margin:20px 0;max-width:560px">
@@ -111,8 +115,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s" style="margin-top:6px">YouTube sometimes blocks the clip server. If a link fails, download the video and upload the file.</div></div>
 
     <div class="opts">
-      <label>Style<select id="style"><option value="normal">Normal clip</option><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
-      <label id="verbox" style="display:none">Versions<select id="versions"><option>1</option><option selected>3</option><option>5</option></select></label>
+      {% if mode == 'edit' %}
+      <label>Style<select id="style"><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
+      <label id="verbox">Versions<select id="versions"><option>1</option><option selected>3</option><option>5</option></select></label>
+      {% else %}<input type="hidden" id="style" value="normal"><input type="hidden" id="versions" value="1">{% endif %}
       <label>Clips<select id="count">{% for n in [3,5,8,10,15] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
       <label>Length<select id="len"><option value="15-30">15-30 s</option><option value="20-60" selected>20-60 s</option><option value="30-90">30-90 s</option><option value="60-180">1-3 min</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
@@ -170,7 +176,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   var can={{ 'true' if can else 'false' }};
   document.querySelectorAll('.t2').forEach(function(b){ b.onclick=function(){ document.querySelectorAll('.t2').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); mode=b.dataset.m;
     document.getElementById('m-file').hidden=mode!=='file'; document.getElementById('m-link').hidden=mode!=='link'; }; });
-  function styleUI(){ var st=document.getElementById('style').value; document.getElementById('verbox').style.display=st==='normal'?'none':'';
+  function styleUI(){ var st=document.getElementById('style').value;
     document.getElementById('styleinfo').textContent={normal:'',whop:'Whop / Content Rewards format: hook box on top, blurred background, word-by-word captions, quiet music. Each version looks different so posts are not duplicates.',meme:'Meme edit: zoom punches and shakes on the punchlines, meme sound effects, emoji pops, word-by-word captions, progress bar and hype music. Every version is a different mix.'}[st]; }
   document.getElementById('style').addEventListener('change',styleUI);
   document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; };
@@ -221,9 +227,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   document.getElementById('sq').addEventListener('input',drawSaved);
   var timer=null;
   function load(){
-    fetch('/watch/autoclip/jobs',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+    fetch('/watch/autoclip/jobs?kind={{ mode }}',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
       if(d.error) throw new Error(d.error);
-      try{ localStorage.setItem('ac_jobs_{{ username }}', JSON.stringify(d)); }catch(e){}
+      try{ localStorage.setItem('ac_jobs_{{ mode }}_{{ username }}', JSON.stringify(d)); }catch(e){}
       draw(d); }).catch(function(){ clearTimeout(timer); timer=setTimeout(load,8000); });
   }
   function draw(d){ (function(){
@@ -239,10 +245,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);
     })(); }
-  try{ var c0=JSON.parse(localStorage.getItem('ac_jobs_{{ username }}')||'null'); if(c0) draw(c0); }catch(e){}
+  try{ var c0=JSON.parse(localStorage.getItem('ac_jobs_{{ mode }}_{{ username }}')||'null'); if(c0) draw(c0); }catch(e){}
   load();
-  function feed(){ fetch('/watch/autoclip/feed',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
-      try{ localStorage.setItem('ac_feed', JSON.stringify(d)); }catch(e){} drawFeed(d); }).catch(function(){}); }
+  function feed(){ fetch('/watch/autoclip/feed?kind={{ mode }}',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+      try{ localStorage.setItem('ac_feed_{{ mode }}', JSON.stringify(d)); }catch(e){} drawFeed(d); }).catch(function(){}); }
   function drawFeed(d){
       var b=document.getElementById('logbox');
       if(!d.items||!d.items.length){ b.innerHTML='<div class="s">No events yet.</div>'; return; }
@@ -252,15 +258,15 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
           (x.status==='done'?' · '+x.clips.length+' clips: '+x.clips.map(function(c){return '“'+esc(c.title)+'”'+(c.score?' '+c.score:'');}).join(', '):'')+
           (x.status!=='done'?'<br><span class="s">'+esc(x.message)+'</span>':'')+'</div>'; }).join('');
   }
-  try{ var f0=JSON.parse(localStorage.getItem('ac_feed')||'null'); if(f0) drawFeed(f0); }catch(e){}
+  try{ var f0=JSON.parse(localStorage.getItem('ac_feed_{{ mode }}')||'null'); if(f0) drawFeed(f0); }catch(e){}
   feed(); setInterval(feed,5000);
   // remember the settings and notes
   var KEEP=['style','versions','count','len','lang','crop','caps','cstyle','notes'];
-  try{ var sv=JSON.parse(localStorage.getItem('ac_opts')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
+  try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
   styleUI();
   KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
-    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts',JSON.stringify(o)); }catch(e){} }); });
+    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
 })();
 </script>
 </body>

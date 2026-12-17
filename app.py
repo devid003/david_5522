@@ -6436,6 +6436,7 @@ async def member_autoclip_page(request):
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     need_key = not owner and not await run(toolkeys.has_access, "ac", user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
+        "mode": "edit" if request.url.path.startswith("/watch/autoedit") else "clip",
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
@@ -6521,6 +6522,13 @@ async def member_autoclip_jobs(request):
     except Exception as e:  # noqa: BLE001
         log.warning("autoclip jobs failed: %s", e)
         return JSONResponse({"jobs": [], "error": "database"}, status_code=503)
+    kind = request.query_params.get("kind", "clip")
+    def _is_edit(j):
+        try:
+            return json.loads(j.options or "{}").get("style", "normal") != "normal"
+        except ValueError:
+            return False
+    rows = [j for j in rows if _is_edit(j) == (kind == "edit")]
     return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})
 
 
@@ -6563,7 +6571,14 @@ async def member_autoclip_feed(request):
     owners = {str(x) for x in OWNER_IDS}
     me = request.session.get("member", "")
     items = []
+    kind = request.query_params.get("kind", "clip")
     for j in rows:
+        try:
+            is_edit = json.loads(j.options or "{}").get("style", "normal") != "normal"
+        except ValueError:
+            is_edit = False
+        if is_edit != (kind == "edit"):
+            continue
         if j.discord_id in owners and j.username != me:
             continue
         d = autoclipper.as_dict(j)
@@ -7108,6 +7123,7 @@ app = Starlette(
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
+        Route("/watch/autoedit-pro", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/feed", member_autoclip_feed),
