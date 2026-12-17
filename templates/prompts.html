@@ -110,6 +110,8 @@
 </section>
 
 <section class="panel">
+  {% set empty = niches|selectattr('active','equalto',0)|list %}
+  <div class="ngroup" style="color:{{ '#f5b54a' if empty else '#3ccf7a' }}">{% if empty %}⚠ UNAVAILABLE (no active prompts, hidden from members): {{ empty|length }} — {% for n in empty %}{{ n.emoji }} {{ n.label }}{{ ', ' if not loop.last }}{% endfor %}{% else %}✓ All niches have prompts{% endif %}</div>
   <div class="ngroup">✨ DAVID_5522 PROMPTS</div>
   <div class="ntabs">
     {% for n in niches_own %}

@@ -5277,7 +5277,7 @@ async def gateway_admin_page(request):
     if not authed(request):
         return redirect("/login")
     tab = request.query_params.get("s", "pending")
-    if tab not in ("pending", "approved", "rejected", "banned", "bot"):
+    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server"):
         tab = "pending"
     cid = await run(gateway.client_id)
     rows = await run(gateway.list_requests, tab, 500) if tab in ("pending", "approved", "rejected") else []
@@ -5306,13 +5306,28 @@ async def gateway_admin_page(request):
            "last_sync": await run(db.get_setting, "bot_last_sync", ""),
            "nick_format": await run(db.get_setting, gateway.NICK_FORMAT_KEY, "") or gateway.DEFAULT_NICK_FORMAT,
            "jobs": await run(bridge.recent_jobs, 15) if tab == "bot" else []}
+    server = []
+    _names = json.loads(await run(db.get_setting, "bot_member_names", "[]") or "[]")
+    _linked = {}
+    for r in await run(gateway.list_requests, None, 100000):
+        if r.discord_user_id:
+            _linked[str(r.discord_user_id)] = r
+    for uid, uname, nick in _names:
+        r = _linked.get(uid)
+        num = await run(db.get_setting, f"gw_num:{r.username}", "") if r else ""
+        server.append({"id": uid, "name": uname, "nick": nick, "account": r.username if r else "",
+                       "status": r.status if r else "", "num": num})
+    server.sort(key=lambda x: (bool(x["account"]), x["name"].lower()))
+    counts["server"] = len(server)
+    counts["server_with"] = sum(1 for x in server if x["account"])
+    counts["server_without"] = len(server) - counts["server_with"]
     if tab == "bot" and bot["url"] and bot["has_secret"]:
         bot["channels"], bot["channels_error"] = await run(bridge.channels, request.query_params.get("refresh") == "1")
     else:
         bot["channels"], bot["channels_error"] = [], ""
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "tab": tab, "rows": rows, "counts": counts, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
+        "tab": tab, "rows": rows, "counts": counts, "server": server, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
         "redirect_uri": gateway.redirect_uri(_site_url(request)), "when": _gw_when,
@@ -5787,6 +5802,8 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_invite_snapshot", json.dumps(data["invite_snapshot"])[:200000])
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
+    if isinstance(data.get("member_names"), list):
+        await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40]] for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
         await run(db.set_setting, "bot_nick_reset", "")

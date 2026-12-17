@@ -69,15 +69,34 @@
   <p class="hint">Approving here turns the requirement on for that member; rejecting or moving back to waiting turns it off and Discord removes the role. Members who were already in the server lose access until they link and are approved.</p>
 </details>
 
-<p class="hint" style="margin:0 0 10px">📊 Registered (website linked to Discord): <b>{{ counts.linked }}</b> · approved: <b>{{ counts.approved }}</b> · waiting: <b>{{ counts.pending }}</b></p>
+<p class="hint" style="margin:0 0 10px">📊 Registered (website linked to Discord): <b>{{ counts.linked }}</b> · approved: <b>{{ counts.approved }}</b> · waiting: <b>{{ counts.pending }}</b>{% if counts.server %} · in Discord server: <b>{{ counts.server }}</b> · ✅ with ID/account: <b>{{ counts.server_with }}</b> · ❌ no account: <b>{{ counts.server_without }}</b>{% endif %}</p>
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
   {% endfor %}
+  <a href="/gateway-admin?s=server" class="{{ 'on' if tab == 'server' }}">👥 Server members ({{ counts.server }})</a>
   <a href="/gateway-admin?s=bot" class="{{ 'on' if tab == 'bot' }}">🤖 Discord bot (Vercel){% if not bot.url %} · not connected{% endif %}</a>
 </div>
 
-{% if tab == 'banned' %}
+{% if tab == 'server' %}
+<div class="card" style="padding:14px">
+  <p class="hint" style="margin:0 0 10px">Everyone in the Discord server (updates on every bot sync, about every 5 min). ❌ = no website account yet. ✅ = has account and ID.</p>
+  <input type="search" id="srvq" placeholder="Search name..." style="width:100%;max-width:320px;margin-bottom:10px" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#srv tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})">
+  {% if server %}
+  <table id="srv" style="width:100%;border-collapse:collapse;font-size:14px">
+    <tr style="text-align:left;opacity:.7"><th>Discord</th><th>Discord ID</th><th>Website account</th><th>Member ID</th><th>Status</th></tr>
+    {% for m in server %}
+    <tr data-q="{{ (m.name ~ ' ' ~ m.nick ~ ' ' ~ m.account ~ ' ' ~ m.id)|lower }}" style="border-top:1px solid #ffffff14">
+      <td style="padding:7px 4px">{{ '✅' if m.account else '❌' }} <b>{{ m.name }}</b>{% if m.nick %} <span class="hint">({{ m.nick }})</span>{% endif %}</td>
+      <td class="hint">{{ m.id }}</td>
+      <td>{{ m.account or '— not created' }}</td>
+      <td>{{ ('ID%03d'|format(m.num|int)) if m.num else '—' }}</td>
+      <td>{{ m.status or 'no account' }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% else %}<p class="hint">No list yet. Wait for the next bot sync (≈5 min) or press "Run sync now" in the Discord bot tab.</p>{% endif %}
+</div>
+{% elif tab == 'banned' %}
 <div class="gw-set">
   <b>Ban someone</b>
   <form method="post" action="/gateway-admin/ban" class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">

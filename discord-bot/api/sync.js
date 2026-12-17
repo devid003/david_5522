@@ -73,6 +73,7 @@ export async function GET(request) {
       }
       report.invite_snapshot = snap;
       report.known_members = members.map((m) => m.user.id);
+      report.member_names = members.filter((m) => !m.user.bot).map((m) => [m.user.id, m.user.username, m.nick || m.user.global_name || ""]);
 
       // 3. role sync + bans (at most 25 changes per run, the rest next time)
       const role = cfg.role_id;
