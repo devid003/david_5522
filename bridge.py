@@ -1,0 +1,196 @@
+"""Bridge between this website (Render) and the Discord bot on Vercel.
+
+The website never talks to Discord with a bot token. Whenever something must happen in Discord
+(give/remove the member role, DM someone, ban, post a log line in a channel) the website sends it
+to the Vercel bot. If the bot can't be reached, the job waits in the outbox and the bot picks it up
+on its next sync (UptimeRobot pings it every 5 minutes).
+
+Settings (dashboard -> Gateway -> Discord bot (Vercel)), or env:
+  BOT_URL        e.g. https://your-bot.vercel.app
+  BRIDGE_SECRET  the same long random text on Render and on Vercel
+"""
+import datetime as dt
+import hmac
+import json
+import logging
+import os
+import urllib.error
+import urllib.request
+
+from sqlalchemy import BigInteger, DateTime, Integer, String, Text, select
+from sqlalchemy.orm import Mapped, mapped_column
+
+import db
+
+log = logging.getLogger("bridge")
+
+URL_KEY = "bot_url"
+SECRET_KEY = "bridge_secret"
+ROLE_KEY = "bot_member_role"          # role ID given to approved members
+GUILD_KEY = "bot_guild"               # server ID
+CH_KEYS = {                           # log channels
+    "prompts": "bot_ch_prompts",
+    "hopin": "bot_ch_hopin",
+    "invites": "bot_ch_invites",
+    "tickets": "bot_ch_tickets",      # category ID for ticket channels
+    "feedback": "bot_ch_feedback",
+    "codes": "bot_ch_codes",
+}
+
+
+class Outbox(db.Base):
+    __tablename__ = "bot_outbox"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    action: Mapped[str] = mapped_column(String(30))
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending / done / failed
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow, index=True)
+
+
+class GuildJoin(db.Base):
+    """Members the bot saw join the Discord server, and the invite they most likely used."""
+    __tablename__ = "bot_joins"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    discord_name: Mapped[str] = mapped_column(String(200), default="")
+    invite_code: Mapped[str] = mapped_column(String(40), default="")
+    inviter_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    inviter_name: Mapped[str] = mapped_column(String(200), default="")
+    joined_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow, index=True)
+
+
+def setting(key: str, env: str = "") -> str:
+    return (db.get_setting(key, "") or (os.getenv(env) if env else "") or "").strip()
+
+
+def bot_url() -> str:
+    return setting(URL_KEY, "BOT_URL").rstrip("/")
+
+
+def secret() -> str:
+    return setting(SECRET_KEY, "BRIDGE_SECRET")
+
+
+def ready() -> bool:
+    return bool(bot_url() and len(secret()) >= 16)
+
+
+def check_secret(given: str) -> bool:
+    s = secret()
+    return bool(s) and len(s) >= 16 and hmac.compare_digest(str(given or ""), s)
+
+
+def channel(kind: str) -> str:
+    return setting(CH_KEYS[kind])
+
+
+def _post_to_bot(action: str, payload: dict) -> tuple[bool, str]:
+    body = json.dumps({"action": action, **payload}).encode()
+    req = urllib.request.Request(bot_url() + "/api/do", data=body, method="POST", headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + secret(),
+        "User-Agent": "DabidWebsite/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            res = json.loads(r.read(20000) or b"{}")
+        return bool(res.get("ok")), str(res.get("error") or res.get("result") or "")[:300]
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(300).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            detail = ""
+        return False, f"bot answered {e.code} {detail[:200]}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"bot not reachable ({type(e).__name__})"
+
+
+def send(action: str, **payload) -> tuple[bool, str]:
+    """Do something in Discord through the Vercel bot. Saves it in the outbox first, so a job that
+    can't be delivered now is retried on the bot's next sync."""
+    if not ready():
+        return False, "The Discord bot isn't connected yet (Gateway → Discord bot)."
+    with db.Session.begin() as s:
+        job = Outbox(action=action, payload=json.dumps(payload)[:60000])
+        s.add(job)
+        s.flush()
+        jid = job.id
+    ok, msg = _post_to_bot(action, payload)
+    finish(jid, ok, msg, retry=not ok)
+    return ok, msg
+
+
+def finish(jid: int, ok: bool, msg: str, retry: bool = False) -> None:
+    with db.Session.begin() as s:
+        job = s.get(Outbox, jid)
+        if job is None:
+            return
+        job.tries += 1
+        job.result = (msg or "")[:300]
+        if ok:
+            job.status = "done"
+        elif not retry or job.tries >= 6:
+            job.status = "failed"
+
+
+def pending(limit: int = 25) -> list[dict]:
+    """Jobs the bot should still do (it does them on its sync)."""
+    cutoff = db.utcnow() - dt.timedelta(days=2)
+    with db.Session() as s:
+        rows = list(s.scalars(select(Outbox).where(Outbox.status == "pending", Outbox.created_at > cutoff)
+                              .order_by(Outbox.id).limit(limit)))
+    return [{"id": r.id, "action": r.action, **json.loads(r.payload or "{}")} for r in rows]
+
+
+def recent_jobs(limit: int = 30) -> list:
+    with db.Session() as s:
+        return list(s.scalars(select(Outbox).order_by(Outbox.id.desc()).limit(limit)))
+
+
+# ---------- helpers the website uses ----------
+def log_line(kind: str, text: str, color: int = 0x5865F2) -> None:
+    """Post a log line in the channel picked for this kind of event (if one is set)."""
+    ch = channel(kind)
+    if ch and ready():
+        send("post", channel_id=ch, embed={"description": text[:3900], "color": color,
+                                           "timestamp": dt.datetime.now(dt.timezone.utc).isoformat()})
+
+
+def dm(uid: int, title: str, text: str) -> tuple[bool, str]:
+    return send("dm", user_id=str(uid), embed={"title": title[:250], "description": text[:3900], "color": 0x5865F2})
+
+
+def set_member_role(uid: int, give: bool) -> tuple[bool, str]:
+    role, guild = setting(ROLE_KEY), setting(GUILD_KEY)
+    if not (role and guild):
+        return False, "No member role / server set for the bot."
+    return send("add_role" if give else "remove_role", guild_id=guild, user_id=str(uid), role_id=role)
+
+
+def ban(uid: int, reason: str) -> tuple[bool, str]:
+    guild = setting(GUILD_KEY)
+    if not guild:
+        return False, "No server set for the bot."
+    return send("ban", guild_id=guild, user_id=str(uid), reason=reason[:400])
+
+
+def unban(uid: int) -> tuple[bool, str]:
+    guild = setting(GUILD_KEY)
+    if not guild:
+        return False, "No server set for the bot."
+    return send("unban", guild_id=guild, user_id=str(uid))
+
+
+def record_join(uid: int, name: str, code: str, inviter_id: int, inviter_name: str, joined_at: str = "") -> None:
+    try:
+        when = dt.datetime.fromisoformat(joined_at.replace("Z", "+00:00")).replace(tzinfo=None) if joined_at else db.utcnow()
+    except ValueError:
+        when = db.utcnow()
+    with db.Session.begin() as s:
+        s.add(GuildJoin(discord_user_id=uid, discord_name=name[:200], invite_code=code[:40],
+                        inviter_id=inviter_id, inviter_name=inviter_name[:200], joined_at=when))
+
+
+def recent_joins(limit: int = 100) -> list:
+    with db.Session() as s:
+        return list(s.scalars(select(GuildJoin).order_by(GuildJoin.joined_at.desc()).limit(limit)))

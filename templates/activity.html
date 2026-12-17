@@ -33,48 +33,36 @@ input.s{width:min(320px,100%);background:#0e1320;border:1px solid var(--line);co
 </head>
 <body><main class="wrap">
 <h1>Member activity</h1>
-<p class="sub">{{ public_name }} · updated {{ updated }} · refreshes every 30 seconds. Private link: don't share it.</p>
+<p class="sub">{{ public_name }} · <span id="live" style="color:var(--ok)">● Live</span> · updated <span id="upd">{{ updated }}</span> · private link, don't share it.</p>
 
-<div class="cards">
-  <div class="card"><div class="v" style="color:var(--ok)">{{ d.online }}</div><div class="k">Online now</div></div>
-  <div class="card"><div class="v">{{ d.active24 }}</div><div class="k">Active in 24 hrs</div></div>
-  <div class="card"><div class="v">{{ d.members }}</div><div class="k">Members</div></div>
-  <div class="card"><div class="v">{{ d.totals.prompts }}</div><div class="k">Prompts</div></div>
-  <div class="card"><div class="v">{{ d.totals.clips }}</div><div class="k">Raw clips</div></div>
-  <div class="card"><div class="v">{{ d.totals.create_images }}</div><div class="k">Create images</div></div>
-  <div class="card"><div class="v">{{ d.totals.ai_images }}</div><div class="k">AI images</div></div>
-  <div class="card"><div class="v">{{ d.totals.voice }}</div><div class="k">Voice overs</div></div>
-  <div class="card"><div class="v">{{ d.totals.ai_video }}</div><div class="k">AI videos</div></div>
-  <div class="card"><div class="v">{{ d.totals.prompt_creator }}</div><div class="k">Prompt creator</div></div>
-  <div class="card"><div class="v">{{ d.totals.auto_edit }}</div><div class="k">Auto edits</div></div>
-</div>
-
+<div class="cards" id="cards"></div>
 <h2>Members</h2>
-<input class="s" id="q" placeholder="Search a member" oninput="f()">
-<div class="tbl"><table id="t">
-<tr><th>Member</th><th>Last online</th><th>Doing</th><th>Gateway</th><th class="n">Days on site</th><th class="n">Prompts</th><th class="n">Raw clips</th><th class="n">Create images</th><th class="n">AI images</th><th class="n">Voice over</th><th class="n">AI video</th><th class="n">Prompt creator</th><th class="n">Auto edit</th><th class="n">Lessons (min)</th></tr>
-{% for r in d.rows %}
-<tr data-q="{{ (r.username ~ ' ' ~ r.discord)|lower }}">
-  <td><span class="dot {{ 'on' if r.online }}"></span><b>{{ r.username }}</b>{% if r.discord %}<div class="muted">{{ r.discord }}</div>{% endif %}</td>
-  <td>{{ 'Online now' if r.online else r.last_txt }}</td>
-  <td class="muted">{{ r.page if r.online else '' }}</td>
-  <td><span class="pill {{ r.status }}">{{ {'approved':'Approved','pending':'Waiting','rejected':'Rejected','nolink':'Not linked'}[r.status] }}</span></td>
-  <td class="n">{{ r.days }}</td><td class="n">{{ r.prompts }}</td><td class="n">{{ r.clips }}</td><td class="n">{{ r.create_images }}</td>
-  <td class="n">{{ r.ai_images }}</td><td class="n">{{ r.voice }}</td><td class="n">{{ r.ai_video }}</td><td class="n">{{ r.prompt_creator }}</td>
-  <td class="n">{{ r.auto_edit }}</td><td class="n">{{ r.watch_min }}</td>
-</tr>
-{% else %}<tr><td colspan="14" class="muted">No members yet.</td></tr>{% endfor %}
-</table></div>
-
-<h2>Live log (prompts, clips, images, voice, video, prompt creator)</h2>
-<div class="feed">
-{% for e in d.feed %}
-  <div class="ev"><span class="muted">{{ e.ago }}</span><b>{{ e.user }}</b><span class="w">{{ e.what }}</span><span class="d">{{ e.detail }}</span></div>
-{% else %}<div class="ev"><span class="muted">Nothing yet.</span></div>{% endfor %}
-</div>
+<input class="s" id="q" placeholder="Search a member" oninput="draw()">
+<div class="tbl"><table id="t"></table></div>
+<h2>Live log (prompts, clips, images, voice, video, prompt creator, invites, hop in)</h2>
+<div class="feed" id="feed"></div>
 </main>
 <script>
-function f(){var q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('#t tr[data-q]').forEach(function(r){r.style.display=r.dataset.q.indexOf(q)>-1?'':'none'});}
-setTimeout(function(){if(!document.getElementById('q').value)location.reload()},30000);
+var D={{ d|tojson }};
+var ST={approved:'Approved',pending:'Waiting',rejected:'Rejected',nolink:'Not linked'};
+function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]});}
+function ago(iso){if(!iso)return 'never';var s=Math.floor((Date.now()-Date.parse(iso))/1000);if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' hr ago';return Math.floor(s/86400)+' day'+(s>=172800?'s':'')+' ago';}
+function online(iso){return iso&&(Date.now()-Date.parse(iso))<180000;}
+function draw(){
+  var t=D.totals, on=D.rows.filter(function(r){return online(r.last)}).length;
+  var cards=[[on,'Online now','var(--ok)'],[D.active24,'Active in 24 hrs'],[D.members,'Members'],[t.prompts,'Prompts'],[t.clips,'Raw clips'],[t.create_images,'Create images'],[t.ai_images,'AI images'],[t.voice,'Voice overs'],[t.ai_video,'AI videos'],[t.prompt_creator,'Prompt creator'],[t.auto_edit,'Auto edits']];
+  document.getElementById('cards').innerHTML=cards.map(function(c){return '<div class="card"><div class="v"'+(c[2]?' style="color:'+c[2]+'"':'')+'>'+c[0]+'</div><div class="k">'+c[1]+'</div></div>'}).join('');
+  var q=(document.getElementById('q').value||'').toLowerCase();
+  var h='<tr><th>Member</th><th>Last online</th><th>Doing</th><th>Gateway</th><th>Invited by</th><th>Device</th><th class="n">Days</th><th class="n">Prompts</th><th class="n">Raw clips</th><th class="n">Create images</th><th class="n">AI images</th><th class="n">Voice over</th><th class="n">AI video</th><th class="n">Prompt creator</th><th class="n">Auto edit</th><th class="n">Lessons (min)</th></tr>';
+  var rows=D.rows.slice().sort(function(a,b){return (Date.parse(b.last||0)||0)-(Date.parse(a.last||0)||0)});
+  rows.forEach(function(r){ if(q&&(r.username+' '+r.discord).toLowerCase().indexOf(q)<0)return; var o=online(r.last);
+    h+='<tr><td><span class="dot '+(o?'on':'')+'"></span><b>'+esc(r.username)+'</b>'+(r.discord?'<div class="muted">'+esc(r.discord)+'</div>':'')+'</td><td>'+(o?'Online now':ago(r.last))+'</td><td class="muted">'+(o?esc(r.page):'')+'</td><td><span class="pill '+r.status+'">'+ST[r.status]+'</span></td><td class="muted">'+esc(r.inviter)+'</td><td class="muted">'+esc(r.device)+'</td>'+
+    ['days','prompts','clips','create_images','ai_images','voice','ai_video','prompt_creator','auto_edit','watch_min'].map(function(k){return '<td class="n">'+r[k]+'</td>'}).join('')+'</tr>';});
+  if(!D.rows.length)h+='<tr><td colspan="16" class="muted">No members yet.</td></tr>';
+  document.getElementById('t').innerHTML=h;
+  document.getElementById('feed').innerHTML=D.feed.length?D.feed.map(function(e){return '<div class="ev"><span class="muted">'+ago(e.t)+'</span><b>'+esc(e.user)+'</b><span class="w">'+esc(e.what)+'</span><span class="d">'+esc(e.detail)+'</span></div>'}).join(''):'<div class="ev"><span class="muted">Nothing yet.</span></div>';
+}
+function pull(){fetch(location.pathname.replace(/\/$/,'')+'/data',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){D=d;draw();document.getElementById('upd').textContent=new Date().toLocaleTimeString();document.getElementById('live').textContent='● Live';document.getElementById('live').style.color='var(--ok)';}).catch(function(){var l=document.getElementById('live');l.textContent='● Reconnecting';l.style.color='var(--warn)';});}
+draw(); setInterval(pull,5000); setInterval(draw,30000);
 </script>
 </body></html>

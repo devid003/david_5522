@@ -1,0 +1,103 @@
+// GET /api/sync?key=BRIDGE_SECRET  — ping this every 5 minutes with UptimeRobot.
+// 1. does jobs the website couldn't hand over directly
+// 2. finds who joined the server since last time and which invite they used
+// 3. gives the member role to approved members, takes it from everyone else, bans banned people
+// 4. reports everything back to the website (and keeps Render awake)
+import { discord, post } from "../lib/discord.js";
+import { runAction } from "../lib/actions.js";
+import { siteGet, sitePost, secretOk, json } from "../lib/site.js";
+
+const nameOf = (u) => (u ? (u.global_name ? `${u.global_name} (@${u.username})` : u.username) : "");
+
+async function allMembers(guild) {
+  const out = [];
+  let after = "0";
+  for (let page = 0; page < 20; page++) {          // up to 20,000 members
+    const batch = await discord("GET", `/guilds/${guild}/members?limit=1000&after=${after}`);
+    out.push(...batch);
+    if (batch.length < 1000) break;
+    after = batch[batch.length - 1].user.id;
+  }
+  return out;
+}
+
+export async function GET(request) {
+  const url = new URL(request.url);
+  const key = url.searchParams.get("key") || (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!secretOk(key)) return json({ ok: false, error: "unauthorized" }, 401);
+  const report = { jobs: [], joins: [] };
+  const notes = [];
+  let cfg;
+  try { cfg = await siteGet("/bridge/config"); } catch (e) { return json({ ok: false, error: "website: " + e.message }, 502); }
+
+  // 1. pending jobs
+  for (const job of cfg.jobs || []) {
+    try { report.jobs.push({ id: job.id, ok: true, msg: await runAction(job) }); }
+    catch (e) { report.jobs.push({ id: job.id, ok: false, msg: String(e.message).slice(0, 250) }); }
+  }
+
+  const guild = cfg.guild_id;
+  if (guild) {
+    try {
+      // 2. invites + joins
+      const invites = await discord("GET", `/guilds/${guild}/invites`);
+      const snap = {}, inviterOf = {};
+      for (const inv of invites) { snap[inv.code] = inv.uses || 0; inviterOf[inv.code] = inv.inviter; }
+      const old = cfg.invite_snapshot || {};
+      const used = [];
+      for (const [code, uses] of Object.entries(snap)) {
+        for (let n = 0; n < uses - (old[code] || 0); n++) used.push(code);
+      }
+      const members = await allMembers(guild);
+      const known = new Set(cfg.known_members || []);
+      const firstRun = known.size === 0;
+      const fresh = firstRun ? [] : members.filter((m) => !m.user.bot && !known.has(m.user.id))
+        .sort((a, b) => Date.parse(a.joined_at) - Date.parse(b.joined_at));
+      const approved = new Set(cfg.approved || []);
+      fresh.forEach((m, i) => {
+        // Exact when one person joined since the last sync; otherwise the best match in join order.
+        const code = used.length === fresh.length ? used[i] : (used.length === 1 && fresh.length === 1 ? used[0] : "");
+        const inviter = code ? inviterOf[code] : null;
+        report.joins.push({ user_id: m.user.id, name: nameOf(m.user), code, inviter_id: inviter ? inviter.id : "",
+                            inviter_name: nameOf(inviter), joined_at: m.joined_at });
+      });
+      for (const j of report.joins) {
+        const ok = j.inviter_id && approved.has(String(j.inviter_id));
+        const line = `📥 <@${j.user_id}> **${j.name}** joined` +
+          (j.code ? ` · invite \`${j.code}\` by **${j.inviter_name || "unknown"}**${ok ? "" : " ⚠ not an approved member"}` : " · invite unknown") +
+          (approved.has(String(j.user_id)) ? " · ✅ approved on the website" : " · 🔒 not approved yet (sees nothing)");
+        for (const ch of [cfg.channels.hopin, cfg.channels.invites]) {
+          if (ch) await post(ch, { content: line, allowed_mentions: { parse: [] } }).catch((e) => notes.push("post: " + e.message));
+        }
+      }
+      report.invite_snapshot = snap;
+      report.known_members = members.map((m) => m.user.id);
+
+      // 3. role sync + bans (at most 25 changes per run, the rest next time)
+      const role = cfg.role_id;
+      const banned = new Set(cfg.banned || []);
+      let changes = 0;
+      for (const m of members) {
+        if (changes >= 25 || m.user.bot) continue;
+        const id = m.user.id;
+        if (banned.has(id)) {
+          await discord("PUT", `/guilds/${guild}/bans/${id}`, { delete_message_seconds: 0 }, { reason: "Banned on the website" })
+            .then(() => changes++).catch((e) => notes.push(`ban ${id}: ${e.message}`));
+          continue;
+        }
+        if (!role) continue;
+        const has = m.roles.includes(role), should = approved.has(id);
+        if (has !== should) {
+          await discord(should ? "PUT" : "DELETE", `/guilds/${guild}/members/${id}/roles/${role}`, undefined,
+                        { reason: should ? "Approved on the website" : "Not approved on the website" })
+            .then(() => changes++).catch((e) => notes.push(`role ${id}: ${e.message}`));
+        }
+      }
+      if (firstRun) notes.push(`first run: saved ${members.length} members and ${invites.length} invites`);
+    } catch (e) {
+      notes.push("server: " + e.message);
+    }
+  }
+  try { await sitePost("/bridge/report", report); } catch (e) { notes.push("report: " + e.message); }
+  return json({ ok: true, jobs: report.jobs.length, joins: report.joins.length, notes });
+}

@@ -112,6 +112,9 @@ def build(owner_ids: set) -> dict:
     import clipfinder
     import image_ai
     import autoedit
+    import bridge
+    invites = gateway.invites_map()
+    devices = gateway.signup_info()
     users = [u for u in db.list_web_users(100000) if int(u.discord_user_id or 0) not in owner_ids]
     by_uid = {int(u.discord_user_id): u.username for u in users if u.discord_user_id}
     now = dt.datetime.now(dt.timezone.utc)
@@ -170,6 +173,8 @@ def build(owner_ids: set) -> dict:
             "ai_images": ai_imgs.get(name, 0), "voice": voice.get(name, 0),
             "ai_video": gen.get((name, "video"), 0), "prompt_creator": gen.get((name, "prompt"), 0),
             "auto_edit": autoedits.get(name, 0), "watch_min": int((watch_secs.get(name) or 0) // 60),
+            "inviter": (invites[name].inviter_name or invites[name].inviter_username) if name in invites else "",
+            "device": devices[name].device if name in devices else "",
         })
     rows.sort(key=lambda r: r["last"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc), reverse=True)
 
@@ -184,6 +189,14 @@ def build(owner_ids: set) -> dict:
     for name, prompt, t in img_feed:
         feed.append({"t": _aware(t), "user": name, "what": "Create image", "detail": (prompt or "")[:80]})
     feed += voice_feed
+    for j in bridge.recent_joins(80):
+        who = j.discord_name or str(j.discord_user_id)
+        feed.append({"t": _aware(j.joined_at), "user": who, "what": "Hop in",
+                     "detail": (f"joined Discord · invite {j.invite_code}" + (f" by {j.inviter_name}" if j.inviter_name else ""))
+                     if j.invite_code else "joined Discord"})
+    for name, inv in invites.items():
+        feed.append({"t": _aware(inv.created_at), "user": name, "what": "Invite",
+                     "detail": f"invited by {inv.inviter_name or inv.inviter_username}"})
     tool_name = {"image": "AI image", "video": "AI video", "prompt": "Prompt creator"}
     for e in genlog[:150]:
         try:
@@ -203,5 +216,10 @@ def build(owner_ids: set) -> dict:
     online = sum(1 for r in rows if r["online"])
     totals = {k: sum(r[k] for r in rows) for k in ("prompts", "clips", "create_images", "ai_images", "voice",
                                                    "ai_video", "prompt_creator", "auto_edit")}
+    active24 = sum(1 for r in rows if r["last"] and (now - r["last"]).total_seconds() < 86400)
+    for r in rows:
+        r["last"] = r["last"].isoformat() if r["last"] else None
+    for f in feed[:200]:
+        f["t"] = f["t"].isoformat()
     return {"rows": rows, "feed": feed[:200], "online": online, "members": len(rows), "totals": totals,
-            "active24": sum(1 for r in rows if r["last"] and (now - r["last"]).total_seconds() < 86400)}
+            "active24": active24}

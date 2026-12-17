@@ -8,6 +8,7 @@
   <li><span class="n">2</span><span>Link your Discord account.</span></li>
   <li><span class="n">3</span><span>Wait for the owner to approve you. You'll then get the server invite.</span></li>
 </ol>
+{% if blocked %}<p class="flash">{{ blocked }}</p><p class="alt"><a href="/members/login">Log in</a></p>{% elif cooldown %}<p class="flash">Wait {{ cooldown }} before trying again.</p>{% else %}
 <form method="post" action="/join" autocomplete="on">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="u">Username <span class="hint">3 to 40 characters</span></label>
@@ -17,7 +18,11 @@
     <input id="p" type="password" name="password" autocomplete="new-password" minlength="6" placeholder="Choose a password" required>
     <button class="show" type="button" aria-pressed="false">Show</button>
   </div>
+  <label for="inv">Who invited you? <span class="hint">their Discord @username or ID</span></label>
+  <input id="inv" type="text" name="inviter" autocapitalize="none" spellcheck="false" maxlength="80" placeholder="e.g. @david_5522">
   <button class="btn">Create account</button>
 </form>
+<p class="sub" style="font-size:12.5px;margin-top:10px">One account per phone and network. The person who invited you must already be an approved member; if not, you'll have to wait 24 hours to try again.</p>
+{% endif %}
 <p class="alt">Already have an account? <a href="/members/login">Log in</a></p>
 {% endblock %}

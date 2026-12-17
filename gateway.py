@@ -498,3 +498,195 @@ def redeem_access_code_sync(code: str, uid: int, name: str, guild_id: int, ip_ad
     except Exception:
         log.exception("Could not save redeem log for user %s", uid)
     return (True, f"Unlocked! You're {name} ID{reg.number:04d}.", reg.number)
+
+
+# ------------------------- inviter, bans, one account per device + network -------------------------
+class GatewayInvite(db.Base):
+    """Who invited this website account (checked against approved members on /join)."""
+    __tablename__ = "gateway_invites"
+    username: Mapped[str] = mapped_column(String(40), primary_key=True)
+    inviter_uid: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
+    inviter_name: Mapped[str] = mapped_column(String(200), default="")
+    inviter_username: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+class GatewayBan(db.Base):
+    __tablename__ = "gateway_bans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    discord_user_id: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
+    username: Mapped[str] = mapped_column(String(40), default="", index=True)
+    discord_name: Mapped[str] = mapped_column(String(200), default="")
+    reason: Mapped[str] = mapped_column(String(400), default="")
+    discord_result: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+class SignupDevice(db.Base):
+    """The device and network each website account was created on."""
+    __tablename__ = "signup_devices"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(40), index=True)
+    device_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="", index=True)
+    device: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+def _norm(s: str) -> str:
+    return "".join(ch for ch in (s or "").lower().lstrip("@") if ch.isalnum() or ch in "._")
+
+
+def find_inviter(text: str):
+    """An approved member matching a Discord ID, @username or display name. None if not found."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    rows = list_requests("approved", 100000)
+    if t.isdigit():
+        return next((r for r in rows if str(r.discord_user_id) == t), None)
+    n = _norm(t)
+    if len(n) < 2:
+        return None
+    for r in rows:
+        name = r.discord_name or ""
+        handle = name.split("(@")[-1].rstrip(")") if "(@" in name else name
+        if n in (_norm(handle), _norm(name.split(" (@")[0]), _norm(r.username)):
+            return r
+    return None
+
+
+INVITE_COOLDOWN = 24 * 3600
+
+
+def cooldown_left(device_hash: str, ip: str) -> int:
+    now = time.time()
+    left = 0
+    for key in (f"invcd:d:{device_hash}", f"invcd:i:{ip}"):
+        if key.endswith(":"):
+            continue
+        try:
+            until = float(db.get_setting(key, "0") or 0)
+        except ValueError:
+            until = 0
+        left = max(left, int(until - now))
+    return max(0, left)
+
+
+def start_cooldown(device_hash: str, ip: str) -> None:
+    until = str(time.time() + INVITE_COOLDOWN)
+    if device_hash:
+        db.set_setting(f"invcd:d:{device_hash}", until)
+    if ip:
+        db.set_setting(f"invcd:i:{ip}", until)
+
+
+def save_inviter(username: str, row) -> None:
+    with db.Session.begin() as s:
+        s.merge(GatewayInvite(username=username, inviter_uid=int(row.discord_user_id or 0),
+                              inviter_name=(row.discord_name or "")[:200], inviter_username=row.username[:40]))
+
+
+def inviter_of(username: str):
+    with db.Session() as s:
+        return s.get(GatewayInvite, username)
+
+
+def invites_map() -> dict:
+    with db.Session() as s:
+        return {r.username: r for r in s.scalars(select(GatewayInvite))}
+
+
+def record_signup(username: str, device_hash: str, ip: str, device: str) -> None:
+    with db.Session.begin() as s:
+        s.add(SignupDevice(username=username, device_hash=device_hash, ip_address=(ip or "")[:64],
+                           device=(device or "")[:200]))
+
+
+def accounts_on(device_hash: str, ip: str) -> list[str]:
+    """Website accounts already made on this device or this network (not counting banned/removed ones)."""
+    names = set()
+    with db.Session() as s:
+        if device_hash:
+            names |= set(s.scalars(select(SignupDevice.username).where(SignupDevice.device_hash == device_hash)))
+        if ip:
+            names |= set(s.scalars(select(SignupDevice.username).where(SignupDevice.ip_address == ip)))
+            names |= set(s.scalars(select(GatewayRequest.username).where(GatewayRequest.ip_address == ip)))
+    return sorted(n for n in names if db.get_web_user(n) is not None)
+
+
+def signup_info() -> dict:
+    with db.Session() as s:
+        rows = list(s.scalars(select(SignupDevice).order_by(SignupDevice.id)))
+    out = {}
+    for r in rows:
+        out.setdefault(r.username, r)
+    return out
+
+
+def duplicates_of(username: str) -> list[str]:
+    """Other accounts that share a device or network with this one."""
+    info = signup_info().get(username)
+    req = get(username)
+    found = set()
+    if info is not None:
+        found |= set(accounts_on(info.device_hash, info.ip_address))
+    if req is not None and req.ip_address:
+        found |= set(accounts_on("", req.ip_address))
+    found.discard(username)
+    return sorted(found)
+
+
+def is_banned(uid: int = 0, username: str = "") -> bool:
+    with db.Session() as s:
+        q = select(func.count()).select_from(GatewayBan)
+        if uid and username:
+            q = q.where((GatewayBan.discord_user_id == uid) | (GatewayBan.username == username))
+        elif uid:
+            q = q.where(GatewayBan.discord_user_id == uid)
+        elif username:
+            q = q.where(GatewayBan.username == username)
+        else:
+            return False
+        return (s.scalar(q) or 0) > 0
+
+
+def add_ban(uid: int, username: str, name: str, reason: str) -> int:
+    with db.Session.begin() as s:
+        b = GatewayBan(discord_user_id=uid, username=(username or "")[:40], discord_name=(name or "")[:200],
+                       reason=(reason or "")[:400])
+        s.add(b)
+        s.flush()
+        return b.id
+
+
+def set_ban_result(bid: int, text: str) -> None:
+    with db.Session.begin() as s:
+        b = s.get(GatewayBan, bid)
+        if b:
+            b.discord_result = (text or "")[:300]
+
+
+def remove_ban(bid: int):
+    with db.Session.begin() as s:
+        b = s.get(GatewayBan, bid)
+        if b is None:
+            return None
+        s.delete(b)
+        s.flush()
+        s.expunge(b)
+        return b
+
+
+def list_bans() -> list:
+    with db.Session() as s:
+        return list(s.scalars(select(GatewayBan).order_by(GatewayBan.created_at.desc())))
+
+
+def search_linked(text: str):
+    """Any linked request whose Discord name contains this text (any status)."""
+    t = (text or "").lower().lstrip("@").strip()
+    if len(t) < 2:
+        return None
+    with db.Session() as s:
+        return s.scalars(select(GatewayRequest).where(func.lower(GatewayRequest.discord_name).contains(t))).first()
