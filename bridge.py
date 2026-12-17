@@ -176,6 +176,13 @@ def ban(uid: int, reason: str) -> tuple[bool, str]:
     return send("ban", guild_id=guild, user_id=str(uid), reason=reason[:400])
 
 
+def kick(uid: int, reason: str) -> tuple[bool, str]:
+    guild = setting(GUILD_KEY)
+    if not guild:
+        return False, "No server set for the bot."
+    return send("kick", guild_id=guild, user_id=str(uid), reason=reason[:400])
+
+
 def unban(uid: int) -> tuple[bool, str]:
     guild = setting(GUILD_KEY)
     if not guild:

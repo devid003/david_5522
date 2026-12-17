@@ -3,7 +3,7 @@
 // 2. finds who joined the server since last time and which invite they used
 // 3. gives the member role to approved members, takes it from everyone else, bans banned people
 // 4. reports everything back to the website (and keeps Render awake)
-import { discord, post } from "../lib/discord.js";
+import { discord, post, sendDM } from "../lib/discord.js";
 import { panelMessage } from "../lib/panel.js";
 import { runAction } from "../lib/actions.js";
 import { siteGet, sitePost, secretOk, json, whyUnauthorized } from "../lib/site.js";
@@ -98,6 +98,27 @@ export async function GET(request) {
           if (limited) break;            // rate-limited: stop and continue next sync
           await new Promise((r) => setTimeout(r, 250));   // gentle pace between role changes
         }
+      }
+      // 3b. auto-kick: in the server for too long without a website account (only people with no roles; never bots / owners)
+      const ak = Number(cfg.auto_kick_hours || 0);
+      if (ak > 0) {
+        const linked = new Set(cfg.linked || []), safe = new Set(cfg.approved || []);
+        let kicked = 0;
+        for (const m of members) {
+          if (kicked >= 5 || changes >= 15) break;
+          const id = m.user.id;
+          if (m.user.bot || linked.has(id) || safe.has(id) || (m.roles || []).length) continue;
+          if (Date.now() - Date.parse(m.joined_at) < ak * 3600e3) continue;
+          await sendDM(id, { embeds: [{ title: "You were removed from the server", color: 0xF5B54A,
+            description: `You didn't make a website account within ${ak} hour(s) of joining.\nMake one here, then join again: ${cfg.site_url}/join` }] }).catch(() => {});
+          let limited = false;
+          await discord("DELETE", `/guilds/${guild}/members/${id}`, undefined, { reason: `Auto-kick: no website account after ${ak}h` })
+            .then(() => { kicked++; changes++; (report.kicked ||= []).push([id, m.user.username]); })
+            .catch((e) => { limited = e.status === 429; notes.push(`kick ${id}: ${e.message}`); });
+          if (limited) break;
+          await new Promise((r) => setTimeout(r, 1100));
+        }
+        if (kicked) notes.push(`auto-kick: ${kicked}`);
       }
       // 3c. server names ("David ID001") for linked members, a few per run
       const nicks = cfg.nicks || {};

@@ -102,6 +102,11 @@ export async function runAction(job) {
     await discord("PUT", `/guilds/${job.guild_id}/bans/${job.user_id}`, { delete_message_seconds: 0 }, { reason: job.reason || "Banned on the website" });
     return "banned";
   }
+  if (a === "kick") {
+    try { await discord("DELETE", `/guilds/${job.guild_id}/members/${job.user_id}`, undefined, { reason: job.reason || "Kicked from the website" }); }
+    catch (e) { if (e.status !== 404) throw e; }
+    return "kicked";
+  }
   if (a === "unban") {
     try { await discord("DELETE", `/guilds/${job.guild_id}/bans/${job.user_id}`); } catch (e) { if (e.status !== 404) throw e; }
     return "unbanned";

@@ -5450,7 +5450,9 @@ async def gateway_admin_page(request):
         bot["channels"], bot["channels_error"] = [], ""
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "tab": tab, "rows": rows, "counts": counts, "server": server, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
+        "tab": tab, "rows": rows, "counts": counts, "server": server,
+        "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
+        "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
         "redirect_uri": gateway.redirect_uri(_site_url(request)), "when": _gw_when,
@@ -5708,6 +5710,37 @@ class GatewayBlackScreen(BaseHTTPMiddleware):
 
 
 # ---------- gateway: bans ----------
+async def gateway_admin_kick(request):
+    """Kick one Discord member from the server (they can join again)."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    uid = str(form.get("uid", "")).strip()
+    name = str(form.get("name", "")).strip()[:40] or uid
+    if not (uid.isdigit() and 15 <= len(uid) <= 22):
+        flash(request, "That isn't a Discord ID.")
+        return redirect("/gateway-admin?s=server")
+    if int(uid) in OWNER_IDS:
+        flash(request, "You can't kick the owner.")
+        return redirect("/gateway-admin?s=server")
+    ok, msg = await run(bridge.kick, int(uid), "Kicked by the owner")
+    if ok:
+        _bg(bridge.log_line, "hopin", f"👢 **{name}** (<@{uid}>) was kicked by the owner", 0xF5B54A)
+    flash(request, f"Kicked {name}." if ok else f"Couldn't kick {name}: {msg}")
+    return redirect("/gateway-admin?s=server")
+
+
+async def gateway_admin_autokick(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    h = str(form.get("hours", "0")).strip()
+    h = int(h) if h.isdigit() else 0
+    await run(db.set_setting, "gw_auto_kick_hours", str(max(0, min(h, 720))))
+    flash(request, f"Auto-kick is ON: people without a website account are removed {h} hour(s) after joining." if h else "Auto-kick is OFF.")
+    return redirect("/gateway-admin?s=server")
+
+
 async def gateway_admin_ban(request):
     """Ban by request (username) or by a Discord ID / @username typed in the Banned tab."""
     form, resp = await guarded_post(request)
@@ -5893,6 +5926,8 @@ async def bridge_config(request):
         "role_id": await run(bridge.setting, bridge.ROLE_KEY),
         "channels": {k: await run(bridge.setting, v) for k, v in bridge.CH_KEYS.items()},
         "approved": sorted(set(approved)), "banned": banned,
+        "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
+        "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "site_url": gateway.PUBLIC_URL or _site_url(request),
         "invite_snapshot": json.loads(await run(db.get_setting, "bot_invite_snapshot", "{}") or "{}"),
         "known_members": json.loads(await run(db.get_setting, "bot_known_members", "[]") or "[]"),
@@ -5940,6 +5975,9 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_msg_total", str(tot))
     if isinstance(data.get("member_names"), list):
         await run(namehist.record, data["member_names"])
+    for k in (data.get("kicked") or [])[:20]:
+        if isinstance(k, list) and len(k) >= 2:
+            _bg(bridge.log_line, "hopin", f"👢 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-kicked: no website account in time", 0xF5B54A)
         await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40]] for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
@@ -6779,6 +6817,8 @@ app = Starlette(
         Route("/gateway-admin/decide", gateway_admin_decide, methods=["POST"]),
         Route("/gateway-admin/linked-role", gateway_admin_linked_role, methods=["POST"]),
         Route("/gateway-admin/ban", gateway_admin_ban, methods=["POST"]),
+        Route("/gateway-admin/kick", gateway_admin_kick, methods=["POST"]),
+        Route("/gateway-admin/autokick", gateway_admin_autokick, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
