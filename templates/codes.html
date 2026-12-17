@@ -1,8 +1,52 @@
 {% extends "base.html" %}
 {% block title %}Access Codes{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Access codes</h1><p>Give one code to one person. They enter it on <b>Verify</b> or <b>Get prompt access</b> in Discord to unlock the prompts and tutorials.</p></div></div>
+<div class="head"><div><h1>Access codes</h1><p>All access codes in one place: Prompt generation, Auto clip, and the redeem history.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel" id="website-codes" style="padding:16px;margin-bottom:16px">
+  <h2 style="margin:0 0 6px;font-size:17px">🔑 Website access codes</h2>
+  <p class="muted small" style="margin:0 0 10px">One code = one member account. A member enters it once on the tool's page. Delete a code to take the access away.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+    {% for t in tk_summary %}
+    <a href="/codes?t={{ t.tool }}#website-codes" style="text-decoration:none;color:inherit;border:1px solid {{ '#7785ff' if tk_tab == t.tool else '#ffffff1c' }};background:{{ '#7785ff1c' if tk_tab == t.tool else 'transparent' }};border-radius:12px;padding:9px 14px;font-size:13.5px">
+      <b>{{ t.label }}</b><br>{{ t.total }} codes · <span style="color:#3ccf7a">{{ t.used }} used</span> · {{ t.free }} unused<br><span class="muted small">{{ 'Code required' if t.required else 'Code NOT required' }}</span></a>
+    {% endfor %}
+    <a href="/codes?t=history#website-codes" style="text-decoration:none;color:inherit;border:1px solid {{ '#7785ff' if tk_tab == 'history' else '#ffffff1c' }};background:{{ '#7785ff1c' if tk_tab == 'history' else 'transparent' }};border-radius:12px;padding:9px 14px;font-size:13.5px"><b>📜 Redeem history</b><br>{{ tk_history|length }} entries<br><span class="muted small">who entered which code</span></a>
+  </div>
+
+  {% if tk_tab == 'history' %}
+  <table style="width:100%;font-size:13.5px;border-collapse:collapse">
+    <tr style="text-align:left;opacity:.7"><th style="padding:4px">When ({{ tz }})</th><th>Tool</th><th>Member</th><th>Code</th><th>Result</th><th>Note</th></tr>
+    {% for h in tk_history %}
+    {% set col = {'ok':'#3ccf7a','invalid':'#ef4b5f','taken':'#f5b54a','deleted':'#ef4b5f','made':'#8ea0ff'}.get(h.result,'#aaa') %}
+    <tr style="border-top:1px solid #ffffff12"><td style="padding:6px 4px;white-space:nowrap">{{ h.at.strftime('%b %d %H:%M') if h.at else '' }} UTC</td><td>{{ tk_label.get(h.tool, h.tool) }}</td><td>{{ h.username or '—' }}</td><td><code>{{ h.code }}</code></td>
+      <td style="color:{{ col }};font-weight:700">{{ {'ok':'✅ Redeemed','invalid':'❌ Wrong code','taken':'⚠ Already used','deleted':'🗑 Deleted','made':'➕ Made'}.get(h.result, h.result) }}</td><td class="muted small">{{ h.note }}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted small" style="padding:8px 0">No history yet. It starts from today.</td></tr>{% endfor %}
+  </table>
+  {% else %}
+  {% for t in tk_tools if t.tool == tk_tab %}
+  <form method="post" action="/prompts/access-keys" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="make">
+    <label class="muted small">How many<br><input name="count" type="number" min="1" max="50" value="1" style="width:90px"></label>
+    <label class="muted small">Note (who it's for)<br><input name="note" maxlength="60" placeholder="e.g. Juan"></label>
+    <button class="btn primary">Make {{ t.label }} codes</button>
+  </form>
+  <form method="post" action="/prompts/access-keys" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="required"><input type="hidden" name="on" value="{{ '0' if t.required else '1' }}">
+    <button class="btn">{{ 'Turn off (every approved member can use ' ~ t.label ~ ')' if t.required else 'Turn on (' ~ t.label ~ ' needs a code)' }}</button></form>
+  {% if tk_new and tk_new_tool == t.tool %}<div style="margin-top:12px;padding:10px 12px;border:1px solid #3ccf7a66;border-radius:10px;background:#3ccf7a12"><b>New codes:</b><pre id="tknew" style="margin:6px 0;white-space:pre-wrap">{{ tk_new|join('\n') }}</pre><button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('tknew').textContent);this.textContent='Copied'">Copy all</button></div>{% endif %}
+  <input type="search" placeholder="Search code, note or member…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#tk-{{ t.tool }} tr[data-q]').forEach(function(r){r.hidden=!r.dataset.q.includes(q)})" style="margin-top:12px;width:100%;max-width:320px">
+  <table id="tk-{{ t.tool }}" style="width:100%;font-size:14px;margin-top:8px;border-collapse:collapse">
+    <tr style="text-align:left;opacity:.7"><th style="padding:4px">#</th><th>Code</th><th>Note</th><th>Used by</th><th></th></tr>
+    {% for k in t["keys"] %}
+    <tr data-q="{{ (k.key ~ ' ' ~ k.note ~ ' ' ~ k.used_by)|lower }}" style="border-top:1px solid #ffffff12"><td style="padding:6px 4px">{{ loop.index }}</td><td><code>{{ k.key }}</code></td><td>{{ k.note }}</td>
+      <td>{% if k.used_by %}<b style="color:#3ccf7a">{{ k.used_by }}</b>{% else %}<span class="muted">unused</span>{% endif %}</td>
+      <td><form method="post" action="/prompts/access-keys" onsubmit="return confirm('Delete this code? The member who used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn">Delete</button></form></td></tr>
+    {% else %}<tr><td colspan="5" class="muted small" style="padding:8px 0">No {{ t.label }} codes yet.</td></tr>{% endfor %}
+  </table>
+  {% endfor %}
+  {% endif %}
+</section>
 
 {% if new_code %}
 <section class="panel" style="border-color:#2747C7">

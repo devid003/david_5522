@@ -1393,6 +1393,12 @@ async def codes_page(request):
         "whop_access_role": whop_access_role, "whop_access_channel": whop_access_channel,
         "expired_ids": expired_ids, "ttl_mins": max(1, ttl // 60),
         "nav_path": "/codes", "tz": TZ_LABEL,
+        "tk_tools": [{"tool": t, "label": l, "keys": await run(toolkeys.all_keys, t),
+                      "required": await run(toolkeys.required, t)} for t, l in toolkeys.TOOLS.items()],
+        "tk_summary": await run(toolkeys.summary), "tk_new": request.session.pop("tk_new", None),
+        "tk_new_tool": request.session.pop("tk_new_tool", ""),
+        "tk_history": await run(toolkeys.history), "tk_label": toolkeys.TOOLS,
+        "tk_tab": request.query_params.get("t", "pg"),
     })
 
 
@@ -3595,6 +3601,7 @@ async def toolkeys_admin(request):
         n = str(form.get("count", "1")).strip()
         keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")))
         request.session["tk_new"] = keys
+        request.session["tk_new_tool"] = tool
         flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.")
     elif action == "delete":
         k = str(form.get("key", ""))
@@ -3605,7 +3612,7 @@ async def toolkeys_admin(request):
         await run(toolkeys.set_required, tool, on)
         flash(request, f"{label} now needs an access key." if on else
               f"Access key turned off: every approved member can use {label}.")
-    return redirect("/clipper-admin#access-keys" if tool == "ac" else "/prompts#access-keys")
+    return redirect(f"/codes?t={tool}#website-codes")
 
 
 async def member_prompt_generate(request):

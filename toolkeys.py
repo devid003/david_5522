@@ -7,7 +7,36 @@ import json
 import secrets
 import time
 
+import datetime as dt
+
+from sqlalchemy import Column, DateTime, Integer, String, select
+
 import db
+
+
+class RedeemLog(db.Base):
+    """Every try to enter a code (worked or not), plus deletes, for the owner's history."""
+    __tablename__ = "toolkey_redeem_log"
+    id = Column(Integer, primary_key=True)
+    at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc), index=True)
+    tool = Column(String(8))
+    username = Column(String(64), default="")
+    code = Column(String(40), default="")
+    result = Column(String(20))          # ok | invalid | taken | deleted | made
+    note = Column(String(120), default="")
+
+
+def log(tool, user, code, result, note=""):
+    try:
+        with db.Session.begin() as s:
+            s.add(RedeemLog(tool=tool, username=(user or "")[:64], code=(code or "")[:40], result=result, note=(note or "")[:120]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def history(limit=300):
+    with db.Session() as s:
+        return list(s.scalars(select(RedeemLog).order_by(RedeemLog.id.desc()).limit(limit)))
 
 PREFIX = "DAVID_5522-"
 TOOLS = {"pg": "Prompt generation", "ac": "Auto clip"}
@@ -43,6 +72,7 @@ def make(tool: str, n: int, note: str = "") -> list:
         keys[k] = {"created": int(time.time()), "note": note[:60], "used_by": "", "used_at": 0}
         out.append(k)
     _save(tool, keys)
+    log(tool, "", f"{len(out)} code(s)", "made", note)
     return out
 
 
@@ -56,6 +86,7 @@ def delete(tool: str, key: str) -> bool:
     if rec is None:
         return False
     _save(tool, keys)
+    log(tool, rec.get("used_by", ""), key, "deleted", rec.get("note", ""))
     if rec.get("used_by"):
         db.set_setting(f"tk_acc:{tool}:{rec['used_by']}", "")
     return True
@@ -81,12 +112,15 @@ def redeem(tool: str, user: str, key: str) -> str:
     keys = _keys(tool)
     rec = keys.get(key)
     if rec is None:
+        log(tool, user, key, "invalid")
         return "That key isn't valid. Check it and try again."
     if rec.get("used_by") and rec["used_by"] != user:
+        log(tool, user, key, "taken", "already used by " + rec["used_by"])
         return "That key was already used by another account."
     rec.update(used_by=user, used_at=int(time.time()))
     _save(tool, keys)
     db.set_setting(f"tk_acc:{tool}:{user}", key)
+    log(tool, user, key, "ok", rec.get("note", ""))
     return ""
 
 
