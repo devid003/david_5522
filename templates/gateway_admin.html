@@ -107,6 +107,7 @@
   <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if tag_ban.on }}>ON</option><option value="0" {{ 'selected' if not tag_ban.on }}>OFF</option></select></label>
   <button class="btn primary">Save</button>
 </form>
+<form method="get" action="/gateway-admin/lookup" style="display:flex;gap:8px;margin:0 0 10px;max-width:460px"><input name="id" inputmode="numeric" placeholder="🔎 Search by Discord ID…" style="flex:1" required><button class="btn">Search</button></form>
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>

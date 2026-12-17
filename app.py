@@ -5822,6 +5822,40 @@ async def gateway_admin_tagban(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
+async def gateway_admin_lookup(request):
+    """Everything known about one Discord ID: account, names, tags, kicks, bans, IPs and devices, codes."""
+    if not authed(request):
+        return redirect("/login")
+    q = re.sub(r"\D", "", request.query_params.get("id", ""))[:22]
+    info = None
+    if q:
+        uid = int(q)
+        wu = await run(db.get_web_user_by_discord, uid)
+        reqs = [r for r in await run(gateway.list_requests, None, 100000) if int(r.discord_user_id or 0) == uid]
+        uname = wu.username if wu else (reqs[0].username if reqs else "")
+        names_now = {str(x[0]): x for x in json.loads(await run(db.get_setting, "bot_member_names", "[]") or "[]")}
+        cur = names_now.get(q)
+        bans = [b for b in await run(gateway.list_bans) if int(b.discord_user_id or 0) == uid]
+        dbans = [b for b in await run(gateway.list_device_bans) if int(b.discord_user_id or 0) == uid]
+        hist = (await run(namehist.all_history)).get(q, [])
+        tags = (await run(namehist.tags_by_member)).get(q, [])
+        kicks = [k for k in await run(namehist.kick_history, 5000) if k.discord_id == q]
+        codes = []
+        for t, label in toolkeys.TOOLS.items():
+            for k in await run(toolkeys.all_keys, t):
+                if k.get("used_id") == q or k.get("for_id") == q or (uname and k.get("used_by") == uname):
+                    codes.append((label, k))
+        own = str(await run(bridge.setting, bridge.GUILD_KEY) or "")
+        info = {"id": q, "account": wu, "username": uname, "reqs": reqs, "in_server": cur is not None,
+                "now_name": cur[1] if cur else "", "now_nick": cur[2] if cur else "", "now_tag": (cur[3] if cur and len(cur) > 3 else ""),
+                "num": await run(db.get_setting, f"gw_num:{uname}", "") if uname else "",
+                "nets": await run(gateway.known_networks, uname, uid), "bans": bans, "dbans": dbans,
+                "hist": hist, "tags": tags, "kicks": kicks, "codes": codes, "own_guild": own,
+                "banned": bool(bans) or await run(gateway.is_banned, uid)}
+    return templates.TemplateResponse(request=request, name="gateway_lookup.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "q": q, "info": info, "when": _gw_when})
+
+
 async def gateway_admin_hwban(request):
     """Turn a person ban into a hardware ban: ban every device and IP we know for them."""
     form, resp = await guarded_post(request)
@@ -5907,6 +5941,14 @@ async def gateway_admin_ban(request):
             await run(bridge.log_line, "hopin", f"🔨 **{name}** (<@{uid}>) was banned · {reason}", 0xFF4D4D)
         else:
             result = "website only: connect the bot to also ban in Discord"
+    nets = await run(gateway.known_networks, username, uid)
+    for n in nets:                         # every ban is also a hardware ban: their devices and IPs
+        await run(gateway.ban_device, n["device_hash"], n["ip"], username, uid, n["device"] or "Known network",
+                  "Hardware ban: " + reason)
+    if nets:
+        result += f" · hardware ban: {len(nets)} device(s)/IP(s)"
+    if uid:
+        await run(namehist.log_kick, uid, name or username, "manual", reason, "ban")
     await run(gateway.set_ban_result, bid, result)
     flash(request, f"Banned {name or username}: {result}.")
     return redirect("/gateway-admin?s=banned")
@@ -7017,6 +7059,7 @@ app = Starlette(
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
+        Route("/gateway-admin/lookup", gateway_admin_lookup),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
