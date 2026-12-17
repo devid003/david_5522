@@ -5,7 +5,7 @@
 // 4. reports everything back to the website (and keeps Render awake)
 import { discord, post } from "../lib/discord.js";
 import { runAction } from "../lib/actions.js";
-import { siteGet, sitePost, secretOk, json } from "../lib/site.js";
+import { siteGet, sitePost, secretOk, json, whyUnauthorized } from "../lib/site.js";
 
 const nameOf = (u) => (u ? (u.global_name ? `${u.global_name} (@${u.username})` : u.username) : "");
 
@@ -24,7 +24,7 @@ async function allMembers(guild) {
 export async function GET(request) {
   const url = new URL(request.url);
   const key = url.searchParams.get("key") || (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!secretOk(key)) return json({ ok: false, error: "unauthorized" }, 401);
+  if (!secretOk(key)) return json(whyUnauthorized(key), 401);
   const report = { jobs: [], joins: [] };
   const notes = [];
   let cfg;

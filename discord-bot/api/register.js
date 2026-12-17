@@ -1,6 +1,6 @@
 // GET /api/register?key=BRIDGE_SECRET  — run once (and after changing commands) to add the slash commands.
 import { discord } from "../lib/discord.js";
-import { secretOk, json } from "../lib/site.js";
+import { secretOk, json, whyUnauthorized } from "../lib/site.js";
 
 const COMMANDS = [
   { name: "verify", description: "Check your website approval and get the member role" },
@@ -13,7 +13,7 @@ const COMMANDS = [
 
 export async function GET(request) {
   const key = new URL(request.url).searchParams.get("key") || "";
-  if (!secretOk(key)) return json({ ok: false, error: "unauthorized" }, 401);
+  if (!secretOk(key)) return json(whyUnauthorized(key), 401);
   try {
     const res = await discord("PUT", `/applications/${process.env.DISCORD_APP_ID}/commands`, COMMANDS);
     return json({ ok: true, commands: res.map((c) => c.name) });
