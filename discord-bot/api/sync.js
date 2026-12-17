@@ -73,7 +73,11 @@ export async function GET(request) {
       }
       report.invite_snapshot = snap;
       report.known_members = members.map((m) => m.user.id);
-      report.member_names = members.filter((m) => !m.user.bot).map((m) => [m.user.id, m.user.username, m.nick || m.user.global_name || ""]);
+      const tagOf = (u) => (u.primary_guild && u.primary_guild.identity_enabled !== false && u.primary_guild.tag) ? u.primary_guild : null;
+      report.member_names = members.filter((m) => !m.user.bot).map((m) => {
+        const t = tagOf(m.user);
+        return [m.user.id, m.user.username, m.nick || m.user.global_name || "", t ? t.tag : "", t ? String(t.identity_guild_id || "") : ""];
+      });
 
       // 3. role sync + bans (at most 25 changes per run, the rest next time)
       const role = cfg.role_id;
@@ -123,6 +127,33 @@ export async function GET(request) {
           await new Promise((r) => setTimeout(r, 1100));
         }
         if (kicked) notes.push(`auto-kick: ${kicked}`);
+      }
+      // 3b2. tag ban: members wearing a blocked Server Tag (another server's tag) get banned or kicked
+      const tb = cfg.tag_ban || {};
+      if (tb.on) {
+        const list = new Set((tb.tags || []).map((x) => String(x).toLowerCase()));
+        const ownGuild = String(guild), approvedSet = new Set(cfg.approved || []);
+        let hits = 0;
+        for (const m of members) {
+          if (hits >= 5 || changes >= 15) break;
+          const t = tagOf(m.user);
+          if (m.user.bot || !t || (cfg.owners || []).includes(m.user.id)) continue;
+          if (tb.skip_approved && approvedSet.has(m.user.id)) continue;
+          const gid = String(t.identity_guild_id || ""), tag = String(t.tag || "").toLowerCase();
+          const blocked = gid !== ownGuild && (tb.any_other || list.has(tag) || list.has(gid));
+          if (!blocked) continue;
+          const ban = tb.action !== "kick";
+          await sendDM(m.user.id, { embeds: [{ title: ban ? "You were banned from the server" : "You were removed from the server", color: 0xEF4B5F,
+            description: `Your profile shows the server tag **${t.tag}**, which isn't allowed here.` + (ban ? "" : " Remove the tag, then you can join again.") }] }).catch(() => {});
+          let limited = false;
+          const req = ban ? discord("PUT", `/guilds/${guild}/bans/${m.user.id}`, { delete_message_seconds: 0 }, { reason: `Tag ban: wears server tag ${t.tag}` })
+                          : discord("DELETE", `/guilds/${guild}/members/${m.user.id}`, undefined, { reason: `Tag kick: wears server tag ${t.tag}` });
+          await req.then(() => { hits++; changes++; (report.tag_hits ||= []).push([m.user.id, m.user.username, t.tag, ban ? "ban" : "kick"]); })
+            .catch((e) => { limited = e.status === 429; notes.push(`tag ${m.user.id}: ${e.message}`); });
+          if (limited) break;
+          await new Promise((r) => setTimeout(r, 1100));
+        }
+        if (hits) notes.push(`tag ban: ${hits}`);
       }
       // 3c. server names ("David ID001") for linked members, a few per run
       const nicks = cfg.nicks || {};

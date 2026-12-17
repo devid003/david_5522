@@ -5432,11 +5432,13 @@ async def gateway_admin_page(request):
         if r.discord_user_id:
             _linked[str(r.discord_user_id)] = r
     _hist = await run(namehist.all_history)
-    for uid, uname, nick in _names:
+    for row_ in _names:
+        uid, uname, nick = row_[0], row_[1], row_[2]
+        wtag = row_[3] if len(row_) > 3 else ""
         r = _linked.get(uid)
         h = _hist.get(uid, [])
         num = await run(db.get_setting, f"gw_num:{r.username}", "") if r else ""
-        server.append({"id": uid, "name": uname, "nick": nick, "account": r.username if r else "",
+        server.append({"id": uid, "name": uname, "nick": nick, "tag": wtag, "account": r.username if r else "",
                        "status": r.status if r else "", "num": num,
                        "hist": [(x.username, x.display, x.first_seen.strftime("%Y-%m-%d %H:%M") if x.first_seen else "") for x in h],
                        "changes": max(0, len(h) - 1)})
@@ -5453,6 +5455,7 @@ async def gateway_admin_page(request):
         "tab": tab, "rows": rows, "counts": counts, "server": server,
         "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
+        "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
@@ -5731,6 +5734,28 @@ async def gateway_admin_kick(request):
     return redirect("/gateway-admin?s=server")
 
 
+def _tag_ban_cfg(raw: str) -> dict:
+    try:
+        c = json.loads(raw or "{}")
+    except ValueError:
+        c = {}
+    return {"on": bool(c.get("on")), "tags": [str(t)[:22] for t in (c.get("tags") or [])][:100],
+            "any_other": bool(c.get("any_other")), "action": "kick" if c.get("action") == "kick" else "ban",
+            "skip_approved": c.get("skip_approved", True) is not False}
+
+
+async def gateway_admin_tagban(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    tags = [t.strip().lstrip("#")[:22] for t in re.split(r"[,\n]", str(form.get("tags", ""))) if t.strip()][:100]
+    cfg = {"on": form.get("on") == "1", "tags": tags, "any_other": form.get("any_other") == "1",
+           "action": "kick" if form.get("action") == "kick" else "ban", "skip_approved": form.get("skip_approved") == "1"}
+    await run(db.set_setting, "gw_tag_ban", json.dumps(cfg))
+    flash(request, ("🏷️ Tag ban is ON." if cfg["on"] else "🏷️ Tag ban is OFF.") + " The bot checks on every sync (about every 5 min).")
+    return redirect(request.headers.get("referer") or "/gateway-admin")
+
+
 async def gateway_admin_autokick(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -5932,6 +5957,8 @@ async def bridge_config(request):
         "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
         "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
+        "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
+        "owners": [str(x) for x in OWNER_IDS],
         "site_url": gateway.PUBLIC_URL or _site_url(request),
         "invite_snapshot": json.loads(await run(db.get_setting, "bot_invite_snapshot", "{}") or "{}"),
         "known_members": json.loads(await run(db.get_setting, "bot_known_members", "[]") or "[]"),
@@ -5978,11 +6005,19 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_msg_cursor", json.dumps(cur))
         await run(db.set_setting, "bot_msg_total", str(tot))
     if isinstance(data.get("member_names"), list):
+        await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40],
+                                                                   str(x[3] if len(x) > 3 else "")[:12], str(x[4] if len(x) > 4 else "")[:22]]
+                                                                  for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
         await run(namehist.record, data["member_names"])
+    for k in (data.get("tag_hits") or [])[:20]:
+        if isinstance(k, list) and len(k) >= 4:
+            act = "banned" if k[3] == "ban" else "kicked"
+            _bg(bridge.log_line, "hopin", f"🏷️ **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was {act}: wears server tag **{str(k[2])[:12]}**", 0xEF4B5F)
+            if k[3] == "ban":
+                _bg(gateway.add_ban, int(k[0]) if str(k[0]).isdigit() else 0, "", str(k[1])[:40], f"Tag ban: {str(k[2])[:12]}")
     for k in (data.get("kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
             _bg(bridge.log_line, "hopin", f"{'🔨' if (len(k) > 2 and k[2] == 'ban') else '👢'} **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-{'banned' if (len(k) > 2 and k[2] == 'ban') else 'kicked'}: no website account in time", 0xF5B54A)
-        await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40]] for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
         await run(db.set_setting, "bot_nick_reset", "")
@@ -6823,6 +6858,7 @@ app = Starlette(
         Route("/gateway-admin/ban", gateway_admin_ban, methods=["POST"]),
         Route("/gateway-admin/kick", gateway_admin_kick, methods=["POST"]),
         Route("/gateway-admin/autokick", gateway_admin_autokick, methods=["POST"]),
+        Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),

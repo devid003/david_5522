@@ -78,6 +78,17 @@
     <label class="hint">Action<br><select name="mode"><option value="kick" {{ 'selected' if auto_mode != 'ban' }}>Kick (can join again)</option><option value="ban" {{ 'selected' if auto_mode == 'ban' }}>Ban (can't come back)</option></select></label>
     <button class="btn primary">Save</button>
   </form>
+<form method="post" action="/gateway-admin/tagban" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#ef4b5f66' if tag_ban.on else '#ffffff1c' }};border-radius:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div style="flex:1;min-width:220px"><b>🏷️ Tag ban</b> {% if tag_ban.on %}<span style="color:#ef4b5f;font-weight:700">ON · {{ tag_ban.action }}</span>{% else %}<span class="hint">OFF</span>{% endif %}
+    <div class="hint">Bans or kicks members who wear another server's Server Tag (the small tag next to their name). They get a DM first. Your own server's tag, bots and you are never touched. Max 5 per sync.</div></div>
+  <label class="hint">Blocked tags (comma or new line; tag text or server ID)<br><textarea name="tags" rows="2" style="width:240px" placeholder="ABC, RIVL, 123456789012345678">{{ tag_ban.tags|join(', ') }}</textarea></label>
+  <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="any_other" value="1" {{ 'checked' if tag_ban.any_other }}> Block ANY other server's tag</label>
+  <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="skip_approved" value="1" {{ 'checked' if tag_ban.skip_approved }}> Skip approved members</label>
+  <label class="hint">Action<br><select name="action"><option value="ban" {{ 'selected' if tag_ban.action == 'ban' }}>Ban</option><option value="kick" {{ 'selected' if tag_ban.action == 'kick' }}>Kick</option></select></label>
+  <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if tag_ban.on }}>ON</option><option value="0" {{ 'selected' if not tag_ban.on }}>OFF</option></select></label>
+  <button class="btn primary">Save</button>
+</form>
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
@@ -96,7 +107,7 @@
     <tr style="text-align:left;opacity:.7"><th>Discord</th><th>Discord ID</th><th>Website account</th><th>Member ID</th><th>Status</th><th></th></tr>
     {% for m in server %}
     <tr data-q="{{ (m.name ~ ' ' ~ m.nick ~ ' ' ~ m.account ~ ' ' ~ m.id)|lower }}" style="border-top:1px solid #ffffff14">
-      <td style="padding:7px 4px">{{ '✅' if m.account else '❌' }} <b>{{ m.name }}</b>{% if m.nick %} <span class="hint">({{ m.nick }})</span>{% endif %}
+      <td style="padding:7px 4px">{{ '✅' if m.account else '❌' }} <b>{{ m.name }}</b>{% if m.nick %} <span class="hint">({{ m.nick }})</span>{% endif %}{% if m.tag %} <span style="background:#ffffff18;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:800" title="Server Tag they wear">🏷️ {{ m.tag }}</span>{% endif %}
         {% if m.changes %}<span style="background:#f5b54a22;color:#f5b54a;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700">⚠ changed name {{ m.changes }}×</span>{% endif %}
         {% if m.hist %}<details style="margin-top:3px"><summary class="hint" style="cursor:pointer">Name history ({{ m.hist|length }})</summary>
           {% for un, disp, at in m.hist %}<div class="hint" style="font-size:12.5px">{{ at }} UTC — @{{ un }}{% if disp %} · {{ disp }}{% endif %}{{ ' (first)' if loop.first }}{{ ' (now)' if loop.last and not loop.first }}</div>{% endfor %}
