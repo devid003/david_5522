@@ -37,9 +37,12 @@ jobs:
         with:
           deno-version: v2.x
       - name: Install tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo rm -f /var/lib/man-db/auto-update   # skip the slow man-page rebuild after apt
-          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core > /dev/null
+          sudo -E apt-get update -qq && sudo -E apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core > /dev/null
           pip install -q -r clipper/requirements.txt
           pip install -q -U --pre "yt-dlp[default]"   # newest yt-dlp: YouTube changes often
       - name: Cache speech model
@@ -48,6 +51,7 @@ jobs:
           path: ~/.cache/huggingface
           key: whisper-small-v1
       - name: Make clips
+        timeout-minutes: 90
         run: python clipper/worker.py run "${{ inputs.job_id }}"
       - name: Save clips
         uses: actions/upload-artifact@v4
