@@ -933,7 +933,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   var MSG=["Alert! If the website is slow, there may be a DDoS attack or a server outage. Please wait a few minutes and refresh.",
            "Heads up: if pages load slowly or a tool stops, the server may be busy. Try again in a few minutes.",
            "Reminder: never share your account or log in for someone else. One account per person, one device."];
-  var KEY='sysAlertAt', EVERY=3*60*60*1000, last=0;
+  var KEY='sysAlertAt', EVERY=30*60*1000, last=0;
   try{ last=+localStorage.getItem(KEY)||0; }catch(e){}
   if(Date.now()-last<EVERY) return;
   var i=Math.floor(Date.now()/EVERY)%MSG.length;
