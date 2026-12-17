@@ -40,7 +40,7 @@ Answer in English, as JSON only, with these keys:
 def settings() -> dict:
     v = db.get_setting("pc_limit", "10")
     return {"on": db.get_setting("pc_on", "1") == "1", "limit": int(v) if str(v).isdigit() else 10,
-            "model": db.get_setting("pc_model", "gemini-2.5-flash") or "gemini-2.5-flash"}
+            "model": db.get_setting("pc_model", "gemini-3.8-flash") or "gemini-3.8-flash"}
 
 
 def ready() -> bool:
@@ -161,6 +161,8 @@ def _reason(code: int, body: str) -> str:
         return "Gemini couldn't read that video. Try an MP4 under 1 minute."
     if code >= 500:
         return "The prompt creator had a problem. Try again in a minute."
+    if code == 404:
+        return "No working Gemini model was found for this key. Tell the owner (API keys → Google Gemini)."
     return f"The prompt creator answered with error {code}."
 
 
@@ -270,33 +272,39 @@ def create(user: str, video, mime: str, filename: str, output: str, is_owner: bo
 _MODEL_CACHE = {"name": "", "at": 0.0}
 
 
-def best_model() -> str:
-    """Ask Google which models this key can use and pick the newest 'flash' one (cached 6 h)."""
-    if _MODEL_CACHE["name"] and time.time() - _MODEL_CACHE["at"] < 21600:
-        return _MODEL_CACHE["name"]
-    req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-                                 headers={"x-goog-api-key": apikeys.get("gemini")})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        models = json.loads(r.read() or b"{}").get("models", [])
-    ok = [m["name"].split("/", 1)[-1] for m in models
-          if "generateContent" in (m.get("supportedGenerationMethods") or [])]
-    def score(n):
-        nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)", n)[:1]] or [0]
-        bad = any(w in n for w in ("preview", "exp", "lite", "tts", "image", "live", "embedding", "thinking"))
-        return ("flash" in n, not bad, nums[0], "latest" not in n)
-    ok.sort(key=score, reverse=True)
-    if not ok:
-        raise RuntimeError("no Gemini model available")
-    _MODEL_CACHE.update(name=ok[0], at=time.time())
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+                   "gemini-flash-latest", "gemini-3.5-flash-lite"]
+
+
+def _candidates() -> list:
+    """Models to try, newest 'flash' first: the live list from Google plus a fixed backup list."""
+    found = []
     try:
-        db.set_setting("pc_model", ok[0])
-    except Exception:  # noqa: BLE001
-        pass
-    return ok[0]
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                                     headers={"x-goog-api-key": apikeys.get("gemini")})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            models = json.loads(r.read() or b"{}").get("models", [])
+        bad = ("preview", "exp", "tts", "image", "live", "embedding", "audio", "transcribe", "robotics", "omni")
+        for m in models:
+            n = m.get("name", "").split("/", 1)[-1]
+            if "generateContent" in (m.get("supportedGenerationMethods") or []) and "flash" in n \
+                    and not any(w in n for w in bad) and not n.startswith(("gemini-1", "gemini-2")):
+                found.append(n)
+        def ver(n):
+            v = re.findall(r"(\d+(?:\.\d+)?)", n)
+            return (float(v[0]) if v else 0, "lite" not in n)
+        found.sort(key=ver, reverse=True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("ListModels failed: %s", e)
+    out = []
+    for n in found + FALLBACK_MODELS:
+        if n not in out:
+            out.append(n)
+    return out[:8]
 
 
 def gemini_generate(model: str, body: dict, timeout: int = 600) -> dict:
-    """POST generateContent; when the model is gone (404) switch to a working one and retry once."""
+    """POST generateContent. If the model is gone (404), try newer models until one works and remember it."""
     def call(m):
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
@@ -304,16 +312,40 @@ def gemini_generate(model: str, body: dict, timeout: int = 600) -> dict:
             headers={"x-goog-api-key": apikeys.get("gemini"), "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"{}")
+    def mark(ok, msg=""):
+        try:
+            db.set_setting("gemini_health", json.dumps({"ok": ok, "msg": msg[:200], "at": int(time.time())}))
+        except Exception:  # noqa: BLE001
+            pass
     try:
-        return call(model)
+        out = call(model)
+        mark(True)
+        return out
     except urllib.error.HTTPError as e:
         if e.code != 404:
+            mark(e.code == 429, f"error {e.code}")
             raise
-        _MODEL_CACHE["at"] = 0
-        new = best_model()
-        log.warning("Gemini model %s not found; switched to %s", model, new)
-        return call(new)
-
+        last = e
+    for m in _candidates():
+        if m == model:
+            continue
+        try:
+            data = call(m)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                last = e
+                continue
+            mark(False, f"error {e.code}")
+            raise
+        log.warning("Gemini model %s is gone; now using %s", model, m)
+        mark(True)
+        try:
+            db.set_setting("pc_model", m)
+        except Exception:  # noqa: BLE001
+            pass
+        return data
+    mark(False, "no working model (404)")
+    raise last
 
 def _ask(user: str, part: dict, mime: str, filename: str, output: str, cfg: dict) -> dict:
     body = {"contents": [{"role": "user", "parts": [part, {"text": INSTRUCTION}]}],

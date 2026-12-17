@@ -14,6 +14,20 @@
 </section>
 {% endif %}
 
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">Status</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
+  {% for name, st, why in health %}
+    {% set col = {'ok':'#3ccf7a','warn':'#f5b54a','down':'#ef4b5f'}[st] %}
+    <div style="border:1px solid {{ col }}55;background:{{ col }}12;border-radius:12px;padding:10px 12px">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:700"><span style="width:9px;height:9px;border-radius:50%;background:{{ col }}"></span>{{ name }}
+        <span style="margin-left:auto;font-size:11px;font-weight:800;color:{{ col }}">{{ {'ok':'OKAY','warn':'WARNING','down':'DOWN'}[st] }}</span></div>
+      <div style="font-size:12.5px;opacity:.75;margin-top:4px">{{ why }}</div>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:16px">
 {% for c in charts %}
 <section class="panel" style="padding:18px;display:flex;gap:18px;align-items:center;flex-wrap:wrap">

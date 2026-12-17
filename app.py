@@ -1237,7 +1237,50 @@ async def index(request):
         "activity_url": _site_url(request) + "/a/" + await run(activity.token),
     }
     ctx["charts"] = await run(_overview_charts, gw)
+    ctx["health"] = await run(_overview_health)
     return templates.TemplateResponse(request=request, name="index.html", context=ctx)
+
+
+def _overview_health() -> list:
+    """Status of each member feature: ok / warn / down, with a short reason."""
+    out = []
+    niches = db.list_niches(True)
+    empty = [n.label for n in niches if not db.list_prompts(n.key, True)]
+    if not niches or len(empty) == len(niches):
+        out.append(("Prompts", "down", "No active prompts — members get nothing"))
+    elif empty:
+        out.append(("Prompts", "warn", f"{len(empty)} niche(s) with no prompts: " + ", ".join(empty[:4])))
+    else:
+        out.append(("Prompts", "ok", f"{len(niches)} niches ready"))
+    vids = db.list_videos(True)
+    out.append(("Lessons", "ok" if vids else "down", f"{len(vids)} lessons live" if vids else "No active lessons"))
+    gh = {}
+    try:
+        gh = json.loads(db.get_setting("gemini_health", "{}") or "{}")
+    except ValueError:
+        pass
+    if not prompt_creator.ready():
+        g = ("down", "Gemini API key missing")
+    elif gh and not gh.get("ok"):
+        g = ("down", "Last try failed: " + str(gh.get("msg", "")))
+    elif gh.get("msg"):
+        g = ("warn", "Busy / limit reached: " + str(gh.get("msg")))
+    else:
+        g = ("ok", "Working" if gh else "Key set (not used yet)")
+    out.append(("Prompt Creator", *g))
+    out.append(("Video → Claude skill", *g))
+    if not BOT_STATUS.get("at"):
+        out.append(("Discord bot", "warn", "No ping yet"))
+    elif BOT_STATUS.get("online"):
+        ms = BOT_STATUS.get("ms") or 0
+        out.append(("Discord bot", "warn" if ms > 1500 else "ok", f"Online · {ms} ms"))
+    else:
+        out.append(("Discord bot", "down", "Offline"))
+    out.append(("Gateway login (Discord)", "ok" if gateway.oauth_ready() else "down",
+                "Discord link works" if gateway.oauth_ready() else "Client ID/Secret missing"))
+    maint = db.get_setting("site_maintenance", "0") == "1"
+    out.append(("Website", "warn" if maint else "ok", "Maintenance mode is ON" if maint else "Online"))
+    return out
 
 
 def _overview_charts(gw: dict) -> list:

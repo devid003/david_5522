@@ -140,17 +140,22 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     if(!file)return; go.disabled=true; err.textContent=''; bar.style.display='block'; fill.style.width='0'; st.textContent='Uploading…';
     var fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('video',file);
     var x=new XMLHttpRequest(); x.open('POST','/watch/raw-clips-skill/create');
-    x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; if(p>=100) st.textContent='Studying your video… this can take a few minutes for big files.'; } };
+    var pct=0, timer=null;
+    function setP(p,t){ pct=p; fill.style.width=p+'%'; st.textContent=t+' '+Math.round(p)+'%'; }
+    function studying(){ if(timer)return; timer=setInterval(function(){ if(pct<95) setP(pct+(95-pct)*0.03,'Studying your video…'); },400); }
+    x.upload.onprogress=function(e){ if(e.lengthComputable){ setP(e.loaded/e.total*40,'Uploading…'); if(e.loaded>=e.total) studying(); } };
+    x.upload.onload=studying;
     x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){}
-      bar.style.display='none'; st.textContent=''; go.disabled=false;
-      if(!d.ok){ err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      clearInterval(timer); go.disabled=false;
+      if(!d.ok){ bar.style.display='none'; st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      setP(100,'Downloading your skill…'); setTimeout(function(){ bar.style.display='none'; st.textContent='✅ Done — saved in History below.'; },1500);
       var bin=atob(d.zip), arr=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
       var url=URL.createObjectURL(new Blob([arr],{type:'application/zip'}));
-      var dl=document.getElementById('dl'); dl.href=url; dl.download=d.name+'.skill';
+      var dl=document.getElementById('dl'); dl.href=url; dl.download=d.name+'.skill'; dl.click();
       document.getElementById('rTitle').textContent=d.title; document.getElementById('md').textContent=d.md;
       document.getElementById('copy').onclick=function(){ navigator.clipboard.writeText(d.md); this.textContent='Copied'; };
       var r=document.getElementById('result'); r.style.display='block'; r.scrollIntoView({behavior:'smooth'}); };
-    x.onerror=function(){ bar.style.display='none'; st.textContent=''; go.disabled=false; err.textContent='The upload stopped. Check your internet and try again.'; };
+    x.onerror=function(){ clearInterval(timer); bar.style.display='none'; st.textContent=''; go.disabled=false; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.send(fd);
   };
 })();
