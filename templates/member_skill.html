@@ -36,6 +36,13 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .meta{flex:1;min-width:0}.meta h3{margin:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta p{margin:2px 0 0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:#dfe5f2;font-size:13px;font-weight:700}.dl:hover{border-color:#6574f5}
 *{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
+.chatbox{border:1px solid #262f47;border-radius:14px;background:#0c111d;overflow:hidden}
+.chat-head{padding:10px 14px;font-weight:700;border-bottom:1px solid #1e2639;font-size:14px}
+.chatlog{max-height:220px;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none}
+.chatlog::-webkit-scrollbar{display:none}
+.bub{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap}
+.bub.bot{background:#161d2e;align-self:flex-start}.bub.me{background:#5865f2;color:#fff;align-self:flex-end}
+.chatin{border-top:1px solid #1e2639}.chatin textarea{width:100%;box-sizing:border-box;background:transparent;border:0;color:inherit;font:inherit;padding:12px 14px;resize:vertical;outline:none}
 </style>
 <style>
 .fx{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0 30px}
@@ -89,6 +96,11 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s">MP4, MOV or WEBM · up to 1 GB</div>
     </div>
     <input type="file" id="vid" accept="video/mp4,video/quicktime,video/webm,video/*" hidden>
+    <div class="chatbox" style="margin-top:14px">
+      <div class="chat-head">💬 Tell the skill maker what you want <span class="s">— everything you write here is followed</span></div>
+      <div id="chatlog" class="chatlog"><div class="bub bot">Hi! Describe the skill you want: style, niche, language, length, rules, what Claude should always or never do. Add a video above if you have one, or just type and press <b>Make my skill</b>.</div></div>
+      <div class="chatin"><textarea id="notes" rows="3" maxlength="4000" placeholder="e.g. Tagalog captions, 60-second Roblox shorts, always start with a shocking hook, never use real names…"></textarea></div>
+    </div>
     <div style="margin-top:14px"><button class="btnp" id="go" disabled>Make my skill</button></div>
     <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
@@ -131,14 +143,21 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   var file=null;
   function pick(x){ if(!x)return; err.textContent='';
     if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
-    file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; go.disabled={{ 'true' if not ready or not left else 'false' }}; }
+    file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; canGo(); }
+  var notes=document.getElementById('notes'), log=document.getElementById('chatlog');
+  function canGo(){ go.disabled={{ 'true' if not ready or not left else 'false' }} || !(file || notes.value.trim().length>=10); }
+  function bubble(who,t){ var b=document.createElement('div'); b.className='bub '+who; b.textContent=t; log.appendChild(b); log.scrollTop=log.scrollHeight; }
+  notes.addEventListener('input',canGo);
+  notes.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); if(!go.disabled) go.click(); } });
   f.onchange=function(){ pick(f.files[0]); };
   ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
   ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
   drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
   go.onclick=function(){
-    if(!file)return; go.disabled=true; err.textContent=''; bar.style.display='block'; fill.style.width='0'; st.textContent='Uploading…';
-    var fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('video',file);
+    var n=notes.value.trim(); if(!file && n.length<10) return;
+    go.disabled=true; err.textContent=''; bar.style.display='block'; fill.style.width='0'; st.textContent='Uploading…';
+    if(n) bubble('me',n); bubble('bot', file ? 'Got it — studying your video and following your instructions…' : 'Got it — making your skill from your instructions…');
+    var fd=new FormData(); fd.append('csrf','{{ csrf }}'); if(file) fd.append('video',file); fd.append('notes',n);
     var x=new XMLHttpRequest(); x.open('POST','/watch/raw-clips-skill/create');
     var pct=0, timer=null;
     function setP(p,t){ pct=p; fill.style.width=p+'%'; st.textContent=t+' '+Math.round(p)+'%'; }
@@ -147,7 +166,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     x.upload.onload=studying;
     function finish(d){
       clearInterval(timer); go.disabled=false;
-      if(!d.ok){ bar.style.display='none'; st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      if(!d.ok){ bar.style.display='none'; st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; bubble('bot','❌ '+(d.message||'Something went wrong.')); return; }
+      bubble('bot','✅ Done: "'+d.title+'". Downloading your .skill now. Type more and press Make my skill again to make another version.'); notes.value='';
       setP(100,'Downloading your skill…'); setTimeout(function(){ bar.style.display='none'; st.textContent='✅ Done — saved in History below.'; },1500);
       var bin=atob(d.zip), arr=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
       var url=URL.createObjectURL(new Blob([arr],{type:'application/zip'}));

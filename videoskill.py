@@ -173,7 +173,57 @@ def make_zip(name: str, md: str) -> bytes:
     return buf.getvalue()
 
 
-def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bool = False) -> dict:
+def _with_notes(notes: str) -> str:
+    notes = (notes or "").strip()[:4000]
+    if not notes:
+        return INSTRUCTION
+    return (INSTRUCTION + "\n\nTHE MEMBER'S OWN INSTRUCTIONS — FOLLOW ALL OF THEM EXACTLY. They take priority over "
+            "the defaults above (name, style, language, length, topics, rules to put in the skill):\n" + notes)
+
+
+TEXT_INSTRUCTION = INSTRUCTION.replace(
+    "Watch the whole video carefully, including the sound, and return ONLY JSON with these keys:",
+    "There is no video. Build the skill only from the member's instructions below. Return ONLY JSON with these keys:"
+).replace("Describe only what is really in the video.", "Invent details that fit the member's request.")
+
+
+def create_from_text(user: str, notes: str, is_owner: bool = False) -> dict:
+    """No video: a skill made only from what the member typed in the chat box."""
+    if not pc.ready():
+        return {"ok": False, "message": "The skill maker isn't set up yet (Gemini API key missing). Tell the owner."}
+    notes = (notes or "").strip()
+    if len(notes) < 10:
+        return {"ok": False, "message": "Tell me a bit more about the skill you want (at least a sentence)."}
+    if not is_owner and used_today(user) >= DAILY:
+        return {"ok": False, "message": f"You made {DAILY} skills today. Come back tomorrow."}
+    body = {"contents": [{"role": "user", "parts": [{"text": TEXT_INSTRUCTION.split("Describe only")[0] +
+                                                     "\n\nTHE MEMBER'S INSTRUCTIONS — FOLLOW ALL OF THEM EXACTLY:\n" + notes[:4000]}]}],
+            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}}
+    try:
+        data = pc.gemini_generate(pc.settings()["model"], body, timeout=180)
+        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        out = json.loads(text[text.find("{"): text.rfind("}") + 1])
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(800).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            detail = ""
+        return {"ok": False, "message": pc._reason(e.code, detail)}
+    except (KeyError, IndexError, ValueError):
+        return {"ok": False, "message": "Gemini couldn't make that skill. Try saying it another way."}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": f"Something went wrong ({type(e).__name__}). Try again."}
+    name, md = build_skill_md(out, "your instructions")
+    _count(user)
+    try:
+        save_history(user, name, str(out.get("title") or name)[:80], "💬 " + notes[:100], md)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "name": name, "title": str(out.get("title") or name)[:80], "md": md,
+            "zip": base64.b64encode(make_zip(name, md)).decode()}
+
+
+def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bool = False, notes: str = "") -> dict:
     """Video -> {"ok", "name", "title", "md", "zip"(base64)} or {"ok": False, "message"}."""
     if not pc.ready():
         return {"ok": False, "message": "The video tools aren't set up yet (Gemini API key missing). Tell the owner."}
@@ -195,7 +245,7 @@ def create(user: str, fileobj, size: int, mime: str, filename: str, is_owner: bo
         else:
             uploaded = pc._upload_file(fileobj, size, mime, filename)
             part = {"file_data": {"mime_type": uploaded.get("mimeType") or mime, "file_uri": uploaded["uri"]}}
-        body = {"contents": [{"role": "user", "parts": [part, {"text": INSTRUCTION}]}],
+        body = {"contents": [{"role": "user", "parts": [part, {"text": _with_notes(notes)}]}],
                 "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
         data = pc.gemini_generate(cfg["model"], body, timeout=240 if size <= pc.INLINE_MAX else 600)
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])

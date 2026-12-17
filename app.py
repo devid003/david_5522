@@ -6019,44 +6019,52 @@ async def member_skill_create(request):
         return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."})
-    up = form.get("video")
-    if up is None or not hasattr(up, "file"):
-        return JSONResponse({"ok": False, "message": "Choose a video first."})
-    size = int(getattr(up, "size", 0) or 0)
-    if not size:
-        up.file.seek(0, 2)
-        size = up.file.tell()
-    user = request.session.get("member", "")
-    acct = await run(db.get_web_user, user)
-    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
-    # Copy the upload to disk and work in the background, so a slow Gemini answer can't time out the request.
     import tempfile as _tf
     import threading as _th
     import uuid as _uuid
-    tmp = _tf.NamedTemporaryFile(delete=False, suffix=".video")
-    up.file.seek(0)
-    while True:
-        chunk = await run(up.file.read, 8 * 1024 * 1024)
-        if not chunk:
-            break
-        tmp.write(chunk)
-    tmp.close()
+    notes = str(form.get("notes", ""))[:4000]
+    up = form.get("video")
+    has_video = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
+    if not has_video and len(notes.strip()) < 10:
+        return JSONResponse({"ok": False, "message": "Choose a video, or type what skill you want in the chat box."})
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    size, tmp = 0, None
+    if has_video:
+        size = int(getattr(up, "size", 0) or 0)
+        if not size:
+            up.file.seek(0, 2)
+            size = up.file.tell()
+        # Copy the upload to disk and work in the background, so a slow Gemini answer can't time out the request.
+        tmp = _tf.NamedTemporaryFile(delete=False, suffix=".video")
+        up.file.seek(0)
+        while True:
+            chunk = await run(up.file.read, 8 * 1024 * 1024)
+            if not chunk:
+                break
+            tmp.write(chunk)
+        tmp.close()
     jid = _uuid.uuid4().hex
     _SKILL_JOBS[jid] = {"user": user, "state": "working", "at": time.time(), "res": None}
-    fname, ctype = up.filename or "", up.content_type or ""
+    fname, ctype = (up.filename or "", up.content_type or "") if has_video else ("chat", "")
     loop = asyncio.get_running_loop()
 
     def work():
         try:
-            with open(tmp.name, "rb") as fh:
-                res = videoskill.create(user, fh, size, ctype, fname, is_owner)
+            if tmp:
+                with open(tmp.name, "rb") as fh:
+                    res = videoskill.create(user, fh, size, ctype, fname, is_owner, notes)
+            else:
+                res = videoskill.create_from_text(user, notes, is_owner)
         except Exception as e:  # noqa: BLE001
             res = {"ok": False, "message": f"Something went wrong ({type(e).__name__}). Try again."}
         finally:
-            try:
-                os.unlink(tmp.name)
-            except OSError:
-                pass
+            if tmp:
+                try:
+                    os.unlink(tmp.name)
+                except OSError:
+                    pass
         _SKILL_JOBS[jid].update(state="done", res=res)
         try:
             asyncio.run_coroutine_threadsafe(_gen_log("video-skill", user, "gemini", fname, res.get("ok", False),
