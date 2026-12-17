@@ -146,6 +146,12 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="niche" value="{{ sel }}">
       <label class="field">New {{ sel_label }} prompt
         <textarea name="text" class="ptext" placeholder="Type the prompt here..." required></textarea></label>
+      <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap;align-items:flex-end">
+        <label class="field" style="margin:0">Where is it from?
+          <select name="origin" onchange="this.form.source.style.display=this.value=='leaked'?'':'none'">
+            <option value="original">✨ Original (ours)</option><option value="leaked">🕵️ Leaked from others</option></select></label>
+        <input type="text" name="source" placeholder="From who? (name)" maxlength="120" style="display:none;max-width:240px">
+      </div>
       <button class="btn primary" style="margin-top:10px">Add prompt</button>
     </form>
   </div>
@@ -161,7 +167,8 @@
   <div class="prow">
     <div class="pmeta">
       <span class="badge {{ 'live' if p.active else 'off' }}">{{ 'Active' if p.active else 'Off' }}</span>
-      <span class="mono small">#{{ p.id }}</span><span class="muted small">Added {{ prompt_meta[p.id].created }} · Suggested {{ prompt_meta[p.id].best.start_et }} ({{ prompt_meta[p.id].best.start_ph }})</span>
+      <span class="mono small">#{{ p.id }}</span>
+      {% set o = origins[p.id] %}<span class="badge {{ 'pending' if o.kind == 'leaked' else 'live' }}">{{ '🕵️ Leaked · from ' ~ o.source if o.kind == 'leaked' else '✨ Original' }}</span><span class="muted small">Added {{ prompt_meta[p.id].created }} · Suggested {{ prompt_meta[p.id].best.start_et }} ({{ prompt_meta[p.id].best.start_ph }})</span>
       <div style="margin-left:auto" class="row">
         <form method="post" action="/prompts/toggle" class="inline">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="niche" value="{{ sel }}">
@@ -176,6 +183,10 @@
     <form method="post" action="/prompts/edit" class="row" style="align-items:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="niche" value="{{ sel }}">
       <textarea name="text" class="ptext" style="flex:1;min-width:260px">{{ p.text }}</textarea>
+      <select name="origin" onchange="this.form.source.style.display=this.value=='leaked'?'':'none'">
+        <option value="original" {{ 'selected' if o.kind != 'leaked' }}>✨ Original</option>
+        <option value="leaked" {{ 'selected' if o.kind == 'leaked' }}>🕵️ Leaked</option></select>
+      <input type="text" name="source" value="{{ o.source }}" placeholder="From who?" maxlength="120" style="max-width:160px;{{ '' if o.kind == 'leaked' else 'display:none' }}">
       <button class="btn">Save</button>
     </form>
   </div>

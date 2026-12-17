@@ -37,6 +37,7 @@ import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
+import promptmeta  # noqa: E402  (prompt origin: original / leaked from someone)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
 import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
@@ -1792,75 +1793,79 @@ async def public_ip_verify_submit(request):
 
 async def _build_ip_locator_records():
     checks = await run(db.list_device_checks, 400)
-    logs = await run(db.list_device_logs, 400)
-    overview = await run(db.overview)
-    server_names = {int(s.guild_id): (s.name or "Discord server") for s in overview.get("servers", [])}
+    logs = await run(db.list_device_logs, 1500)
+    server_label = (await run(db.get_setting, "site_title", "") or SITE_NAME) + " server"
 
-    def _web_links():
-        """Website username -> (Discord ID, Discord name, server ID) so member activity rows show
-        the same Discord identity and server as the Website accounts page."""
-        out = {}
-        gids = sorted(db.allowed_guild_ids())
-        for u in db.list_web_users(2000):
-            uid = int(getattr(u, "discord_user_id", 0) or 0)
-            gid = next((g for g in gids if uid and db.is_registered_approved(g, uid)), 0)
-            out[(u.username or "").lower()] = (uid, getattr(u, "discord_name", "") or "", gid)
-        return out
+    def _links():
+        """Who is who: website username / IP -> (username, Discord ID, Discord name), from accounts,
+        signups and Discord links, so every IP row can show the member behind it."""
+        by_name, by_ip = {}, {}
+        for u in db.list_web_users(100000):
+            by_name[(u.username or "").lower()] = (u.username, int(u.discord_user_id or 0), u.discord_name or "")
+        for r in gateway.list_requests(None, 100000):
+            if r.ip_address:
+                by_ip.setdefault(r.ip_address, by_name.get(r.username.lower(), (r.username, int(r.discord_user_id or 0), r.discord_name)))
+        for name, d in gateway.signup_info().items():
+            if d.ip_address and name.lower() in by_name:
+                by_ip.setdefault(d.ip_address, by_name[name.lower()])
+        return by_name, by_ip
 
-    web_links = await run(_web_links)
+    by_name, by_ip = await run(_links)
+    member_events = {
+        "login_success": "Member login", "login_failed": "Failed member login",
+        "prompt_page_access": "Lessons opened", "prompt_generate": "Prompt / image generation",
+        "prompt_chat": "Prompt workspace AI chat", "web_signup": "Account created",
+        "web_signup_bad_inviter": "Signup: unknown inviter", "web_signup_blocked": "Second account blocked",
+        "gateway_discord_linked": "Discord linked", "gateway_name_mismatch": "Wrong Discord username",
+        "device_banned": "Device banned", "rawclip_take_skill": "Raw clip (Claude skill)",
+        "ticket_open": "Ticket opened",
+    }
+
+    def row(ip, who, source, device, created, count=1):
+        name, uid, dname = who if who else ("", 0, "")
+        return {"ip": ip, "member": (name + (f" ({dname.split(' (@')[0]})" if dname and dname.split(' (@')[0] != name else "")) if name else "Unknown visitor",
+                "user_id": str(uid) if uid else "", "source": source + (f" ×{count}" if count > 1 else ""),
+                "device": device or "Unknown device", "guild_id": "",
+                "server_name": server_label if uid else ("Not linked to Discord" if name else "—"),
+                "created_at": created}
+
     records = []
     for item in checks:
         ip = (item.ip_address or "").strip()
-        if not ip:
-            continue
-        gid = int(item.guild_id or 0)
-        records.append({"ip": ip, "member": item.username or "Unknown member",
-                        "user_id": str(item.user_id), "source": "Verification", "device": "Discord verification",
-                        "guild_id": str(gid) if gid else "",
-                        "server_name": server_names.get(gid, "Unknown server"),
-                        "created_at": item.created_at})
+        if ip:
+            records.append(row(ip, (item.username or "", int(item.user_id or 0), item.username or ""), "Verification",
+                               "Discord verification", item.created_at))
+    for r in await run(gateway.list_requests, None, 100000):
+        if r.ip_address:
+            records.append(row(r.ip_address, by_name.get(r.username.lower(), (r.username, int(r.discord_user_id or 0), r.discord_name)),
+                               "Discord link (gateway)", r.location or "", r.linked_at))
+    grouped = {}
     for item in logs:
         ip = (item.ip_address or "").strip()
         if not ip:
             continue
-        if item.event_type == "Public IP verification":
-            try:
-                details = json.loads(item.message or "{}")
-            except (TypeError, ValueError):
-                details = {}
-            records.append({"ip": ip, "member": details.get("username") or "Public user",
-                            "user_id": str(details.get("discord_id") or ""),
-                            "source": "Consent-based public verification", "device": "Browser details unavailable",
-                            "guild_id": "", "server_name": "Public / outsider",
-                            "created_at": item.created_at})
-        elif item.event_type in ("login_success", "login_failed", "prompt_page_access",
-                                  "prompt_generate", "prompt_chat"):
-            member_name = (item.message or "").removeprefix("Member: ").split(" | ", 1)[0].strip() or "Member"
-            source_labels = {
-                "login_success": "Member login",
-                "login_failed": "Failed member login",
-                "prompt_page_access": "Prompt page access",
-                "prompt_generate": "Prompt / image generation",
-                "prompt_chat": "Prompt workspace AI chat",
-            }
-            uid, dname, gid = web_links.get(member_name.lower(), (0, "", 0))
-            if not uid:
-                server_label = "Not linked to Discord"
-            elif gid:
-                server_label = server_names.get(gid, "Discord server")
-            else:
-                server_label = "No approved server"
-            records.append({"ip": ip, "member": member_name + (f" ({dname})" if dname and dname != member_name else ""),
-                            "user_id": str(uid) if uid else "", "source": source_labels.get(item.event_type, "Member activity"),
-                            "device": " · ".join(x for x in (item.platform, item.browser, item.device) if x) or "Unknown device",
-                            "guild_id": str(gid) if gid else "", "server_name": server_label,
-                            "created_at": item.created_at})
+        device = " · ".join(x for x in (item.platform, item.browser, item.device) if x)
+        if item.event_type in member_events:
+            msg = item.message or ""
+            name = msg.removeprefix("Member: ").split(" | ", 1)[0].strip() if msg.startswith("Member: ") else ""
+            if not name and item.event_type == "web_signup":
+                name = msg.removeprefix("Website account created: ").split(" (", 1)[0].strip()
+            if not name and item.event_type == "gateway_discord_linked":
+                name = msg.removeprefix("Member ").split(" linked", 1)[0].strip()
+            who = by_name.get(name.lower()) if name else None
+            who = who or by_ip.get(ip) or ((name, 0, "") if name else None)
+            if who and who[0]:
+                by_ip.setdefault(ip, who)          # diagnostics from this IP belong to this member
+            records.append(row(ip, who, member_events[item.event_type], device, item.created_at))
         else:
-            records.append({"ip": ip, "member": "Browser diagnostics",
-                            "user_id": "", "source": "Diagnostics",
-                            "device": " · ".join(x for x in (item.platform, item.browser, item.device) if x) or "Unknown device",
-                            "guild_id": "", "server_name": "Website diagnostics",
-                            "created_at": item.created_at})
+            # Browser diagnostics: one row per IP + device (newest), with a count, and the member behind that IP.
+            key = (ip, device)
+            g = grouped.get(key)
+            if g is None:
+                grouped[key] = g = {"ip": ip, "device": device, "created_at": item.created_at, "n": 0}
+            g["n"] += 1
+    for g in grouped.values():
+        records.append(row(g["ip"], by_ip.get(g["ip"]), "Browser diagnostics", g["device"], g["created_at"], g["n"]))
     records.sort(key=lambda x: x["created_at"] or dt.datetime.min, reverse=True)
     return records[:400]
 
@@ -2313,6 +2318,7 @@ async def prompts_page(request):
            "sel": sel, "sel_label": (sel_obj["label"] if sel_obj else ""),
            "sel_emoji": (sel_obj["emoji"] if sel_obj else ""), "rows": rows,
            "us_posting": _us_posting_recommendation(),
+           "origins": await run(promptmeta.origins, [p.id for p in rows]),
            "prompt_meta": {p.id: {"created": (p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "best": _us_posting_recommendation(p.created_at.replace(tzinfo=dt.timezone.utc) if p.created_at and p.created_at.tzinfo is None else p.created_at)} for p in rows}}
     ctx.update(stats)
     secs = int(await run(db.get_setting, "prompt_cooldown_secs", "0") or 0)
@@ -2362,8 +2368,12 @@ async def prompt_add(request):
     if not text:
         flash(request, "Please type the prompt.")
         return redirect(f"/prompts?n={niche}")
-    await run(db.add_prompt, niche, text)
-    flash(request, f"Prompt added: {len(text):,} characters, nothing cut.")
+    pid = await run(db.add_prompt, niche, text)
+    kind, source = str(form.get("origin", "original")), str(form.get("source", "")).strip()
+    if kind == "leaked" and not source:
+        source = "Unknown"
+    await run(promptmeta.set_origin, pid, kind, source)
+    flash(request, f"Prompt added ({'Leaked · from ' + source if kind == 'leaked' else 'Original'}): {len(text):,} characters, nothing cut.")
     return redirect(f"/prompts?n={niche}")
 
 
@@ -2376,6 +2386,9 @@ async def prompt_edit(request):
     text = str(form.get("text", "")).strip()
     if pid and text:
         await run(db.update_prompt, pid, text)
+        if form.get("origin"):
+            kind, source = str(form.get("origin")), str(form.get("source", "")).strip()
+            await run(promptmeta.set_origin, pid, kind, source or ("Unknown" if kind == "leaked" else ""))
         flash(request, f"Prompt updated: {len(text):,} characters, nothing cut.")
     return redirect(f"/prompts?n={niche}")
 
@@ -3538,9 +3551,12 @@ async def member_prompt_generate(request):
         if wait:
             return JSONResponse({"ok": False, "message": f"Prompt cooldown: you can get your next prompt in {db.fmt_wait(wait)}."},
                                 status_code=429)
-    prompt = await run(db.random_prompt, key)
+    want = str(data.get("origin", "")).strip()
+    prompt = await run(promptmeta.random_prompt, key, want if want in ("original", "leaked") else "")
     if not prompt:
-        return JSONResponse({"ok": False, "message": "No active prompts in this niche yet."}, status_code=404)
+        return JSONResponse({"ok": False, "message": ("No " + want + " prompts in this niche yet." if want in ("original", "leaked")
+                                                       else "No active prompts in this niche yet.")}, status_code=404)
+    origin = (await run(promptmeta.origins, [prompt.id]))[prompt.id]
     rows = await run(db.list_prompts, key, True)
     index = next((i + 1 for i, row in enumerate(rows) if row.id == prompt.id), 1)
     await run(db.log_prompt, gid, uid, username, key, niche.label, prompt.id, prompt.text)
@@ -3557,6 +3573,7 @@ async def member_prompt_generate(request):
     file_data = await run(render_txt, key, prompt.text, index, len(rows), niche.label)
     watermarked_preview = file_data.decode("utf-8")
     return JSONResponse({"ok": True, "niche": niche.label, "prompt": prompt.text,
+                         "origin": origin["kind"], "source": origin["source"],
                          "preview": watermarked_preview,
                          "filename": f"{key}-prompt.txt",
                          "download": base64.b64encode(file_data).decode("ascii")})
