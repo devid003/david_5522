@@ -55,21 +55,29 @@ def _save(tool: str, keys: dict) -> None:
 
 
 def required(tool: str) -> bool:
-    return db.get_setting(f"tk_on:{tool}", "1" if tool == "ac" else "0") == "1"   # Auto clip: on by default   # off: the redeem access code already unlocks prompts
+    return db.get_setting(f"tk_on2:{tool}", "1") == "1"   # locked by default: no code, no access   # off: the redeem access code already unlocks prompts
 
 
 def set_required(tool: str, on: bool) -> None:
-    db.set_setting(f"tk_on:{tool}", "1" if on else "0")
+    db.set_setting(f"tk_on2:{tool}", "1" if on else "0")
 
 
-def make(tool: str, n: int, note: str = "") -> list:
+def discord_of(user: str) -> str:
+    """The Discord ID linked to a website account ('' if none)."""
+    u = db.get_web_user(user) if user else None
+    v = str(getattr(u, "discord_user_id", "") or "")
+    return v if v.isdigit() and v != "0" else ""
+
+
+def make(tool: str, n: int, note: str = "", for_id: str = "") -> list:
     keys = _keys(tool)
     out = []
     for _ in range(max(1, min(int(n), 50))):
         k = PREFIX + f"{secrets.randbelow(10**8):08d}"
         while k in keys:
             k = PREFIX + f"{secrets.randbelow(10**8):08d}"
-        keys[k] = {"created": int(time.time()), "note": note[:60], "used_by": "", "used_at": 0}
+        keys[k] = {"created": int(time.time()), "note": note[:60], "used_by": "", "used_at": 0,
+                   "for_id": for_id if for_id.isdigit() else "", "used_id": ""}
         out.append(k)
     _save(tool, keys)
     log(tool, "", f"{len(out)} code(s)", "made", note)
@@ -93,10 +101,16 @@ def delete(tool: str, key: str) -> bool:
 
 
 def has_access(tool: str, user: str) -> bool:
+    """Needs a code that was redeemed by this account AND is tied to the Discord ID linked to it now."""
     if not required(tool):
         return True
     k = db.get_setting(f"tk_acc:{tool}:{user}", "") if user else ""
-    return bool(k) and k in _keys(tool)
+    rec = _keys(tool).get(k) if k else None
+    if not rec or rec.get("used_by") != user:
+        return False
+    did = discord_of(user)
+    bound = rec.get("used_id") or rec.get("for_id")
+    return bool(did) and (not bound or bound == did)
 
 
 def normalize(key: str) -> str:
@@ -114,13 +128,20 @@ def redeem(tool: str, user: str, key: str) -> str:
     if rec is None:
         log(tool, user, key, "invalid")
         return "That key isn't valid. Check it and try again."
-    if rec.get("used_by") and rec["used_by"] != user:
-        log(tool, user, key, "taken", "already used by " + rec["used_by"])
-        return "That key was already used by another account."
-    rec.update(used_by=user, used_at=int(time.time()))
+    did = discord_of(user)
+    if not did:
+        log(tool, user, key, "no_discord")
+        return "Link your Discord first. Codes work only with a linked Discord account."
+    if rec.get("for_id") and rec["for_id"] != did:
+        log(tool, user, key, "wrong_id", f"made for {rec['for_id']}, tried by {did}")
+        return "That code belongs to another Discord account. It won't work for you."
+    if rec.get("used_by") and (rec["used_by"] != user or (rec.get("used_id") and rec["used_id"] != did)):
+        log(tool, user, key, "taken", f"already used by {rec['used_by']} ({rec.get('used_id', '')})")
+        return "That code was already used by another account. One code = one Discord ID."
+    rec.update(used_by=user, used_at=int(time.time()), used_id=did)
     _save(tool, keys)
     db.set_setting(f"tk_acc:{tool}:{user}", key)
-    log(tool, user, key, "ok", rec.get("note", ""))
+    log(tool, user, key, "ok", f"Discord {did}" + (f" · {rec['note']}" if rec.get("note") else ""))
     return ""
 
 

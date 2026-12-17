@@ -6,7 +6,7 @@
 
 <section class="panel" id="website-codes" style="padding:16px;margin-bottom:16px">
   <h2 style="margin:0 0 6px;font-size:17px">🔑 Website access codes</h2>
-  <p class="muted small" style="margin:0 0 10px">One code = one member account. A member enters it once on the tool's page. Delete a code to take the access away.</p>
+  <p class="muted small" style="margin:0 0 10px">🔒 Locked: members without a code can't use the tool. Each code is tied to <b>one Discord ID</b>. If it's shared, it won't work for anyone else. Pick a member when making a code, or leave the ID empty and the code locks to the first Discord ID that uses it. Delete a code to take the access away.</p>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
     {% for t in tk_summary %}
     <a href="/codes?t={{ t.tool }}#website-codes" style="text-decoration:none;color:inherit;border:1px solid {{ '#7785ff' if tk_tab == t.tool else '#ffffff1c' }};background:{{ '#7785ff1c' if tk_tab == t.tool else 'transparent' }};border-radius:12px;padding:9px 14px;font-size:13.5px">
@@ -19,18 +19,21 @@
   <table style="width:100%;font-size:13.5px;border-collapse:collapse">
     <tr style="text-align:left;opacity:.7"><th style="padding:4px">When ({{ tz }})</th><th>Tool</th><th>Member</th><th>Code</th><th>Result</th><th>Note</th></tr>
     {% for h in tk_history %}
-    {% set col = {'ok':'#3ccf7a','invalid':'#ef4b5f','taken':'#f5b54a','deleted':'#ef4b5f','made':'#8ea0ff'}.get(h.result,'#aaa') %}
+    {% set col = {'ok':'#3ccf7a','invalid':'#ef4b5f','taken':'#f5b54a','wrong_id':'#f5b54a','no_discord':'#f5b54a','deleted':'#ef4b5f','made':'#8ea0ff'}.get(h.result,'#aaa') %}
     <tr style="border-top:1px solid #ffffff12"><td style="padding:6px 4px;white-space:nowrap">{{ h.at.strftime('%b %d %H:%M') if h.at else '' }} UTC</td><td>{{ tk_label.get(h.tool, h.tool) }}</td><td>{{ h.username or '—' }}</td><td><code>{{ h.code }}</code></td>
-      <td style="color:{{ col }};font-weight:700">{{ {'ok':'✅ Redeemed','invalid':'❌ Wrong code','taken':'⚠ Already used','deleted':'🗑 Deleted','made':'➕ Made'}.get(h.result, h.result) }}</td><td class="muted small">{{ h.note }}</td></tr>
+      <td style="color:{{ col }};font-weight:700">{{ {'ok':'✅ Redeemed','invalid':'❌ Wrong code','taken':'⚠ Already used','wrong_id':'🚫 Shared code (other Discord ID)','no_discord':'⚠ No Discord linked','deleted':'🗑 Deleted','made':'➕ Made'}.get(h.result, h.result) }}</td><td class="muted small">{{ h.note }}</td></tr>
     {% else %}<tr><td colspan="6" class="muted small" style="padding:8px 0">No history yet. It starts from today.</td></tr>{% endfor %}
   </table>
   {% else %}
   {% for t in tk_tools if t.tool == tk_tab %}
   <form method="post" action="/prompts/access-keys" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="make">
-    <label class="muted small">How many<br><input name="count" type="number" min="1" max="50" value="1" style="width:90px"></label>
-    <label class="muted small">Note (who it's for)<br><input name="note" maxlength="60" placeholder="e.g. Juan"></label>
-    <button class="btn primary">Make {{ t.label }} codes</button>
+    <label class="muted small">For member (Discord ID)<br>
+      <input name="for_id" list="tkm-{{ t.tool }}" placeholder="Pick a member or paste a Discord ID" style="min-width:260px" oninput="var o=[...document.querySelectorAll('#tkm-{{ t.tool }} option')].find(x=>x.value===this.value);if(o)this.form.note.value=o.label.split(' · ')[0]"></label>
+    <datalist id="tkm-{{ t.tool }}">{% for u, did, dn in tk_members %}<option value="{{ did }}" label="{{ u }} · {{ dn }}"></option>{% endfor %}</datalist>
+    <label class="muted small">Note<br><input name="note" maxlength="60" placeholder="e.g. Juan"></label>
+    <label class="muted small">How many<br><input name="count" type="number" min="1" max="50" value="1" style="width:80px" title="Ignored when a Discord ID is set (1 code per ID)"></label>
+    <button class="btn primary">Make {{ t.label }} code</button>
   </form>
   <form method="post" action="/prompts/access-keys" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="required"><input type="hidden" name="on" value="{{ '0' if t.required else '1' }}">
     <button class="btn">{{ 'Turn off (every approved member can use ' ~ t.label ~ ')' if t.required else 'Turn on (' ~ t.label ~ ' needs a code)' }}</button></form>
@@ -39,10 +42,10 @@
   <table id="tk-{{ t.tool }}" style="width:100%;font-size:14px;margin-top:8px;border-collapse:collapse">
     <tr style="text-align:left;opacity:.7"><th style="padding:4px">#</th><th>Code</th><th>Note</th><th>Used by</th><th></th></tr>
     {% for k in t["keys"] %}
-    <tr data-q="{{ (k.key ~ ' ' ~ k.note ~ ' ' ~ k.used_by)|lower }}" style="border-top:1px solid #ffffff12"><td style="padding:6px 4px">{{ loop.index }}</td><td><code>{{ k.key }}</code></td><td>{{ k.note }}</td>
+    <tr data-q="{{ (k.key ~ ' ' ~ k.note ~ ' ' ~ k.used_by)|lower }}" style="border-top:1px solid #ffffff12"><td style="padding:6px 4px">{{ loop.index }}</td><td><code>{{ k.key }}</code></td><td>{{ k.note }}</td><td class="muted small">{{ k.used_id or k.for_id or 'any (locks on first use)' }}</td>
       <td>{% if k.used_by %}<b style="color:#3ccf7a">{{ k.used_by }}</b>{% else %}<span class="muted">unused</span>{% endif %}</td>
       <td><form method="post" action="/prompts/access-keys" onsubmit="return confirm('Delete this code? The member who used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn">Delete</button></form></td></tr>
-    {% else %}<tr><td colspan="5" class="muted small" style="padding:8px 0">No {{ t.label }} codes yet.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="6" class="muted small" style="padding:8px 0">No {{ t.label }} codes yet.</td></tr>{% endfor %}
   </table>
   {% endfor %}
   {% endif %}

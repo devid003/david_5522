@@ -90,7 +90,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% if need_key %}
   <div class="fxcard" style="margin:20px 0;max-width:560px">
     <h2 style="margin:0 0 6px;font-size:20px">🔑 Enter your Auto clip access code</h2>
-    <p class="s" style="margin:0 0 12px">Auto clip needs its own access code from the owner (different from the prompts code). It looks like <b>DAVID_5522-12345678</b> and works for your account only.</p>
+    <p class="s" style="margin:0 0 12px">Auto clip needs its own access code from the owner (different from the prompts code). It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account. A code from someone else will not work.</p>
     <form method="post" action="/watch/prompts/key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="ac">
       <input name="key" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="DAVID_5522-12345678" class="inp" style="font-weight:700;letter-spacing:.04em">
       <button class="btnp" style="margin-top:10px">Unlock Auto clip</button></form>

@@ -40,7 +40,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 {% if need_key %}
 <section style="margin:0 0 26px;padding:22px;border-radius:16px;background:#141b2e;border:1px solid #33416b;max-width:560px">
   <h2 style="margin:0 0 6px">🔑 Enter your access key</h2>
-  <p style="margin:0 0 12px">Prompt generation needs an access key from the owner. It looks like <b>DAVID_5522-12345678</b> and works for your account only.</p>
+  <p style="margin:0 0 12px">Prompt generation needs an access key from the owner. It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account. A code from someone else will not work.</p>
   <form method="post" action="/watch/prompts/key">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input name="key" required maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DAVID_5522-12345678" aria-label="Access key" style="width:100%;padding:12px;border-radius:10px;border:1px solid #33416b;background:#0d1322;color:inherit;font:600 16px ui-monospace,Consolas,monospace;letter-spacing:.04em">

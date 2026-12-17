@@ -1399,6 +1399,7 @@ async def codes_page(request):
         "tk_new_tool": request.session.pop("tk_new_tool", ""),
         "tk_history": await run(toolkeys.history), "tk_label": toolkeys.TOOLS,
         "tk_tab": request.query_params.get("t", "pg"),
+        "tk_members": [(r.username, str(r.discord_user_id), r.discord_name) for r in await run(gateway.list_requests, "approved", 2000) if r.discord_user_id],
     })
 
 
@@ -3599,7 +3600,10 @@ async def toolkeys_admin(request):
     label = toolkeys.TOOLS[tool]
     if action == "make":
         n = str(form.get("count", "1")).strip()
-        keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")))
+        fid = re.sub(r"\D", "", str(form.get("for_id", "")))[:20]
+        if fid:
+            n = "1"     # a code made for one Discord ID is a single code
+        keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")), fid)
         request.session["tk_new"] = keys
         request.session["tk_new_tool"] = tool
         flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.")
