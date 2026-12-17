@@ -5895,19 +5895,22 @@ async def gateway_admin_unban_device(request):
 
 
 async def _bot_ping_loop():
-    """Every 15 s: ask the Vercel bot to ping Discord (for BOT PING and the live status page).
-    Every 60 s: refresh the status posts in Discord (faster would get the bot rate-limited)."""
+    """Every 30 s: ask the Vercel bot to ping Discord (for BOT PING and the live status page).
+    Every 60 s: refresh the status posts in Discord (faster would get the bot rate-limited).
+    When something fails, wait longer each time (up to 10 minutes) so we never hammer Discord."""
     last_edit = 0.0
+    fails = 0
     while True:
         try:
             if await run(bridge.ready):
                 t = time.monotonic()
                 ok, res = await run(bridge.call, "ping")
+                fails = 0 if ok else fails + 1
                 total = int((time.monotonic() - t) * 1000)
                 ms = res.get("discord_ms") if ok and isinstance(res, dict) else None
                 BOT_STATUS.update(online=bool(ok), ms=(ms if ms is not None else total) if ok else None, at=time.time())
                 await run(bridge.add_ping, BOT_STATUS["ms"])
-                if time.time() - last_edit >= 60:
+                if ok and time.time() - last_edit >= 60:
                     last_edit = time.time()
                     panels = json.loads(await run(db.get_setting, "bot_panels", "[]") or "[]")
                     if panels:
@@ -5924,8 +5927,9 @@ async def _bot_ping_loop():
             else:
                 BOT_STATUS.update(online=False, ms=None, at=time.time())
         except Exception:  # noqa: BLE001
+            fails += 1
             BOT_STATUS.update(online=False, ms=None, at=time.time())
-        await asyncio.sleep(15)
+        await asyncio.sleep(min(600, 30 * (2 ** min(fails, 5))) if fails else 30)
 
 
 def _uptime(hist: list):

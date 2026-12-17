@@ -8,11 +8,17 @@ export async function discord(method, path, body, { reason } = {}) {
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (reason) headers["X-Audit-Log-Reason"] = encodeURIComponent(reason).slice(0, 500);
     const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    if (res.status === 429 && attempt === 0) {
+    if (res.status === 429) {
       const data = await res.json().catch(() => ({}));
-      const wait = Math.min(Number(data.retry_after || 1), 5);
-      await new Promise((r) => setTimeout(r, wait * 1000 + 100));
-      continue;
+      const wait = Number(data.retry_after || 1);
+      // Short waits: wait once and retry. Long waits or a global/IP limit: stop now, try next time.
+      if (attempt === 0 && wait <= 3 && !data.global) {
+        await new Promise((r) => setTimeout(r, wait * 1000 + 150));
+        continue;
+      }
+      const err = new Error(`Discord rate limit (429), retry in ${Math.ceil(wait)}s`);
+      err.status = 429;
+      throw err;
     }
     const text = await res.text();
     let data = null;

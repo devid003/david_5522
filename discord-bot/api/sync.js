@@ -79,7 +79,8 @@ export async function GET(request) {
       const banned = new Set(cfg.banned || []);
       let changes = 0;
       for (const m of members) {
-        if (changes >= 25 || m.user.bot) continue;
+        if (changes >= 15) break;
+        if (m.user.bot) continue;
         const id = m.user.id;
         if (banned.has(id)) {
           await discord("PUT", `/guilds/${guild}/bans/${id}`, { delete_message_seconds: 0 }, { reason: "Banned on the website" })
@@ -89,9 +90,12 @@ export async function GET(request) {
         if (!role) continue;
         const has = m.roles.includes(role), should = approved.has(id);
         if (has !== should) {
+          let limited = false;
           await discord(should ? "PUT" : "DELETE", `/guilds/${guild}/members/${id}/roles/${role}`, undefined,
                         { reason: should ? "Approved on the website" : "Not approved on the website" })
-            .then(() => changes++).catch((e) => notes.push(`role ${id}: ${e.message}`));
+            .then(() => changes++).catch((e) => { notes.push(`role ${id}: ${e.message}`); limited = e.status === 429; });
+          if (limited) break;            // rate-limited: stop and continue next sync
+          await new Promise((r) => setTimeout(r, 250));   // gentle pace between role changes
         }
       }
       if (firstRun) notes.push(`first run: saved ${members.length} members and ${invites.length} invites`);
