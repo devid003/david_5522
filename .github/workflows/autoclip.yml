@@ -38,7 +38,8 @@ jobs:
           deno-version: v2.x
       - name: Install tools
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          sudo rm -f /var/lib/man-db/auto-update   # skip the slow man-page rebuild after apt
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core > /dev/null
           pip install -q -r clipper/requirements.txt
           pip install -q -U --pre "yt-dlp[default]"   # newest yt-dlp: YouTube changes often
       - name: Cache speech model
