@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Databases{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Databases</h1><p>Add as many free databases as you need. Each one shows how full it is. Auto clip saves new jobs in the first clip database that isn't full, and reads from all of them, so nothing stops when one fills up.</p></div>
+<div class="head"><div><h1>Databases</h1><p>Add as many free databases as you need. Each one shows how full it is. All clip databases are used at the same time: new Auto clip jobs take turns between them (emptiest first) and the website reads all of them at once. Full or down databases are skipped, so nothing stops when one fills up.</p></div>
   <a class="btn" href="/databases?refresh=1">Refresh</a></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
@@ -14,7 +14,7 @@
       <div style="display:flex;align-items:center;gap:8px;font-weight:700">
         <span style="width:9px;height:9px;border-radius:50%;background:{{ col }}"></span>{{ r.name }}
         <span style="margin-left:auto;font-size:11px;font-weight:800;color:{{ col }}">{{ {'ok':'OKAY','warn':'WARNING','full':'FULL','down':'DOWN'}[st] }}</span></div>
-      <div class="muted small" style="margin-top:3px">{{ providers.get(r.provider, (r.provider|capitalize, 0))[0] }} · {{ 'Website data' if r.main else uses.get(r.use, r.use) }}{% if r.url == active %} · <b style="color:#8ea0ff">new clip jobs go here</b>{% endif %}</div>
+      <div class="muted small" style="margin-top:3px">{{ providers.get(r.provider, (r.provider|capitalize, 0))[0] }} · {{ 'Website data' if r.main else uses.get(r.use, r.use) }}{% if r.use == "clips" and r.s.state in ("ok","warn") %} · <b style="color:#8ea0ff">in use</b>{% endif %}</div>
       {% if st != 'down' %}
       <div style="height:8px;border-radius:99px;background:#ffffff14;overflow:hidden;margin:9px 0 4px"><i style="display:block;height:100%;width:{{ [r.s.pct,100]|min }}%;background:{{ col }}"></i></div>
       <div class="small">{{ r.s.used_mb }} MB of {{ r.s.limit_mb }} MB used ({{ r.s.pct }}%)</div>

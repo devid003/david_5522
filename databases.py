@@ -164,10 +164,20 @@ def clip_urls() -> list:
     return [e["url"] for e in entries() if e.get("use", "clips") == "clips"]
 
 
+_RR = {"n": 0}
+
+
 def active_clip_url() -> str:
-    """Where new clip jobs go: the first clip database that isn't full or down."""
-    urls = [e for e in entries() if e.get("use", "clips") == "clips"]
-    for e in urls:
-        if status(e)["state"] in ("ok", "warn"):
-            return e["url"]
-    return urls[0]["url"] if urls else ""
+    """Where the next clip job goes. All healthy clip databases are used at the same time:
+    jobs take turns between them (round robin), the least-full ones first, so they fill up evenly.
+    Full or down databases are skipped."""
+    es = [e for e in entries() if e.get("use", "clips") == "clips"]
+    if not es:
+        return ""
+    ok = [(status(e)["pct"], e) for e in es if status(e)["state"] in ("ok", "warn")]
+    if not ok:
+        return es[0]["url"]
+    ok.sort(key=lambda x: x[0])
+    low = [e for p, e in ok if p <= ok[0][0] + 10] or [ok[0][1]]   # databases within 10% of the emptiest one
+    _RR["n"] += 1
+    return low[_RR["n"] % len(low)]["url"]

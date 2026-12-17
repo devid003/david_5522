@@ -128,17 +128,23 @@ def _retry(fn):
 
 def _each(fn) -> list:
     """Run fn(session) on every clip database and join the results (a database that's down is skipped)."""
+    from concurrent.futures import ThreadPoolExecutor
     out, errors = [], 0
     urls = _urls()
-    for url in urls:
-        try:
-            def q(u=url):
-                with _session(u)() as s:
-                    return fn(s, u)
-            out.extend(_retry(q))
-        except Exception as e:  # noqa: BLE001
-            errors += 1
-            log.warning("clip database skipped: %s", e)
+
+    def one(u):
+        def q():
+            with _session(u)() as s:
+                return fn(s, u)
+        return _retry(q)
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(urls)))) as ex:    # ask every database at the same time
+        futs = [ex.submit(one, u) for u in urls]
+        for f in futs:
+            try:
+                out.extend(f.result())
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                log.warning("clip database skipped: %s", e)
     if urls and errors == len(urls):
         raise RuntimeError("no clip database answered")
     return out
