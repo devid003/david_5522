@@ -112,11 +112,28 @@
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
   {% endfor %}
   <a href="/gateway-admin?s=server" class="{{ 'on' if tab == 'server' }}">👥 Server members ({{ counts.server }})</a>
+  <a href="/gateway-admin?s=kicks" class="{{ 'on' if tab == 'kicks' }}">👢 Kick history</a>
   <a href="/gateway-admin?s=tags" class="{{ 'on' if tab == 'tags' }}">🏷️ Tag history</a>
   <a href="/gateway-admin?s=bot" class="{{ 'on' if tab == 'bot' }}">🤖 Discord bot (Vercel){% if not bot.url %} · not connected{% endif %}</a>
 </div>
 
-{% if tab == 'tags' %}
+{% if tab == 'kicks' %}
+<div class="card" style="padding:14px">
+  <p class="hint" style="margin:0 0 10px">Everyone removed from the Discord server, newest first: by you, auto-kick, website-only join, Server Tag, and hardware bans. Tracked from the day this was added.</p>
+  <input type="search" placeholder="Search name, ID or reason…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#kl tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})" style="width:100%;max-width:320px;margin-bottom:10px">
+  {% if kick_log %}
+  {% set kinds = {'manual':'👤 By you','auto':'⏱ Auto-kick','web_only':'🌐 Website-only','tag':'🏷️ Tag','hardware':'🚫 Hardware ban'} %}
+  <table id="kl" style="width:100%;border-collapse:collapse;font-size:14px">
+    <tr style="text-align:left;opacity:.7"><th>When (UTC)</th><th>Discord</th><th>Discord ID</th><th>Type</th><th>Action</th><th>Reason</th></tr>
+    {% for k in kick_log %}
+    <tr data-q="{{ (k.name ~ ' ' ~ k.discord_id ~ ' ' ~ k.reason ~ ' ' ~ k.kind)|lower }}" style="border-top:1px solid #ffffff14">
+      <td style="padding:6px 4px;white-space:nowrap">{{ k.at.strftime('%Y-%m-%d %H:%M') if k.at else '' }}</td><td><b>{{ k.name or '—' }}</b></td><td class="hint">{{ k.discord_id }}</td>
+      <td>{{ kinds.get(k.kind, k.kind) }}</td><td style="font-weight:700;color:{{ '#ff8a8a' if k.action == 'ban' else '#f5b54a' }}">{{ '🔨 Ban' if k.action == 'ban' else '👢 Kick' }}</td><td class="hint">{{ k.reason }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% else %}<p class="hint">Nobody was kicked yet.</p>{% endif %}
+</div>
+{% elif tab == 'tags' %}
 <div class="card" style="padding:14px">
   <p class="hint" style="margin:0 0 10px">Every Server Tag change seen, newest first: from the bot's sync (about every 30 s) and when someone links Discord on the website. Tracked from the day this was added.</p>
   <input type="search" placeholder="Search name, tag or ID…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#tagl tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})" style="width:100%;max-width:320px;margin-bottom:10px">

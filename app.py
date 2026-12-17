@@ -5408,7 +5408,7 @@ async def gateway_admin_page(request):
     if not authed(request):
         return redirect("/login")
     tab = request.query_params.get("s", "pending")
-    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server", "tags"):
+    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server", "tags", "kicks"):
         tab = "pending"
     cid = await run(gateway.client_id)
     rows = await run(gateway.list_requests, tab, 500) if tab in ("pending", "approved", "rejected") else []
@@ -5469,6 +5469,7 @@ async def gateway_admin_page(request):
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
+        "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
         "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
         "tag_log": [(t.discord_id, t.username, t.tag, t.tag_guild, t.first_seen.strftime("%Y-%m-%d %H:%M") if t.first_seen else "", t.source)
                     for t in await run(namehist.tag_history, "", 2000)] if tab == "tags" else [],
@@ -5770,6 +5771,7 @@ async def gateway_admin_kick(request):
         return redirect("/gateway-admin?s=server")
     ok, msg = await run(bridge.kick, int(uid), "Kicked by the owner")
     if ok:
+        await run(namehist.log_kick, uid, name, "manual", "Kicked by the owner")
         _bg(bridge.log_line, "hopin", f"👢 **{name}** (<@{uid}>) was kicked by the owner", 0xF5B54A)
     flash(request, f"Kicked {name}." if ok else f"Couldn't kick {name}: {msg}")
     return redirect("/gateway-admin?s=server")
@@ -5842,6 +5844,7 @@ async def gateway_admin_hwban(request):
                   n["device"] or "Known network", "Hardware ban: " + (b.reason or "banned by the owner"))
     if b.discord_user_id and int(b.discord_user_id) not in OWNER_IDS and await run(bridge.ready):
         _bg(bridge.kick, int(b.discord_user_id), "Hardware ban")
+        await run(namehist.log_kick, b.discord_user_id, b.discord_name or b.username, "hardware", b.reason or "Hardware ban")
     flash(request, f"🚫 Hardware ban: {len(nets)} device(s) / network(s) of {b.discord_name or b.username} banned.")
     return redirect("/gateway-admin?s=banned")
 
@@ -6106,14 +6109,17 @@ async def bridge_report(request):
     for k in (data.get("tag_hits") or [])[:20]:
         if isinstance(k, list) and len(k) >= 4:
             act = "banned" if k[3] == "ban" else "kicked"
+            await run(namehist.log_kick, k[0], k[1], "tag", f"Wears server tag {str(k[2])[:12]}", k[3])
             _bg(bridge.log_line, "hopin", f"🏷️ **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was {act}: wears server tag **{str(k[2])[:12]}**", 0xEF4B5F)
             if k[3] == "ban":
                 _bg(gateway.add_ban, int(k[0]) if str(k[0]).isdigit() else 0, "", str(k[1])[:40], f"Tag ban: {str(k[2])[:12]}")
     for k in (data.get("web_only_kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
             _bg(bridge.log_line, "hopin", f"🌐 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) joined with a Discord link, not the website: removed", 0xF5B54A)
+            await run(namehist.log_kick, k[0], k[1], "web_only", "Joined with an invite link, not the website")
     for k in (data.get("kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
+            await run(namehist.log_kick, k[0], k[1], "auto", "No website account in time", "ban" if (len(k) > 2 and k[2] == "ban") else "kick")
             _bg(bridge.log_line, "hopin", f"{'🔨' if (len(k) > 2 and k[2] == 'ban') else '👢'} **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-{'banned' if (len(k) > 2 and k[2] == 'ban') else 'kicked'}: no website account in time", 0xF5B54A)
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:
@@ -6659,6 +6665,7 @@ async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = 
         for t in targets:
             if t not in OWNER_IDS:
                 _bg(bridge.kick, t, "Hardware ban: " + reason[:300])      # out of the Discord server too
+                await run(namehist.log_kick, t, username if t == uid else "", "hardware", reason[:200])
         for t in targets:
             _bg(bridge.dm, t, "🚫 You are banned from the website",
                 (f"You are banned because of your server tag **{tag}**. Your hardware device and network are banned."

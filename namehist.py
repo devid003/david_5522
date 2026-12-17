@@ -87,3 +87,29 @@ def tags_by_member() -> dict:
     for r in reversed(tag_history()):
         out.setdefault(r.discord_id, []).append(r)
     return out
+
+
+class KickLog(db.Base):
+    """Every kick / auto-removal from the Discord server (manual, auto-kick, website-only, tag, hardware ban)."""
+    __tablename__ = "discord_kick_log"
+    id = Column(Integer, primary_key=True)
+    at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc), index=True)
+    discord_id = Column(String(24), index=True)
+    name = Column(String(60), default="")
+    kind = Column(String(16), default="manual")   # manual | auto | web_only | tag | hardware
+    action = Column(String(8), default="kick")    # kick | ban
+    reason = Column(String(200), default="")
+
+
+def log_kick(discord_id, name="", kind="manual", reason="", action="kick"):
+    try:
+        with db.Session.begin() as s:
+            s.add(KickLog(discord_id=str(discord_id)[:24], name=str(name or "")[:60], kind=kind, action=action,
+                          reason=str(reason or "")[:200]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def kick_history(limit=1000) -> list:
+    with db.Session() as s:
+        return list(s.scalars(select(KickLog).order_by(KickLog.id.desc()).limit(limit)))
