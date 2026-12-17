@@ -81,7 +81,7 @@
 <form method="post" action="/gateway-admin/webonly" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#3ccf7a66' if web_only else '#ffffff1c' }};border-radius:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div style="flex:1;min-width:220px"><b>🌐 Website-only join</b> {% if web_only %}<span style="color:#3ccf7a;font-weight:700">ON</span>{% else %}<span class="hint">OFF</span>{% endif %}
-    <div class="hint">People can only get into Discord through the website (create account → link Discord → approved → <b>Authorize &amp; join</b>). Anyone who joins with a Discord invite link without being approved is removed on the next sync and gets a DM with the website link. People already in the server before this was turned on, anyone with a role, bots and you are left alone. The Discord button on your homepage goes to the website sign-up.</div></div>
+    <div class="hint">People can only get into Discord through the website (create account → link Discord → approved → <b>Authorize &amp; join</b>). Anyone who joins with a Discord invite link without being approved is removed within about 30 seconds and gets a DM with the website link. People already in the server before this was turned on, anyone with a role, bots and you are left alone. The Discord button on your homepage goes to the website sign-up.</div></div>
   <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="del_inv" value="1" {{ 'checked' if del_invites }}> Also delete all Discord invite links</label>
   <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if web_only }}>ON</option><option value="0" {{ 'selected' if not web_only }}>OFF</option></select></label>
   <button class="btn primary">Save</button>
@@ -99,7 +99,7 @@
 <form method="post" action="/gateway-admin/tagban" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#ef4b5f66' if tag_ban.on else '#ffffff1c' }};border-radius:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div style="flex:1;min-width:220px"><b>🏷️ Tag ban</b> {% if tag_ban.on %}<span style="color:#ef4b5f;font-weight:700">ON · {{ tag_ban.action }}</span>{% else %}<span class="hint">OFF</span>{% endif %}
-    <div class="hint">Bans or kicks members who wear another server's Server Tag (the small tag next to their name). They get a DM first. Your own server's tag, bots and you are never touched. Max 5 per sync.</div></div>
+    <div class="hint">Bans or kicks members who wear another server's Server Tag (the small tag next to their name). They get a DM first. Your own server's tag, bots and you are never touched. Checked about every 30 seconds.</div></div>
   <label class="hint">Blocked tags (comma or new line; tag text or server ID)<br><textarea name="tags" rows="2" style="width:240px" placeholder="ABC, RIVL, 123456789012345678">{{ tag_ban.tags|join(', ') }}</textarea></label>
   <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="any_other" value="1" {{ 'checked' if tag_ban.any_other }}> Block ANY other server's tag</label>
   <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="skip_approved" value="1" {{ 'checked' if tag_ban.skip_approved }}> Skip approved members</label>

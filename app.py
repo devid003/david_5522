@@ -6687,12 +6687,38 @@ async def _bot_ping_loop():
                             await run(db.set_setting, "bot_panels", json.dumps(
                                 [p for p in panels if str(p.get("message_id")) not in dead]))
                             await _auto_post_status(None, site)
+                if ok and await run(_quick_sync_wanted):
+                    _bg(_quick_sync)      # every 30 s: new joins, website-only removals, tag / auto bans
             else:
                 BOT_STATUS.update(online=False, ms=None, at=time.time())
         except Exception:  # noqa: BLE001
             fails += 1
             BOT_STATUS.update(online=False, ms=None, at=time.time())
         await asyncio.sleep(min(600, 30 * (2 ** min(fails, 5))) if fails else 30)
+
+
+_QS = {"busy": False}
+
+
+def _quick_sync_wanted() -> bool:
+    return (db.get_setting("gw_web_only", "1") == "1" or _tag_ban_cfg(db.get_setting("gw_tag_ban", "{}"))["on"]
+            or int(db.get_setting("gw_auto_kick_hours", "0") or 0) > 0)
+
+
+def _quick_sync() -> None:
+    """Ask the bot for a quick sync (joins, kicks, bans; no names, panels or message counting)."""
+    if _QS["busy"]:
+        return
+    _QS["busy"] = True
+    try:
+        req = urllib.request.Request(bridge.bot_url() + "/api/sync?quick=1",
+                                     headers={"Authorization": "Bearer " + bridge.secret(), "User-Agent": "dabid-site"})
+        with urllib.request.urlopen(req, timeout=55) as r:
+            r.read(2000)
+    except Exception as e:  # noqa: BLE001
+        log.info("quick sync failed: %s", e)
+    finally:
+        _QS["busy"] = False
 
 
 def _uptime(hist: list):

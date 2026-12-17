@@ -26,6 +26,7 @@ export async function GET(request) {
   const url = new URL(request.url);
   const key = url.searchParams.get("key") || (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!secretOk(key)) return json(whyUnauthorized(key), 401);
+  const quick = url.searchParams.get("quick") === "1";   // every 30 s from the website: joins, kicks and bans only
   const report = { jobs: [], joins: [] };
   const notes = [];
   let cfg;
@@ -187,7 +188,7 @@ export async function GET(request) {
       // 3c. server names ("David ID001") for linked members, a few per run
       const nicks = cfg.nicks || {};
       let named = 0;
-      for (const m of members) {
+      for (const m of quick ? [] : members) {
         if (named >= 10 || changes >= 15) break;
         const want = nicks[m.user.id];
         if (!want || m.nick === want || m.user.bot) continue;
@@ -204,7 +205,7 @@ export async function GET(request) {
     }
   }
   // 3b. a "reset all names" the owner started that isn't finished yet
-  if (guild && cfg.nick_reset) {
+  if (guild && cfg.nick_reset && !quick) {
     try {
       const { runAction: run } = await import("../lib/actions.js");
       const r = await run({ action: "reset_all_nicks", guild_id: guild });
@@ -213,7 +214,8 @@ export async function GET(request) {
     } catch (e) { notes.push("names reset: " + e.message); }
   }
 
-  // 4. bot status on the posted panels
+  // 4. bot status on the posted panels (full sync only)
+  if (!quick) {
   const t0 = Date.now();
   let ms = null;
   try { await discord("GET", "/gateway"); ms = Date.now() - t0; } catch (e) { notes.push("ping: " + e.message); }
@@ -224,9 +226,10 @@ export async function GET(request) {
                                                          graph: `${cfg.site_url}/bot/status.png?v=${Date.now()}` }) })
       .catch((e) => { notes.push(`panel ${p.message_id}: ${e.message}`); if (e.status === 404) (report.dead_panels ||= []).push(p.message_id); });
   }
+  }
   // 5. message counter: reads up to 100 new messages in up to 8 channels per run (oldest first),
   //    so the total catches up slowly without hitting Discord's rate limits.
-  if (guild) {
+  if (guild && !quick) {
     // Exact total from Discord's search (works when the bot is allowed to search; otherwise the counter below is used).
     try {
       const sr = await discord("GET", `/guilds/${guild}/messages/search?include_nsfw=true`);
