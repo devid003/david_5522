@@ -4,6 +4,10 @@ import { discord, sendDM, post } from "./discord.js";
 export async function runAction(job) {
   const a = job.action;
   if (a === "ping") return "pong";
+  if (a === "register") {
+    const { registerCommands } = await import("../api/register.js");
+    return "commands: " + (await registerCommands()).join(", ");
+  }
   if (a === "dm") { await sendDM(job.user_id, { embeds: [job.embed || { description: job.text || "" }] }); return "DM sent"; }
   if (a === "post") {
     await post(job.channel_id, job.embed ? { embeds: [job.embed], allowed_mentions: { parse: [] } }

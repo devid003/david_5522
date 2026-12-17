@@ -119,8 +119,11 @@
   <div class="row" style="gap:8px;margin-top:8px">
     <form method="post" action="/gateway-admin/bot" onsubmit="return confirm('Make a new secret? If the bot already uses the old one, update BRIDGE_SECRET in Vercel too.')">><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="new_secret"><button class="btn">{{ 'New secret' if bot.has_secret else 'Make secret' }}</button></form>
     <form method="post" action="/gateway-admin/bot"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="test"><button class="btn">Test bot</button></form>
+    <form method="post" action="/gateway-admin/bot"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="register"><button class="btn">Add slash commands</button></form>
+    <form method="post" action="/gateway-admin/bot"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="sync"><button class="btn">Run sync now</button></form>
   </div>
   <p class="hint" style="margin-top:12px">Website address for the bot (Vercel env WEBSITE_URL): <code>{{ site_url }}</code></p>
+  {% if bot.url and bot.secret %}<p class="hint">UptimeRobot link (every 5 minutes): <input type="text" readonly value="{{ bot.url }}/api/sync?key={{ bot.secret }}" onclick="this.select()"></p>{% endif %}
 </div>
 <div class="gw-set"><b>Last bot jobs</b>
   {% for j in bot.jobs %}<div class="gw-meta">#{{ j.id }} · {{ j.action }} · <span class="pill {{ 'approved' if j.status == 'done' else ('rejected' if j.status == 'failed' else 'pending') }}">{{ j.status }}</span> {{ j.result }} · {{ when(j.created_at) }}</div>

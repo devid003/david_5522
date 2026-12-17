@@ -2,7 +2,7 @@
 import { discord } from "../lib/discord.js";
 import { secretOk, json, whyUnauthorized } from "../lib/site.js";
 
-const COMMANDS = [
+export const COMMANDS = [
   { name: "verify", description: "Check your website approval and get the member role" },
   { name: "ticket", description: "Open a private ticket with the staff",
     options: [{ type: 3, name: "topic", description: "What is it about?", required: false, max_length: 200 }] },
@@ -10,6 +10,11 @@ const COMMANDS = [
   { name: "feedback", description: "Send feedback to the owner" },
   { name: "panel", description: "Post the Verify / Ticket / Feedback panel in this channel", default_member_permissions: "32" },
 ];
+
+export async function registerCommands() {
+  const res = await discord("PUT", `/applications/${process.env.DISCORD_APP_ID}/commands`, COMMANDS);
+  return res.map((c) => c.name);
+}
 
 export async function GET(request) {
   const key = new URL(request.url).searchParams.get("key") || "";

@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import json
+import urllib.request
 from html import escape as html_escape
 import secrets
 import time
@@ -5547,6 +5548,22 @@ async def gateway_admin_bot(request):
     if str(form.get("action", "")) == "new_secret":
         await run(db.set_setting, bridge.SECRET_KEY, secrets.token_urlsafe(32))
         flash(request, "New bridge secret made. Put the same secret in Vercel (BRIDGE_SECRET) and redeploy the bot.")
+        return redirect("/gateway-admin?s=bot")
+    if str(form.get("action", "")) == "register":
+        ok, msg = await run(bridge.send, "register")
+        flash(request, f"✅ Slash commands added ({msg})." if ok else f"Couldn't add the commands: {msg}")
+        return redirect("/gateway-admin?s=bot")
+    if str(form.get("action", "")) == "sync":
+        url = await run(bridge.bot_url)
+        try:
+            req = urllib.request.Request(url + "/api/sync", headers={"Authorization": "Bearer " + await run(bridge.secret),
+                                                                    "User-Agent": "DabidWebsite/1.0"})
+            res = await run(lambda: json.loads(urllib.request.urlopen(req, timeout=60).read(20000) or b"{}"))
+            flash(request, f"Sync done: {res.get('jobs', 0)} jobs, {res.get('joins', 0)} joins"
+                           + (f" · {'; '.join(res.get('notes') or [])[:300]}" if res.get("notes") else "")
+                  if res.get("ok") else f"Sync failed: {res.get('error') or res.get('tip')}")
+        except Exception as ex:  # noqa: BLE001
+            flash(request, f"Sync failed: {str(ex)[:200]}")
         return redirect("/gateway-admin?s=bot")
     if str(form.get("action", "")) == "test":
         ok, msg = await run(bridge.send, "ping")
