@@ -37,6 +37,7 @@ import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
+import autoclipper  # free auto clipper: Render + Neon + GitHub Actions worker + Discord DM
 import namehist  # Discord name history per member (catches name-changers)
 import promptmeta  # noqa: E402  (prompt origin: original / leaked from someone)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
@@ -1277,6 +1278,17 @@ def _overview_health() -> list:
         out.append(("Discord bot", "warn" if ms > 1500 else "ok", f"Online · {ms} ms"))
     else:
         out.append(("Discord bot", "down", "Offline"))
+    crdy, cwhy = autoclipper.ready()
+    if not crdy:
+        out.append(("Auto clipper", "down", cwhy))
+    else:
+        try:
+            last = autoclipper.recent(5)
+            bad = [j for j in last if autoclipper.as_dict(j)["status"] == "failed"]
+            out.append(("Auto clipper", "warn" if last and len(bad) == len(last) else "ok",
+                        f"Last jobs failing: {len(bad)}/{len(last)}" if bad else "Ready (Neon + GitHub)"))
+        except Exception as e:  # noqa: BLE001
+            out.append(("Auto clipper", "down", f"Neon not reachable ({type(e).__name__})"))
     out.append(("Gateway login (Discord)", "ok" if gateway.oauth_ready() else "down",
                 "Discord link works" if gateway.oauth_ready() else "Client ID/Secret missing"))
     maint = db.get_setting("site_maintenance", "0") == "1"
@@ -6083,6 +6095,214 @@ async def member_skill_create(request):
     return JSONResponse({"ok": True, "job": jid}, headers={"Cache-Control": "no-store"})
 
 
+# ---------- Auto clipper (Render website + Neon + GitHub Actions worker + Discord bot) ----------
+def _clip_ok(request) -> bool:
+    return hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + autoclipper.secret())
+
+
+async def clipper_config(request):
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return JSONResponse({"neon_url": await run(autoclipper.neon_url), "gemini_key": await run(apikeys.get, "gemini"),
+                         "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
+
+
+async def clipper_src(request):
+    if not await run(_clip_ok, request):
+        return Response("unauthorized", status_code=401)
+    path = autoclipper.src_path(request.path_params["jid"])
+    if not os.path.exists(path):
+        return Response("gone", status_code=404)
+    from starlette.responses import FileResponse as _FR
+    return _FR(path, media_type="application/octet-stream")
+
+
+async def clipper_callback(request):
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    data = await request.json()
+    jid = str(data.get("job", ""))[:32]
+    j = await run(autoclipper.get, jid)
+    if not j:
+        return JSONResponse({"ok": False})
+    await run(autoclipper.drop_src, jid)
+    if j.discord_id and j.discord_id.isdigit():
+        base = _site_url(request)
+        if data.get("status") == "done":
+            n = len(autoclipper.as_dict(j)["clips"])
+            _bg(bridge.dm, int(j.discord_id), "🎬 Your clips are ready",
+                f"{n} clip(s) from **{(j.filename or j.source_url)[:80]}** are ready.\nDownload them here: {base}/watch/autoclip")
+        else:
+            _bg(bridge.dm, int(j.discord_id), "⚠️ Auto clip failed", f"{(j.message or 'Something went wrong.')[:300]}\n{base}/watch/autoclip")
+    return JSONResponse({"ok": True})
+
+
+async def member_autoclip_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    rdy, why = await run(autoclipper.ready)
+    left = 0
+    if rdy:
+        try:
+            left = max(0, autoclipper.DAILY - await run(autoclipper.used_today, user))
+        except Exception as e:  # noqa: BLE001
+            rdy, why = False, f"database: {type(e).__name__}"
+    acct = await run(db.get_web_user, user)
+    owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
+        "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
+        "can": rdy and (owner or left > 0), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_autoclip_start(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    try:
+        form = await request.form(max_files=1, max_fields=12, max_part_size=1024 * 1024)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."})
+    rdy, why = await run(autoclipper.ready)
+    if not rdy:
+        return JSONResponse({"ok": False, "message": "The auto clipper isn't set up yet. Tell the owner."})
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    uid = int(getattr(acct, "discord_user_id", 0) or 0)
+    if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
+        return JSONResponse({"ok": False, "message": f"You made {autoclipper.DAILY} clip jobs today. Come back tomorrow."})
+    def num(k, d, lo, hi):
+        try:
+            return max(lo, min(hi, int(form.get(k) or d)))
+        except ValueError:
+            return d
+    opts = {"count": num("count", 5, 1, 15), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
+            "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
+            "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
+            "notes": str(form.get("notes", ""))[:800]}
+    if opts["max_len"] < opts["min_len"] + 5:
+        opts["max_len"] = opts["min_len"] + 5
+    link = str(form.get("link", "")).strip()
+    up = form.get("video")
+    has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
+    if not has_file and not re.match(r"^https?://\S+$", link):
+        return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
+    try:
+        jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else "link",
+                        "" if has_file else link[:500], up.filename if has_file else "", opts)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": f"The clip database isn't reachable ({type(e).__name__}). Try again later."})
+    if has_file:
+        written = 0
+        with open(autoclipper.src_path(jid), "wb") as f:
+            up.file.seek(0)
+            while True:
+                chunk = await run(up.file.read, 8 * 1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > autoclipper.MAX_UPLOAD:
+                    break
+                f.write(chunk)
+        if written > autoclipper.MAX_UPLOAD:
+            await run(autoclipper.drop_src, jid)
+            await run(autoclipper.set_status, jid, status="failed", message="That video is over 1 GB.")
+            return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 1 GB."})
+    started, why = await run(autoclipper.start_worker, jid)
+    if not started:
+        await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
+        return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
+    await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
+    return JSONResponse({"ok": True, "job": jid})
+
+
+async def member_autoclip_jobs(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"jobs": []}, status_code=401)
+    try:
+        rows = await run(autoclipper.jobs_of, request.session.get("member", ""))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"jobs": [], "error": "database"})
+    return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})
+
+
+async def member_autoclip_clip(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    jid, name = request.path_params["jid"], request.path_params["name"]
+    if not re.match(r"^clip_\d{2}\.mp4$", name):
+        return Response("Not found", status_code=404)
+    j = await run(autoclipper.get, jid)
+    if not j or j.username != request.session.get("member", "") or j.status != "done":
+        return Response("Not found", status_code=404)
+    try:
+        data = await run(autoclipper.clip_file, jid, name)
+    except Exception as e:  # noqa: BLE001
+        log.warning("clip download failed: %s", e)
+        data = None
+    if not data:
+        return HTMLResponse("This clip expired (clips are kept for 7 days) or isn't ready. Make it again.", status_code=404)
+    dl = "attachment" if request.query_params.get("dl") else "inline"
+    return Response(data, media_type="video/mp4", headers={"Content-Disposition": f'{dl}; filename="{jid}-{name}"',
+                                                            "Cache-Control": "private, max-age=3600"})
+
+
+async def clipper_admin_page(request):
+    if not authed(request):
+        return redirect("/login")
+    rows = []
+    try:
+        rows = [autoclipper.as_dict(j) | {"user": j.username} for j in await run(autoclipper.recent)]
+    except Exception:  # noqa: BLE001
+        pass
+    rdy, why = await run(autoclipper.ready)
+    return templates.TemplateResponse(request=request, name="clipper_admin.html", context={
+        "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "ready": rdy, "why": why,
+        "has_neon": bool(await run(autoclipper.neon_url)), "neon_env": bool(os.getenv("NEON_DATABASE_URL")),
+        "has_token": bool(await run(autoclipper.gh_token)), "repo": await run(autoclipper.gh_repo),
+        "secret": await run(autoclipper.secret), "site_url": gateway.PUBLIC_URL or _site_url(request), "rows": rows,
+        "test": request.session.pop("clip_test", None)})
+
+
+async def clipper_admin_save(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    if form.get("action") == "test":
+        n = await run(autoclipper.test_neon) if await run(autoclipper.neon_url) else (False, "not set")
+        g = await run(autoclipper.test_github) if await run(autoclipper.gh_token) else (False, "not set")
+        request.session["clip_test"] = {"neon": n, "github": g}
+        return redirect("/clipper-admin")
+    if form.get("action") == "new_secret":
+        await run(db.set_setting, "clip_secret", "")
+        await run(autoclipper.secret)
+        flash(request, "New worker secret made. Put it in GitHub (CLIPPER_SECRET) again.")
+        return redirect("/clipper-admin")
+    neon = str(form.get("neon_url", "")).strip()
+    if neon:
+        if not neon.startswith(("postgres://", "postgresql://")):
+            flash(request, "The Neon URL should start with postgresql://")
+            return redirect("/clipper-admin")
+        await run(db.set_setting, "clip_neon_url", neon)
+    tok = str(form.get("gh_token", "")).strip()
+    if tok:
+        await run(db.set_setting, "clip_gh_token", tok)
+    repo = str(form.get("repo", "")).strip()
+    if re.match(r"^[\w.-]+/[\w.-]+$", repo):
+        await run(db.set_setting, "clip_gh_repo", repo)
+    flash(request, "Saved. Press Test connections.")
+    return redirect("/clipper-admin")
+
+
 _SKILL_JOBS: dict = {}
 
 
@@ -6457,6 +6677,15 @@ app = Starlette(
         Route("/watch/raw-clips-skill/create", member_skill_create, methods=["POST"]),
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
+        Route("/watch/autoclip", member_autoclip_page),
+        Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
+        Route("/watch/autoclip/jobs", member_autoclip_jobs),
+        Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
+        Route("/bridge/clipper/config", clipper_config),
+        Route("/bridge/clipper/src/{jid}", clipper_src),
+        Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),
+        Route("/clipper-admin", clipper_admin_page),
+        Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),
         Route("/bot/status.png", bot_status_png),
         Route("/status", status_page),

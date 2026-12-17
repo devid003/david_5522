@@ -1,0 +1,306 @@
+"""Auto clipper worker. Runs on GitHub Actions (free), started by the website for one job.
+
+  python clipper/worker.py run    JOB_ID   -> download, transcribe, AI-pick highlights, cut clips into ./out
+  python clipper/worker.py finish JOB_ID   -> mark done in Neon and tell the website (after the artifact upload)
+  python clipper/worker.py fail   JOB_ID   -> mark failed
+
+Needs two GitHub secrets: CLIPPER_SECRET and SITE_URL. Everything else (Neon URL, Gemini key)
+is fetched from the website with that secret, so keys live in one place.
+"""
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+SITE = (os.environ.get("SITE_URL") or "https://david-05522.onrender.com").rstrip("/")
+SECRET = os.environ.get("CLIPPER_SECRET", "")
+OUT = "out"
+MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"]
+
+
+def site(path, data=None, timeout=60):
+    req = urllib.request.Request(SITE + path, data=json.dumps(data).encode() if data is not None else None,
+                                 method="POST" if data is not None else "GET",
+                                 headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json",
+                                          "User-Agent": "autoclip-worker"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+CFG = {}
+
+
+def config():
+    if not CFG:
+        CFG.update(site("/bridge/clipper/config"))
+        for v in (CFG.get("neon_url"), CFG.get("gemini_key")):
+            if v:
+                print(f"::add-mask::{v}")
+    return CFG
+
+
+def db():
+    import psycopg2
+    return psycopg2.connect(config()["neon_url"])
+
+
+def update(job, **f):
+    f["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    cols = ", ".join(f"{k} = %s" for k in f)
+    with db() as c, c.cursor() as cur:
+        cur.execute(f"UPDATE clip_jobs SET {cols} WHERE id = %s",
+                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + [job])
+    print("status:", {k: v for k, v in f.items() if k in ("status", "progress", "message")})
+
+
+def load(job):
+    with db() as c, c.cursor() as cur:
+        cur.execute("SELECT source_type, source_url, options FROM clip_jobs WHERE id = %s", [job])
+        row = cur.fetchone()
+    if not row:
+        raise SystemExit("job not found")
+    opts = row[2] if isinstance(row[2], dict) else json.loads(row[2] or "{}")
+    return row[0], row[1], opts
+
+
+def sh(*cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout)[-600:])
+    return r.stdout
+
+
+def duration(path):
+    return float(sh("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path).strip() or 0)
+
+
+def size_of(path):
+    out = sh("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0:s=x", path).strip().split("\n")[0]
+    w, h = out.split("x")
+    return int(w), int(h)
+
+
+def download(job, kind, url):
+    src = "src.mp4"
+    if kind == "upload":
+        req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}", headers={"Authorization": "Bearer " + SECRET,
+                                                                          "User-Agent": "autoclip-worker"})
+        with urllib.request.urlopen(req, timeout=1800) as r, open(src, "wb") as f:
+            while True:
+                b = r.read(8 << 20)
+                if not b:
+                    break
+                f.write(b)
+    else:
+        try:
+            sh("yt-dlp", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+               "--max-filesize", "2G", "-o", src, url)
+        except RuntimeError as e:
+            msg = str(e)
+            if "Sign in" in msg or "bot" in msg.lower():
+                raise RuntimeError("YouTube blocked the download from the clip server. Download the video and upload the file instead.")
+            raise RuntimeError("Couldn't download that link: " + msg.strip().split("\n")[-1][:200])
+    return src
+
+
+def transcribe(src, lang):
+    sh("ffmpeg", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "audio.wav")
+    from faster_whisper import WhisperModel
+    model = WhisperModel("small", device="cpu", compute_type="int8")
+    segs, info = model.transcribe("audio.wav", language=None if lang in ("", "auto") else lang,
+                                  word_timestamps=True, vad_filter=True)
+    out = []
+    for s in segs:
+        out.append({"s": round(s.start, 2), "e": round(s.end, 2), "t": s.text.strip(),
+                    "w": [(round(w.start, 2), round(w.end, 2), w.word.strip()) for w in (s.words or [])]})
+    return out, info.language
+
+
+def ask_gemini(prompt):
+    key = config().get("gemini_key")
+    if not key:
+        raise RuntimeError("no gemini key")
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                       "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}}).encode()
+    models = [config().get("model")] + MODELS
+    last = None
+    for m in [x for i, x in enumerate(models) if x and x not in models[:i]]:
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", data=body,
+                    method="POST", headers={"x-goog-api-key": key, "Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    data = json.loads(r.read())
+                text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+                return json.loads(text[text.find("{"): text.rfind("}") + 1])
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code in (500, 502, 503, 504, 429):
+                    time.sleep(5 + attempt * 10)
+                    continue
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+                break
+    raise RuntimeError(f"Gemini failed: {last}")
+
+
+def pick(segs, total, opts):
+    n = max(1, min(15, int(opts.get("count") or 5)))
+    lo, hi = int(opts.get("min_len") or 20), int(opts.get("max_len") or 60)
+    lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in segs)[:180000]
+    prompt = f"""You are a viral short-form video editor (like Opus Clip). Below is a timestamped transcript of a
+{total:.0f}-second video. Choose the {n} best moments to post as separate TikTok / YouTube Shorts / Reels.
+Each clip must be {lo}-{hi} seconds, start at the beginning of a sentence with a strong hook, end on a complete
+thought, and make sense on its own. Clips must not overlap. Rank by how likely they are to go viral.
+{('Extra instructions from the member (follow them): ' + opts['notes']) if opts.get('notes') else ''}
+Return ONLY JSON: {{"clips": [{{"start": seconds, "end": seconds, "title": "short catchy title",
+"hook": "the first line that grabs attention", "score": 0-100, "reason": "why it works"}}]}}
+Write titles in the same language as the transcript.
+
+TRANSCRIPT:
+{lines}"""
+    try:
+        clips = ask_gemini(prompt).get("clips", [])
+    except Exception as e:  # noqa: BLE001
+        print("AI pick failed, using simple pick:", e)
+        clips = []
+    good = []
+    for c in clips:
+        try:
+            a, b = float(c["start"]), float(c["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        a, b = max(0.0, a), min(total, b)
+        if b - a < 5 or any(not (b <= g["start"] or a >= g["end"]) for g in good):
+            continue
+        if b - a > hi + 15:
+            b = a + hi
+        good.append({"start": a, "end": b, "title": str(c.get("title") or "Clip")[:90],
+                     "hook": str(c.get("hook") or "")[:200], "score": int(c.get("score") or 0),
+                     "reason": str(c.get("reason") or "")[:300]})
+    if not good:          # no AI: the most talkative windows
+        win = (lo + hi) / 2
+        cands = []
+        t = 0.0
+        while t + win <= total or (t == 0 and total > 5):
+            words = sum(len(s["w"]) for s in segs if s["s"] >= t and s["e"] <= t + win)
+            cands.append((words, t))
+            t += win / 2
+        for words, t in sorted(cands, reverse=True):
+            if len(good) >= n:
+                break
+            a, b = t, min(total, t + win)
+            if all(b <= g["start"] or a >= g["end"] for g in good):
+                good.append({"start": a, "end": b, "title": f"Clip {len(good) + 1}", "hook": "", "score": 0, "reason": ""})
+    good.sort(key=lambda c: -c["score"])
+    return good[:n]
+
+
+def ass_time(t):
+    t = max(0, t)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def make_ass(segs, a, b, w, h, style):
+    color = {"yellow": "&H0000FFFF", "white": "&H00FFFFFF", "green": "&H0000FF66"}.get(style, "&H0000FFFF")
+    size = int(h * 0.048)
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "", "[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+             f"Style: Cap,DejaVu Sans,{size},{color},&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{max(3, size // 12)},2,2,40,40,{int(h * 0.22)},1",
+             "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    words = [x for s in segs for x in s["w"] if x[0] >= a - 0.05 and x[1] <= b + 0.05]
+    for i in range(0, len(words), 3):
+        grp = words[i:i + 3]
+        txt = " ".join(x[2] for x in grp).upper().replace("{", "").replace("}", "")
+        lines.append(f"Dialogue: 0,{ass_time(grp[0][0] - a)},{ass_time(grp[-1][1] - a)},Cap,,0,0,0,,{txt}")
+    return "\n".join(lines) + "\n"
+
+
+def cut(src, clip, i, segs, opts, sw, sh_):
+    a, b = clip["start"], clip["end"]
+    vertical = opts.get("crop", True)
+    if vertical and sw / sh_ > 9 / 16 + 0.01:
+        vf, w, h = "crop=ih*9/16:ih,scale=1080:1920", 1080, 1920
+    elif vertical:
+        vf, w, h = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2", 1080, 1920
+    else:
+        w, h = (sw - sw % 2), (sh_ - sh_ % 2)
+        vf = f"scale={w}:{h}"
+    if opts.get("captions", True):
+        with open(f"c{i}.ass", "w", encoding="utf-8") as f:
+            f.write(make_ass(segs, a, b, w, h, opts.get("caption_style", "yellow")))
+        vf += f",subtitles=c{i}.ass"
+    name = f"clip_{i:02d}.mp4"
+    sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+       "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, name))
+    return name
+
+
+def run(job):
+    os.makedirs(OUT, exist_ok=True)
+    kind, url, opts = load(job)
+    update(job, status="downloading", progress=5, message="Getting your video…")
+    src = download(job, kind, url)
+    total = duration(src)
+    if total < 10:
+        raise RuntimeError("That video is too short.")
+    if total > 3 * 3600:
+        raise RuntimeError("That video is longer than 3 hours.")
+    sw, sh_ = size_of(src)
+    update(job, status="transcribing", progress=20, message="Listening to the video (speech to text)…")
+    segs, lang = transcribe(src, opts.get("lang", "auto"))
+    update(job, status="picking", progress=55, message="AI is choosing the best moments…")
+    clips = pick(segs, total, opts)
+    if not clips:
+        raise RuntimeError("No good moments were found in that video.")
+    done = []
+    for i, c in enumerate(clips, 1):
+        update(job, status="cutting", progress=60 + int(35 * (i - 1) / len(clips)), message=f"Making clip {i} of {len(clips)}…")
+        c["file"] = cut(src, c, i, segs, opts, sw, sh_)
+        c["dur"] = round(c["end"] - c["start"], 1)
+        done.append(c)
+    update(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
+           source_seconds=int(total), language=lang)
+
+
+def main():
+    action, job = sys.argv[1], sys.argv[2]
+    if action == "run":
+        try:
+            run(job)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)[:400]
+            print("FAILED:", msg)
+            try:
+                update(job, status="failed", message=msg)
+                site("/bridge/clipper/callback", {"job": job, "status": "failed"})
+            except Exception as e2:  # noqa: BLE001
+                print("couldn't report failure:", e2)
+            sys.exit(1)
+    elif action == "finish":
+        update(job, status="done", progress=100, message="Your clips are ready.",
+               run_id=os.environ.get("GITHUB_RUN_ID", ""))
+        site("/bridge/clipper/callback", {"job": job, "status": "done", "run_id": os.environ.get("GITHUB_RUN_ID", "")})
+    elif action == "fail":
+        try:
+            with db() as c, c.cursor() as cur:
+                cur.execute("SELECT status FROM clip_jobs WHERE id = %s", [job])
+                st = (cur.fetchone() or [""])[0]
+            if st != "failed":
+                update(job, status="failed", message="The clip server stopped unexpectedly. Try again.")
+            site("/bridge/clipper/callback", {"job": job, "status": "failed"})
+        except Exception as e:  # noqa: BLE001
+            print("couldn't report failure:", e)
+
+
+if __name__ == "__main__":
+    main()

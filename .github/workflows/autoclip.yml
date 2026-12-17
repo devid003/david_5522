@@ -1,0 +1,52 @@
+# Free auto clipper. The website starts this for one job; nothing runs when nobody is clipping.
+name: autoclip
+run-name: autoclip ${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Clip job id (from the website)"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: autoclip-${{ inputs.job_id }}
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CLIPPER_SECRET: ${{ secrets.CLIPPER_SECRET }}
+      SITE_URL: ${{ secrets.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: clipper
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: clipper/requirements.txt
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install -q -r clipper/requirements.txt
+      - name: Cache speech model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-v1
+      - name: Make clips
+        run: python clipper/worker.py run "${{ inputs.job_id }}"
+      - name: Save clips
+        uses: actions/upload-artifact@v4
+        with:
+          name: clips-${{ inputs.job_id }}
+          path: out/*.mp4
+          retention-days: 7
+          compression-level: 0
+      - name: Done
+        run: python clipper/worker.py finish "${{ inputs.job_id }}"
+      - name: Report failure
+        if: failure()
+        run: python clipper/worker.py fail "${{ inputs.job_id }}"

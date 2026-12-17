@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Auto clipper{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Auto clipper</h1><p>Free clipping like Opus Clip. Three parts work together: this website (Render), the Neon database, and the GitHub Actions worker. The Discord bot DMs members when clips are ready.</p></div></div>
+{% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">Status: {% if ready %}<span style="color:#3ccf7a">Ready</span>{% else %}<span style="color:#ef4b5f">Not ready</span> <span class="muted small">({{ why }})</span>{% endif %}</h2>
+  {% if test %}
+  <p>Neon: {{ '✅' if test.neon[0] else '❌' }} {{ test.neon[1] }}<br>GitHub: {{ '✅' if test.github[0] else '❌' }} {{ test.github[1] }}</p>
+  {% endif %}
+  <form method="post" class="row"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="test"><button class="btn primary">Test connections</button></form>
+</section>
+
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">1. Neon database</h2>
+  <p class="muted small">Make a free project at neon.com, then copy the connection string (starts with postgresql://). {% if neon_env %}Set from the NEON_DATABASE_URL environment variable on Render.{% elif has_neon %}Saved ✅ (paste a new one to change it).{% endif %}</p>
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="neon_url" type="password" placeholder="postgresql://user:password@ep-xxxx.neon.tech/neondb?sslmode=require" style="width:100%" autocomplete="off">
+  <h2 style="margin:18px 0 10px;font-size:16px">2. GitHub token (starts the worker)</h2>
+  <p class="muted small">GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository: only <b>{{ repo }}</b>. Permissions: <b>Actions: Read and write</b>. {% if has_token %}Saved ✅ (paste a new one to change it).{% endif %}</p>
+    <input name="gh_token" type="password" placeholder="github_pat_…" style="width:100%" autocomplete="off">
+    <p class="muted small" style="margin-top:10px">Repository</p><input name="repo" value="{{ repo }}" style="width:100%;max-width:320px">
+    <div style="margin-top:12px"><button class="btn primary">Save</button></div>
+  </form>
+</section>
+
+<section class="panel" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 10px;font-size:16px">3. GitHub secrets (one time)</h2>
+  <p class="muted small">GitHub → your repo → Settings → Secrets and variables → Actions → New repository secret. Add these two. The Neon URL and Gemini key are sent to the worker by this website, so you don't copy them to GitHub.</p>
+  <table style="width:100%;font-size:14px"><tr><td style="padding:6px 0;width:180px"><b>CLIPPER_SECRET</b></td><td><code id="cs" style="word-break:break-all">{{ secret }}</code> <button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('cs').textContent);this.textContent='Copied'">Copy</button></td></tr>
+  <tr><td style="padding:6px 0"><b>SITE_URL</b></td><td><code id="su">{{ site_url }}</code> <button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('su').textContent);this.textContent='Copied'">Copy</button></td></tr></table>
+  <form method="post" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="new_secret"><button class="btn">Make a new secret</button></form>
+</section>
+
+<section class="panel" style="padding:16px">
+  <h2 style="margin:0 0 10px;font-size:16px">Recent jobs</h2>
+  {% for r in rows %}
+  <div style="display:flex;gap:10px;padding:7px 0;border-top:1px solid #ffffff12;font-size:14px;flex-wrap:wrap">
+    <b style="min-width:110px">{{ r.user }}</b><span style="flex:1;min-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.source }}</span>
+    <span class="muted small">{{ r.created }}</span>
+    <span style="font-weight:700;color:{{ '#3ccf7a' if r.status == 'done' else '#ef4b5f' if r.status == 'failed' else '#aab3ff' }}">{{ r.status }}{% if r.status not in ('done','failed') %} {{ r.progress }}%{% endif %}{% if r.status == 'done' %} · {{ r.clips|length }} clips{% endif %}</span>
+    {% if r.status == 'failed' %}<div class="muted small" style="width:100%">{{ r.message }}</div>{% endif %}
+  </div>
+  {% else %}<p class="muted small">No jobs yet.</p>{% endfor %}
+</section>
+{% endblock %}

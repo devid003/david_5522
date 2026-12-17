@@ -1,0 +1,249 @@
+"""Free auto clipper (like Opus Clip), split over three services:
+
+  Render website  - members upload a file or paste a link, see progress, download clips
+  Neon Postgres   - the shared clip_jobs table (website and worker both read/write it)
+  GitHub Actions  - the worker (ffmpeg + Whisper + Gemini) that makes the clips, for free
+  Vercel bot      - DMs the member on Discord when the clips are ready (through bridge.py)
+"""
+import datetime as dt
+import io
+import json
+import logging
+import os
+import secrets
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+
+from sqlalchemy import Column, Integer, String, Text, create_engine, select
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+import apikeys
+import db
+
+log = logging.getLogger("clipper")
+Base = declarative_base()
+SRC_DIR = "/tmp/clipsrc"
+CACHE_DIR = "/tmp/clipcache"
+DAILY = 3
+MAX_UPLOAD = 1024 * 1024 * 1024
+WORKFLOW = "autoclip.yml"
+
+
+class ClipJob(Base):
+    __tablename__ = "clip_jobs"
+    id = Column(String(32), primary_key=True)
+    username = Column(String(64), index=True)
+    discord_id = Column(String(24), default="")
+    source_type = Column(String(10))          # upload | link
+    source_url = Column(Text, default="")
+    filename = Column(String(200), default="")
+    options = Column(Text, default="{}")
+    status = Column(String(20), default="queued", index=True)
+    progress = Column(Integer, default=0)
+    message = Column(Text, default="")
+    clips = Column(Text, default="[]")
+    run_id = Column(String(30), default="")
+    source_seconds = Column(Integer, default=0)
+    language = Column(String(10), default="")
+    created_at = Column(String(20))
+    updated_at = Column(String(20))
+
+
+# ---------- settings ----------
+def neon_url() -> str:
+    u = os.getenv("NEON_DATABASE_URL") or db.get_setting("clip_neon_url", "")
+    if u.startswith("postgres://"):
+        u = "postgresql://" + u[len("postgres://"):]
+    return u
+
+
+def gh_token() -> str:
+    return os.getenv("CLIPPER_GITHUB_TOKEN") or db.get_setting("clip_gh_token", "")
+
+
+def gh_repo() -> str:
+    return db.get_setting("clip_gh_repo", "") or "devid003/david_5522"
+
+
+def secret() -> str:
+    s = db.get_setting("clip_secret", "")
+    if len(s) < 32:
+        s = secrets.token_urlsafe(32)
+        db.set_setting("clip_secret", s)
+    return s
+
+
+def ready() -> tuple[bool, str]:
+    if not neon_url():
+        return False, "Neon database URL not set"
+    if not gh_token():
+        return False, "GitHub token not set"
+    if not apikeys.get("gemini"):
+        return False, "Gemini key not set"
+    return True, ""
+
+
+# ---------- Neon ----------
+_ENG = {"url": None, "eng": None, "S": None}
+
+
+def _session():
+    url = neon_url()
+    if not url:
+        raise RuntimeError("Neon database URL not set")
+    if _ENG["url"] != url:
+        eng = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_recycle=240,
+                            connect_args={"sslmode": "require"} if url.startswith("postgresql") and "sslmode" not in url else {})
+        Base.metadata.create_all(eng)
+        _ENG.update(url=url, eng=eng, S=sessionmaker(eng, expire_on_commit=False))
+    return _ENG["S"]
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def test_neon() -> tuple[bool, str]:
+    try:
+        S = _session()
+        with S() as s:
+            n = len(list(s.scalars(select(ClipJob.id).limit(1))))
+        return True, f"Connected (table ready{', has jobs' if n else ''})"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {str(e)[:200]}"
+
+
+def create_job(user, discord_id, kind, url, filename, opts) -> str:
+    jid = uuid.uuid4().hex[:16]
+    S = _session()
+    with S.begin() as s:
+        s.add(ClipJob(id=jid, username=user, discord_id=str(discord_id or ""), source_type=kind, source_url=url or "",
+                      filename=(filename or "")[:200], options=json.dumps(opts), status="queued", progress=1,
+                      message="Waiting for the clip server…", created_at=_now(), updated_at=_now()))
+    return jid
+
+
+def get(jid):
+    with _session()() as s:
+        return s.get(ClipJob, jid)
+
+
+def set_status(jid, **f):
+    f["updated_at"] = _now()
+    with _session().begin() as s:
+        j = s.get(ClipJob, jid)
+        if j:
+            for k, v in f.items():
+                setattr(j, k, v)
+
+
+def jobs_of(user, limit=20):
+    with _session()() as s:
+        return list(s.scalars(select(ClipJob).where(ClipJob.username == user).order_by(ClipJob.created_at.desc()).limit(limit)))
+
+
+def used_today(user) -> int:
+    day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    with _session()() as s:
+        return len([j for j in s.scalars(select(ClipJob).where(ClipJob.username == user))
+                    if (j.created_at or "").startswith(day) and j.status != "failed"])
+
+
+def recent(limit=40):
+    with _session()() as s:
+        return list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit)))
+
+
+def as_dict(j) -> dict:
+    stuck = j.status not in ("done", "failed") and j.updated_at and \
+        (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(j.updated_at, "%Y-%m-%d %H:%M:%S")
+         .replace(tzinfo=dt.timezone.utc)).total_seconds() > (1200 if j.status == "queued" else 3600)
+    try:
+        clips = json.loads(j.clips or "[]")
+    except ValueError:
+        clips = []
+    return {"id": j.id, "status": "failed" if stuck else j.status, "progress": j.progress or 0,
+            "message": "The clip server didn't answer. Try again." if stuck else (j.message or ""),
+            "clips": clips, "source": j.filename or j.source_url, "created": j.created_at,
+            "seconds": j.source_seconds or 0}
+
+
+# ---------- GitHub ----------
+def _gh(method, path, body=None, raw=False, timeout=60):
+    req = urllib.request.Request("https://api.github.com" + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                                          "User-Agent": "dabid-clipper"})
+    req.add_unredirected_header("Authorization", "Bearer " + gh_token())   # not sent on to the file host
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read()
+    return data if raw else (json.loads(data) if data else {})
+
+
+def start_worker(jid) -> tuple[bool, str]:
+    try:
+        _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches",
+            {"ref": "main", "inputs": {"job_id": jid}})
+        return True, ""
+    except urllib.error.HTTPError as e:
+        detail = e.read(300).decode("utf-8", "replace")
+        log.warning("dispatch failed %s %s", e.code, detail)
+        return False, {401: "GitHub token is wrong or expired.", 403: "GitHub token can't run Actions (needs Actions: write).",
+                       404: "Workflow not found (is .github/workflows/autoclip.yml on main?)",
+                       422: "GitHub refused the job: " + detail[:120]}.get(e.code, f"GitHub error {e.code}")
+    except Exception as e:  # noqa: BLE001
+        return False, f"Couldn't reach GitHub ({type(e).__name__})"
+
+
+def test_github() -> tuple[bool, str]:
+    try:
+        w = _gh("GET", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}")
+        return True, f"Workflow found ({w.get('state', '?')})"
+    except urllib.error.HTTPError as e:
+        return False, {401: "Token is wrong or expired", 404: "Workflow not on main yet, or the token can't see the repo"}.get(e.code, f"GitHub error {e.code}")
+    except Exception as e:  # noqa: BLE001
+        return False, type(e).__name__
+
+
+def clip_file(jid, name) -> bytes | None:
+    """One clip from the job's GitHub artifact (the zip is cached on disk for a while)."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = os.path.join(CACHE_DIR, jid + ".zip")
+    if not os.path.exists(path):
+        arts = _gh("GET", f"/repos/{gh_repo()}/actions/artifacts?name=clips-{jid}&per_page=5").get("artifacts", [])
+        arts = [a for a in arts if not a.get("expired")]
+        if not arts:
+            return None
+        data = _gh("GET", f"/repos/{gh_repo()}/actions/artifacts/{arts[0]['id']}/zip", raw=True, timeout=600)
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+        _trim_cache()
+    with zipfile.ZipFile(path) as z:
+        if name not in z.namelist():
+            return None
+        return z.read(name)
+
+
+def _trim_cache(max_bytes=1500 * 1024 * 1024):
+    files = sorted((os.path.join(CACHE_DIR, f) for f in os.listdir(CACHE_DIR)), key=os.path.getmtime)
+    total = sum(os.path.getsize(f) for f in files)
+    while files and total > max_bytes:
+        f = files.pop(0)
+        total -= os.path.getsize(f)
+        os.remove(f)
+
+
+def src_path(jid) -> str:
+    os.makedirs(SRC_DIR, exist_ok=True)
+    return os.path.join(SRC_DIR, jid + ".video")
+
+
+def drop_src(jid):
+    try:
+        os.remove(src_path(jid))
+    except OSError:
+        pass
