@@ -390,9 +390,16 @@ def _http_json(url: str, data: dict | None = None, headers: dict | None = None) 
 
 def exchange_code(code: str, site_url: str) -> dict:
     """Trade the OAuth code for the Discord user. Returns {id, name, avatar, token}."""
-    tok = _http_json(DISCORD_API + "/oauth2/token", data={
-        "client_id": client_id(), "client_secret": client_secret(), "grant_type": "authorization_code",
-        "code": code, "redirect_uri": redirect_uri(site_url)})
+    try:
+        tok = _http_json(DISCORD_API + "/oauth2/token", data={
+            "client_id": client_id(), "client_secret": client_secret(), "grant_type": "authorization_code",
+            "code": code, "redirect_uri": redirect_uri(site_url)})
+    except RuntimeError as e:
+        if "401" in str(e):
+            log.warning("Gateway: Discord rejected the Client ID / Client Secret (401)")
+            raise RuntimeError("the website's Discord settings are wrong (Client ID or Client Secret). "
+                               "Please tell the owner.")
+        raise
     access = tok.get("access_token")
     if not access:
         raise RuntimeError("Discord did not return a login token.")
