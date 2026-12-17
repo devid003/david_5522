@@ -5840,6 +5840,8 @@ async def gateway_admin_hwban(request):
     for n in nets:
         await run(gateway.ban_device, n["device_hash"], n["ip"], b.username, int(b.discord_user_id or 0),
                   n["device"] or "Known network", "Hardware ban: " + (b.reason or "banned by the owner"))
+    if b.discord_user_id and int(b.discord_user_id) not in OWNER_IDS and await run(bridge.ready):
+        _bg(bridge.kick, int(b.discord_user_id), "Hardware ban")
     flash(request, f"🚫 Hardware ban: {len(nets)} device(s) / network(s) of {b.discord_name or b.username} banned.")
     return redirect("/gateway-admin?s=banned")
 
@@ -6654,6 +6656,9 @@ async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = 
     if uid:
         targets.add(uid)
     if await run(bridge.ready):
+        for t in targets:
+            if t not in OWNER_IDS:
+                _bg(bridge.kick, t, "Hardware ban: " + reason[:300])      # out of the Discord server too
         for t in targets:
             _bg(bridge.dm, t, "🚫 You are banned from the website",
                 (f"You are banned because of your server tag **{tag}**. Your hardware device and network are banned."
