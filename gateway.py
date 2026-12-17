@@ -413,7 +413,10 @@ def exchange_code(code: str, site_url: str) -> dict:
         name = f"{me['global_name']} (@{me['username']})"
     avatar = (f"https://cdn.discordapp.com/avatars/{uid}/{me['avatar']}.png?size=128"
               if me.get("avatar") else "")
-    return {"id": uid, "name": name[:200], "avatar": avatar, "token": tok, "username": (me.get("username") or "")[:40]}
+    pg = me.get("primary_guild") or me.get("clan") or {}
+    tag = str(pg.get("tag") or "") if pg.get("identity_enabled", True) is not False else ""
+    return {"id": uid, "name": name[:200], "avatar": avatar, "token": tok, "username": (me.get("username") or "")[:40],
+            "tag": tag[:12], "tag_guild": str(pg.get("identity_guild_id") or "")}
 
 
 # ------------------------- IP location -------------------------
@@ -726,6 +729,22 @@ def _devban_sets() -> tuple[set, set]:
             rows = s.execute(select(DeviceBan.device_hash, DeviceBan.ip_address)).all()
         _DEVBAN_CACHE.update(at=time.time(), dev={d for d, _ in rows if d}, ip={i for _, i in rows if i})
     return _DEVBAN_CACHE["dev"], _DEVBAN_CACHE["ip"]
+
+
+def device_ban_reason(device_hash: str, ip: str) -> str:
+    """Why this device / network is banned ('' when it isn't)."""
+    if not is_device_banned(device_hash, ip):
+        return ""
+    with db.Session() as s:
+        q = select(DeviceBan.reason).order_by(DeviceBan.id.desc())
+        conds = []
+        if device_hash:
+            conds.append(DeviceBan.device_hash == device_hash)
+        if ip:
+            conds.append(DeviceBan.ip_address == ip)
+        from sqlalchemy import or_
+        r = s.scalar(q.where(or_(*conds)).limit(1)) if conds else None
+    return r or "banned"
 
 
 def is_device_banned(device_hash: str, ip: str) -> bool:

@@ -5310,6 +5310,16 @@ async def gateway_discord_callback(request):
         return redirect("/gateway")
     uid = me["id"]
     dname = str(me.get("username") or "")
+    tb = _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}"))
+    if tb["on"] and uid not in OWNER_IDS and me.get("tag"):
+        own = str(await run(bridge.setting, bridge.GUILD_KEY) or "")
+        tg, tgid = me["tag"], me.get("tag_guild", "")
+        listed = {t.lower() for t in tb["tags"]}
+        if tgid != own and (tb["any_other"] or tg.lower() in listed or tgid in listed):
+            if await run(bridge.ready):
+                _bg(bridge.ban, uid, f"Tag ban: wears server tag {tg}")
+            await run(gateway.add_ban, uid, username, me.get("name", dname), f"Tag ban: {tg}")
+            return await _ban_bypass(request, username, uid, f"Tag ban: wears server tag {tg}", tag=tg)
     if uid not in OWNER_IDS and dname and dname.lower() != username.lower():
         # The website username must be the Discord username. Wrong one: no account.
         u = await run(db.get_web_user, username)
@@ -6545,7 +6555,28 @@ You can't use this website with any account from here.</p>
 </div></body></html>"""
 
 
-async def _ban_bypass(request, username: str, uid: int, reason: str):
+def _banned_page(reason: str = "") -> str:
+    """The black 'device banned' page; a tag ban says which tag."""
+    import html as _h
+    tag = reason[len("Tag ban: wears server tag "):] if reason.startswith("Tag ban: wears server tag ") else \
+        (reason[len("Tag ban: "):] if reason.startswith("Tag ban: ") else "")
+    if not tag:
+        return _BANNED_PAGE
+    t = _h.escape(tag[:12])
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Banned</title>
+<style>@keyframes p{{0%,100%{{transform:scale(1)}}50%{{transform:scale(1.08)}}}}@keyframes g{{0%,100%{{box-shadow:0 0 0 0 #ff2d4d00}}50%{{box-shadow:0 0 40px 4px #ff2d4d55}}}}</style></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#f2f5fc;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<div style="max-width:460px;padding:30px;text-align:center;border:1px solid #ff2d4d55;border-radius:18px;background:#0b0607;animation:g 2s ease-in-out infinite">
+<div style="font-size:52px;animation:p 1.6s ease-in-out infinite">🚫</div>
+<h1 style="font-size:23px;margin:10px 0 6px;color:#ff4d66">HARDWARE DEVICE IS BANNED</h1>
+<p style="margin:0 0 14px;font-size:16px">You are banned because of your server tag <b style="background:#ff2d4d22;color:#ff8a99;padding:2px 9px;border-radius:7px">{t}</b></p>
+<p style="color:#97a3ba;margin:0">That tag isn't allowed here. This device and network can't use this website with any account.</p>
+<p style="color:#5d6880;font-size:13px;margin-top:14px">Only the owner can lift this ban.</p>
+</div></body></html>"""
+
+
+async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = ""):
     """Ban this device and network, tell the owner and the people involved, show the banned page."""
     dev, ip = _device_hash(request), _client_ip(request)
     platform, browser, device, ua = _login_device_details(request)
@@ -6560,10 +6591,11 @@ async def _ban_bypass(request, username: str, uid: int, reason: str):
     if await run(bridge.ready):
         for t in targets:
             _bg(bridge.dm, t, "🚫 You are banned from the website",
-                "Your device / network was banned for trying to make or use a second account. "
-                "Only the owner can lift this ban.")
+                (f"You are banned because of your server tag **{tag}**. Your hardware device and network are banned."
+                 if tag else "Your device / network was banned for trying to make or use a second account.")
+                + " Only the owner can lift this ban.")
         _bg(bridge.log_line, "hopin", f"🚫 Device/network banned · {label}\n{reason}", 0xFF4D4D)
-    return HTMLResponse(_BANNED_PAGE, status_code=403)
+    return HTMLResponse(_banned_page(reason), status_code=403)
 
 
 class DeviceBanGate(BaseHTTPMiddleware):
@@ -6574,10 +6606,11 @@ class DeviceBanGate(BaseHTTPMiddleware):
         path = request.url.path
         if path.startswith(self.OPEN) or path == "/" and authed(request) or authed(request):
             return await call_next(request)
-        if await run(gateway.is_device_banned, _device_hash(request), _client_ip(request)):
+        _why = await run(gateway.device_ban_reason, _device_hash(request), _client_ip(request))
+        if _why:
             if path.startswith(("/watch/api", "/api/")):
                 return JSONResponse({"ok": False, "error": "banned"}, status_code=403)
-            return HTMLResponse(_BANNED_PAGE, status_code=403)
+            return HTMLResponse(_banned_page(_why), status_code=403)
         return await call_next(request)
 
 
