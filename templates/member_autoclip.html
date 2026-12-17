@@ -111,6 +111,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s" style="margin-top:6px">YouTube sometimes blocks the clip server. If a link fails, download the video and upload the file.</div></div>
 
     <div class="opts">
+      <label>Style<select id="style"><option value="normal">Normal clip</option><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
+      <label id="verbox" style="display:none">Versions<select id="versions"><option>1</option><option selected>3</option><option>5</option></select></label>
       <label>Clips<select id="count">{% for n in [3,5,8,10,15] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
       <label>Length<select id="len"><option value="15-30">15-30 s</option><option value="20-60" selected>20-60 s</option><option value="30-90">30-90 s</option><option value="60-180">1-3 min</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
@@ -118,6 +120,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label class="chk"><input type="checkbox" id="caps" checked> Auto captions</label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option><option value="white">White</option><option value="green">Green</option></select></label>
     </div>
+    <div class="s" id="styleinfo" style="margin-top:8px"></div>
     <textarea id="notes" class="inp" rows="2" maxlength="800" placeholder="Optional: tell the AI what to look for (e.g. funny parts only, money tips, skip the intro)"></textarea>
     <div style="margin-top:14px"><button class="btnp" id="go" {{ 'disabled' if not can }}>Make clips</button></div>
     <div class="vbar" id="bar"><i id="barFill"></i></div>
@@ -167,6 +170,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   var can={{ 'true' if can else 'false' }};
   document.querySelectorAll('.t2').forEach(function(b){ b.onclick=function(){ document.querySelectorAll('.t2').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); mode=b.dataset.m;
     document.getElementById('m-file').hidden=mode!=='file'; document.getElementById('m-link').hidden=mode!=='link'; }; });
+  function styleUI(){ var st=document.getElementById('style').value; document.getElementById('verbox').style.display=st==='normal'?'none':'';
+    document.getElementById('styleinfo').textContent={normal:'',whop:'Whop / Content Rewards format: hook box on top, blurred background, word-by-word captions, quiet music. Each version looks different so posts are not duplicates.',meme:'Meme edit: zoom punches and shakes on the punchlines, meme sound effects, emoji pops, word-by-word captions, progress bar and hype music. Every version is a different mix.'}[st]; }
+  document.getElementById('style').addEventListener('change',styleUI);
   document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; };
   function pick(x){ if(!x)return; err.textContent=''; if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
     file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; }
@@ -186,6 +192,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
     fd.append('notes',document.getElementById('notes').value);
+    fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
     var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
     x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
@@ -227,7 +234,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span></div>';
         if(!done) h+='<div class="vbar" style="display:block"><i style="width:'+(failed?100:j.progress)+'%;'+(failed?'background:#ef4b5f':'')+'"></i></div><div class="s" style="margin-top:6px">'+esc(j.message)+'</div>';
         if(done){ h+='<div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
-          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls"><a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 7 days.</div>'; }
+          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 7 days.</div>'; }
         return h+'</div>'; }).join('');
       SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);
@@ -248,9 +255,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   try{ var f0=JSON.parse(localStorage.getItem('ac_feed')||'null'); if(f0) drawFeed(f0); }catch(e){}
   feed(); setInterval(feed,5000);
   // remember the settings and notes
-  var KEEP=['count','len','lang','crop','caps','cstyle','notes'];
+  var KEEP=['style','versions','count','len','lang','crop','caps','cstyle','notes'];
   try{ var sv=JSON.parse(localStorage.getItem('ac_opts')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
+  styleUI();
   KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
     var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts',JSON.stringify(o)); }catch(e){} }); });
 })();

@@ -38,6 +38,13 @@ CFG = {}
 JOB = {"id": ""}
 
 
+def fetch(path, out):
+    req = urllib.request.Request(SITE + path, headers={"User-Agent": "autoclip-worker"})
+    req.add_unredirected_header("Authorization", "Bearer " + SECRET)   # not sent on to the file host
+    with urllib.request.urlopen(req, timeout=120) as r, open(out, "wb") as f:
+        f.write(r.read())
+
+
 def config():
     if not CFG:
         CFG.update(site("/bridge/clipper/config?job=" + JOB["id"]))
@@ -186,15 +193,25 @@ def pick(segs, total, opts):
 Each clip must be {lo}-{hi} seconds, start at the beginning of a sentence with a strong hook, end on a complete
 thought, and make sense on its own. Clips must not overlap. Rank by how likely they are to go viral.
 {('Extra instructions from the member (follow them): ' + opts['notes']) if opts.get('notes') else ''}
+{{STYLE_RULES}}
 Return ONLY JSON: {{"clips": [{{"start": seconds, "end": seconds, "title": "short catchy title",
 "hook": "the first line that grabs attention", "score": 0-100, "reason": "why it works",
 "description": "a ready-to-post caption, 1-3 short sentences, with a call to action",
-"hashtags": ["5-8 relevant hashtags without spaces, each starting with #"]}}]}}
+"hashtags": ["5-8 relevant hashtags without spaces, each starting with #"]{{EXTRA_KEYS}}}}]}}
 Titles must be short, curiosity-driven and clickable (like the best Opus Clip titles), no clickbait lies.
 Write titles and descriptions in the same language as the transcript.
 
 TRANSCRIPT:
 {lines}"""
+    style = opts.get("style", "normal")
+    rules = {"whop": "This is for Whop / Content Rewards clipping: strong hook in the first 2 seconds, one clear moment per clip, "
+                     "keep the speaker's words intact.",
+             "meme": "This is a YouTube-automation MEME edit: pick the funniest, most chaotic or awkward moments and mark the "
+                     "exact punchline seconds for sound effects and zooms."}.get(style, "")
+    extra = (',\n"hook_text": "3-7 word hook shown on screen, ALL CAPS",'
+             '\n"beats": [{"t": absolute seconds of a punchline or reaction, "emoji": "one emoji like 😂 💀 😳 🔥", '
+             '"sfx": "boom|laugh|bruh|whoosh|ding|airhorn|wrong|wow"}] (2-5 beats)') if style != "normal" else ""
+    prompt = prompt.replace("{STYLE_RULES}", rules).replace("{EXTRA_KEYS}", extra)
     try:
         clips = ask_gemini(prompt).get("clips", [])
     except Exception as e:  # noqa: BLE001
@@ -215,7 +232,9 @@ TRANSCRIPT:
                      "hook": str(c.get("hook") or "")[:200], "score": int(c.get("score") or 0),
                      "reason": str(c.get("reason") or "")[:300],
                      "description": str(c.get("description") or "")[:600],
-                     "hashtags": [("#" + str(h).lstrip("#").replace(" ", ""))[:40] for h in (c.get("hashtags") or [])][:10]})
+                     "hashtags": [("#" + str(h).lstrip("#").replace(" ", ""))[:40] for h in (c.get("hashtags") or [])][:10],
+                     "hook_text": str(c.get("hook_text") or "")[:80],
+                     "beats": [bt for bt in (c.get("beats") or []) if isinstance(bt, dict) and str(bt.get("t", "")).replace(".", "", 1).isdigit()][:6]})
     if not good:          # no AI: the most talkative windows
         win = (lo + hi) / 2
         cands = []
@@ -298,9 +317,29 @@ def run(job):
     if not clips:
         raise RuntimeError("No good moments were found in that video.")
     done = []
+    style = opts.get("style", "normal")
+    versions = max(1, min(5, int(opts.get("versions") or 1)))
+    if style != "normal":
+        import styles
+        styles.library(site, fetch)
     for i, c in enumerate(clips, 1):
-        update(job, status="cutting", progress=60 + int(35 * (i - 1) / len(clips)), message=f"Making clip {i} of {len(clips)}…")
-        c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
+        update(job, status="cutting", progress=60 + int(35 * (i - 1) / len(clips)),
+               message=f"Editing clip {i} of {len(clips)}" + (f" ({versions} versions)…" if style != "normal" else "…"))
+        if style == "normal":
+            c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
+        else:
+            c["versions"] = []
+            for v in range(1, versions + 1):
+                name = f"clip_{i:02d}_v{v}.mp4"
+                try:
+                    styles.render(src, c, segs, opts, sw, sh_, os.path.join(OUT, name), v, seed=hash((job, i, v)) & 0xFFFFFFF)
+                    c["versions"].append(name)
+                except Exception as e:  # noqa: BLE001
+                    print(f"version {v} of clip {i} failed:", str(e)[-400:])
+            if not c["versions"]:
+                c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)   # styled edit failed: plain clip instead
+            else:
+                c["file"], c["raw"] = c["versions"][0], ""
         c["dur"] = round(c["end"] - c["start"], 1)
         done.append(c)
     update(job, status="uploading", progress=97, message="Saving your clips…", clips=done,

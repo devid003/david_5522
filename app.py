@@ -6364,6 +6364,27 @@ async def clipper_config(request):
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
+async def clipper_sfx_list(request):
+    """The SFX library for the clip worker: [{id, category, title}] (meme sounds and background music)."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    rows = await run(sfx.search, "", "", "new", 400)
+    return JSONResponse({"sounds": [{"id": r.id, "category": r.category, "title": r.title, "tags": r.tags} for r in rows]})
+
+
+async def clipper_sfx_file(request):
+    if not await run(_clip_ok, request):
+        return Response("unauthorized", status_code=401)
+    s = await run(sfx.get, int(request.path_params.get("sid") or 0))
+    if s is None:
+        return Response("gone", status_code=404)
+    if s.in_bucket:
+        return RedirectResponse(await run(sfx.url, s, False), status_code=302)
+    from starlette.responses import FileResponse as _FR
+    p = filehub.LOCAL_DIR / s.storage_key
+    return _FR(p, media_type=sfx.media_type(s.filename)) if p.is_file() else Response("missing", status_code=404)
+
+
 async def clipper_src(request):
     if not await run(_clip_ok, request):
         return Response("unauthorized", status_code=401)
@@ -6452,7 +6473,9 @@ async def member_autoclip_start(request):
     opts = {"count": num("count", 5, 1, 15), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
-            "notes": str(form.get("notes", ""))[:800]}
+            "notes": str(form.get("notes", ""))[:800],
+            "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",
+            "versions": num("versions", 1, 1, 5)}
     if opts["max_len"] < opts["min_len"] + 5:
         opts["max_len"] = opts["min_len"] + 5
     link = str(form.get("link", "")).strip()
@@ -6506,7 +6529,7 @@ async def member_autoclip_clip(request):
     if not ok:
         return redirect("/members/login")
     jid, name = request.path_params["jid"], request.path_params["name"]
-    if not re.match(r"^clip_\d{2}(_raw)?\.mp4$", name):
+    if not re.match(r"^clip_\d{2}(_raw|_v\d)?\.mp4$", name):
         return Response("Not found", status_code=404)
     j = await run(autoclipper.get, jid)
     if not j or j.username != request.session.get("member", "") or j.status != "done":
@@ -7091,6 +7114,8 @@ app = Starlette(
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/src/{jid}", clipper_src),
+        Route("/bridge/clipper/sfx", clipper_sfx_list),
+        Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),
         Route("/databases", databases_page),
         Route("/databases", databases_save, methods=["POST"]),
