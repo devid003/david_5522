@@ -549,6 +549,7 @@ body.v-clip .ac-progress-fill{background:linear-gradient(90deg,#735cff,#b18aff)}
 @media(max-width:600px){body.v-clip .ac-wrap{margin:16px 12px;padding:18px}.ac-owner{margin:20px 12px 0}}
 
 .ac-preview{display:block;width:100%;max-width:360px;max-height:520px;object-fit:contain;background:#05070b;border:1px solid var(--line);border-radius:12px;margin:12px 0}
+html,body{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 </style>
 <link rel="stylesheet" href="/static/ui-refresh.css?v=7">
 
@@ -705,7 +706,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   <a class="vt" href="/watch/sfx" style="text-decoration:none"><span aria-hidden="true">🔊</span> SFX library</a>
   <a class="vt" href="/watch/clips" style="text-decoration:none"><span aria-hidden="true">🎬</span> Raw clips</a>
   <a class="vt" href="/watch/upload-times" style="text-decoration:none"><span aria-hidden="true">⏰</span> Upload times + USD/PHP</a>
-  <a class="vt" href="/watch/raw-clips-skill" style="text-decoration:none"><span aria-hidden="true">🧩</span> Raw clips → Claude skill</a>
+  <a class="vt" href="/watch/raw-clips-skill" style="text-decoration:none"><span aria-hidden="true">🧩</span> Video → Claude skill</a>
   <button class="vt resources-tab" type="button" id="res-open" aria-haspopup="dialog" aria-controls="drawer">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>
     Resources<span class="new" id="res-new" hidden></span>

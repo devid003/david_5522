@@ -36,6 +36,7 @@ import gateway  # noqa: E402  (website gateway: account + Discord link + owner a
 import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
+import videoskill  # noqa: E402  (raw video -> Claude skill)
 import filehub  # noqa: E402  (file uploads: dashboard upload, Discord post, member downloads)
 import sfx  # noqa: E402  (SFX library: searchable sound effects and background music)
 import clipfinder  # noqa: E402  (auto clip finder: YouTube search topics saved to the database)
@@ -5712,6 +5713,7 @@ async def member_skill_page(request):
     resp = templates.TemplateResponse(request=request, name="member_skill.html", context={
         "username": username, "has_access": has, "csrf": csrf_token(request),
         "has_key": bool(await run(db.get_setting, f"skillkey_of:{username}", "")),
+        "ready": await run(prompt_creator.ready), "left": max(0, videoskill.DAILY - await run(videoskill.used_today, username)),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -5730,6 +5732,35 @@ async def member_skill_download(request):
         z.write(path, "raw-clips/SKILL.md")
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="raw-clips.skill"', "Cache-Control": "no-store"})
+
+
+async def member_skill_create(request):
+    """Upload a video (up to 1 GB) -> a Claude skill made from its style."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    try:
+        form = await request.form(max_files=1, max_fields=4)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."})
+    up = form.get("video")
+    if up is None or not hasattr(up, "file"):
+        return JSONResponse({"ok": False, "message": "Choose a video first."})
+    size = int(getattr(up, "size", 0) or 0)
+    if not size:
+        up.file.seek(0, 2)
+        size = up.file.tell()
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    res = await run(videoskill.create, user, up.file, size, up.content_type or "", up.filename or "", is_owner)
+    await _gen_log("video-skill", user, "gemini", up.filename or "", res.get("ok", False),
+                   res.get("title", "") if res.get("ok") else res.get("message", ""))
+    return JSONResponse(res, headers={"Cache-Control": "no-store"})
 
 @asynccontextmanager
 async def lifespan(app):
@@ -5918,6 +5949,7 @@ app = Starlette(
         Route("/watch/upload-times", member_times_page),
         Route("/watch/raw-clips-skill", member_skill_page),
         Route("/watch/raw-clips-skill/download", member_skill_download),
+        Route("/watch/raw-clips-skill/create", member_skill_create, methods=["POST"]),
         Route("/a/{token}", activity_page),
         Route("/a/{token}/data", activity_data),
         Route("/watch/clips/skill-key", member_clip_skill_key, methods=["POST"]),

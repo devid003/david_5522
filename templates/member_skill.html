@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0d14"><title>Raw clips in Claude · {{ public_name }}</title>
+<meta name="theme-color" content="#0b0d14"><title>Video → Claude skill · {{ public_name }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -55,6 +55,17 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .now{position:absolute;top:-2px;bottom:-2px;width:2px;background:#f47742}
 .bands{color:var(--muted);font-size:12px;margin-top:6px}
 .hours{display:flex;justify-content:space-between;color:#5d6880;font-size:11px;margin-top:3px}
+html,body{scrollbar-width:none;-ms-overflow-style:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0}
+.drop{border:2px dashed #34406a;border-radius:16px;padding:26px;text-align:center;background:#0f1422;cursor:pointer}
+.drop.on{border-color:#7785ff;background:#141a2e}
+.bar{height:10px;border-radius:99px;background:#0b101b;border:1px solid #1e2639;overflow:hidden;margin-top:12px;display:none}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5865f2,#3ccf7a);transition:width .2s}
+.btnp{display:inline-block;background:#5865f2;color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:700;border:0;font:inherit;font-weight:700;cursor:pointer}
+.btnp[disabled]{opacity:.5;cursor:default}
+.btn2{display:inline-block;background:#2a3350;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700}
+pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-radius:12px;padding:14px;max-height:420px;overflow:auto;font-size:12.5px;color:#cdd5e6}
+.msg{margin-top:12px;color:#ff9a9a}
 </style>
 </head>
 <body>
@@ -63,24 +74,74 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
   <div class="topright"><span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
-  <div class="eyebrow">Raw clips in Claude</div>
-  <h1>Raw clips → Claude skill</h1>
-  <p class="lead">Add the Raw clips skill to Claude, then just ask: <i>"find me short cat clips"</i>, <i>"take number 2"</i>, <i>"show my clips"</i>. Claude searches, takes and lists clips for your account.</p>
-  {% if not has_access %}
-  <div class="fxcard" style="margin:22px 0">You need Raw clips access first. <a href="/watch/clips" style="color:#aab4ff">Open Raw clips</a> and unlock it with your key.</div>
-  {% endif %}
-  <div class="fx" style="flex-direction:column;align-items:stretch;max-width:720px">
-    <div class="fxcard"><div class="k">Step 1</div><div class="v" style="font-size:20px">Download the skill</div>
-      <div class="s" style="margin:8px 0 12px">A small file called <b>raw-clips.skill</b>.</div>
-      <a href="/watch/raw-clips-skill/download" style="display:inline-block;background:#5865f2;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700">⬇ Download raw-clips.skill</a></div>
-    <div class="fxcard"><div class="k">Step 2</div><div class="v" style="font-size:20px">Add it to Claude</div>
-      <div class="s" style="margin-top:8px">In Claude, open <b>Settings</b>, find <b>Skills</b> and upload the file. (Your Claude plan must allow skills.)</div></div>
-    <div class="fxcard"><div class="k">Step 3</div><div class="v" style="font-size:20px">Get your Claude key</div>
-      <div class="s" style="margin:8px 0 12px">{% if has_key %}You already made a key. Making a new one stops the old one.{% else %}Claude asks for this key the first time. It only works for your account.{% endif %}</div>
-      {% if has_access %}<a href="/watch/clips#skill" style="display:inline-block;background:#2a3350;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700">🔑 Make my Claude key</a>{% endif %}</div>
-    <div class="fxcard"><div class="k">Step 4</div><div class="v" style="font-size:20px">Ask Claude</div>
-      <div class="s" style="margin-top:8px">Try: <i>"Find me raw clips about cats"</i> → paste your key when asked → <i>"Take number 1"</i>. Taking a clip is permanent and counts toward your daily limit.</div></div>
+  <div class="eyebrow">Video → Claude skill</div>
+  <h1>Turn a video into a Claude skill</h1>
+  <p class="lead">Upload a video (up to 1 GB). The website studies its style and makes a <b>.skill</b> file you can add to your own Claude. Then ask Claude for new videos, shot lists, prompts and captions in that exact style. No subscription needed — once you download it, it's yours. You can make {{ left }} more today.</p>
+
+  {% if not ready %}<div class="fxcard" style="margin:20px 0">The video tools aren't set up yet. Please tell the owner.</div>{% endif %}
+
+  <div class="fxcard" style="margin:22px 0;max-width:760px">
+    <label class="drop" id="drop" for="vid">
+      <div style="font-size:30px">🎬</div>
+      <div style="font-weight:700;margin-top:6px" id="dropText">Tap to choose a video</div>
+      <div class="s">MP4, MOV or WEBM · up to 1 GB</div>
+    </label>
+    <input type="file" id="vid" accept="video/mp4,video/quicktime,video/webm,video/*" hidden>
+    <div style="margin-top:14px"><button class="btnp" id="go" disabled>Make my skill</button></div>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+    <div class="s" id="status" style="margin-top:8px"></div>
+    <div class="msg" id="err"></div>
+  </div>
+
+  <div id="result" class="fxcard" style="display:none;max-width:760px;margin-bottom:22px">
+    <div class="k">Your skill is ready</div>
+    <div class="v" style="font-size:22px" id="rTitle"></div>
+    <div style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btnp" id="dl" download>⬇ Download .skill</a>
+      <button class="btn2" id="copy" type="button" style="border:0;cursor:pointer;font:inherit;font-weight:700">Copy SKILL.md</button>
+    </div>
+    <div class="s" style="margin-bottom:10px">Add it to Claude: open <b>Settings</b>, find <b>Skills</b>, and upload the file. (Your Claude plan must allow skills.) Then ask: <i>"Make me a new video idea in this style about …"</i></div>
+    <pre class="md" id="md"></pre>
+  </div>
+
+  <h2 class="sec">Also: Raw clips in Claude</h2>
+  <div class="fx" style="flex-direction:column;align-items:stretch;max-width:760px">
+    <div class="fxcard"><div class="s" style="margin-bottom:10px">Let Claude search and take free raw clips for you. {% if not has_access %}You need Raw clips access first.{% endif %}</div>
+      <a class="btn2" href="/watch/raw-clips-skill/download">⬇ raw-clips.skill</a>
+      {% if has_access %}<a class="btn2" href="/watch/clips#skill">🔑 {{ 'New' if has_key else 'Make my' }} Claude key</a>{% endif %}
+    </div>
   </div>
 </main>
+<script>
+(function(){
+  var f=document.getElementById('vid'), go=document.getElementById('go'), drop=document.getElementById('drop');
+  var bar=document.getElementById('bar'), fill=document.getElementById('barFill'), st=document.getElementById('status'), err=document.getElementById('err');
+  var file=null;
+  function pick(x){ if(!x)return; err.textContent='';
+    if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
+    file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; go.disabled={{ 'true' if not ready or not left else 'false' }}; }
+  f.onchange=function(){ pick(f.files[0]); };
+  ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
+  ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
+  drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
+  go.onclick=function(){
+    if(!file)return; go.disabled=true; err.textContent=''; bar.style.display='block'; fill.style.width='0'; st.textContent='Uploading…';
+    var fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('video',file);
+    var x=new XMLHttpRequest(); x.open('POST','/watch/raw-clips-skill/create');
+    x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; if(p>=100) st.textContent='Studying your video… this can take a few minutes for big files.'; } };
+    x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){}
+      bar.style.display='none'; st.textContent=''; go.disabled=false;
+      if(!d.ok){ err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      var bin=atob(d.zip), arr=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+      var url=URL.createObjectURL(new Blob([arr],{type:'application/zip'}));
+      var dl=document.getElementById('dl'); dl.href=url; dl.download=d.name+'.skill';
+      document.getElementById('rTitle').textContent=d.title; document.getElementById('md').textContent=d.md;
+      document.getElementById('copy').onclick=function(){ navigator.clipboard.writeText(d.md); this.textContent='Copied'; };
+      var r=document.getElementById('result'); r.style.display='block'; r.scrollIntoView({behavior:'smooth'}); };
+    x.onerror=function(){ bar.style.display='none'; st.textContent=''; go.disabled=false; err.textContent='The upload stopped. Check your internet and try again.'; };
+    x.send(fd);
+  };
+})();
+</script>
 </body>
 </html>
