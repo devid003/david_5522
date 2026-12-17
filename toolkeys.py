@@ -10,7 +10,7 @@ import time
 import db
 
 PREFIX = "DAVID_5522-"
-TOOLS = {"pg": "Prompt generation"}
+TOOLS = {"pg": "Prompt generation", "ac": "Auto clip"}
 
 
 def _keys(tool: str) -> dict:
@@ -26,7 +26,7 @@ def _save(tool: str, keys: dict) -> None:
 
 
 def required(tool: str) -> bool:
-    return db.get_setting(f"tk_on:{tool}", "0") == "1"   # off: the redeem access code already unlocks prompts
+    return db.get_setting(f"tk_on:{tool}", "1" if tool == "ac" else "0") == "1"   # Auto clip: on by default   # off: the redeem access code already unlocks prompts
 
 
 def set_required(tool: str, on: bool) -> None:
@@ -88,3 +88,14 @@ def redeem(tool: str, user: str, key: str) -> str:
     _save(tool, keys)
     db.set_setting(f"tk_acc:{tool}:{user}", key)
     return ""
+
+
+def summary() -> list:
+    """Every tool with its key counts, for the owner."""
+    out = []
+    for t, label in TOOLS.items():
+        ks = all_keys(t)
+        used = sum(1 for k in ks if k.get("used_by"))
+        out.append({"tool": t, "label": label, "total": len(ks), "used": used, "free": len(ks) - used,
+                    "required": required(t)})
+    return out

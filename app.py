@@ -3567,7 +3567,8 @@ async def member_toolkey_redeem(request):
     if not member_authed(request):
         return redirect("/members/login")
     form = await request.form()
-    back = "/watch/prompts"
+    tool = "ac" if form.get("tool") == "ac" else "pg"
+    back = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         flash(request, "The page expired. Try again.")
         return redirect(back)
@@ -3578,8 +3579,8 @@ async def member_toolkey_redeem(request):
         flash(request, "Too many tries. Wait 10 minutes.")
         return redirect(back)
     _TK_TRIES[user] = tries + [now]
-    err = await run(toolkeys.redeem, "pg", user, str(form.get("key", "")))
-    flash(request, err or "Key accepted. Prompt generation is unlocked.")
+    err = await run(toolkeys.redeem, tool, user, str(form.get("key", "")))
+    flash(request, err or f"Key accepted. {toolkeys.TOOLS[tool]} is unlocked.")
     return redirect(back)
 
 
@@ -3588,21 +3589,23 @@ async def toolkeys_admin(request):
     if resp:
         return resp
     action = form.get("action", "")
+    tool = "ac" if form.get("tool") == "ac" else "pg"
+    label = toolkeys.TOOLS[tool]
     if action == "make":
         n = str(form.get("count", "1")).strip()
-        keys = await run(toolkeys.make, "pg", int(n) if n.isdigit() else 1, str(form.get("note", "")))
+        keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")))
         request.session["tk_new"] = keys
         flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.")
     elif action == "delete":
         k = str(form.get("key", ""))
-        flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(toolkeys.delete, "pg", k)
+        flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(toolkeys.delete, tool, k)
               else "That key was already gone.")
     elif action == "required":
         on = form.get("on") == "1"
-        await run(toolkeys.set_required, "pg", on)
-        flash(request, "Prompt generation now needs an access key." if on else
-              "Access key turned off: every approved member can use prompt generation.")
-    return redirect("/prompts#access-keys")
+        await run(toolkeys.set_required, tool, on)
+        flash(request, f"{label} now needs an access key." if on else
+              f"Access key turned off: every approved member can use {label}.")
+    return redirect("/clipper-admin#access-keys" if tool == "ac" else "/prompts#access-keys")
 
 
 async def member_prompt_generate(request):
@@ -6151,9 +6154,11 @@ async def member_autoclip_page(request):
             rdy, why = False, f"database: {type(e).__name__}"
     acct = await run(db.get_web_user, user)
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    need_key = not owner and not await run(toolkeys.has_access, "ac", user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
-        "can": rdy and (owner or left > 0), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+        "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
+        "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
 
@@ -6176,6 +6181,8 @@ async def member_autoclip_start(request):
     user = request.session.get("member", "")
     acct = await run(db.get_web_user, user)
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
+    if uid not in OWNER_IDS and not await run(toolkeys.has_access, "ac", user):
+        return JSONResponse({"ok": False, "message": "Auto clip needs an access code from the owner."})
     if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
         return JSONResponse({"ok": False, "message": f"You made {autoclipper.DAILY} clip jobs today. Come back tomorrow."})
     def num(k, d, lo, hi):
@@ -6277,7 +6284,9 @@ async def clipper_admin_page(request):
         "token_hint": (lambda t: (t[:11] + "…" + t[-4:]) if t else "")(await run(autoclipper.gh_token)), "neon_env": bool(os.getenv("NEON_DATABASE_URL")),
         "has_token": bool(await run(autoclipper.gh_token)), "repo": await run(autoclipper.gh_repo),
         "secret": await run(autoclipper.secret), "site_url": gateway.PUBLIC_URL or _site_url(request), "rows": rows,
-        "test": request.session.pop("clip_test", None)})
+        "test": request.session.pop("clip_test", None),
+        "tk_keys": await run(toolkeys.all_keys, "ac"), "tk_required": await run(toolkeys.required, "ac"),
+        "tk_new": request.session.pop("tk_new", None), "tk_summary": await run(toolkeys.summary)})
 
 
 async def clipper_admin_save(request):
