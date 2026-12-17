@@ -619,6 +619,29 @@ def accounts_on(device_hash: str, ip: str) -> list[str]:
     return sorted(n for n in names if db.get_web_user(n) is not None)
 
 
+def known_networks(username: str, uid: int = 0) -> list:
+    """Every IP / device we know for a website account or Discord ID: [{ip, location, isp, device, device_hash, seen}]."""
+    out, seen = [], set()
+    names = {username} if username else set()
+    with db.Session() as s:
+        if uid:
+            names |= {r.username for r in s.scalars(select(GatewayRequest).where(GatewayRequest.discord_user_id == int(uid)))}
+        for n in names:
+            r = s.scalar(select(GatewayRequest).where(GatewayRequest.username == n))
+            if r is not None and r.ip_address and r.ip_address not in seen:
+                seen.add(r.ip_address)
+                out.append({"ip": r.ip_address, "location": r.location or "", "isp": r.isp or "", "device": "",
+                            "device_hash": "", "seen": "Discord link"})
+            for d in s.scalars(select(SignupDevice).where(SignupDevice.username == n)):
+                key = d.ip_address + "|" + d.device_hash
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"ip": d.ip_address, "location": "", "isp": "", "device": d.device, "device_hash": d.device_hash,
+                            "seen": "account made"})
+    return out
+
+
 def signup_info() -> dict:
     with db.Session() as s:
         rows = list(s.scalars(select(SignupDevice).order_by(SignupDevice.id)))

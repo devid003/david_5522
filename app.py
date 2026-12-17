@@ -5469,6 +5469,7 @@ async def gateway_admin_page(request):
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
+        "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
         "tag_log": [(t.discord_id, t.username, t.tag, t.tag_guild, t.first_seen.strftime("%Y-%m-%d %H:%M") if t.first_seen else "", t.source)
                     for t in await run(namehist.tag_history, "", 2000)] if tab == "tags" else [],
         "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
@@ -5817,6 +5818,30 @@ async def gateway_admin_tagban(request):
     await run(db.set_setting, "gw_tag_ban", json.dumps(cfg))
     flash(request, ("🏷️ Tag ban is ON." if cfg["on"] else "🏷️ Tag ban is OFF.") + " The bot checks on every sync (about every 5 min).")
     return redirect(request.headers.get("referer") or "/gateway-admin")
+
+
+async def gateway_admin_hwban(request):
+    """Turn a person ban into a hardware ban: ban every device and IP we know for them."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    try:
+        bid = int(form.get("id", "0"))
+    except ValueError:
+        bid = 0
+    b = next((x for x in await run(gateway.list_bans) if x.id == bid), None)
+    if b is None:
+        flash(request, "That ban is gone.")
+        return redirect("/gateway-admin?s=banned")
+    nets = await run(gateway.known_networks, b.username, int(b.discord_user_id or 0))
+    if not nets:
+        flash(request, "No device or IP is known for this person yet.")
+        return redirect("/gateway-admin?s=banned")
+    for n in nets:
+        await run(gateway.ban_device, n["device_hash"], n["ip"], b.username, int(b.discord_user_id or 0),
+                  n["device"] or "Known network", "Hardware ban: " + (b.reason or "banned by the owner"))
+    flash(request, f"🚫 Hardware ban: {len(nets)} device(s) / network(s) of {b.discord_name or b.username} banned.")
+    return redirect("/gateway-admin?s=banned")
 
 
 async def gateway_admin_autokick(request):
@@ -6979,6 +7004,7 @@ app = Starlette(
         Route("/gateway-admin/autokick", gateway_admin_autokick, methods=["POST"]),
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
+        Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
