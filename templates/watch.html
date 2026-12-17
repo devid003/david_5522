@@ -998,7 +998,6 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   <div class="scan" aria-hidden="true"></div>
   <span class="ic" aria-hidden="true">⚠️</span>
   <span><span class="ttl"><i aria-hidden="true"></i>SERVER ALERT</span><span id="sys-alert-text"></span></span>
-  <button type="button" aria-label="Close" id="sys-alert-x" style="margin-left:auto;background:none;border:0;color:#ffd9a8;font-size:17px;cursor:pointer;line-height:1">×</button>
   <div class="bar" aria-hidden="true"></div>
 </div>
 <script>
@@ -1017,7 +1016,6 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     box.classList.remove('hide'); box.style.display=''; var bb=box.querySelector('.bar'); if(bb) bb.style.animationDuration=(SHOW_MS/1000)+'s'; void box.offsetWidth; box.classList.add('show');
     try{ localStorage.setItem(KEY,String(Date.now())); }catch(e){}
     t=setTimeout(hide,SHOW_MS); }
-  document.getElementById('sys-alert-x').onclick=hide;
   var force=/[?&]alert=1/.test(location.search);
   // also while the page stays open (checked every 10 s)
   function check(){ if(force || Date.now()-lastShown()>=EVERY){ force=false; show(); } }
