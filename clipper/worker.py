@@ -98,14 +98,31 @@ def download(job, kind, url):
                     break
                 f.write(b)
     else:
-        try:
-            sh("yt-dlp", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
-               "--max-filesize", "2G", "-o", src, url)
-        except RuntimeError as e:
-            msg = str(e)
-            if "Sign in" in msg or "bot" in msg.lower():
-                raise RuntimeError("YouTube blocked the download from the clip server. Download the video and upload the file instead.")
-            raise RuntimeError("Couldn't download that link: " + msg.strip().split("\n")[-1][:200])
+        base = ["yt-dlp", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+                "--max-filesize", "2G", "--retries", "3"]
+        if os.environ.get("YT_COOKIES", "").strip():
+            with open("cookies.txt", "w") as f:
+                f.write(os.environ["YT_COOKIES"])
+            base += ["--cookies", "cookies.txt"]
+        tries = [[], ["--extractor-args", "youtube:player_client=tv,web_safari"],
+                 ["--extractor-args", "youtube:player_client=mweb,android_vr"], ["--extractor-args", "youtube:player_client=ios"]]
+        last = ""
+        for extra in tries if "youtu" in url else [[]]:
+            try:
+                sh(*base, *extra, "-o", src, url)
+                last = ""
+                break
+            except RuntimeError as e:
+                last = str(e)
+                print("yt-dlp try failed:", last.strip().split("\n")[-1][:200])
+                for f in os.listdir("."):
+                    if f.startswith("src.") and f != "src.mp4":
+                        os.remove(f)
+        if last:
+            if "youtu" in url and ("Sign in" in last or "bot" in last.lower() or "player response" in last):
+                raise RuntimeError("YouTube blocked the clip server. Download the video and upload the file instead"
+                                   + ("" if os.environ.get("YT_COOKIES") else " (or the owner can add YouTube cookies)") + ".")
+            raise RuntimeError("Couldn't download that link: " + last.strip().split("\n")[-1][:200])
     return src
 
 

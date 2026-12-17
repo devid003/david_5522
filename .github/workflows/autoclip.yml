@@ -18,6 +18,7 @@ jobs:
     env:
       CLIPPER_SECRET: ${{ secrets.CLIPPER_SECRET }}
       SITE_URL: ${{ secrets.SITE_URL }}
+      YT_COOKIES: ${{ secrets.YT_COOKIES }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,10 +28,14 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: clipper/requirements.txt
+      - uses: denoland/setup-deno@v2   # yt-dlp needs a JavaScript runtime for YouTube
+        with:
+          deno-version: v2.x
       - name: Install tools
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
           pip install -q -r clipper/requirements.txt
+          pip install -q -U --pre "yt-dlp[default]"   # newest yt-dlp: YouTube changes often
       - name: Cache speech model
         uses: actions/cache@v4
         with:
