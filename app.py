@@ -5452,6 +5452,7 @@ async def gateway_admin_page(request):
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "tab": tab, "rows": rows, "counts": counts, "server": server,
         "auto_kick": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
+        "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
         "has_secret": bool(await run(gateway.client_secret)), "oauth_ready": bool(cid) and bool(await run(gateway.client_secret)),
@@ -5736,9 +5737,11 @@ async def gateway_admin_autokick(request):
         return resp
     h = str(form.get("hours", "0")).strip()
     h = int(h) if h.isdigit() else 0
+    mode = "ban" if form.get("mode") == "ban" else "kick"
     await run(db.set_setting, "gw_auto_kick_hours", str(max(0, min(h, 720))))
-    flash(request, f"Auto-kick is ON: people without a website account are removed {h} hour(s) after joining." if h else "Auto-kick is OFF.")
-    return redirect("/gateway-admin?s=server")
+    await run(db.set_setting, "gw_auto_mode", mode)
+    flash(request, f"Auto-{mode} is ON: people without a website account are {'banned' if mode == 'ban' else 'kicked'} {h} hour(s) after joining." if h else "Auto-kick / auto-ban is OFF.")
+    return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
 async def gateway_admin_ban(request):
@@ -5928,6 +5931,7 @@ async def bridge_config(request):
         "approved": sorted(set(approved)), "banned": banned,
         "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
         "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
+        "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "site_url": gateway.PUBLIC_URL or _site_url(request),
         "invite_snapshot": json.loads(await run(db.get_setting, "bot_invite_snapshot", "{}") or "{}"),
         "known_members": json.loads(await run(db.get_setting, "bot_known_members", "[]") or "[]"),
@@ -5977,7 +5981,7 @@ async def bridge_report(request):
         await run(namehist.record, data["member_names"])
     for k in (data.get("kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
-            _bg(bridge.log_line, "hopin", f"👢 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-kicked: no website account in time", 0xF5B54A)
+            _bg(bridge.log_line, "hopin", f"{'🔨' if (len(k) > 2 and k[2] == 'ban') else '👢'} **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was auto-{'banned' if (len(k) > 2 and k[2] == 'ban') else 'kicked'}: no website account in time", 0xF5B54A)
         await run(db.set_setting, "bot_member_names", json.dumps([[str(x[0]), str(x[1])[:40], str(x[2])[:40]] for x in data["member_names"] if isinstance(x, list) and len(x) >= 3][:20000]))
     await run(db.set_setting, "bot_last_sync", dt.datetime.now(dt.timezone.utc).isoformat())
     if data.get("nick_reset_left") is not None and int(data["nick_reset_left"]) == 0:

@@ -70,6 +70,14 @@
 </details>
 
 <p class="hint" style="margin:0 0 10px">📊 Registered (website linked to Discord): <b>{{ counts.linked }}</b> · approved: <b>{{ counts.approved }}</b> · waiting: <b>{{ counts.pending }}</b>{% if counts.server %} · in Discord server: <b>{{ counts.server }}</b> · ✅ with ID/account: <b>{{ counts.server_with }}</b> · ❌ no account: <b>{{ counts.server_without }}</b>{% endif %}</p>
+  <form method="post" action="/gateway-admin/autokick" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#f5b54a66' if auto_kick else '#ffffff1c' }};border-radius:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div style="flex:1;min-width:220px"><b>👢 Auto-kick / 🔨 Auto-ban</b> {% if auto_kick %}<span style="color:#f5b54a;font-weight:700">ON · {{ "ban" if auto_mode == "ban" else "kick" }} after {{ auto_kick }} h</span>{% else %}<span class="hint">OFF</span>{% endif %}
+      <div class="hint">Removes people who joined Discord but made no website account in time. They get a DM with the sign-up link first. People with any role, approved members, bots and you are never kicked. Max 5 per sync.</div></div>
+    <label class="hint">Kick after (hours, 0 = off)<br><input name="hours" type="number" min="0" max="720" value="{{ auto_kick }}" style="width:110px"></label>
+    <label class="hint">Action<br><select name="mode"><option value="kick" {{ 'selected' if auto_mode != 'ban' }}>Kick (can join again)</option><option value="ban" {{ 'selected' if auto_mode == 'ban' }}>Ban (can't come back)</option></select></label>
+    <button class="btn primary">Save</button>
+  </form>
 <div class="gw-tabs">
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
@@ -81,13 +89,7 @@
 {% if tab == 'server' %}
 <div class="card" style="padding:14px">
   <p class="hint" style="margin:0 0 10px">Everyone in the Discord server (updates on every bot sync, about every 5 min). ❌ = no website account yet. ✅ = has account and ID. ⚠ = changed their Discord name (open "Name history" to see every name from the first one until now, tracked from the day this was added).</p>
-  <form method="post" action="/gateway-admin/autokick" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#f5b54a66' if auto_kick else '#ffffff1c' }};border-radius:10px">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div style="flex:1;min-width:220px"><b>👢 Auto-kick</b> {% if auto_kick %}<span style="color:#f5b54a;font-weight:700">ON · {{ auto_kick }} h</span>{% else %}<span class="hint">OFF</span>{% endif %}
-      <div class="hint">Kicks people who joined Discord but made no website account in time. They get a DM with the sign-up link first. People with any role, approved members, bots and you are never kicked. Max 5 per sync.</div></div>
-    <label class="hint">Kick after (hours, 0 = off)<br><input name="hours" type="number" min="0" max="720" value="{{ auto_kick }}" style="width:110px"></label>
-    <button class="btn">Save</button>
-  </form>
+
   <input type="search" id="srvq" placeholder="Search name..." style="width:100%;max-width:320px;margin-bottom:10px" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#srv tr[data-q]').forEach(function(t){t.hidden=!t.dataset.q.includes(q)})">
   {% if server %}
   <table id="srv" style="width:100%;border-collapse:collapse;font-size:14px">

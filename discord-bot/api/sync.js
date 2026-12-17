@@ -109,11 +109,15 @@ export async function GET(request) {
           const id = m.user.id;
           if (m.user.bot || linked.has(id) || safe.has(id) || (m.roles || []).length) continue;
           if (Date.now() - Date.parse(m.joined_at) < ak * 3600e3) continue;
-          await sendDM(id, { embeds: [{ title: "You were removed from the server", color: 0xF5B54A,
-            description: `You didn't make a website account within ${ak} hour(s) of joining.\nMake one here, then join again: ${cfg.site_url}/join` }] }).catch(() => {});
+          const ban = cfg.auto_mode === "ban";
+          await sendDM(id, { embeds: [{ title: ban ? "You were banned from the server" : "You were removed from the server", color: 0xF5B54A,
+            description: `You didn't make a website account within ${ak} hour(s) of joining.` +
+              (ban ? "" : `\nMake one here, then join again: ${cfg.site_url}/join`) }] }).catch(() => {});
           let limited = false;
-          await discord("DELETE", `/guilds/${guild}/members/${id}`, undefined, { reason: `Auto-kick: no website account after ${ak}h` })
-            .then(() => { kicked++; changes++; (report.kicked ||= []).push([id, m.user.username]); })
+          const req = ban ? discord("PUT", `/guilds/${guild}/bans/${id}`, { delete_message_seconds: 0 }, { reason: `Auto-ban: no website account after ${ak}h` })
+                          : discord("DELETE", `/guilds/${guild}/members/${id}`, undefined, { reason: `Auto-kick: no website account after ${ak}h` });
+          await req
+            .then(() => { kicked++; changes++; (report.kicked ||= []).push([id, m.user.username, ban ? "ban" : "kick"]); })
             .catch((e) => { limited = e.status === 429; notes.push(`kick ${id}: ${e.message}`); });
           if (limited) break;
           await new Promise((r) => setTimeout(r, 1100));
