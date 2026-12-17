@@ -758,6 +758,23 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 {% endif %}
 
 <div class="page lgal cp" id="lessons-view">
+<div id="verse-card" style="margin:0 0 16px;padding:14px 16px;border-radius:14px;border:1px solid #3a3f6b;background:linear-gradient(135deg,#171b33,#121626);display:flex;gap:12px;align-items:flex-start">
+  <span aria-hidden="true" style="font-size:22px;line-height:1">✝️</span>
+  <div style="flex:1;min-width:0">
+    <div style="font-size:11px;font-weight:800;letter-spacing:.12em;color:#9aa6ff">VERSE OF THE HOUR</div>
+    <div id="verse-text" style="margin-top:4px;font-size:15px;line-height:1.55;font-style:italic;color:#eef0fb"></div>
+    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible <span id="verse-next" style="opacity:.75"></span></div>
+  </div>
+</div>
+<script>
+(function(){
+  var V=[["Jeremiah 29:11", "“For I know the thoughts that I think toward you,” says the LORD, “thoughts of peace, and not of evil, to give you hope and a future.”"], ["Romans 8:28", "We know that all things work together for good for those who love God, for those who are called according to his purpose."], ["Philippians 4:13", "I can do all things through Christ, who strengthens me."], ["Isaiah 40:31", "But those who wait for the LORD will renew their strength. They will mount up with wings like eagles. They will run, and not be weary. They will walk, and not faint."], ["Galatians 6:9", "Let’s not be weary in doing good, for we will reap in due season, if we don’t give up."], ["Joshua 1:9", "Haven’t I commanded you? Be strong and courageous. Don’t be afraid. Don’t be dismayed, for the LORD your God is with you wherever you go."], ["Proverbs 3:5-6", "Trust in the LORD with all your heart, and don’t lean on your own understanding. In all your ways acknowledge him, and he will make your paths straight."], ["Proverbs 16:9", "A man’s heart plans his course, but the LORD directs his steps."], ["Philippians 1:6", "Being confident of this very thing, that he who began a good work in you will complete it until the day of Jesus Christ."], ["Isaiah 41:10", "Don’t you be afraid, for I am with you. Don’t be dismayed, for I am your God. I will strengthen you. Yes, I will help you. Yes, I will uphold you with the right hand of my righteousness."], ["Psalm 46:1", "God is our refuge and strength, a very present help in trouble."], ["Matthew 11:28", "Come to me, all you who labor and are heavily burdened, and I will give you rest."], ["Lamentations 3:22-23", "It is because of the LORD’s loving kindnesses that we are not consumed, because his compassion doesn’t fail. They are new every morning. Great is your faithfulness."], ["Romans 5:3-4", "Not only this, but we also rejoice in our sufferings, knowing that suffering produces perseverance; and perseverance, proven character; and proven character, hope."], ["1 Corinthians 15:58", "Therefore, my beloved brothers, be steadfast, immovable, always abounding in the Lord’s work, because you know that your labor is not in vain in the Lord."], ["Deuteronomy 31:6", "Be strong and courageous. Don’t be afraid or scared of them, for the LORD your God himself is who goes with you. He will not fail you nor forsake you."], ["Psalm 23:1", "The LORD is my shepherd; I shall lack nothing."], ["2 Corinthians 4:16", "Therefore we don’t faint, but though our outward person is decaying, yet our inward person is renewed day by day."]];
+  function show(){ var h=Math.floor(Date.now()/3600000), v=V[((h*7)%V.length+V.length)%V.length];
+    document.getElementById('verse-text').textContent=v[1]; document.getElementById('verse-ref').textContent=v[0];
+    var left=60-new Date().getMinutes(); document.getElementById('verse-next').textContent='· new verse in '+left+' min'; }
+  show(); setInterval(show,60000);
+})();
+</script>
 {% if vids %}
   <div class="cp-grid">
     <div class="cp-main">
