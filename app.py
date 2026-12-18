@@ -5432,9 +5432,11 @@ async def gateway_discord_callback(request):
                                                           f"'{other.username}' (second account)")
     locked = await run(gateway.joined, username)
     cur = await run(gateway.get, username)
-    if (locked and locked != uid) or (cur is not None and cur.status == "approved" and cur.discord_user_id
-                                      and int(cur.discord_user_id) != uid):
-        flash(request, "This account is locked to the Discord account it was approved with. It can't be changed.")
+    _wu = await run(db.get_web_user, username)
+    _was = int(getattr(_wu, "discord_user_id", 0) or 0)
+    if (locked and locked != uid) or (cur is not None and cur.discord_user_id and int(cur.discord_user_id) != uid) \
+            or (_was and _was != uid):
+        flash(request, "This account is already linked to a Discord account. It can't be unlinked or changed.")
         return redirect("/gateway" if not request.session.get("gw_join") else "/watch")
     banned = await run(db.discord_user_is_banned, uid) or await run(gateway.is_banned, uid)
     if not banned and uid not in OWNER_IDS and await run(bridge.ready):

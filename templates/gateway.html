@@ -29,7 +29,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
   <b>Link your Discord account</b>
   {% if linked %}
     <div class="who">{% if avatar %}<img src="{{ avatar }}" alt="">{% endif %}<div><div>{{ discord_name }}</div><span>ID {{ discord_id }}</span></div></div>
-    {% if status != 'approved' %}<span><a href="/gateway/discord/start" style="color:#aab4ff">Wrong account? Link a different one</a></span>{% endif %}
+    <span style="font-size:12px;opacity:.75">🔒 Linked for good. It can't be unlinked or changed.</span>
   {% else %}
     <span>So the owner knows who you are on Discord.</span>
   {% endif %}
