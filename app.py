@@ -2929,7 +2929,7 @@ async def join_page(request):
     resp = templates.TemplateResponse(request=request, name="join.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
-        "blocked": blocked, "cooldown": _hours(left) if left else "",
+        "blocked": blocked, "cooldown": _hours(left) if left else "", "cooldown_s": int(left or 0),
     })
     _set_dev_cookie(resp, new)
     return resp
@@ -3647,6 +3647,7 @@ async def member_prompt_library(request):
     need_key = uid not in OWNER_IDS and not await run(toolkeys.has_access, "pg", username)
     return templates.TemplateResponse(request=request, name="member_prompts.html", context={
         "need_key": need_key,
+        "pcd_left": 0 if uid in OWNER_IDS else await run(db.prompt_cooldown_left, uid, username),
         "plock": plock, "plock_left": prompt_guard.fmt_left(plock["left"]) if plock else "",
         "pflash": request.session.pop("flash", None),
         "username": username, "niches": niches, "csrf": csrf_token(request),
@@ -3789,7 +3790,7 @@ async def member_prompt_generate(request):
     if uid not in OWNER_IDS:
         wait = await run(db.prompt_cooldown_left, uid, username)
         if wait:
-            return JSONResponse({"ok": False, "message": f"Prompt cooldown: you can get your next prompt in {db.fmt_wait(wait)}."},
+            return JSONResponse({"ok": False, "wait": int(wait), "message": f"Prompt cooldown: you can get your next prompt in {db.fmt_wait(wait)}."},
                                 status_code=429)
     want = str(data.get("origin", "")).strip()
     prompt = await run(promptmeta.random_prompt, key, want if want in ("original", "leaked") else "")

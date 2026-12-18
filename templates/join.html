@@ -8,7 +8,9 @@
   <li><span class="n">2</span><span>Link your Discord account.</span></li>
   <li><span class="n">3</span><span>Wait for the owner to approve you. You'll then get the server invite.</span></li>
 </ol>
-{% if blocked %}<p class="flash">{{ blocked }}</p><p class="alt"><a href="/members/login">Log in</a></p>{% elif cooldown %}<p class="flash">Wait {{ cooldown }} before trying again.</p>{% else %}
+{% if blocked %}<p class="flash">{{ blocked }}</p><p class="alt"><a href="/members/login">Log in</a></p>{% elif cooldown %}<p class="flash">⏳ Too many tries. You can try again in <b id="jcd" style="font-family:monospace">{{ cooldown }}</b></p>
+<script>(function(){var l={{ cooldown_s|int }},e=document.getElementById('jcd');function f(x){var h=Math.floor(x/3600),m=Math.floor(x%3600/60),s=x%60;return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');}
+if(l>0){e.textContent=f(l);setInterval(function(){l--;if(l<=0){location.reload();return;}e.textContent=f(l);},1000);}})();</script>{% else %}
 <form method="post" action="/join" autocomplete="on">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="u">Username <span class="hint">must be your exact Discord username</span></label>

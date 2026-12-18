@@ -82,6 +82,15 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <span class="icon">{{ n.emoji or '✦' }}</span><h3>{{ n.label }}</h3><span class="meta">Creative prompt collection</span><span class="generate">Generate a prompt <span class="arrow">↗</span></span></button>{% else %}<div class="empty">None yet.</div>{% endfor %}
 </section>
 
+<div id="pcd" style="display:none;margin:12px 0;padding:14px 16px;border:1px solid #f5b54a66;background:#2a2210;color:#ffd98a;border-radius:14px;font-weight:700;font-size:15px">⏳ Prompt cooldown: next prompt in <span id="pcdt" style="font-family:monospace;font-size:18px">--:--:--</span></div>
+<script>
+(function(){var left={{ pcd_left|int }},el=document.getElementById('pcd'),t=document.getElementById('pcdt'),timer=null;
+function f(x){var h=Math.floor(x/3600),m=Math.floor(x%3600/60),s=x%60;return (h>=24?Math.floor(h/24)+'d ':'')+String(h%24).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');}
+function lock(on){document.querySelectorAll('[data-key]').forEach(function(c){c.disabled=on;c.style.opacity=on?.45:'';});}
+window.startCooldown=function(sec){left=Math.max(0,sec|0);clearInterval(timer);if(!left){el.style.display='none';lock(false);return;}
+ el.style.display='block';lock(true);t.textContent=f(left);timer=setInterval(function(){left--;if(left<=0){clearInterval(timer);el.style.display='none';lock(false);return;}t.textContent=f(left);},1000);};
+document.addEventListener('DOMContentLoaded',function(){if(left>0)startCooldown(left);});if(document.readyState!=='loading'&&left>0)startCooldown(left);})();
+</script>
 <section class="result" id="result"><div class="result-head"><h2 id="result-title">Generated prompt</h2><span id="obadge" class="obadge" hidden></span><span class="meta">Ready to use</span></div><div class="result-body"><div class="prompt" id="prompt-text"></div><div class="actions"><button class="btn primary" id="copy">Copy prompt</button><button class="btn" id="download">Download .txt</button><button class="btn" id="again">Generate another</button></div><div class="status" id="status" role="status"></div></div></section>
 </main>
 <script>
@@ -90,7 +99,7 @@ const cards=[...document.querySelectorAll('.card')],search=document.getElementBy
 let current='',lastKey='',lastO='',origin='';
 search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();cards.forEach(c=>c.hidden=!c.dataset.search.includes(q));});
 async function generate(key,btn){lastKey=key;current='';cards.forEach(x=>x.disabled=true);if(btn)btn.disabled=true;status.textContent='Generating your prompt…';result.classList.add('show');result.scrollIntoView({behavior:'smooth',block:'nearest'});
-try{const r=await fetch('/watch/prompts/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niche:key,origin:origin})});const d=await r.json();if(d&&d.locked){location.reload();return;}if(!r.ok||!d.ok)throw new Error(d.message||'Unable to generate prompt.');current=d.preview||d.prompt;out.textContent=current;title.textContent=d.niche+' · Watermarked prompt';{const ob=document.getElementById('obadge');ob.hidden=false;ob.className='obadge '+(d.origin||'original');ob.textContent=d.origin==='leaked'?('🕵️ Leaked · from '+(d.source||'unknown')):'✨ Original';}status.textContent='Watermarked prompt ready. Copy or download the branded version.';result.dataset.download=d.download;result.dataset.filename=d.filename;}
+try{const r=await fetch('/watch/prompts/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niche:key,origin:origin})});const d=await r.json();if(d&&d.locked){location.reload();return;}if(r.status===429&&d.wait&&window.startCooldown){setTimeout(function(){window.startCooldown(d.wait);},60);}if(!r.ok||!d.ok)throw new Error(d.message||'Unable to generate prompt.');current=d.preview||d.prompt;out.textContent=current;title.textContent=d.niche+' · Watermarked prompt';{const ob=document.getElementById('obadge');ob.hidden=false;ob.className='obadge '+(d.origin||'original');ob.textContent=d.origin==='leaked'?('🕵️ Leaked · from '+(d.source||'unknown')):'✨ Original';}status.textContent='Watermarked prompt ready. Copy or download the branded version.';result.dataset.download=d.download;result.dataset.filename=d.filename;}
 catch(e){status.textContent=e.message;out.textContent='';}
 finally{cards.forEach(x=>x.disabled=false);if(btn)btn.disabled=false;}}
 cards.forEach(c=>c.addEventListener('click',()=>{origin=c.dataset.o||'';lastO=origin;generate(c.dataset.key,c);}));
