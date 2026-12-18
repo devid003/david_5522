@@ -5749,8 +5749,12 @@ async def gateway_admin_decide(request):
     uid = int(row.discord_user_id or 0)
     if uid and await run(bridge.ready):
         ok, msg = await run(bridge.set_member_role, uid, status == "approved")
-        notes.append("Bot role: " + ("done" if ok else msg))
-        if status == "approved":
+        not_in = "Unknown Member" in str(msg)
+        if status == "approved" and not_in:
+            notes.append("Not in the Discord server yet: they get the role and the name when they tap Authorize & join on the website")
+        else:
+            notes.append("Bot role: " + ("done" if ok else msg))
+        if status == "approved" and not not_in:
             nick = await run(gateway.nick_for, username, row.discord_name)
             okn, msgn = await run(bridge.set_nick, uid, nick)
             notes.append(f"Name: {nick}" if okn else f"Name not changed ({msgn})")
@@ -5763,7 +5767,7 @@ async def gateway_admin_decide(request):
     flash(request, {"approved": f"Approved {row.discord_name or username}.",
                     "rejected": f"Rejected {row.discord_name or username}.",
                     "pending": f"Moved {row.discord_name or username} back to waiting."}[status] + " " + " · ".join(notes))
-    return redirect("/gateway-admin?s=pending")
+    return redirect("/gateway-admin?s=" + {"approved": "approved", "rejected": "rejected"}.get(status, "pending"))
 
 
 async def gateway_slot_redeem(request):
