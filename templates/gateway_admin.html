@@ -154,7 +154,7 @@
 </form>
 <form method="post" action="/member-accounts/signup-cooldown" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px" onsubmit="return this.discord_id.value.trim()||confirm('Reset every sign-up cooldown? Bans are not touched.')">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/gateway-admin">
-  <div style="flex:1;min-width:220px"><b>⏳ Reset cooldown</b> <span class="hint">sign-up locks waiting now: <b>{{ signup_cd }}</b></span><div class="hint">Type a Discord ID: resets that person's prompt cooldown and sign-up lock, and tells them by Discord DM + website pop-up. Leave it empty to reset every sign-up lock. Bans stay.</div></div>
+  <div style="flex:1;min-width:220px"><b>⏳ Reset cooldown</b> <span class="hint">sign-up locks waiting now: <b>{{ signup_cd }}</b></span><div class="hint">Type a Discord ID: resets that person's prompt cooldown and sign-up lock, and tells them by Discord DM + website pop-up. Leave it empty to reset every sign-up lock (also clears locks made before this update, which are not listed). Bans stay.</div></div>
   <input name="discord_id" inputmode="numeric" maxlength="22" placeholder="Discord ID (optional)" style="min-width:200px">
   <button class="btn primary">Reset cooldown</button>
 </form>

@@ -577,14 +577,22 @@ class SignupCooldown(db.Base):
 
 
 def _old_left(device_hash: str, ip: str) -> int:
+    """Locks saved the old way (in settings, device ones under hashed keys). A 'reset all' lifts them too."""
     now, left = time.time(), 0
+    try:
+        reset_at = float(db.get_setting("invcd_reset_at", "0") or 0)
+    except ValueError:
+        reset_at = 0
     for key in (f"invcd:d:{device_hash}" if device_hash else "", f"invcd:i:{ip}" if ip else ""):
         if not key:
             continue
         try:
-            left = max(left, int(float(db.get_setting(key, "0") or 0) - now))
+            until = float(db.get_setting(key, "0") or 0)
         except ValueError:
-            pass
+            continue
+        if until - INVITE_COOLDOWN <= reset_at:      # started before the last "reset all"
+            continue
+        left = max(left, int(until - now))
     return max(0, left)
 
 
@@ -651,6 +659,7 @@ def clear_cooldowns() -> int:
     with db.Session.begin() as s:
         n = s.execute(_upd(SignupCooldown).where(SignupCooldown.until > time.time()).values(until=0)).rowcount or 0
         s.execute(_del(db.Setting).where(db.Setting.key.like("invcd:%")))
+    db.set_setting("invcd_reset_at", str(time.time()))    # also lifts old locks stored under hashed keys
     return n
 
 
