@@ -1554,6 +1554,7 @@ async def web_access_redeem(request):
     display_name = (getattr(wu, "discord_name", "") or str(uid))[:80]
     ok, message, number = await run(gateway.redeem_access_code_sync, code, uid, display_name, gid, ip)
     if ok:
+        _bg(bridge.log_line, "codes", f"✅ Access code redeemed by **{display_name}** (<@{uid}>) · ID{number:04d}")
         request.session.pop("redeem_link", None)
         request.session["redeem_done"] = {"u": uid}
         # Explicit second committed write/readback: catches ORM/schema/route regressions
@@ -5677,6 +5678,7 @@ async def gateway_slot_redeem(request):
         nick = await run(gateway.nick_for, username, row.discord_name)
         await run(bridge.set_nick, uid, nick)
         await run(bridge.log_line, "hopin", f"🎟️ **{row.discord_name or username}** (<@{uid}>) got in with a slot key ({msg})", 0x3CCF7A)
+        _bg(bridge.log_line, "codes", f"🎟️ Slot key used by **{row.discord_name or username}** (<@{uid}>) · {msg}")
     flash(request, "🎟️ " + msg + " You're approved. Tap Authorize & join below.")
     return redirect("/gateway")
 
@@ -5688,6 +5690,7 @@ async def gateway_admin_slots(request):
     act = str(form.get("act", ""))
     if act == "new":
         code = await run(slotkeys.create, parse_int(form.get("slots")) or 10, str(form.get("label", "")).strip())
+        _bg(bridge.log_line, "codes", f"🎟️ New slot key made · {parse_int(form.get('slots')) or 10} slots")
         flash(request, f"🎟️ New slot key: {code} · {parse_int(form.get('slots')) or 10} slots. Share it: the first ones to enter it on the website get in.")
     elif act in ("on", "off"):
         await run(slotkeys.set_active, parse_int(form.get("id")), act == "on")
