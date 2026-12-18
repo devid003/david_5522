@@ -103,6 +103,12 @@
   <button class="btn primary">Save</button>
   {% if not guild_roles %}<div class="hint" style="width:100%">Roles load when the Discord bot is online.</div>{% endif %}
 </form>
+<form method="post" action="/gateway-admin/purge" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-6px 0 12px;padding:10px 12px;border:1px solid #ff4d6655;border-radius:10px"
+  onsubmit="return confirm('Kick EVERYONE below the staff line who has no Hustler role / is not verified, right now? Each gets a DM with the website link. Bans are not changed.')">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn" style="background:#c9303f;color:#fff;font-weight:800;padding:10px 18px">👢 KICK ALL NOW</button>
+  <span class="hint">{% if purge.running %}⏳ Running: {{ purge.msg }} <script>setTimeout(function(){location.reload()},8000)</script>{% elif purge.msg %}Last run: {{ purge.msg }}{% else %}One tap: removes everyone without Hustler (not verified) now, ~50 a minute, DM first. Admins/mods above Hustler, owners, bots and approved members stay.{% endif %}</span>
+</form>
 <details style="margin:0 0 12px;padding:10px 12px;border:1px solid #f5b54a55;border-radius:10px" {{ 'open' if request.query_params.get('s') == 'slots' }}>
   <summary><b>🎟️ Slot keys</b> <span class="hint">first come, first served access</span></summary>
   <div class="hint" style="margin:6px 0 10px">Make a key with a number of slots and share it (Discord, FB...). Members enter it on the website after linking Discord: the first ones get approved right away, the rest see "all slots are taken". Banned accounts can't use it.</div>

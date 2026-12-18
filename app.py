@@ -5568,6 +5568,7 @@ async def gateway_admin_page(request):
         "noacct_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
         "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
+        "purge": dict(_PURGE),
         "guild_roles": await run(_guild_roles),
         "slot_keys": await run(slotkeys.all_keys),
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
@@ -5685,6 +5686,68 @@ async def gateway_admin_slots(request):
     elif act == "del":
         await run(slotkeys.remove, parse_int(form.get("id")))
     return redirect("/gateway-admin?s=slots")
+
+
+_PURGE = {"running": False, "kicked": 0, "left": None, "msg": ""}
+
+
+async def _purge_loop(site_url: str):
+    """Keeps asking the bot to kick in batches until nobody is left (or it stops making progress)."""
+    _PURGE.update(running=True, kicked=0, left=None, msg="Starting…")
+    try:
+        guild = await run(bridge.setting, bridge.GUILD_KEY)
+        cfg = dict(guild_id=guild, protect_role=await run(db.get_setting, "gw_protect_role", ""),
+                   require_role=(await run(db.get_setting, "gw_require_role", "0")) == "1",
+                   no_account=(await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
+                   approved=[str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id],
+                   accounts=await run(_account_discord_ids), owners=[str(x) for x in OWNER_IDS], site_url=site_url)
+        if not cfg["require_role"] and not cfg["no_account"]:
+            cfg["require_role"] = bool(cfg["protect_role"])
+        stuck = 0
+        for _ in range(200):
+            ok, res = await run(bridge.call, "purge", 58, **cfg)
+            if not ok or not isinstance(res, dict):
+                _PURGE["msg"] = f"Bot error: {str(res)[:150]}"
+                stuck += 1
+                if stuck >= 3:
+                    break
+                await asyncio.sleep(20)
+                continue
+            got = res.get("kicked") or []
+            _PURGE["kicked"] += len(got)
+            _PURGE["left"] = res.get("left", 0)
+            for uid, name in got[:60]:
+                await run(namehist.log_kick, uid, name, "kick_all", "Kick all: no Hustler role / not verified")
+            _PURGE["msg"] = f"Kicked {_PURGE['kicked']}, {res.get('left', 0)} left"
+            if not res.get("left"):
+                break
+            stuck = stuck + 1 if not got else 0
+            if stuck >= 3:
+                _PURGE["msg"] += " (Discord is slowing us down, stopped; press again later)"
+                break
+            await asyncio.sleep(3 if got else 30)
+        _bg(bridge.log_line, "hopin", f"👢 **Kick all** finished: {_PURGE['kicked']} removed (no Hustler role / not verified). Each got a DM with the website link.", 0xF5B54A)
+    except Exception as e:  # noqa: BLE001
+        _PURGE["msg"] = f"Stopped: {type(e).__name__}"
+    finally:
+        _PURGE["running"] = False
+
+
+async def gateway_admin_purge(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    if not await run(bridge.ready):
+        flash(request, "The Discord bot isn't connected. Check Overview (it must be Online).")
+    elif not await run(db.get_setting, "gw_protect_role", ""):
+        flash(request, "Pick the Hustler role in Staff line first and press Save.")
+    elif _PURGE["running"]:
+        flash(request, "Kick all is already running: " + _PURGE["msg"])
+    else:
+        asyncio.get_running_loop().create_task(_purge_loop(gateway.PUBLIC_URL or _site_url(request)))
+        flash(request, "👢 Kick all started. Everyone below Hustler without the role (or not verified) is being removed now, "
+                       "about 50 a minute, each with a DM. Refresh to see the count.")
+    return redirect("/gateway-admin")
 
 
 async def gateway_admin_protect(request):
@@ -7450,6 +7513,7 @@ app = Starlette(
         Route("/gateway-admin/noacct", gateway_admin_noacct, methods=["POST"]),
         Route("/gateway-admin/slots", gateway_admin_slots, methods=["POST"]),
         Route("/gateway-admin/protect", gateway_admin_protect, methods=["POST"]),
+        Route("/gateway-admin/purge", gateway_admin_purge, methods=["POST"]),
         Route("/gateway/slot", gateway_slot_redeem, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
         Route("/gateway-admin/rolekeep", gateway_admin_rolekeep, methods=["POST"]),

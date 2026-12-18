@@ -66,6 +66,48 @@ export async function runAction(job) {
     }
     return res ? "joined" : "already in the server";
   }
+  if (a === "purge") {
+    // One-tap kick all: everyone below the staff line without the required role (or without a website account).
+    // Runs ~40 s per call; the website calls again until left is 0.
+    const g = job.guild_id, started = Date.now();
+    const members = [];
+    let after = "0";
+    for (let page = 0; page < 20; page++) {
+      const batch = await discord("GET", `/guilds/${g}/members?limit=1000&after=${after}`);
+      members.push(...batch);
+      if (batch.length < 1000) break;
+      after = batch[batch.length - 1].user.id;
+    }
+    let staff = null;
+    if (job.protect_role) {
+      const roles = await discord("GET", `/guilds/${g}/roles`);
+      const cut = roles.find((r) => r.id === job.protect_role);
+      if (cut) staff = new Set(roles.filter((r) => r.position > cut.position).map((r) => r.id));
+    }
+    const keep = new Set([...(job.approved || []), ...(job.owners || [])]);
+    const acc = new Set(job.accounts || []);
+    const todo = members.filter((m) => {
+      if (m.user.bot || keep.has(m.user.id)) return false;
+      const roles = m.roles || [];
+      if (staff && roles.some((r) => staff.has(r))) return false;
+      const noRole = job.require_role && job.protect_role && !roles.includes(job.protect_role);
+      const noAcc = job.no_account && !acc.has(m.user.id);
+      return noRole || noAcc;
+    });
+    const done = [];
+    for (const m of todo) {
+      if (Date.now() - started > 38000) break;
+      await sendDM(m.user.id, { embeds: [{ title: "You were removed from the server", color: 0xF5B54A,
+        description: `You don't have the member role / a verified website account yet.\n\n` +
+          `1. Make an account (or log in): ${job.site_url}/join\n2. Link your Discord and get verified\n3. Tap **Authorize & join** on the website to come back.` }] }).catch(() => {});
+      try {
+        await discord("DELETE", `/guilds/${g}/members/${m.user.id}`, undefined, { reason: "Kick all: not verified" });
+        done.push([m.user.id, m.user.username]);
+      } catch (e) { if (e.status === 429) break; }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    return { kicked: done, left: todo.length - done.length, total: todo.length };
+  }
   if (a === "ban_check") {
     try { await discord("GET", `/guilds/${job.guild_id}/bans/${job.user_id}`); return { banned: true }; }
     catch (e) { if (e.status === 404) return { banned: false }; throw e; }
