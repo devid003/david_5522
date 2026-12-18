@@ -2740,3 +2740,22 @@ def recent_unapproved_join(guild_id: int, user_id: int, hours: float = 24):
             JoinRequest.joined_at >= since,
             JoinRequest.status.in_(("pending", "left", "denied", "rejoin_blocked")))
             .order_by(JoinRequest.joined_at.desc()).limit(1))
+
+
+def member_recent_logins(usernames: list, per_user: int = 3) -> dict:
+    """Last few devices / IPs each website member used (from login and page logs), newest first."""
+    out = {u: [] for u in usernames}
+    if not usernames:
+        return out
+    with Session() as s:
+        rows = s.execute(select(DeviceLog.message, DeviceLog.platform, DeviceLog.browser, DeviceLog.device,
+                                DeviceLog.ip_address, DeviceLog.created_at)
+                         .where(DeviceLog.message.like("Member: %")).order_by(DeviceLog.id.desc()).limit(20000)).all()
+    want = set(usernames)
+    for msg, plat, br, dev, ip, at in rows:
+        u = msg[len("Member: "):].split(" | ", 1)[0]
+        if u in want and len(out[u]) < per_user:
+            key = (ip, dev, br)
+            if all((x["ip"], x["device"], x["browser"]) != key for x in out[u]):
+                out[u].append({"ip": ip or "", "device": dev or "", "platform": plat or "", "browser": br or "", "at": at})
+    return out

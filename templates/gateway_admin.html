@@ -359,7 +359,10 @@
           </details>{% endif %}
         {% else %}<span class="hint">no tag seen</span>{% endif %}
         {% if x.inviter %}<br>🤝 Invited by <b>{{ x.inviter }}</b>{% endif %}
-        {% if x.device %}<br>📱 {{ x.device }}{% endif %}
+        {% if x.device %}<br>📱 Sign-up device: {{ x.device }}{% endif %}
+        {% if x.locked_device %}<br>🔒 Account locked to: <b>{{ x.locked_device }}</b>{% endif %}
+        {% for l in x.logins %}<br>🖥️ {{ l.device or l.platform }}{% if l.browser %} · {{ l.browser }}{% endif %} · IP <code>{{ l.ip or '—' }}</code>{% if l.ip %} <a href="/ip-locator?ip={{ l.ip }}">Locate</a>{% endif %} <span class="hint">({{ when(l.at) }})</span>{% endfor %}
+        {% set ips = x.nets|selectattr('ip')|map(attribute='ip')|unique|list %}{% if ips|length > 1 %}<br>🌐 All IPs seen: {% for ip in ips %}<code>{{ ip }}</code>{{ ', ' if not loop.last }}{% endfor %}{% endif %}
         {% if x.dups %}<br><b style="color:#ff8080">⚠ Same device or WiFi as: {{ x.dups|join(', ') }}</b>{% endif %}
         {% if x.sync %}<br>🔗 {{ x.sync }}{% endif %}
       </div>

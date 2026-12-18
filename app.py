@@ -5512,10 +5512,16 @@ async def gateway_admin_page(request):
     extra = {}
     _tags = await run(namehist.tags_by_member)
     _own_guild = str(await run(bridge.setting, bridge.GUILD_KEY) or "")
+    _logins = await run(db.member_recent_logins, [r.username for r in rows])
+    _mdev = await run(db.device_map)
     for r in rows:
         d = devices.get(r.username)
         inv = invites.get(r.username)
+        _md = _mdev.get(r.username) or {}
         extra[r.username] = {
+            "logins": _logins.get(r.username, []),
+            "locked_device": _md.get("label", "") if _md.get("linked") else "",
+            "nets": await run(gateway.known_networks, r.username, int(r.discord_user_id or 0)),
             "sync": await run(gateway.sync_state, r.username),
             "device": d.device if d else "",
             "inviter": (inv.inviter_name or inv.inviter_username) if inv else "",
