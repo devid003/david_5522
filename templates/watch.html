@@ -718,6 +718,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   <a class="brand" href="/"><span class="mark">{{ public_name[:1]|upper }}</span><b>{{ public_name }} <span class="sub">tutorials</span></b></a>
   <span class="grow"></span>
   <div class="me"><span class="av">{{ username[:1]|upper }}</span><span class="nm">{{ username }}</span><span class="live-meta"><span title="Local timezone">TIME <b id="member-clock">--:--:--</b></span><span title="Timezone">TZ <b id="member-timezone">Asia/Manila</b></span><span title="Discord bot ping">BOT PING <b style="color:{{ '#3ccf7a' if nav_bot_ping is not none else '#ff8080' }}">{{ (nav_bot_ping ~ ' ms') if nav_bot_ping is not none else 'Offline' }}</b></span></span></div>
+  <a href="/gateway" class="tbtn" title="Website and Discord link" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;{{ '' if linked_discord else 'background:#5865F2;color:#fff;border-color:#5865F2' }}">{% if linked_discord %}<span style="color:#3ccf7a">●</span> Website + Discord linked{% else %}🔗 Link Discord{% endif %}</a>
   <form method="post" action="/members/logout" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="tbtn out">Log out</button></form>
 </div></header>
 {% set ig = imagine_member(username) if imagine_member is defined else {} %}

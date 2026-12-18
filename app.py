@@ -5942,8 +5942,13 @@ class GatewayBlackScreen(BaseHTTPMiddleware):
             if user and not authed(request):
                 why = await _member_access(str(user))
                 if why in _GW_REASONS:
-                    if path.startswith("/watch/api") or request.headers.get("accept", "").startswith("application/json"):
-                        return JSONResponse({"ok": False}, status_code=403)
+                    if path.startswith("/watch/api") or path.startswith("/api/") or request.headers.get("accept", "").startswith("application/json"):
+                        return JSONResponse({"ok": False, "error": "link your Discord on the website first"}, status_code=403)
+                    if why in ("nolink", "pending"):
+                        # Not linked (or not approved yet): nothing works until the website and Discord are linked.
+                        request.session["flash"] = ("Link your Discord account first. Without it, the website can't be used."
+                                                    if why == "nolink" else "Your account is waiting for approval.")
+                        return RedirectResponse("/gateway", status_code=303)
                     return HTMLResponse(_BLACK.body, status_code=403)
                 if not why and await run(bridge.ready):
                     u = await run(db.get_web_user, str(user))
