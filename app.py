@@ -37,6 +37,7 @@ import webtimes  # noqa: E402  (upload times + USD/PHP for the member website)
 import activity  # noqa: E402  (owner's secret-link member activity page)
 import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
+import dbimport  # copy an old database into the current one
 import databases  # the owner's databases (Neon, Supabase, ...) with how full each one is
 import autoclipper  # free auto clipper: Render + Neon + GitHub Actions worker + Discord DM
 import namehist  # Discord name history per member (catches name-changers)
@@ -6779,6 +6780,23 @@ async def databases_page(request):
         "providers": databases.PROVIDERS, "recommended": databases.RECOMMENDED, "uses": databases.USES})
 
 
+async def databases_import(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    err = await run(dbimport.start, str(form.get("old_url", "")))
+    flash(request, err or "Import started. Watch the progress below.")
+    return redirect("/databases#import")
+
+
+async def databases_import_status(request):
+    if not authed(request):
+        return JSONResponse({}, status_code=401)
+    st = dict(dbimport.STATE)
+    return JSONResponse({"running": st["running"], "done": st["done"], "error": st["error"],
+                         "copied": st["copied"], "log": st["log"][-60:]}, headers={"Cache-Control": "no-store"})
+
+
 async def databases_save(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -7254,6 +7272,8 @@ app = Starlette(
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),
         Route("/databases", databases_page),
         Route("/databases", databases_save, methods=["POST"]),
+        Route("/databases/import", databases_import, methods=["POST"]),
+        Route("/databases/import/status", databases_import_status),
         Route("/clipper-admin", clipper_admin_page),
         Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),

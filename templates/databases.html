@@ -50,6 +50,24 @@
   <p class="muted small" style="margin:8px 0 0">The link is tested before it's saved. Only Postgres databases work here. Don't paste the link in chats; only here.</p>
 </section>
 
+<section class="panel" id="import" style="padding:16px;margin-bottom:14px">
+  <h2 style="margin:0 0 6px;font-size:16px">📦 Import everything from an old database</h2>
+  <p class="muted small" style="margin:0 0 10px">Paste the old database link and press Import. Accounts, prompts, lessons, codes, bans, history and settings are all copied into the website's current database in one go. Nothing already here is overwritten. If the old one is still locked by its free limit, this tells you; try again after it resets.</p>
+  <form method="post" action="/databases/import" style="display:flex;gap:8px;flex-wrap:wrap" onsubmit="return confirm('Copy everything from the old database into the current one?')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="old_url" type="text" required placeholder="postgresql://… (the OLD database)" style="flex:1;min-width:280px" autocomplete="off" spellcheck="false">
+    <button class="btn primary">Import</button>
+  </form>
+  <pre id="implog" style="margin-top:10px;max-height:240px;overflow:auto;background:#070a12;border:1px solid #1e2639;border-radius:10px;padding:10px;font-size:12.5px;display:none"></pre>
+</section>
+<script>
+(function(){ var box=document.getElementById('implog');
+  function poll(){ fetch('/databases/import/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+    if(!d.log||!d.log.length) return; box.style.display='block'; box.textContent=d.log.join('\n')+(d.running?'\n… copying':'');
+    box.scrollTop=box.scrollHeight; if(d.running) setTimeout(poll,2000); }).catch(function(){}); }
+  poll(); })();
+</script>
+
 <section class="panel" style="padding:16px">
   <h2 style="margin:0 0 10px;font-size:16px">⭐ Recommended free databases</h2>
   {% for name, url, why in recommended %}
