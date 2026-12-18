@@ -3544,8 +3544,10 @@ async def _member_access_check(username: str) -> str:
         return ""
     if await run(gateway.is_banned, uid, u.username):
         return "rejected"
+    if not uid:
+        return "nolink"   # firm rule: no Discord link = no website, no exceptions
     if await run(db.get_setting, f"web_unlinked_ok:{u.username}", "") == "1":
-        return ""      # the owner let this one account in without the gateway
+        return ""      # the owner let this (linked) account in without approval
     st = await run(gateway.status_for, u.username, uid)
     if st == "approved":
         return ""
@@ -5413,7 +5415,7 @@ async def gateway_page(request):
         await run(gateway.save_link, username, uid, u.discord_name or str(uid), "", ip,
                   gateway.location_text(geo), str(geo.get("isp") or ""))
         row = await run(gateway.get, username)
-    if await run(db.get_setting, f"web_unlinked_ok:{username}", "") == "1":
+    if uid and await run(db.get_setting, f"web_unlinked_ok:{username}", "") == "1":
         status = "approved"
     linked = bool(uid)
     return templates.TemplateResponse(request=request, name="gateway.html", context={
