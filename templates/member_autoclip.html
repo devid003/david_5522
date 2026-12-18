@@ -83,11 +83,14 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="topright"><span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
-  {% if mode == 'edit' %}<div class="eyebrow">Auto edit</div>
+  {% if mode == 'skill' %}<div class="eyebrow">Skill video</div>
+  <h1>Your skill + your voice = finished video</h1>
+  {% elif mode == 'edit' %}<div class="eyebrow">Auto edit</div>
   <h1>Whop clips and meme edits, done for you</h1>
   {% else %}<div class="eyebrow">Auto clip</div>
   <h1>Long video in, viral clips out</h1>{% endif %}
-  {% if mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
+  {% if mode == 'skill' %}<p class="lead">Add your .skill (or write the style), the topic and references, and upload your voice-over (max 2 minutes). The AI plans the scenes, draws a picture for each one in your skill's style, animates them to your voice and adds captions. 1080p at 30 or 60 fps. You get a Discord DM when it's ready.</p>
+  {% elif mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
   {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
   {% if ready %}<p class="s" style="margin-top:-6px">You can start {{ left }} more today.</p>{% endif %}
   {% if pflash %}<div class="fxcard" style="margin:16px 0;border-color:#7785ff">{{ pflash }}</div>{% endif %}
@@ -103,17 +106,37 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% if not ready %}<div class="fxcard" style="margin:20px 0">The auto clipper isn't set up yet. Please tell the owner.</div>{% endif %}
 
   <div class="fxcard" style="max-width:760px">
-    <div class="tabs2"><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
+    {% if mode == 'skill' %}
+    <label class="s" style="font-weight:700">1. Your .skill file (or write the style below)</label>
+    <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
+    <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea>
+    <label class="s" style="font-weight:700;display:block;margin-top:12px">2. Topic and references</label>
+    <textarea id="topic" class="inp" rows="3" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
+    <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Your voice-over (max 2 minutes)</label>
+    {% endif %}
+    <div class="tabs2" {% if mode == 'skill' %}hidden{% endif %}><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
     <div id="m-file">
       <div class="vdrop" id="drop" role="button" tabindex="0" onclick="document.getElementById('vid').click()">
-        <div style="font-size:30px">🎬</div><div style="font-weight:700;margin-top:6px" id="dropText">Tap to choose a video</div>
-        <div class="s">MP4, MOV or WEBM · up to 1 GB · up to 3 hours</div>
+        <div style="font-size:30px">🎬</div><div style="font-weight:700;margin-top:6px" id="dropText">{{ 'Tap to choose your voice-over' if mode == 'skill' else 'Tap to choose a video' }}</div>
+        <div class="s">{{ 'MP3, WAV, M4A (or a video) · max 2 minutes' if mode == 'skill' else 'MP4, MOV or WEBM · up to 1 GB · up to 3 hours' }}</div>
       </div>
-      <input type="file" id="vid" accept="video/*" hidden>
+      <input type="file" id="vid" accept="{{ 'audio/*,video/*' if mode == 'skill' else 'video/*' }}" hidden>
     </div>
     <div id="m-link" hidden><input id="link" class="inp" type="url" placeholder="https://www.youtube.com/watch?v=…  or a TikTok link">
       <div class="s" style="margin-top:6px">YouTube sometimes blocks the clip server. If a link fails, download the video and upload the file.</div></div>
 
+    {% if mode == 'skill' %}
+    <div class="opts">
+      <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
+      <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+      <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
+      <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
+      <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option></select></label>
+      <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
+      <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
+    </div>
+    <textarea id="notes" hidden></textarea>
+    {% else %}
     <div class="opts">
       {% if mode == 'edit' %}
       <label>Style<select id="style"><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
@@ -130,7 +153,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     </div>
     <div class="s" id="styleinfo" style="margin-top:8px"></div>
     <textarea id="notes" class="inp" rows="2" maxlength="800" placeholder="Optional: tell the AI what to look for (e.g. funny parts only, money tips, skip the intro)"></textarea>
-    <div style="margin-top:14px"><button class="btnp" id="go" {{ 'disabled' if not can }}>Make clips</button></div>
+    {% endif %}
+    <div style="margin-top:14px"><button class="btnp" id="go" {{ 'disabled' if not can }}>{{ 'Make my video' if mode == 'skill' else 'Make clips' }}</button></div>
     <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
     <div class="msg" id="err"></div>
@@ -181,7 +205,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   function styleUI(){ var st=document.getElementById('style').value;
     document.getElementById('styleinfo').textContent={normal:'',whop:'Whop / Content Rewards format: hook box on top, blurred background, word-by-word captions, quiet music. Each version looks different so posts are not duplicates.',meme:'Meme edit: zoom punches and shakes on the punchlines, meme sound effects, emoji pops, word-by-word captions, progress bar and hype music. Every version is a different mix.'}[st]; }
   document.getElementById('style').addEventListener('change',styleUI);
-  document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; document.getElementById('presetbox').style.display=this.checked?'':'none'; };
+  document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; };
   function pick(x){ if(!x)return; err.textContent=''; if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
     file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; }
   f.onchange=function(){ pick(f.files[0]); };
@@ -191,7 +215,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   go.onclick=function(){
     if(!can)return; err.textContent='';
     var link=document.getElementById('link').value.trim();
-    if(mode==='file'&&!file){ err.textContent='Choose a video first.'; return; }
+    if(mode==='file'&&!file){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
+    {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Keep it under 2 minutes.'; return; }
+    if(!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
     var len=document.getElementById('len').value.split('-');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
@@ -200,8 +226,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
     fd.append('notes',document.getElementById('notes').value);
-    fd.append('reframe',document.getElementById('reframe').checked?'1':'0'); fd.append('caption_preset',document.getElementById('cpreset').value);
+    var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
+    if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
+    {% if mode == 'skill' %}var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf);
+    fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
+    fd.append('fps',document.getElementById('fps').value); fd.append('aspect',document.getElementById('aspect').value);{% endif %}
     go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
     var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
     x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
