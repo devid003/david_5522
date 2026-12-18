@@ -118,6 +118,14 @@
   <a href="/gateway-admin?s=bot" class="{{ 'on' if tab == 'bot' }}">🤖 Discord bot (Vercel){% if not bot.url %} · not connected{% endif %}</a>
 </div>
 
+{% if tab == 'bot' %}
+<form method="post" action="/gateway-admin/rolekeep" style="margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#3ccf7a66' if role_keep else '#ffffff1c' }};border-radius:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div style="flex:1;min-width:220px"><b>🛡️ Protect old members' role</b> {% if role_keep %}<span style="color:#3ccf7a;font-weight:700">ON</span>{% else %}<span class="hint">OFF</span>{% endif %}
+    <div class="hint">After the database change, people already in the server keep their member role until they make an account again, so the bot doesn't take it from everyone. Turn it off once everyone has re-registered.</div></div>
+  {% if role_keep %}<input type="hidden" name="off" value="1"><button class="btn">Turn off</button>{% else %}<button class="btn primary">Turn on</button>{% endif %}
+</form>
+{% endif %}
 {% if tab == 'kicks' %}
 <div class="card" style="padding:14px">
   <p class="hint" style="margin:0 0 10px">Everyone removed from the Discord server, newest first: by you, auto-kick, website-only join, Server Tag, and hardware bans. Tracked from the day this was added.</p>

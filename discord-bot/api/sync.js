@@ -95,6 +95,8 @@ export async function GET(request) {
         }
         if (!role) continue;
         const has = m.roles.includes(role), should = approved.has(id);
+        // people who were already in the server before the website's new database keep their role until they re-register
+        if (has && !should && cfg.role_keep_before && Date.parse(m.joined_at) < Date.parse(cfg.role_keep_before)) continue;
         if (has !== should) {
           let limited = false;
           await discord(should ? "PUT" : "DELETE", `/guilds/${guild}/members/${id}/roles/${role}`, undefined,

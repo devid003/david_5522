@@ -5535,6 +5535,7 @@ async def gateway_admin_page(request):
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
+        "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
         "del_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
         "invite": await run(gateway.invite_url), "client_id": cid,
@@ -5863,6 +5864,27 @@ async def gateway_admin_kick(request):
         _bg(bridge.log_line, "hopin", f"👢 **KICKED** · **{name}** (<@{uid}>)" + (f"\n📱 Device: {', '.join(devs)}" if devs else ""), 0xF5B54A)
     flash(request, f"Kicked {name}." if ok else f"Couldn't kick {name}: {msg}")
     return redirect("/gateway-admin?s=server")
+
+
+def _role_keep_before() -> str:
+    """Set once on a fresh database: members already in the server keep their role (no mass role removal)."""
+    v = db.get_setting("gw_role_keep_before", "")
+    if v == "off":
+        return ""
+    if not v:
+        v = dt.datetime.now(dt.timezone.utc).isoformat()
+        db.set_setting("gw_role_keep_before", v)
+    return v
+
+
+async def gateway_admin_rolekeep(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    await run(db.set_setting, "gw_role_keep_before", "off" if form.get("off") == "1" else "")
+    flash(request, "Old members are no longer protected: anyone not approved loses the member role." if form.get("off") == "1"
+          else "Old members keep their member role until they re-register.")
+    return redirect("/gateway-admin?s=bot")
 
 
 def _web_only_since() -> str:
@@ -6195,6 +6217,7 @@ async def bridge_config(request):
         "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
         "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
+        "role_keep_before": await run(_role_keep_before),
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "web_only_since": await run(_web_only_since),
         "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
@@ -7202,6 +7225,7 @@ app = Starlette(
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
+        Route("/gateway-admin/rolekeep", gateway_admin_rolekeep, methods=["POST"]),
         Route("/gateway-admin/lookup", gateway_admin_lookup),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
