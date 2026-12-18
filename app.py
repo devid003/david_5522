@@ -6555,7 +6555,7 @@ async def member_autoclip_page(request):
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     need_key = not owner and not await run(toolkeys.has_access, "ac", user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
-        "mode": "skill" if request.url.path.startswith("/watch/skill-video") else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
+        "mode": "edit" if request.url.path.startswith("/watch/autoedit") else "clip",
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
@@ -6593,37 +6593,16 @@ async def member_autoclip_start(request):
     opts = {"count": num("count", 5, 1, 15), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
+            "reframe": form.get("reframe", "1") == "1",
+            "caption_preset": str(form.get("caption_preset", "highlight")) if form.get("caption_preset") in ("highlight", "bold", "clean", "simple") else "highlight",
             "notes": str(form.get("notes", ""))[:800],
             "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",
             "versions": num("versions", 1, 1, 5)}
     if opts["max_len"] < opts["min_len"] + 5:
         opts["max_len"] = opts["min_len"] + 5
-    if form.get("style") == "skillvideo":
-        opts["style"] = "skillvideo"
-        opts["fps"] = "60" if form.get("fps") == "60" else "30"
-        opts["aspect"] = str(form.get("aspect", "9:16")) if form.get("aspect") in ("9:16", "16:9", "1:1") else "9:16"
-        opts["topic"] = str(form.get("topic", ""))[:3000]
-        skill_txt = str(form.get("skill_text", ""))[:20000]
-        sk = form.get("skill")
-        if sk is not None and hasattr(sk, "file") and getattr(sk, "filename", ""):
-            raw = await run(sk.file.read, 2 * 1024 * 1024)
-            try:
-                import io as _io
-                import zipfile as _zf
-                with _zf.ZipFile(_io.BytesIO(raw)) as z:
-                    names = [n for n in z.namelist() if n.lower().endswith("skill.md")] or \
-                            [n for n in z.namelist() if n.lower().endswith((".md", ".txt"))]
-                    skill_txt = "\n\n".join(z.read(n).decode("utf-8", "replace") for n in names[:5])[:20000] or skill_txt
-            except Exception:  # noqa: BLE001  (a plain .md / .txt file)
-                skill_txt = raw.decode("utf-8", "replace")[:20000] or skill_txt
-        if len(skill_txt.strip()) < 20:
-            return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
-        opts["skill"] = skill_txt
     link = str(form.get("link", "")).strip()
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
-    if opts.get("style") == "skillvideo" and not has_file:
-        return JSONResponse({"ok": False, "message": "Upload your voice-over (max 2 minutes)."})
     if not has_file and not re.match(r"^https?://\S+$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
     try:
@@ -7285,7 +7264,6 @@ app = Starlette(
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
         Route("/watch/autoedit-pro", member_autoclip_page),
-        Route("/watch/skill-video", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/feed", member_autoclip_feed),

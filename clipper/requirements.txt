@@ -2,4 +2,5 @@ psycopg2-binary>=2.9
 faster-whisper>=1.0
 av<16
 numpy
+opencv-python-headless>=4.9,<5
 yt-dlp>=2024.8.6

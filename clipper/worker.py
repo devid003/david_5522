@@ -274,6 +274,27 @@ def make_ass(segs, a, b, w, h, style):
     return "\n".join(lines) + "\n"
 
 
+def _captions(segs, a, b, w, h, opts):
+    """Opus-style captions: 'highlight' = word-by-word with the spoken word coloured, 'bold' = big pop words,
+    'clean' = white with shadow (story reels), 'simple' = the old 3-word lines."""
+    import random as _r
+    import styles
+    preset = opts.get("caption_preset", "highlight")
+    words = [x for s in segs for x in s["w"]]
+    color = {"yellow": "&H0000FFFF", "green": "&H0000FF66", "white": "&H00FFFFFF"}.get(opts.get("caption_style", "yellow"), "&H0000FFFF")
+    if preset == "clean":
+        return styles.reel_ass(words, a, b, w, h)
+    if preset in ("highlight", "bold"):
+        rng = _r.Random(int(a * 1000))
+        txt = styles.caption_ass(words, a, b, rng)
+        txt = txt.replace(f"PlayResX: {styles.W}", f"PlayResX: {w}").replace(f"PlayResY: {styles.H}", f"PlayResY: {h}")
+        if preset == "bold":
+            txt = txt.replace(",Cap,,0,0,0,,", ",Cap,,0,0,0,,{\\fscx125\\fscy125}")
+        import re as _re
+        return _re.sub(r"\\c&H[0-9A-F]{8}&", lambda _m: "\\c" + color + "&", txt)
+    return make_ass(segs, a, b, w, h, opts.get("caption_style", "yellow"))
+
+
 def cut(src, clip, i, segs, opts, sw, sh_):
     a, b = clip["start"], clip["end"]
     vertical = opts.get("crop", True)
@@ -284,13 +305,23 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     else:
         w, h = (sw - sw % 2), (sh_ - sh_ % 2)
         vf = f"scale={w}:{h}"
+    track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", True)
+
     def enc(filters, out):
+        if track_face:                       # AI reframe: the 9:16 window follows the speaker's face
+            try:
+                import reframe
+                extra = filters.split("scale=1080:1920", 1)[1].lstrip(",") if "scale=1080:1920" in filters else ""
+                reframe.render(src, a, b, 1080, 1920, extra, os.path.join(OUT, out))
+                return
+            except Exception as e:  # noqa: BLE001
+                print("reframe failed, using center crop:", str(e)[-300:])
         sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, out))
     name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:
-            f.write(make_ass(segs, a, b, w, h, opts.get("caption_style", "yellow")))
+            f.write(_captions(segs, a, b, w, h, opts))
         enc(vf + f",subtitles=c{i}.ass", name)
         raw = f"clip_{i:02d}_raw.mp4"          # same clip without captions, for members who add their own
         enc(vf, raw)
@@ -302,20 +333,6 @@ def cut(src, clip, i, segs, opts, sw, sh_):
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
-    if opts.get("style") == "skillvideo":
-        import skillvideo
-        update(job, status="downloading", progress=5, message="Getting your voice-over…")
-        src = download(job, kind, url)
-        total = duration(src)
-        if total > skillvideo.MAX_SECONDS + 1:
-            raise RuntimeError("The voice-over is longer than 2 minutes. Use a shorter one.")
-        update(job, status="transcribing", progress=15, message="Listening to your voice-over…")
-        segs, lang = transcribe(src, opts.get("lang", "auto"))
-        update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
-        os.makedirs(OUT, exist_ok=True)
-        done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
-        update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
-        return
     update(job, status="downloading", progress=5, message="Getting your video…")
     src = download(job, kind, url)
     total = duration(src)
