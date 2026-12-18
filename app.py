@@ -3686,7 +3686,19 @@ async def toolkeys_admin(request):
     label = toolkeys.TOOLS[tool]
     if action == "make":
         n = str(form.get("count", "1")).strip()
-        fid = re.sub(r"\D", "", str(form.get("for_id", "")))[:20]
+        raw_for = str(form.get("for_id", "")).strip().lstrip("@")
+        fid = re.sub(r"\D", "", raw_for)[:20] if re.fullmatch(r"[<@!\d> ]+", raw_for or "x") else ""
+        if raw_for and not fid:                  # a website username or Discord name: find their Discord ID
+            wu = await run(db.get_web_user, raw_for)
+            if wu is None:
+                for u in await run(db.list_web_users):
+                    if (u.discord_name or "").lower() == raw_for.lower():
+                        wu = u
+                        break
+            fid = str(int(getattr(wu, "discord_user_id", 0) or 0) or "")
+            if not fid:
+                flash(request, f"Couldn't find a linked Discord account for '{raw_for}'. Enter their Discord ID (17-20 digits).")
+                return redirect(request.headers.get("referer") or "/codes")
         if fid:
             n = "1"     # a code made for one Discord ID is a single code
         keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")), fid)
@@ -3699,7 +3711,14 @@ async def toolkeys_admin(request):
                                 f"Here is your access code:\n```{keys[0]}```\nEnter it on the website: "
                                 f"{(gateway.PUBLIC_URL or _site_url(request))}{page}\n"
                                 "It works only for your Discord account. If you share it, it won't work for anyone else.")
+            if not ok and "mutual guild" in msg:
+                msg = "they're not in your Discord server, so Discord blocks the DM"
             sent = " Sent to them by Discord DM ✅." if ok else f" Couldn't DM them ({msg}); give it to them yourself."
+            _bg(bridge.log_line, "codes", f"🔑 {toolkeys.TOOLS[tool]} code made for <@{fid}> · DM {'sent ✅' if ok else 'failed: ' + msg}")
+        elif not fid:
+            sent = " No Discord ID was entered, so no DM was sent (type their Discord ID or website username to DM it)."
+        elif keys:
+            sent = " The Discord bot is offline, so no DM was sent. Check Overview."
         flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.{sent}")
     elif action == "delete":
         k = str(form.get("key", ""))
