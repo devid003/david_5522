@@ -5852,6 +5852,32 @@ async def member_signup_cooldown_reset(request):
     form, resp = await guarded_post(request)
     if resp:
         return resp
+    back = "/gateway-admin" if form.get("back") == "/gateway-admin" else "/member-accounts"
+    who = re.sub(r"\D", "", str(form.get("discord_id", "")))[:20]
+    if who:
+        uid = int(who)
+        wu = await run(db.get_web_user_by_discord, uid)
+        row = await run(gateway.get_by_discord, uid)
+        username = (wu.username if wu else "") or (row.username if row else "")
+        if not username:
+            flash(request, f"No website account is linked to Discord ID {uid}.")
+            return redirect(back)
+        await run(db.set_setting, f"pcd_reset:{username}", db.utcnow().isoformat())   # prompt cooldown
+        n = await run(gateway.clear_cooldowns_for, username, uid)                    # sign-up cooldown on their devices
+        _ACCESS_CACHE.pop(username, None)
+        await run(notice_add, username, "✅ Your cooldown was reset",
+                  "The owner reset your cooldown. You can use the website again right now (prompts and sign-up).")
+        dm = ""
+        if await run(bridge.ready):
+            ok, msg = await run(bridge.dm, uid, "✅ Your cooldown was reset",
+                                "The owner reset your cooldown. You can use the website again now: "
+                                + (gateway.PUBLIC_URL or _site_url(request)) + "/watch")
+            dm = " DM sent ✅." if ok else " DM failed (they'll see it on the website)."
+        else:
+            dm = " They'll see it on the website."
+        _bg(bridge.log_line, "codes", f"⏳ Cooldown reset for **{username}** (<@{uid}>)")
+        flash(request, f"⏳ Cooldown reset for {username} (prompts + {n} sign-up lock{'s' if n != 1 else ''}).{dm} Bans were not touched.")
+        return redirect(back)
     n = await run(gateway.clear_cooldowns)
     flash(request, f"⏳ Sign-up cooldown reset. They can make an account again. Bans were not touched.")
     return redirect("/gateway-admin" if form.get("back") == "/gateway-admin" else "/member-accounts")

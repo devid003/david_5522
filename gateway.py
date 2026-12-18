@@ -606,6 +606,17 @@ def clear_cooldowns() -> int:
         return s.execute(_del(db.Setting).where(db.Setting.key.like("invcd:%"))).rowcount or 0
 
 
+def clear_cooldowns_for(username: str, uid: int = 0) -> int:
+    """Lifts the sign-up cooldown on every device / network this person used (bans untouched)."""
+    n = 0
+    for net in known_networks(username, uid):
+        for key in ([f"invcd:i:{net['ip']}"] if net.get("ip") else []) + ([f"invcd:d:{net['device_hash']}"] if net.get("device_hash") else []):
+            if db.get_setting(key, ""):
+                db.set_setting(key, "0")
+                n += 1
+    return n
+
+
 def save_inviter(username: str, row) -> None:
     with db.Session.begin() as s:
         s.merge(GatewayInvite(username=username, inviter_uid=int(row.discord_user_id or 0),
