@@ -348,11 +348,11 @@ def invite_url() -> str:
 
 
 def client_id() -> str:
-    return (db.get_setting(CLIENT_ID_KEY, "") or os.getenv("DISCORD_CLIENT_ID", "")).strip()
+    return (os.getenv("DISCORD_CLIENT_ID", "").strip() or db.get_setting(CLIENT_ID_KEY, "") or "").strip()
 
 
 def client_secret() -> str:
-    return (db.get_setting(CLIENT_SECRET_KEY, "") or os.getenv("DISCORD_CLIENT_SECRET", "")).strip()
+    return (os.getenv("DISCORD_CLIENT_SECRET", "").strip() or db.get_setting(CLIENT_SECRET_KEY, "") or "").strip()
 
 
 def oauth_ready() -> bool:
