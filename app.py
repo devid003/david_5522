@@ -77,6 +77,21 @@ except Exception:
 run = asyncio.to_thread
 
 
+_DB_DOWN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Be right back</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#eef0fb;font:15px/1.6 system-ui,sans-serif">
+<div style="max-width:440px;padding:28px;text-align:center"><div style="font-size:44px">🛠️</div><h1 style="font-size:22px;margin:8px 0">Be right back</h1>
+<p style="color:#9aa6bc">The website can't reach its database right now. Please try again in a few minutes.</p></div></body></html>"""
+
+
+async def health_db(request):
+    """/health/db: says whether the main database answers (for the owner and UptimeRobot)."""
+    try:
+        await run(db.get_setting, "site_maintenance", "0")
+        return PlainTextResponse("db ok")
+    except Exception as e:  # noqa: BLE001
+        return PlainTextResponse(f"db error: {type(e).__name__}: {str(e).splitlines()[0][:200]}", status_code=503)
+
+
 class MaintenanceGate(BaseHTTPMiddleware):
     """Block member-facing tools during maintenance; authenticated admins retain access."""
     async def dispatch(self, request, call_next):
@@ -87,7 +102,13 @@ class MaintenanceGate(BaseHTTPMiddleware):
         admin_prefix = "/" + os.getenv("ADMIN_PATH", "").strip("/")
         if admin_prefix != "/" and (path == admin_prefix or path.startswith(admin_prefix + "/")):
             path = path[len(admin_prefix):] or "/"
-        maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
+        if path.startswith("/health"):
+            return await call_next(request)
+        try:
+            maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
+        except Exception as e:  # noqa: BLE001  (main database unreachable / full / expired)
+            log.error("main database error: %s", e)
+            return HTMLResponse(_DB_DOWN_PAGE, status_code=503)
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
             "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
@@ -7167,6 +7188,7 @@ app = Starlette(
         Route("/api/prompts/live", prompts_live),
         Route("/api/overview/live", overview_live),
         Route("/health", health),
+        Route("/health/db", health_db),
         Route("/gateway", gateway_page),
         Route("/gateway/discord/start", gateway_discord_start),
         Route("/gateway/discord/callback", gateway_discord_callback),
