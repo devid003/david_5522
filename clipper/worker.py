@@ -155,11 +155,20 @@ def transcribe(src, lang):
 
 
 def ask_gemini(prompt):
+    return _gemini(prompt, True)
+
+
+def ask_text(prompt):
+    """plain text answer (code), long output allowed"""
+    return _gemini(prompt, False)
+
+
+def _gemini(prompt, as_json):
     key = config().get("gemini_key")
     if not key:
         raise RuntimeError("no gemini key")
-    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                       "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}}).encode()
+    gen = {"temperature": 0.4, "responseMimeType": "application/json"} if as_json else {"temperature": 0.5, "maxOutputTokens": 60000}
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen}).encode()
     models = [config().get("model")] + MODELS
     last = None
     for m in [x for i, x in enumerate(models) if x and x not in models[:i]]:
@@ -168,9 +177,13 @@ def ask_gemini(prompt):
                 req = urllib.request.Request(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", data=body,
                     method="POST", headers={"x-goog-api-key": key, "Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=180) as r:
+                with urllib.request.urlopen(req, timeout=180 if as_json else 420) as r:
                     data = json.loads(r.read())
-                text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+                text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
+                if not as_json:
+                    if len(text) < 200:
+                        raise RuntimeError("empty answer")
+                    return text
                 return json.loads(text[text.find("{"): text.rfind("}") + 1])
             except urllib.error.HTTPError as e:
                 last = e
@@ -330,13 +343,25 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     return name, raw
 
 
+def styles_reel_ass():
+    import styles
+    return styles.reel_ass
+
+
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
     if opts.get("style") == "skillvideo":
         import skillvideo
-        update(job, status="downloading", progress=5, message="Getting your voice-over…")
-        src = download(job, kind, url)
+        import animskills
+        anim = opts.get("anim", "ai")
+        if opts.get("voice") == "kokoro":
+            update(job, status="downloading", progress=5, message="Making the free AI voice…")
+            animskills.setup(kokoro=True)
+            src = animskills.kokoro_voice(opts.get("script", ""), os.path.abspath("vo.wav"), opts.get("kvoice", "am_michael"))
+        else:
+            update(job, status="downloading", progress=5, message="Getting your voice-over…")
+            src = download(job, kind, url)
         total = duration(src)
         if total > skillvideo.MAX_SECONDS + 1:
             raise RuntimeError("The voice-over is longer than 2 minutes. Use a shorter one.")
@@ -344,7 +369,16 @@ def run(job):
         segs, lang = transcribe(src, opts.get("lang", "auto"))
         update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
         os.makedirs(OUT, exist_ok=True)
-        done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
+        done = None
+        if anim != "ai":
+            try:
+                done = animskills.build(job, os.path.abspath(src), opts, segs, total, ask_gemini, ask_text, update,
+                                        os.path.abspath(OUT), styles_reel_ass())
+            except Exception as e:  # noqa: BLE001
+                print("code animation failed, using AI pictures:", str(e)[-800:])
+                update(job, status="picking", progress=35, message="Animation failed, drawing AI pictures instead…")
+        if done is None:
+            done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
         update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
         return
     update(job, status="downloading", progress=5, message="Getting your video…")

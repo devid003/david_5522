@@ -14,7 +14,7 @@ concurrency:
 jobs:
   clip:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
       CLIPPER_SECRET: ${{ secrets.CLIPPER_SECRET }}
       SITE_URL: ${{ secrets.SITE_URL }}
@@ -36,6 +36,17 @@ jobs:
       - uses: denoland/setup-deno@v2   # yt-dlp needs a JavaScript runtime for YouTube
         with:
           deno-version: v2.x
+      - uses: actions/setup-node@v4   # Skill video animations render in headless Chrome
+        with:
+          node-version: "22"
+      - name: Cache animation kit
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/cas
+            ~/.cache/ms-playwright
+            ~/.npm/_npx
+          key: anim-kit-e225238-v1
       - name: Install tools
         timeout-minutes: 10
         env:
@@ -51,7 +62,7 @@ jobs:
           path: ~/.cache/huggingface
           key: whisper-small-v1
       - name: Make clips
-        timeout-minutes: 90
+        timeout-minutes: 150
         run: python clipper/worker.py run "${{ inputs.job_id }}"
       - name: Save clips
         uses: actions/upload-artifact@v4

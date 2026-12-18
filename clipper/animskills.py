@@ -1,0 +1,499 @@
+"""Code-made animation for Skill video, using the free claude-animation-skills kit (MIT, Artem Novitckii):
+https://github.com/artemnovitckii/claude-animation-skills
+
+Three ways to draw a video from the member's voice-over:
+  * engine "stick-figure": Gemini writes the shot list (canvas code) timed to the voice, headless Chrome renders it.
+  * engine "zach-d-films": the same with the three.js 3D cartoon engine (slow on the free server, max 60 s).
+  * quick skills (graph, map-route, kurzgesagt, minecraft, ...): Gemini splits the voice-over into scenes, picks a
+    skill and writes its spec for each one, HyperFrames renders every scene, then they are joined to the voice.
+Everything is drawn in code: no image API, no keys. The caller falls back to AI pictures if this fails.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import glob
+from concurrent.futures import ThreadPoolExecutor
+
+REPO = "https://github.com/artemnovitckii/claude-animation-skills"
+COMMIT = "e225238a715e5533c0c8f1579eb159a2b849760a"   # pinned so a change upstream can't break the worker
+ROOT = os.path.expanduser("~/cas")
+KIT = os.path.join(ROOT, "kit")
+W, H = 1080, 1920
+ENGINES = ("stick-figure", "zach-d-films")
+QUICK = ("graph", "map-route", "kurzgesagt", "minimalistic-graphics", "dan-koe", "breakdown", "low-poly",
+         "minecraft", "roblox", "sims", "ps2", "vox", "anthropic")
+THREE_D = {"breakdown", "low-poly", "minecraft", "roblox", "sims", "ps2", "vox", "map-route"}
+ENGINE_3D_MAX = 60
+KOKORO_VOICES = ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george")
+
+
+def _sh(cmd, cwd=None, timeout=1800, env=None):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+    if r.returncode:
+        raise RuntimeError((r.stdout[-1500:] + "\n" + r.stderr[-1500:]).strip())
+    return r.stdout
+
+
+def _dur(path):
+    return float(_sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).strip())
+
+
+# ---------------------------------------------------------------- setup (once per run, cached by Actions)
+def setup(kokoro=False):
+    if not os.path.isdir(os.path.join(ROOT, ".git")):
+        shutil.rmtree(ROOT, ignore_errors=True)
+        _sh(["git", "clone", "-q", REPO, ROOT], timeout=600)
+    _sh(["git", "-C", ROOT, "checkout", "-q", COMMIT])
+    if not os.path.isdir(os.path.join(KIT, "node_modules", "playwright")):
+        _sh(["npm", "install", "--silent", "--no-audit", "--no-fund"], cwd=KIT, timeout=900)
+    gsap = os.path.join(KIT, "vendor", "gsap.min.js")
+    if not os.path.exists(gsap):
+        _sh(["npm", "install", "--silent", "--no-save", "--no-audit", "--no-fund", "gsap@3.12.5"], cwd=KIT, timeout=600)
+        os.makedirs(os.path.dirname(gsap), exist_ok=True)
+        shutil.copy(os.path.join(KIT, "node_modules", "gsap", "dist", "gsap.min.js"), gsap)
+    _sh(["npx", "--yes", "playwright", "install", "--with-deps", "chromium"], cwd=KIT, timeout=1200)
+    chrome = _sh(["node", "-e", "console.log(require('playwright').chromium.executablePath())"], cwd=KIT).strip()
+    os.environ["CHROME"] = os.environ["HYPERFRAMES_BROWSER_PATH"] = chrome
+    os.environ["NODE_PATH"] = os.path.join(KIT, "node_modules")
+    if kokoro:
+        _sh(["pip", "install", "-q", "kokoro-onnx", "soundfile"], timeout=900)
+        m = os.path.join(KIT, "models")
+        os.makedirs(m, exist_ok=True)
+        base = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+        for f in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+            if not os.path.exists(os.path.join(m, f)):
+                _sh(["curl", "-fsSL", "--retry", "3", "-o", os.path.join(m, f), base + f], timeout=900)
+
+
+# ---------------------------------------------------------------- free voice
+def kokoro_voice(script, out, voice="am_michael", speed=1.08):
+    """script text -> wav, English. The kit's own Kokoro settings (a small beat after the hook and questions)."""
+    import numpy as np
+    import soundfile as sf
+    from kokoro_onnx import Kokoro
+    k = Kokoro(os.path.join(KIT, "models", "kokoro-v1.0.onnx"), os.path.join(KIT, "models", "voices-v1.0.bin"))
+    voice = voice if voice in KOKORO_VOICES else "am_michael"
+    lines = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", script) if x.strip()]
+    if not lines:
+        raise RuntimeError("Write the script for the AI voice.")
+    parts, sr = [], 24000
+    for i, line in enumerate(lines):
+        s, sr = k.create(line[:500], voice=voice, speed=speed, lang="en-us")
+        a = np.where(np.abs(s) > 0.01)[0]
+        if len(a):
+            s = s[max(0, a[0] - int(.02 * sr)): a[-1] + int(.05 * sr)]
+        parts += [s, np.zeros(int((0.24 if i == 0 or line.endswith(("?", "!")) else 0.12) * sr), dtype=s.dtype)]
+    sf.write(out, np.concatenate(parts), sr)
+    return out
+
+
+# ---------------------------------------------------------------- quick skills (HyperFrames)
+def _skill_doc(name):
+    md = open(os.path.join(ROOT, "skills", name, "SKILL.md"), encoding="utf-8").read()
+    desc = re.search(r"^description:\s*(.+)$", md, re.M)
+    spec = re.search(r"^## Spec\s*\n(.*?)(?=^## )", md, re.S | re.M)
+    tl = re.search(r"^Timeline:.*$", md, re.M)
+    return (f"### {name}\n{desc.group(1).strip() if desc else ''}\n"
+            + (spec.group(1).strip()[:1800] if spec else "") + ("\n" + tl.group(0)[:500] if tl else ""))
+
+
+def plan_scenes(ask_gemini, opts, segs, total, allowed):
+    lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in segs)[:40000]
+    docs = "\n\n".join(_skill_doc(n) for n in allowed)
+    prompt = f"""You are a short-form video director. Turn this voice-over into animated scenes. Each scene is made
+by ONE animation skill from the list below, filled in with a JSON spec (only the fields that skill documents).
+{('The member uploaded this skill / style. Follow it where it fits: ' + opts.get('skill', '')[:6000]) if opts.get('skill') else ''}
+Topic and references from the member: {opts.get('topic', '')[:2000] or '(none)'}
+
+Rules:
+- Cover the whole voice-over ({total:.1f} s) with no gaps. Scenes are 3 to 7 seconds and cut on phrase ends.
+- Pick the skill whose picture fits what is said (numbers -> graph, a trip or place -> map-route, space or scale
+  -> kurzgesagt, a lesson or mindset -> minimalistic-graphics or dan-koe, a product -> breakdown, a funny fail
+  -> sims / roblox / ps2, building something -> minecraft, a sad or patient story -> low-poly, a "why" question with
+  a place -> vox, a journey or progress -> anthropic). Vary the skills, don't repeat one 3 times in a row
+  unless only one skill is allowed.
+- On-screen words in every spec must match what the voice says at that moment, in the voice-over's language,
+  short (respect each field's character limits). Never invent statistics: use numbers that are said.
+Return ONLY JSON: {{"title": "short catchy title", "description": "1-2 sentence caption", "hashtags": ["#..."],
+"scenes": [{{"start": s, "end": s, "skill": "name", "spec": {{...}}}}]}}
+
+SKILLS:
+{docs}
+
+VOICE-OVER:
+{lines}"""
+    out = ask_gemini(prompt)
+    scenes, t = [], 0.0
+    for sc in out.get("scenes", []):
+        try:
+            a, b = float(sc["start"]), float(sc["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        name = sc.get("skill") if sc.get("skill") in allowed else allowed[len(scenes) % len(allowed)]
+        a = max(t, a)
+        b = min(total, max(b, a + 1.5))
+        if b - a < 1.2:
+            continue
+        scenes.append({"start": a, "end": b, "skill": name, "spec": sc.get("spec") if isinstance(sc.get("spec"), dict) else {}})
+        t = b
+    if not scenes:
+        raise RuntimeError("The AI couldn't plan the scenes.")
+    scenes[0]["start"] = 0.0
+    for i in range(len(scenes) - 1):
+        scenes[i]["end"] = scenes[i + 1]["start"]
+    scenes[-1]["end"] = total
+    return scenes, out
+
+
+def _fit(src, dur, out, fps):
+    """make a rendered scene exactly `dur` seconds: hold the last frame when it's short, speed up or trim when long"""
+    d = _dur(src)
+    vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps={fps}"
+    if d < dur:
+        vf += f",tpad=stop_mode=clone:stop_duration={dur - d + 0.2:.3f}"
+        pre = []
+    elif d / dur <= 1.5:
+        vf = f"setpts=PTS*{dur / d:.4f}," + vf
+        pre = []
+    else:
+        pre = ["-ss", f"{d - dur * 1.5:.3f}"]            # keep the payoff at the end
+        vf = f"setpts=PTS*{dur / (dur * 1.5):.4f}," + vf
+    _sh(["ffmpeg", "-y", "-v", "error", *pre, "-i", src, "-an", "-vf", vf, "-t", f"{dur:.3f}", "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", out])
+
+
+def render_quick(sc, i, work, fps):
+    d = os.path.join(work, f"q{i:03d}")
+    os.makedirs(d, exist_ok=True)
+    name = sc["skill"]
+    builder = os.path.join(ROOT, "skills", name, "build.py")
+    out = os.path.join(work, f"part_{i:03d}.mp4")
+    for spec in (sc["spec"], {}):                     # the AI's spec, then the skill's own defaults
+        spec = {k: v for k, v in spec.items() if k not in ("out", "template", "hold")}
+        p = os.path.join(d, f"s.{name}.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(spec, f, ensure_ascii=False)
+        try:
+            _sh(["python3", builder, p], cwd=d, timeout=1500)
+            mp4 = os.path.join(d, f"s.{name}.mp4")
+            if os.path.exists(mp4):
+                _fit(mp4, sc["end"] - sc["start"], out, fps)
+                return out
+        except Exception as e:  # noqa: BLE001
+            print(f"scene {i} ({name}) failed:", str(e)[-600:])
+    raise RuntimeError(f"scene {i} couldn't be rendered")
+
+
+def quick_video(job, opts, segs, total, ask_gemini, update, work, fps):
+    style = opts.get("anim", "mix")
+    allowed = list(QUICK) if style == "mix" else [style]
+    update(job, status="picking", progress=30, message="Planning the animated scenes…")
+    scenes, meta = plan_scenes(ask_gemini, opts, segs, total, allowed)
+    parts = [None] * len(scenes)
+    done = [0]
+
+    def one(i):
+        parts[i] = render_quick(scenes[i], i, work, fps)
+        done[0] += 1
+        update(job, status="cutting", progress=38 + int(50 * done[0] / len(scenes)),
+               message=f"Animating scene {done[0]} of {len(scenes)}…")
+    # 3D scenes are heavy on the free 4-core server: 2 at a time, 2D ones 3 at a time
+    workers = 2 if any(s["skill"] in THREE_D for s in scenes) else 3
+    with ThreadPoolExecutor(workers) as ex:
+        errs = [f.exception() for f in [ex.submit(one, i) for i in range(len(scenes))]]
+    bad = [e for e in errs if e]
+    if len(bad) > len(scenes) // 3:
+        raise RuntimeError(f"{len(bad)} of {len(scenes)} scenes failed: {bad[0]}")
+    for i, p in enumerate(parts):                       # a few failed scenes: stretch the previous one over them
+        if p is None:
+            src = parts[i - 1] if i and parts[i - 1] else next(x for x in parts if x)
+            parts[i] = os.path.join(work, f"part_{i:03d}.mp4")
+            _fit(src, scenes[i]["end"] - scenes[i]["start"], parts[i], fps)
+    lst = os.path.join(work, "parts.txt")
+    with open(lst, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in parts)
+    silent = os.path.join(work, "silent.mp4")
+    _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
+    used = sorted({s["skill"] for s in scenes})
+    return silent, meta, f"{len(scenes)} animated scenes ({', '.join(used)})", False
+
+
+# ---------------------------------------------------------------- engines (Gemini writes the shot list)
+def _read(*p):
+    return open(os.path.join(ROOT, *p), encoding="utf-8").read()
+
+
+def _code(ask_text, prompt):
+    txt = ask_text(prompt)
+    m = re.search(r"```(?:js|javascript)?\s*\n(.*?)```", txt, re.S)
+    return (m.group(1) if m else txt).strip()
+
+
+def _words(segs):
+    out = []
+    for li, s in enumerate(segs):
+        for (a, b, w) in s["w"]:
+            if w:
+                out.append({"w": w, "s": a, "e": b, "line": li})
+    return out
+
+
+def stick_video(job, opts, segs, total, ask_text, update, work, fps):
+    eng = os.path.join(ROOT, "skills", "stick-figure", "engine")
+    d = os.path.join(work, "reel")
+    shutil.copytree(os.path.join(eng, "template"), d)
+    shutil.rmtree(os.path.join(d, "audio"), ignore_errors=True)
+    words = _words(segs)
+    web = os.path.join(d, "web")
+    with open(os.path.join(web, "words.js"), "w", encoding="utf-8") as f:
+        f.write("const WORDS=" + json.dumps(words, ensure_ascii=False) + ";")
+    with open(os.path.join(web, "warp.js"), "w") as f:
+        f.write("window.WARP=null;")
+    lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
+    skill = _read("skills", "stick-figure", "SKILL.md")
+    base = f"""You write web/shots.js for a code-animated stick-figure explainer reel (1080x1920 canvas, 30 fps).
+Read the skill, the drawing library and the example shots.js, then write a NEW shots.js for the member's voice-over.
+
+SKILL:
+{skill[:9000]}
+
+Member's own style / skill notes (follow where they fit): {opts.get('skill', '')[:4000] or '(none)'}
+Topic and references: {opts.get('topic', '')[:2000] or '(none)'}
+
+lib.js:
+{_read('skills', 'stick-figure', 'engine', 'template', 'web', 'lib.js')}
+
+chars.js:
+{_read('skills', 'stick-figure', 'engine', 'template', 'web', 'chars.js')}
+
+env.js:
+{_read('skills', 'stick-figure', 'engine', 'template', 'web', 'env.js')}
+
+EXAMPLE shots.js (a pirate reel, for style and API use only):
+{_read('skills', 'stick-figure', 'engine', 'template', 'web', 'shots.js')}
+
+VOICE-OVER with timings (seconds) - {total:.2f} s total:
+{lines}
+
+Write the complete new shots.js:
+- Same globals as the example (lib.js, chars.js, env.js functions; W, H, FPS). Start with `const SHOTS = [];` after any
+  helper consts, then 8 to 16 `SHOTS.push({{start, end, tr, draw(ctx, lt, t)}})` covering 0 to {total:.2f} s with no gaps;
+  the last shot ends at exactly {total:.2f}. tr is 'whip' or 'cut'.
+- Every shot shows what the voice says at that moment, with stick people, props and places drawn with the library
+  (draw new props yourself with path/rrect/circle/ellipse/fillStroke). Constant camera motion, expressive faces.
+- Keep faces and key props out of y 1250-1420 (captions) and inside x 100-980, y 220-1500.
+- Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
+- Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
+Return ONLY the JavaScript code."""
+    update(job, status="picking", progress=30, message="AI is writing the animation…")
+    code, err = _code(ask_text, base), ""
+    for attempt in range(3):
+        with open(os.path.join(web, "shots.js"), "w", encoding="utf-8") as f:
+            f.write(code)
+        err = _check_stick(d, eng, total)
+        if not err:
+            break
+        print("shots.js check failed:", err[:600])
+        update(job, status="picking", progress=32 + attempt * 2, message="Fixing the animation code…")
+        code = _code(ask_text, base + f"\n\nYour previous shots.js failed with this error:\n{err[:2000]}\n\n"
+                     f"Previous code:\n{code[:60000]}\n\nReturn the fixed complete shots.js only.")
+    if err:
+        raise RuntimeError("the animation code didn't run: " + err[:300])
+    shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
+                     "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
+    n = 4
+    update(job, status="cutting", progress=40, message=f"Rendering {shots} animated shots…")
+    os.makedirs(os.path.join(d, "seg"), exist_ok=True)
+    procs = []
+    for w in range(n):
+        ids = ",".join(str(i) for i in range(w, shots, n))
+        if ids:
+            procs.append(subprocess.Popen(["node", os.path.join(eng, "tools", "render.js"), "segments", ids], cwd=d,
+                                          stdout=open(os.path.join(d, "seg", f"log{w}.txt"), "w"), stderr=subprocess.STDOUT))
+    for p in procs:
+        p.wait()
+    segs_mp4 = sorted(glob.glob(os.path.join(d, "seg", "shot_??.mp4")))
+    if len(segs_mp4) != shots:
+        raise RuntimeError("some shots failed to render: " + open(os.path.join(d, "seg", "log0.txt")).read()[-400:])
+    lst = os.path.join(d, "seg", "list.txt")
+    with open(lst, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in segs_mp4)
+    silent = os.path.join(work, "silent.mp4")
+    _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps), "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
+    return silent, {}, f"stick-figure animation · {shots} shots", True
+
+
+def _check_stick(d, eng, total):
+    """load the page and draw a few frames; returns the first error or ''"""
+    js = """const {chromium}=require('playwright');(async()=>{const b=await chromium.launch({executablePath:process.env.CHROME,
+args:['--allow-file-access-from-files']});const p=await b.newPage({viewport:{width:1080,height:1920}});const errs=[];
+p.on('pageerror',e=>errs.push(e.message));await p.goto('file://'+process.cwd()+'/web/index.html');
+try{const n=await p.evaluate(()=>window.TOTAL_FRAMES);if(!n)errs.push('TOTAL_FRAMES is empty: SHOTS missing?');
+for(const f of [0,.13,.31,.5,.69,.87,.99].map(k=>Math.floor(k*(n-1)))){await p.evaluate(f=>{renderFrame(f)},f);}
+const spans=await p.evaluate(()=>SHOTS.map(s=>[s.start,s.end]));const last=spans[spans.length-1][1];
+if(Math.abs(last-%TOTAL%)>1.5)errs.push('the last shot ends at '+last+' but the voice-over is %TOTAL% s');}
+catch(e){errs.push(String(e.message||e));}console.log(JSON.stringify(errs));await b.close();})();""".replace("%TOTAL%", f"{total:.2f}")
+    try:
+        out = _sh(["node", "-e", js], cwd=d, timeout=300)
+        errs = json.loads(out.strip().splitlines()[-1])
+        return "; ".join(errs[:3])
+    except Exception as e:  # noqa: BLE001
+        return str(e)[-800:]
+
+
+def zach_video(job, opts, segs, total, ask_text, update, work, fps):
+    if total > ENGINE_3D_MAX + 1:
+        raise RuntimeError(f"3D cartoon works with voice-overs up to {ENGINE_3D_MAX} s on the free server")
+    eng = os.path.join(ROOT, "skills", "zach-d-films", "engine")
+    d = os.path.join(work, "z3d")
+    shutil.copytree(eng, d)
+    os.symlink(os.path.join(KIT, "node_modules"), os.path.join(d, "node_modules"))
+    caps, cur = [], []
+    for w in _words(segs):                       # 1-3 word captions, like the example
+        if cur and (len(cur) >= 3 or len(" ".join(x["w"] for x in cur + [w])) > 16 or cur[-1]["w"][-1:] in ".,?!"):
+            caps.append([round(cur[0]["s"], 2), " ".join(x["w"] for x in cur).strip(".,")])
+            cur = []
+        cur.append(w)
+    if cur:
+        caps.append([round(cur[0]["s"], 2), " ".join(x["w"] for x in cur).strip(".,"), round(cur[-1]["e"] + .3, 2)])
+    lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
+    src = lambda n: _read("skills", "zach-d-films", "engine", "src", n)  # noqa: E731
+    base = f"""You write src/shots.js for a three.js 3D cartoon explainer (Zack D. Films style), 9:16.
+SKILL:
+{_read('skills', 'zach-d-films', 'SKILL.md')[:8000]}
+
+Member's style notes: {opts.get('skill', '')[:3000] or '(none)'}
+Topic and references: {opts.get('topic', '')[:2000] or '(none)'}
+
+human.js:
+{src('human.js')}
+
+props.js:
+{src('props.js')}
+
+anim.js:
+{src('anim.js')}
+
+materials.js:
+{src('materials.js')}
+
+main.js (makeStage, renderAt):
+{src('main.js')}
+
+EXAMPLE shots.js (armour vs bullet, for style and API use only):
+{src('shots.js')}
+
+VOICE-OVER with timings - {total:.2f} s:
+{lines}
+
+Write the complete new src/shots.js with the same imports and exports as the example:
+- `export const DURATION = {total:.2f};`
+- `export const CAPTIONS = __CAPTIONS__;` exactly like that (it is filled in for you)
+- `export const FADES = [];` (or a few dips to black between ideas)
+- 6 to 12 shot functions and `export const SHOTS = [...]` covering 0 to DURATION with no gaps (the last ends at DURATION + 1).
+- Each shot shows what the voice says then, with makeHuman people (any outfit name from human.js), props from
+  props.js or simple new meshes you build with THREE, slow-motion beats and camera moves. update(t) is a pure
+  function of t. No Math.random, no DOM, no network.
+Return ONLY the JavaScript code."""
+    update(job, status="picking", progress=30, message="AI is writing the 3D animation…")
+    code, err = _code(ask_text, base), ""
+    for attempt in range(3):
+        with open(os.path.join(d, "src", "shots.js"), "w", encoding="utf-8") as f:
+            f.write(code.replace("__CAPTIONS__", json.dumps(caps, ensure_ascii=False)))
+        err = _check_zach(d, total)
+        if not err:
+            break
+        print("3D shots.js check failed:", err[:600])
+        code = _code(ask_text, base + f"\n\nYour previous code failed with:\n{err[:2000]}\n\nPrevious code:\n{code[:60000]}"
+                     "\n\nReturn the fixed complete shots.js only (keep `export const CAPTIONS = __CAPTIONS__;`).")
+    if err:
+        raise RuntimeError("the 3D animation code didn't run: " + err[:300])
+    update(job, status="cutting", progress=40, message="Rendering the 3D animation (this one is slow)…")
+    n, env = 3, dict(os.environ, GL="swiftshader")
+    step = total / n
+    procs = [subprocess.Popen(["node", "render.mjs", "video", f"z{k}.mp4", "24", f"{k * step:.3f}", f"{min(total, (k + 1) * step):.3f}"],
+                              cwd=d, env=env, stdout=open(os.path.join(d, f"log{k}.txt"), "w"), stderr=subprocess.STDOUT) for k in range(n)]
+    for p in procs:
+        p.wait()
+    parts = [os.path.join(d, f"z{k}.mp4") for k in range(n)]
+    if not all(os.path.exists(p) and os.path.getsize(p) > 1000 for p in parts):
+        raise RuntimeError("3D render failed: " + open(os.path.join(d, "log0.txt")).read()[-400:])
+    lst = os.path.join(d, "list.txt")
+    with open(lst, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in parts)
+    silent = os.path.join(work, "silent.mp4")
+    _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-vf", f"scale={W}:{H}:flags=lanczos,fps={fps}",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
+    return silent, {}, "3D cartoon animation", True
+
+
+def _check_zach(d, total):
+    js = """import {chromium} from 'playwright';import http from 'node:http';import fs from 'node:fs';import path from 'node:path';
+const R=process.cwd();const s=http.createServer((q,r)=>{const p=path.join(R,decodeURIComponent(q.url.split('?')[0]));
+fs.readFile(p,(e,d)=>{if(e){r.writeHead(404);r.end();return;}r.writeHead(200,{'content-type':p.endsWith('.js')?'text/javascript':p.endsWith('.html')?'text/html':'application/octet-stream'});r.end(d);});}).listen(0,'127.0.0.1');
+await new Promise(o=>s.once('listening',o));const b=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{}),args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:720,height:1280}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+p.on('console',m=>{if(m.type()==='error'&&!/Failed to load resource/.test(m.text()))errs.push(m.text());});
+try{await p.goto('http://127.0.0.1:'+s.address().port+'/index.html?render=1');await p.waitForFunction(()=>window.renderAt&&window.ready,null,{timeout:60000});
+for(const k of [0,.2,.4,.6,.8,.98]){await p.evaluate(t=>window.renderAt(t),k*%TOTAL%);}}catch(e){errs.push(String(e.message||e));}
+console.log(JSON.stringify(errs));await b.close();s.close();""".replace("%TOTAL%", f"{total:.2f}")
+    with open(os.path.join(d, "_check.mjs"), "w") as f:
+        f.write(js)
+    try:
+        out = _sh(["node", "_check.mjs"], cwd=d, timeout=600)
+        return "; ".join(json.loads(out.strip().splitlines()[-1])[:3])
+    except Exception as e:  # noqa: BLE001
+        return str(e)[-800:]
+
+
+# ---------------------------------------------------------------- the whole video
+def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, reel_ass):
+    style = opts.get("anim", "mix")
+    fps = 60 if str(opts.get("fps")) == "60" else 30
+    work = os.path.abspath("anim_work")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    update(job, status="picking", progress=22, message="Getting the animation tools ready…")
+    setup()
+    tries = [style] + (["mix"] if style in ENGINES else [])
+    last = None
+    for s in tries:
+        try:
+            if s == "stick-figure":
+                silent, meta, desc, own_caps = stick_video(job, opts, segs, total, ask_text, update, work, fps)
+            elif s == "zach-d-films":
+                silent, meta, desc, own_caps = zach_video(job, opts, segs, total, ask_text, update, work, fps)
+            else:
+                silent, meta, desc, own_caps = quick_video(job, dict(opts, anim=s), segs, total, ask_gemini, update, work, fps)
+            break
+        except Exception as e:  # noqa: BLE001
+            last = e
+            print(f"animation style {s} failed:", str(e)[-800:])
+            update(job, status="picking", progress=30, message="That animation style failed, trying the scene mix…")
+    else:
+        raise RuntimeError(f"animation failed: {last}")
+    update(job, status="cutting", progress=90, message="Adding your voice…")
+    aspect = opts.get("aspect", "9:16")
+    ow, oh = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(aspect, (W, H))
+    if aspect != "9:16":                          # the skills draw 9:16: put it on a blurred copy of itself
+        fc = (f"[0:v]split[a][b];[a]scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},boxblur=30:3[bg];"
+              f"[b]scale=-2:{oh}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    else:
+        fc = "[0:v]null"
+    if opts.get("captions", True) and not own_caps:
+        ass = os.path.join(work, "c.ass")
+        with open(ass, "w", encoding="utf-8") as f:
+            f.write(reel_ass([x for s in segs for x in s["w"]], 0, total, ow, oh))
+        fc += f",subtitles={ass}"
+    name = "skill_video.mp4"
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", audio, "-filter_complex", fc + "[v]",
+           "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+           "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+           os.path.join(outdir, name)]
+    _sh(cmd, timeout=1800)
+    return [{"file": name, "raw": "", "title": (meta.get("title") or opts.get("topic", "")[:80] or "Skill video")[:120],
+             "score": 0, "dur": round(total, 1), "hook": "", "description": str(meta.get("description") or desc)[:600],
+             "hashtags": [h for h in meta.get("hashtags", []) if isinstance(h, str)][:8], "start": 0, "end": total}]

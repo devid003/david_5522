@@ -6570,7 +6570,7 @@ async def member_autoclip_start(request):
     if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
         return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
     try:
-        form = await request.form(max_files=2, max_fields=20, max_part_size=1024 * 1024)
+        form = await request.form(max_files=2, max_fields=30, max_part_size=1024 * 1024)
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
     if str(form.get("csrf", "")) != request.session.get("csrf"):
@@ -6618,18 +6618,31 @@ async def member_autoclip_start(request):
                     skill_txt = "\n\n".join(z.read(n).decode("utf-8", "replace") for n in names[:5])[:20000] or skill_txt
             except Exception:  # noqa: BLE001  (a plain .md / .txt file)
                 skill_txt = raw.decode("utf-8", "replace")[:20000] or skill_txt
-        if len(skill_txt.strip()) < 20:
+        anim = str(form.get("anim", "ai"))
+        opts["anim"] = anim if anim in ("ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
+                                        "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
+                                        "sims", "ps2", "vox", "anthropic") else "ai"
+        opts["voice"] = "kokoro" if form.get("voice") == "kokoro" else "upload"
+        if opts["voice"] == "kokoro":
+            opts["script"] = str(form.get("script", ""))[:2500]
+            kv = str(form.get("kvoice", "am_michael"))
+            opts["kvoice"] = kv if kv in ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george") else "am_michael"
+            if len(opts["script"].split()) < 5:
+                return JSONResponse({"ok": False, "message": "Write the script for the free AI voice (English)."})
+        if len(skill_txt.strip()) < 20 and opts["anim"] == "ai":
             return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
         opts["skill"] = skill_txt
     link = str(form.get("link", "")).strip()
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
-    if opts.get("style") == "skillvideo" and not has_file:
+    if opts.get("style") == "skillvideo" and not has_file and opts.get("voice") != "kokoro":
         return JSONResponse({"ok": False, "message": "Upload your voice-over (max 2 minutes)."})
-    if not has_file and not re.match(r"^https?://\S+$", link):
+    if opts.get("voice") == "kokoro":
+        has_file, link = False, "script:"
+    if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
     try:
-        jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else "link",
+        jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else ("script" if link == "script:" else "link"),
                         "" if has_file else link[:500], up.filename if has_file else "", opts)
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"ok": False, "message": f"The clip database isn't reachable ({type(e).__name__}). Try again later."})

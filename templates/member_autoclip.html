@@ -107,12 +107,42 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 
   <div class="fxcard" style="max-width:760px">
     {% if mode == 'skill' %}
-    <label class="s" style="font-weight:700">1. Your .skill file (or write the style below)</label>
+    <label class="s" style="font-weight:700">1. Animation style</label>
+    <select id="anim" class="inp">
+      <option value="mix">🎨 Auto mix - AI picks the best animation for each scene (recommended)</option>
+      <option value="stick-figure">🧍 Stick-figure explainer - cartoon world, whip cuts, word captions</option>
+      <option value="zach-d-films">🧊 3D cartoon "what if" (Zack D. Films style) - max 60 s, slow</option>
+      <optgroup label="One style for every scene">
+        <option value="kurzgesagt">🪐 Kurzgesagt - flat vector space</option>
+        <option value="minimalistic-graphics">⚫ Minimal line art - dot climbing steps</option>
+        <option value="dan-koe">🌳 Dan Koe - line-art tree that branches</option>
+        <option value="graph">📈 Graph - line draws itself, number counts up</option>
+        <option value="map-route">🗺️ Map route - 3D map, path, pin drop</option>
+        <option value="breakdown">📱 Breakdown - 3D exploded phone with labels</option>
+        <option value="vox">📰 Vox - paper map explainer</option>
+        <option value="low-poly">🐕 Low-poly PS1 style</option>
+        <option value="minecraft">⛏️ Minecraft blocks</option>
+        <option value="roblox">🟥 Roblox</option>
+        <option value="sims">💎 The Sims</option>
+        <option value="ps2">🚓 PS2 game</option>
+        <option value="anthropic">🌅 Journey through worlds</option>
+      </optgroup>
+      <option value="ai">🖼️ AI pictures (the old way: one AI image per scene)</option>
+    </select>
+    <div class="s" id="animinfo" style="margin:6px 0 10px">Drawn fully in code, no image AI. Free.</div>
+    <label class="s" style="font-weight:700">Your .skill file or style notes <span id="skillopt">(optional)</span></label>
     <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
     <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea>
     <label class="s" style="font-weight:700;display:block;margin-top:12px">2. Topic and references</label>
     <textarea id="topic" class="inp" rows="3" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
-    <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Your voice-over (max 2 minutes)</label>
+    <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Voice (max 2 minutes)</label>
+    <div class="tabs2" id="vtabs"><button type="button" class="t2 on" data-v="upload">📁 Upload my voice-over</button><button type="button" class="t2" data-v="site">🗣️ Website AI voice</button><button type="button" class="t2" data-v="kokoro">🤖 Free AI voice (English)</button></div>
+    <div id="v-script" hidden>
+      <textarea id="script" class="inp" rows="5" maxlength="2500" placeholder="Write what the voice will say (about 250 words max for 2 minutes)."></textarea>
+      <select id="vsite" class="inp" style="margin-top:6px"><option value="fil-PH-BlessicaNeural">Blessica (Filipino, female)</option><option value="fil-PH-AngeloNeural">Angelo (Filipino, male)</option><option value="en-US-AndrewNeural">Andrew (English, male)</option><option value="en-US-GuyNeural">Guy (English, male)</option><option value="en-US-JennyNeural">Jenny (English, female)</option><option value="en-US-AriaNeural">Aria (English, female)</option></select>
+      <select id="kvoice" class="inp" style="margin-top:6px" hidden><option value="am_michael">Michael (male)</option><option value="af_heart">Heart (female)</option><option value="am_adam">Adam (male)</option><option value="af_bella">Bella (female)</option><option value="bm_george">George (British male)</option><option value="bf_emma">Emma (British female)</option></select>
+      <div class="s" id="vnote" style="margin-top:6px"></div>
+    </div>
     {% endif %}
     <div class="tabs2" {% if mode == 'skill' %}hidden{% endif %}><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
     <div id="m-file">
@@ -215,13 +245,15 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   go.onclick=function(){
     if(!can)return; err.textContent='';
     var link=document.getElementById('link').value.trim();
-    if(mode==='file'&&!file){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
+    {% if mode == 'skill' %}if(VOICE==='site'&&!file){ makeSiteVoice(); return; }{% endif %}
+    if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
     {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Keep it under 2 minutes.'; return; }
-    if(!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
+    if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
+    if(document.getElementById('anim').value==='ai'&&!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
     var len=document.getElementById('len').value.split('-');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
-    if(mode==='file') fd.append('video',file); else fd.append('link',link);
+    if(mode==='file'){ if(file) fd.append('video',file); } else fd.append('link',link);
     fd.append('count',document.getElementById('count').value); fd.append('min_len',len[0]); fd.append('max_len',len[1]);
     fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
@@ -231,7 +263,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     {% if mode == 'skill' %}var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf);
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
-    fd.append('fps',document.getElementById('fps').value); fd.append('aspect',document.getElementById('aspect').value);{% endif %}
+    fd.append('fps',document.getElementById('fps').value); fd.append('aspect',document.getElementById('aspect').value);
+    fd.append('anim',document.getElementById('anim').value); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
+    if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }{% endif %}
     go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
     var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
     x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
@@ -241,6 +275,32 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.send(fd);
   };
+  {% if mode == 'skill' %}
+  var VOICE='upload';
+  var ANIMINFO={mix:'The AI splits your voice-over into scenes and picks the best animation for each one (graphs, maps, space, line art, 3D game scenes). Drawn fully in code, free.',
+    'stick-figure':'The AI writes a whole stick-figure cartoon timed to your voice, with its own word captions. Takes about 10-20 minutes.',
+    'zach-d-films':'3D cartoon people and props, slow-motion beats, word captions. Voice-over up to 60 seconds. Slow on the free server (about 30-60 minutes).',
+    ai:'One AI picture per scene in your skill\'s style, animated with zoom and pan. Needs your .skill or style notes.'};
+  function animUI(){ var a=document.getElementById('anim').value; document.getElementById('animinfo').textContent=ANIMINFO[a]||'Every scene uses this one style, filled with your words. Drawn in code, free.';
+    document.getElementById('skillopt').textContent=a==='ai'?'(needed)':'(optional)';
+    document.getElementById('caps').checked=(a==='ai'||a==='stick-figure'||a==='zach-d-films'); }
+  document.getElementById('anim').addEventListener('change',animUI); animUI();
+  document.querySelectorAll('#vtabs .t2').forEach(function(b){ b.onclick=function(){
+    document.querySelectorAll('#vtabs .t2').forEach(function(x){x.classList.toggle('on',x===b);}); VOICE=b.dataset.v;
+    document.getElementById('m-file').hidden=VOICE!=='upload'; document.getElementById('v-script').hidden=VOICE==='upload';
+    document.getElementById('vsite').hidden=VOICE!=='site'; document.getElementById('kvoice').hidden=VOICE!=='kokoro';
+    document.getElementById('vnote').textContent=VOICE==='site'?'Uses the website Voice-over (Filipino or English). It is made first, then your video starts.':VOICE==='kokoro'?'Kokoro, free and made on the clip server. English only.':'';
+    if(VOICE!=='upload'){ file=null; } }; });
+  function makeSiteVoice(){ var txt=document.getElementById('script').value.trim();
+    if(txt.split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
+    go.disabled=true; st.textContent='Making the voice…';
+    fetch('/watch/voiceover/generate',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':'{{ csrf }}'},
+      body:JSON.stringify({text:txt,provider:'edge',voice:document.getElementById('vsite').value,rate:'0%'})})
+    .then(function(r){ var ct=r.headers.get('content-type')||''; if(!r.ok||ct.indexOf('audio')<0) return r.json().catch(function(){return {};}).then(function(d){ throw new Error(d.message||'The voice could not be made. Try again.'); });
+      return r.blob(); })
+    .then(function(b){ file=new File([b],'voice.mp3',{type:b.type||'audio/mpeg'}); go.disabled=false; go.onclick(); file=null; })
+    .catch(function(e){ go.disabled=false; st.textContent=''; err.textContent=e.message; }); }
+  {% endif %}
   function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   var COPY={};
   function copyBtns(c){ var id='c'+Math.random().toString(36).slice(2); COPY[id]=c;
