@@ -154,3 +154,12 @@ def summary() -> list:
         out.append({"tool": t, "label": label, "total": len(ks), "used": used, "free": len(ks) - used,
                     "required": required(t)})
     return out
+
+
+def set_dm(tool: str, key: str, status: str, for_id: str = "") -> None:
+    keys = _keys(tool)
+    if key in keys:
+        keys[key]["dm"] = status[:120]
+        if for_id and not keys[key].get("for_id") and not keys[key].get("used_id"):
+            keys[key]["for_id"] = for_id
+        _save(tool, keys)

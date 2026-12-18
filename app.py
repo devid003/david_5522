@@ -3692,6 +3692,48 @@ async def toolkeys_admin(request):
     action = form.get("action", "")
     tool = "ac" if form.get("tool") == "ac" else "pg"
     label = toolkeys.TOOLS[tool]
+    if action in ("send", "testdm"):
+        site = gateway.PUBLIC_URL or _site_url(request)
+        if action == "testdm":
+            target = next(iter(sorted(OWNER_IDS)), 0)
+            if not target:
+                flash(request, "Set OWNER_IDS in Render first (your Discord ID).")
+            elif not await run(bridge.ready):
+                flash(request, "❌ Bot not connected: BOT_URL / BRIDGE_SECRET missing in Render.")
+            else:
+                ok, msg = await run(bridge.dm, target, "✅ Test DM", "The bot can DM. Access codes will be sent like this.")
+                flash(request, "✅ Test DM sent to you. The bot can DM." if ok else f"❌ Test DM failed: {msg}")
+            return redirect(f"/codes?t={tool}#website-codes")
+        key = str(form.get("key", ""))
+        rec = next((k for k in toolkeys.all_keys(tool) if k["key"] == key), None)
+        raw = str(form.get("to", "")).strip().lstrip("@")
+        fid = (rec or {}).get("used_id") or (rec or {}).get("for_id") or ""
+        if raw:
+            fid = re.sub(r"\D", "", raw) if raw.replace("<", "").replace(">", "").replace("@", "").isdigit() else ""
+            if not fid:
+                wu = await run(db.get_web_user, raw)
+                fid = str(int(getattr(wu, "discord_user_id", 0) or 0) or "")
+        if rec is None or not fid:
+            flash(request, "Type the member's Discord ID or website username to send this code.")
+            return redirect(f"/codes?t={tool}#website-codes")
+        page = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
+        wu = await run(db.get_web_user_by_discord, int(fid))
+        if wu is not None:
+            await run(notice_add, wu.username, f"🔑 Your {label} access code",
+                      "The owner sent you an access code. Enter it on the " + ("Auto clip" if tool == "ac" else "Prompts") + " page.", key)
+        if not await run(bridge.ready):
+            status = "bot offline"
+            ok = False
+        else:
+            ok, msg = await run(bridge.dm, int(fid), f"🔑 Your {label} access code",
+                                f"Here is your access code:\n```{key}```\nEnter it on the website: {site}{page}\n"
+                                "It works only for your Discord account.")
+            status = "sent ✅" if ok else ("not in your server (Discord blocks the DM)" if "mutual guild" in msg else "failed: " + msg[:80])
+        await run(toolkeys.set_dm, tool, key, status, fid)
+        _bg(bridge.log_line, "codes", f"🔑 {label} code sent to <@{fid}> · DM {status}")
+        flash(request, f"DM {status}." + (" It also pops up on the website for them." if wu is not None else
+                                           ("" if ok else " They have no website account yet, so give it to them yourself.")))
+        return redirect(f"/codes?t={tool}#website-codes")
     if action == "make":
         n = str(form.get("count", "1")).strip()
         raw_for = str(form.get("for_id", "")).strip().lstrip("@")
@@ -3730,6 +3772,7 @@ async def toolkeys_admin(request):
             _on_site = " It also pops up on the website when they log in." if _wu is not None else ""
             sent = (" Sent to them by Discord DM ✅." + _on_site) if ok else f" Couldn't DM them ({msg}).{_on_site or ' Give it to them yourself.'}"
             _bg(bridge.log_line, "codes", f"🔑 {toolkeys.TOOLS[tool]} code made for <@{fid}> · DM {'sent ✅' if ok else 'failed: ' + msg}")
+            await run(toolkeys.set_dm, tool, keys[0], "sent ✅" if ok else msg[:120])
         elif not fid:
             sent = " No Discord ID was entered, so no DM was sent (type their Discord ID or website username to DM it)."
         elif keys:

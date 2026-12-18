@@ -35,15 +35,19 @@
     <label class="muted small">How many<br><input name="count" type="number" min="1" max="50" value="1" style="width:80px" title="Ignored when a Discord ID is set (1 code per ID)"></label>
     <button class="btn primary">Make {{ t.label }} code</button>
   </form>
+  <form method="post" action="/prompts/access-keys" style="margin-top:8px;display:inline-block"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="testdm"><button class="btn">🧪 Test: bot DMs me</button></form>
   <form method="post" action="/prompts/access-keys" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="required"><input type="hidden" name="on" value="{{ '0' if t.required else '1' }}">
     <button class="btn">{{ 'Turn off (every approved member can use ' ~ t.label ~ ')' if t.required else 'Turn on (' ~ t.label ~ ' needs a code)' }}</button></form>
   {% if tk_new and tk_new_tool == t.tool %}<div style="margin-top:12px;padding:10px 12px;border:1px solid #3ccf7a66;border-radius:10px;background:#3ccf7a12"><b>New codes:</b><pre id="tknew" style="margin:6px 0;white-space:pre-wrap">{{ tk_new|join('\n') }}</pre><button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('tknew').textContent);this.textContent='Copied'">Copy all</button></div>{% endif %}
   <input type="search" placeholder="Search code, note or member…" oninput="var q=this.value.toLowerCase();document.querySelectorAll('#tk-{{ t.tool }} tr[data-q]').forEach(function(r){r.hidden=!r.dataset.q.includes(q)})" style="margin-top:12px;width:100%;max-width:320px">
   <table id="tk-{{ t.tool }}" style="width:100%;font-size:14px;margin-top:8px;border-collapse:collapse">
-    <tr style="text-align:left;opacity:.7"><th style="padding:4px">#</th><th>Code</th><th>Note</th><th>Used by</th><th></th></tr>
+    <tr style="text-align:left;opacity:.7"><th style="padding:4px">#</th><th>Code</th><th>Note</th><th>For</th><th>Used by</th><th>DM</th><th></th></tr>
     {% for k in t["keys"] %}
     <tr data-q="{{ (k.key ~ ' ' ~ k.note ~ ' ' ~ k.used_by)|lower }}" style="border-top:1px solid #ffffff12"><td style="padding:6px 4px">{{ loop.index }}</td><td><code>{{ k.key }}</code></td><td>{{ k.note }}</td><td class="muted small">{{ k.used_id or k.for_id or 'any (locks on first use)' }}</td>
       <td>{% if k.used_by %}<b style="color:#3ccf7a">{{ k.used_by }}</b>{% else %}<span class="muted">unused</span>{% endif %}</td>
+      <td>{% if not k.used_by %}<form method="post" action="/prompts/access-keys" style="display:flex;gap:4px;align-items:center"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="send"><input type="hidden" name="key" value="{{ k.key }}">
+        {% if not k.for_id %}<input name="to" list="tkm-{{ t.tool }}" placeholder="Discord ID / username" style="width:150px">{% endif %}<button class="btn">📨 {{ 'Send again' if k.dm else 'Send DM' }}</button></form>
+        {% if k.dm %}<div class="muted small" style="color:{{ '#3ccf7a' if 'sent' in k.dm else '#ff8a8a' }}">DM: {{ k.dm }}</div>{% endif %}{% endif %}</td>
       <td><form method="post" action="/prompts/access-keys" onsubmit="return confirm('Delete this code? The member who used it loses access.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="{{ t.tool }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ k.key }}"><button class="btn">Delete</button></form></td></tr>
     {% else %}<tr><td colspan="6" class="muted small" style="padding:8px 0">No {{ t.label }} codes yet.</td></tr>{% endfor %}
   </table>
