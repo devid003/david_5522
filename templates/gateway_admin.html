@@ -158,6 +158,16 @@
   <input name="discord_id" inputmode="numeric" maxlength="22" placeholder="Discord ID (optional)" style="min-width:200px">
   <button class="btn primary">Reset cooldown</button>
 </form>
+{% if signup_list %}<div style="margin:-6px 0 12px;padding:8px 12px;border:1px solid #ffffff14;border-radius:10px">
+  <div class="hint" style="margin-bottom:6px">Waiting for sign-up now (wrong inviter). Reset one and type their Discord ID so the bot DMs them they can sign up:</div>
+  {% for c in signup_list %}<form method="post" action="/gateway-admin/cooldown-one" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0;border-top:1px solid #ffffff0d">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ c.id }}">
+    <div style="flex:1;min-width:220px;font-size:13px"><b>{{ c.user or '(no username)' }}</b> · inviter typed: <code>{{ c.inviter or '—' }}</code><br>
+      <span class="hint">📱 {{ c.device or 'device' }} · IP <code>{{ c.ip or '—' }}</code> · ⏳ {{ (c.left // 3600) }}h {{ (c.left % 3600) // 60 }}m left</span></div>
+    <input name="discord_id" inputmode="numeric" maxlength="22" placeholder="Their Discord ID (to DM)" style="min-width:190px">
+    <button class="btn">Reset + DM</button>
+  </form>{% endfor %}
+</div>{% endif %}
 </div></details>
 <form method="get" action="/gateway-admin/lookup" style="display:flex;gap:8px;margin:0 0 10px;max-width:460px"><input name="id" inputmode="numeric" placeholder="🔎 Search by Discord ID…" style="flex:1" required><button class="btn">Search</button></form>
 <div class="gw-tabs">

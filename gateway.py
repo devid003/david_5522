@@ -563,57 +563,109 @@ def find_inviter(text: str):
 INVITE_COOLDOWN = 24 * 3600
 
 
-def cooldown_left(device_hash: str, ip: str) -> int:
-    now = time.time()
-    left = 0
-    for key in (f"invcd:d:{device_hash}", f"invcd:i:{ip}"):
-        if key.endswith(":"):
+class SignupCooldown(db.Base):
+    """One wrong-inviter sign-up lock: this device and network wait 24 hours."""
+    __tablename__ = "signup_cooldowns"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="", index=True)
+    device: Mapped[str] = mapped_column(String(120), default="")
+    tried_username: Mapped[str] = mapped_column(String(60), default="")
+    tried_inviter: Mapped[str] = mapped_column(String(100), default="")
+    until: Mapped[float] = mapped_column(db.Float if hasattr(db, "Float") else BigInteger, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+def _old_left(device_hash: str, ip: str) -> int:
+    now, left = time.time(), 0
+    for key in (f"invcd:d:{device_hash}" if device_hash else "", f"invcd:i:{ip}" if ip else ""):
+        if not key:
             continue
         try:
-            until = float(db.get_setting(key, "0") or 0)
+            left = max(left, int(float(db.get_setting(key, "0") or 0) - now))
         except ValueError:
-            until = 0
-        left = max(left, int(until - now))
+            pass
     return max(0, left)
 
 
-def start_cooldown(device_hash: str, ip: str) -> None:
-    until = str(time.time() + INVITE_COOLDOWN)
-    if device_hash:
-        db.set_setting(f"invcd:d:{device_hash}", until)
-    if ip:
-        db.set_setting(f"invcd:i:{ip}", until)
+def cooldown_left(device_hash: str, ip: str) -> int:
+    now = time.time()
+    with db.Session() as s:
+        conds = []
+        if device_hash:
+            conds.append(SignupCooldown.device_hash == device_hash)
+        if ip:
+            conds.append(SignupCooldown.ip_address == ip)
+        best = 0
+        if conds:
+            from sqlalchemy import or_
+            for r in s.scalars(select(SignupCooldown).where(or_(*conds), SignupCooldown.until > now)):
+                best = max(best, int(r.until - now))
+    return max(best, _old_left(device_hash, ip))
+
+
+def start_cooldown(device_hash: str, ip: str, device: str = "", username: str = "", inviter: str = "") -> None:
+    with db.Session.begin() as s:
+        s.add(SignupCooldown(device_hash=device_hash or "", ip_address=ip or "", device=(device or "")[:120],
+                             tried_username=(username or "")[:60], tried_inviter=(inviter or "")[:100],
+                             until=int(time.time() + INVITE_COOLDOWN)))
+
+
+def list_cooldowns() -> list:
+    now = time.time()
+    with db.Session() as s:
+        rows = list(s.scalars(select(SignupCooldown).where(SignupCooldown.until > now).order_by(SignupCooldown.id.desc())))
+        for r in rows:
+            s.expunge(r)
+    return [{"id": r.id, "device": r.device, "ip": r.ip_address, "user": r.tried_username, "inviter": r.tried_inviter,
+             "left": int(r.until - now), "at": r.created_at} for r in rows]
 
 
 def active_cooldowns() -> int:
-    """How many devices / networks are waiting out a sign-up cooldown right now."""
-    now = time.time()
-    with db.Session() as s:
-        rows = s.execute(select(db.Setting.key, db.Setting.value).where(db.Setting.key.like("invcd:%"))).all()
-    n = 0
-    for _k, v in rows:
-        try:
-            n += float(v or 0) > now
-        except ValueError:
-            pass
-    return n
+    return len(list_cooldowns())
+
+
+def _clear_old(device_hash: str, ip: str) -> None:
+    for key in ([f"invcd:d:{device_hash}"] if device_hash else []) + ([f"invcd:i:{ip}"] if ip else []):
+        if db.get_setting(key, ""):
+            db.set_setting(key, "0")
+
+
+def clear_cooldown(cid: int) -> dict | None:
+    """Lift one lock (and the same device / network's other locks)."""
+    with db.Session.begin() as s:
+        r = s.get(SignupCooldown, cid)
+        if r is None:
+            return None
+        info = {"user": r.tried_username, "device": r.device}
+        dev, ip = r.device_hash, r.ip_address
+        for x in s.scalars(select(SignupCooldown).where((SignupCooldown.device_hash == dev) | (SignupCooldown.ip_address == ip))):
+            x.until = 0
+    _clear_old(dev, ip)
+    return info
 
 
 def clear_cooldowns() -> int:
     """Lifts every sign-up cooldown (does NOT touch bans)."""
-    from sqlalchemy import delete as _del
+    from sqlalchemy import delete as _del, update as _upd
     with db.Session.begin() as s:
-        return s.execute(_del(db.Setting).where(db.Setting.key.like("invcd:%"))).rowcount or 0
+        n = s.execute(_upd(SignupCooldown).where(SignupCooldown.until > time.time()).values(until=0)).rowcount or 0
+        s.execute(_del(db.Setting).where(db.Setting.key.like("invcd:%")))
+    return n
 
 
 def clear_cooldowns_for(username: str, uid: int = 0) -> int:
     """Lifts the sign-up cooldown on every device / network this person used (bans untouched)."""
     n = 0
-    for net in known_networks(username, uid):
-        for key in ([f"invcd:i:{net['ip']}"] if net.get("ip") else []) + ([f"invcd:d:{net['device_hash']}"] if net.get("device_hash") else []):
-            if db.get_setting(key, ""):
-                db.set_setting(key, "0")
-                n += 1
+    nets = known_networks(username, uid)
+    with db.Session.begin() as s:
+        for net in nets:
+            for x in s.scalars(select(SignupCooldown).where(SignupCooldown.until > time.time())):
+                if (net.get("ip") and x.ip_address == net["ip"]) or (net.get("device_hash") and x.device_hash == net["device_hash"]):
+                    x.until = 0
+                    n += 1
+    for net in nets:
+        _clear_old(net.get("device_hash", ""), net.get("ip", ""))
     return n
 
 

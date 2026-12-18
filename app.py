@@ -2974,8 +2974,8 @@ async def join_submit(request):
         return back("Enter the Discord username or ID of the member who invited you.")
     inviter = await run(gateway.find_inviter, invited_by) if invited_by else None
     if inviter is None and not first_member:
-        await run(gateway.start_cooldown, dev_hash, ip)
         platform, browser, device, ua = _login_device_details(request)
+        await run(gateway.start_cooldown, dev_hash, ip, f"{device} · {platform} · {browser}", username, invited_by)
         await run(db.add_device_log, platform, browser, device, "web_signup_bad_inviter",
                   f"Unknown inviter '{invited_by}' for '{username}': 24-hour cooldown", "/join", ua, ip)
         return back("We couldn't find that member. The person who invited you must already be an approved member. "
@@ -5653,6 +5653,7 @@ async def gateway_admin_page(request):
         "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "purge": dict(_PURGE),
         "signup_cd": await run(gateway.active_cooldowns),
+        "signup_list": await run(gateway.list_cooldowns),
         "guild_roles": await run(_guild_roles),
         "slot_keys": await run(slotkeys.all_keys),
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
@@ -5883,6 +5884,32 @@ async def member_signup_cooldown_reset(request):
     n = await run(gateway.clear_cooldowns)
     flash(request, f"⏳ Sign-up cooldown reset. They can make an account again. Bans were not touched.")
     return redirect("/gateway-admin" if form.get("back") == "/gateway-admin" else "/member-accounts")
+
+
+async def gateway_cooldown_one(request):
+    """Lift one sign-up lock; with a Discord ID the bot DMs them that they can sign up now."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    info = await run(gateway.clear_cooldown, parse_int(form.get("id")))
+    if info is None:
+        flash(request, "That cooldown is already gone.")
+        return redirect("/gateway-admin")
+    who = re.sub(r"\D", "", str(form.get("discord_id", "")))[:20]
+    note = ""
+    if who:
+        link = (gateway.PUBLIC_URL or _site_url(request)) + "/join"
+        if await run(bridge.ready):
+            ok, msg = await run(bridge.dm, int(who), "✅ You can make your account now",
+                                f"The owner reset your sign-up cooldown. Make your website account here: {link}\n"
+                                "Type the Discord username of the member who invited you (they must be approved).")
+            note = " DM sent ✅." if ok else (" DM failed: they're not in your Discord server, so Discord blocks it."
+                                              if "mutual guild" in msg else f" DM failed ({msg[:80]}).")
+        else:
+            note = " The bot is offline, so no DM was sent."
+        _bg(bridge.log_line, "codes", f"⏳ Sign-up cooldown reset for **{info['user'] or 'someone'}** (<@{who}>)")
+    flash(request, f"⏳ Sign-up cooldown reset for {info['user'] or 'that device'} ({info['device'] or 'device'}).{note} Bans were not touched.")
+    return redirect("/gateway-admin")
 
 
 async def member_times_page(request):
@@ -7641,6 +7668,7 @@ app = Starlette(
         Route("/gateway-admin/slots", gateway_admin_slots, methods=["POST"]),
         Route("/gateway-admin/protect", gateway_admin_protect, methods=["POST"]),
         Route("/gateway-admin/purge", gateway_admin_purge, methods=["POST"]),
+        Route("/gateway-admin/cooldown-one", gateway_cooldown_one, methods=["POST"]),
         Route("/gateway/slot", gateway_slot_redeem, methods=["POST"]),
         Route("/watch/notice/dismiss", member_notice_dismiss, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
