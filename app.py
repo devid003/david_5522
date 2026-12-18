@@ -3645,7 +3645,15 @@ async def toolkeys_admin(request):
         keys = await run(toolkeys.make, tool, int(n) if n.isdigit() else 1, str(form.get("note", "")), fid)
         request.session["tk_new"] = keys
         request.session["tk_new_tool"] = tool
-        flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.")
+        sent = ""
+        if fid and keys and await run(bridge.ready):
+            page = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
+            ok, msg = await run(bridge.dm, int(fid), f"🔑 Your {toolkeys.TOOLS[tool]} access code",
+                                f"Here is your access code:\n```{keys[0]}```\nEnter it on the website: "
+                                f"{(gateway.PUBLIC_URL or _site_url(request))}{page}\n"
+                                "It works only for your Discord account. If you share it, it won't work for anyone else.")
+            sent = " Sent to them by Discord DM ✅." if ok else f" Couldn't DM them ({msg}); give it to them yourself."
+        flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.{sent}")
     elif action == "delete":
         k = str(form.get("key", ""))
         flash(request, f"Key {k} deleted. Whoever used it lost access." if await run(toolkeys.delete, tool, k)
@@ -5765,6 +5773,33 @@ class GatewayBlackScreen(BaseHTTPMiddleware):
 
 
 # ---------- gateway: bans ----------
+def _device_names(username: str, uid: int) -> list:
+    """Device names (never IPs) known for this person, for DMs and Discord reports."""
+    names = []
+    for n in gateway.known_networks(username, int(uid or 0)):
+        d = (n.get("device") or "").strip()
+        if d and d not in names:
+            names.append(d)
+    return names[:5]
+
+
+def _notify_removed(uid: int, kind: str, reason: str, devices: list, hardware: bool) -> None:
+    """DM the person BEFORE the ban / kick (after it the bot can't reach them)."""
+    if not uid or not bridge.ready():
+        return
+    dev = ("\n📱 **Device:** " + ", ".join(devices)) if devices else ""
+    if kind == "ban":
+        bridge.dm(uid, "🚫 You are banned · HARDWARE BANNED",
+                  "You were banned from the server and the website.\n"
+                  + ("🚫 **HARDWARE BANNED**: this device and network can't use the website with any account." if hardware
+                     else "🚫 **HARDWARE BANNED** on the website.")
+                  + dev + f"\n**Reason:** {reason}\nOnly the owner can lift this ban.")
+    else:
+        bridge.dm(uid, "👢 You were kicked from the server",
+                  f"You were removed from the Discord server.{dev}\n**Reason:** {reason}\n"
+                  "You can only come back through the website (create account → link Discord → approved → Authorize & join).")
+
+
 async def gateway_admin_kick(request):
     """Kick one Discord member from the server (they can join again)."""
     form, resp = await guarded_post(request)
@@ -5798,10 +5833,13 @@ async def gateway_admin_kick(request):
     if int(uid) in OWNER_IDS:
         flash(request, "You can't kick the owner.")
         return redirect("/gateway-admin?s=server")
+    wu = await run(db.get_web_user_by_discord, int(uid))
+    devs = await run(_device_names, wu.username if wu else "", int(uid))
+    await run(_notify_removed, int(uid), "kick", "Kicked by the owner", devs, False)
     ok, msg = await run(bridge.kick, int(uid), "Kicked by the owner")
     if ok:
-        await run(namehist.log_kick, uid, name, "manual", "Kicked by the owner")
-        _bg(bridge.log_line, "hopin", f"👢 **{name}** (<@{uid}>) was kicked by the owner", 0xF5B54A)
+        await run(namehist.log_kick, uid, name, "manual", "Kicked by the owner" + (f" · device: {', '.join(devs)}" if devs else ""))
+        _bg(bridge.log_line, "hopin", f"👢 **KICKED** · **{name}** (<@{uid}>)" + (f"\n📱 Device: {', '.join(devs)}" if devs else ""), 0xF5B54A)
     flash(request, f"Kicked {name}." if ok else f"Couldn't kick {name}: {msg}")
     return redirect("/gateway-admin?s=server")
 
@@ -5963,6 +6001,10 @@ async def gateway_admin_ban(request):
         _ACCESS_CACHE.pop(username, None)
         await run(gateway.push_role, username, False)
     result = "website only (no Discord ID)"
+    nets_pre = await run(gateway.known_networks, username, uid)
+    devs = await run(_device_names, username, uid)
+    if uid and int(uid) not in OWNER_IDS:
+        await run(_notify_removed, uid, "ban", reason, devs, bool(nets_pre))
     if uid:
         if await run(bridge.ready):
             ok, msg = await run(bridge.ban, uid, reason)
@@ -5978,8 +6020,9 @@ async def gateway_admin_ban(request):
     if uid and await run(bridge.ready):
         _bg(bridge.log_line, "hopin",
             f"🔨 **BANNED** · **{name or username}** (<@{uid}>)\n"
-            + (f"🚫 **HARDWARE BAN** · {len(nets)} device(s) / network(s) blocked on the website\n" if nets else
+            + (f"🚫 **HARDWARE BANNED** · {len(nets)} device(s) / network(s) blocked on the website\n" if nets else
                "🚫 Hardware ban: no device known yet (never used the website)\n")
+            + (f"📱 Device: {', '.join(devs)}\n" if devs else "")
             + f"Reason: {reason}", 0xFF4D4D)
     if uid:
         await run(namehist.log_kick, uid, name or username, "manual", reason, "ban")
@@ -6787,10 +6830,11 @@ async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = 
                 await run(namehist.log_kick, t, username if t == uid else "", "hardware", reason[:200])
         for t in targets:
             _bg(bridge.dm, t, "🚫 You are banned from the website",
-                (f"You are banned because of your server tag **{tag}**. Your hardware device and network are banned."
-                 if tag else "Your device / network was banned for trying to make or use a second account.")
-                + " Only the owner can lift this ban.")
-        _bg(bridge.log_line, "hopin", f"🚫 Device/network banned · {label}\n{reason}", 0xFF4D4D)
+                ("🚫 **HARDWARE BANNED**\n" + (f"You are banned because of your server tag **{tag}**." if tag else
+                 "You tried to make or use a second account."))
+                + (f"\n📱 **Device:** {label}" if label else "")
+                + "\nThis device and network can't use the website. Only the owner can lift this ban.")
+        _bg(bridge.log_line, "hopin", f"🚫 **HARDWARE BANNED** · **{username}**\n📱 Device: {label}\n{reason}", 0xFF4D4D)
     return HTMLResponse(_banned_page(reason), status_code=403)
 
 
