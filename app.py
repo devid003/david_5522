@@ -6581,6 +6581,7 @@ async def bridge_config(request):
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "web_only_since": await run(_web_only_since),
         "no_account_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
+        "web_inviters": await run(gateway.web_inviters),
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
         "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "accounts": await run(_account_discord_ids),

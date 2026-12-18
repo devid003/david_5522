@@ -680,6 +680,20 @@ def inviter_of(username: str):
         return s.get(GatewayInvite, username)
 
 
+def web_inviters() -> dict:
+    """Discord ID -> [inviter name, inviter Discord ID] for everyone who signed up on the website."""
+    out = {}
+    with db.Session() as s:
+        invs = {i.username: i for i in s.scalars(select(GatewayInvite))}
+        for r in s.scalars(select(GatewayRequest).where(GatewayRequest.discord_user_id != 0)):
+            i = invs.get(r.username)
+            if i is not None:
+                out[str(r.discord_user_id)] = [i.inviter_name or i.inviter_username or "", str(i.inviter_uid or "")]
+            else:
+                out[str(r.discord_user_id)] = ["", ""]
+    return out
+
+
 def invites_map() -> dict:
     with db.Session() as s:
         return {r.username: r for r in s.scalars(select(GatewayInvite))}

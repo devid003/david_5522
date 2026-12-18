@@ -66,7 +66,10 @@ export async function GET(request) {
       for (const j of report.joins) {
         const ok = j.inviter_id && approved.has(String(j.inviter_id));
         const line = `📥 <@${j.user_id}> **${j.name}** joined` +
-          (j.code ? ` · invite \`${j.code}\` by **${j.inviter_name || "unknown"}**${ok ? "" : " ⚠ not an approved member"}` : " · invite unknown") +
+          (j.code ? ` · invite \`${j.code}\` by **${j.inviter_name || "unknown"}**${ok ? "" : " ⚠ not an approved member"}`
+            : (cfg.web_inviters || {})[j.user_id]
+              ? ` · 🌐 joined through the website${cfg.web_inviters[j.user_id][0] ? ` · invited by **${cfg.web_inviters[j.user_id][0]}**${cfg.web_inviters[j.user_id][1] ? ` (<@${cfg.web_inviters[j.user_id][1]}>)` : ""}` : ""}`
+              : " · invite unknown") +
           (approved.has(String(j.user_id)) ? " · ✅ approved on the website" : " · 🔒 not approved yet (sees nothing)");
         for (const ch of [cfg.channels.hopin, cfg.channels.invites]) {
           if (ch) await post(ch, { content: line, allowed_mentions: { parse: [] } }).catch((e) => notes.push("post: " + e.message));
