@@ -362,5 +362,6 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
 })();
 </script>
+{% include "_notices.html" %}
 </body>
 </html>

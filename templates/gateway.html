@@ -79,4 +79,5 @@ a.btn{display:grid;place-items:center;text-decoration:none}
   <input type="hidden" name="csrf" value="{{ csrf }}"><button class="logout">Log out</button>
 </form>
 {% if linked and status == 'pending' %}<script>setTimeout(function(){location.reload()},20000)</script>{% endif %}
+{% include "_notices.html" %}
 {% endblock %}

@@ -1601,6 +1601,10 @@ async def codes_new(request):
         label = (getattr(wu, "discord_name", "") or str(for_uid))[:80]
     code = await run(gateway.new_access_code_sync, label, gid, for_uid)
     request.session["new_code"] = code
+    _wu2 = await run(db.get_web_user_by_discord, for_uid)
+    if _wu2 is not None:
+        await run(notice_add, _wu2.username, "🔑 Your access code",
+                  f"Redeem it within {gateway.ACCESS_CODE_TTL // 60} minutes. It only works for your Discord account.", code)
     if await run(bridge.ready):
         ok, msg = await run(bridge.dm, for_uid, "Your access code 🔑",
                             f"Here is your access code:\n**`{code}`**\n\nRedeem it on the website within "
@@ -3705,6 +3709,12 @@ async def toolkeys_admin(request):
         request.session["tk_new"] = keys
         request.session["tk_new_tool"] = tool
         sent = ""
+        if fid and keys:
+            _wu = await run(db.get_web_user_by_discord, int(fid))
+            if _wu is not None:
+                await run(notice_add, _wu.username, f"🔑 Your {toolkeys.TOOLS[tool]} access code",
+                          "The owner made an access code for you. Copy it and enter it on the "
+                          + ("Auto clip" if tool == "ac" else "Prompts") + " page. It only works for your account.", keys[0])
         if fid and keys and await run(bridge.ready):
             page = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
             ok, msg = await run(bridge.dm, int(fid), f"🔑 Your {toolkeys.TOOLS[tool]} access code",
@@ -3713,12 +3723,13 @@ async def toolkeys_admin(request):
                                 "It works only for your Discord account. If you share it, it won't work for anyone else.")
             if not ok and "mutual guild" in msg:
                 msg = "they're not in your Discord server, so Discord blocks the DM"
-            sent = " Sent to them by Discord DM ✅." if ok else f" Couldn't DM them ({msg}); give it to them yourself."
+            _on_site = " It also pops up on the website when they log in." if _wu is not None else ""
+            sent = (" Sent to them by Discord DM ✅." + _on_site) if ok else f" Couldn't DM them ({msg}).{_on_site or ' Give it to them yourself.'}"
             _bg(bridge.log_line, "codes", f"🔑 {toolkeys.TOOLS[tool]} code made for <@{fid}> · DM {'sent ✅' if ok else 'failed: ' + msg}")
         elif not fid:
             sent = " No Discord ID was entered, so no DM was sent (type their Discord ID or website username to DM it)."
         elif keys:
-            sent = " The Discord bot is offline, so no DM was sent. Check Overview."
+            sent = " The Discord bot is offline, so no DM was sent." + (" It pops up on the website when they log in ✅." if _wu is not None else " Check Overview.")
         flash(request, f"Made {len(keys)} access key{'s' if len(keys) != 1 else ''}. Copy them below.{sent}")
     elif action == "delete":
         k = str(form.get("key", ""))
@@ -4620,6 +4631,46 @@ async def prompt_cooldown_save(request):
 
 
 templates.env.globals["now_ts"] = time.time
+
+# ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
+def notice_add(username: str, title: str, body: str, code: str = "") -> None:
+    if not username:
+        return
+    key = f"notice:{username}"
+    try:
+        items = json.loads(db.get_setting(key, "[]") or "[]")
+    except ValueError:
+        items = []
+    items.append({"id": secrets.token_hex(4), "t": title[:120], "b": body[:600], "c": code[:60], "at": int(time.time())})
+    db.set_setting(key, json.dumps(items[-10:]))
+
+
+def member_notices(request) -> list:
+    user = request.session.get("member") if request is not None else None
+    if not user:
+        return []
+    try:
+        return json.loads(db.get_setting(f"notice:{user}", "[]") or "[]")
+    except ValueError:
+        return []
+
+
+templates.env.globals["member_notices"] = member_notices
+
+
+async def member_notice_dismiss(request):
+    user = request.session.get("member")
+    if not user or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:  # noqa: BLE001
+        data = {}
+    nid = str(data.get("id", ""))
+    items = [x for x in member_notices(request) if x.get("id") != nid]
+    await run(db.set_setting, f"notice:{user}", json.dumps(items))
+    return JSONResponse({"ok": True})
+
 templates.env.globals["reset_nick_result"] = lambda gid: RESET_NICK_RESULT.get(int(gid or 0))
 
 
@@ -7550,6 +7601,7 @@ app = Starlette(
         Route("/gateway-admin/protect", gateway_admin_protect, methods=["POST"]),
         Route("/gateway-admin/purge", gateway_admin_purge, methods=["POST"]),
         Route("/gateway/slot", gateway_slot_redeem, methods=["POST"]),
+        Route("/watch/notice/dismiss", member_notice_dismiss, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
         Route("/gateway-admin/rolekeep", gateway_admin_rolekeep, methods=["POST"]),
         Route("/gateway-admin/lookup", gateway_admin_lookup),

@@ -1,0 +1,9 @@
+{% set _ns = member_notices(request) %}{% if _ns %}
+<div id="mnotices" style="position:fixed;inset:0;z-index:9999;background:#000a;display:grid;place-items:center;padding:16px">
+{% for n in _ns[-1:] %}<div data-id="{{ n.id }}" style="width:min(440px,100%);background:#151d32;border:1px solid #5865F2;border-radius:16px;padding:22px;color:#edf2ff;font:15px/1.5 system-ui,sans-serif;box-shadow:0 20px 60px #000">
+  <div style="font-size:19px;font-weight:800;margin-bottom:6px">{{ n.t }}</div>
+  <div style="opacity:.85">{{ n.b }}</div>
+  {% if n.c %}<div style="margin:14px 0;display:flex;gap:8px"><code style="flex:1;padding:12px;background:#0b1020;border-radius:10px;font-size:17px;font-weight:800;letter-spacing:.04em">{{ n.c }}</code>
+  <button type="button" onclick="navigator.clipboard.writeText('{{ n.c }}');this.textContent='Copied ✓'" style="padding:0 14px;border:0;border-radius:10px;background:#5865F2;color:#fff;font-weight:700;cursor:pointer">Copy</button></div>{% endif %}
+  <button type="button" onclick="var b=this.closest('[data-id]');fetch('/watch/notice/dismiss',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.id})}).then(function(){location.reload()})" style="width:100%;padding:11px;border:1px solid #ffffff33;border-radius:10px;background:none;color:#fff;font-weight:700;cursor:pointer">Got it</button>
+</div>{% endfor %}</div>{% endif %}
