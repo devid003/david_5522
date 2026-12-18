@@ -158,17 +158,22 @@ def ask_gemini(prompt):
     return _gemini(prompt, True)
 
 
-def ask_text(prompt):
-    """plain text answer (code), long output allowed"""
-    return _gemini(prompt, False)
+def ask_text(prompt, images=None):
+    """plain text answer (code), long output allowed; images = jpg paths Gemini should look at"""
+    return _gemini(prompt, False, images)
 
 
-def _gemini(prompt, as_json):
+def _gemini(prompt, as_json, images=None):
     key = config().get("gemini_key")
     if not key:
         raise RuntimeError("no gemini key")
     gen = {"temperature": 0.4, "responseMimeType": "application/json"} if as_json else {"temperature": 0.5, "maxOutputTokens": 60000}
-    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen}).encode()
+    parts = [{"text": prompt}]
+    for im in images or []:
+        import base64
+        with open(im, "rb") as f:
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}})
+    body = json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}).encode()
     models = [config().get("model")] + MODELS
     last = None
     for m in [x for i, x in enumerate(models) if x and x not in models[:i]]:

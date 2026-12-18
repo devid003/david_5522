@@ -26,6 +26,7 @@ QUICK = ("graph", "map-route", "kurzgesagt", "minimalistic-graphics", "dan-koe",
          "minecraft", "roblox", "sims", "ps2", "vox", "anthropic")
 THREE_D = {"breakdown", "low-poly", "minecraft", "roblox", "sims", "ps2", "vox", "map-route"}
 ENGINE_3D_MAX = 60
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anim_assets")
 KOKORO_VOICES = ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george")
 
 
@@ -217,7 +218,7 @@ def quick_video(job, opts, segs, total, ask_gemini, update, work, fps):
     silent = os.path.join(work, "silent.mp4")
     _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
     used = sorted({s["skill"] for s in scenes})
-    return silent, meta, f"{len(scenes)} animated scenes ({', '.join(used)})", False
+    return silent, meta, f"{len(scenes)} animated scenes ({', '.join(used)})", False, None
 
 
 # ---------------------------------------------------------------- engines (Gemini writes the shot list)
@@ -251,6 +252,12 @@ def stick_video(job, opts, segs, total, ask_text, update, work, fps):
         f.write("const WORDS=" + json.dumps(words, ensure_ascii=False) + ";")
     with open(os.path.join(web, "warp.js"), "w") as f:
         f.write("window.WARP=null;")
+    shutil.copy(os.path.join(ASSETS, "env2.js"), os.path.join(web, "env2.js"))
+    idx = os.path.join(web, "index.html")
+    html = open(idx, encoding="utf-8").read()
+    if "env2.js" not in html:
+        html = html.replace('<script src="env.js"></script>', '<script src="env.js"></script><script src="env2.js"></script>')
+        open(idx, "w", encoding="utf-8").write(html)
     lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
     skill = _read("skills", "stick-figure", "SKILL.md")
     base = f"""You write web/shots.js for a code-animated stick-figure explainer reel (1080x1920 canvas, 30 fps).
@@ -271,8 +278,15 @@ chars.js:
 env.js:
 {_read('skills', 'stick-figure', 'engine', 'template', 'web', 'env.js')}
 
-EXAMPLE shots.js (a pirate reel, for style and API use only):
+env2.js (everyday sets and props you should use: city, room, road, house, tree, jeep/car, phone, money, clock,
+speech bubbles, arrows, title pops, rain, fire, trophy...):
+{open(os.path.join(ASSETS, 'env2.js'), encoding='utf-8').read()}
+
+EXAMPLE 1 shots.js (a pirate reel: study how rich each shot is, the camera moves and the acting):
 {_read('skills', 'stick-figure', 'engine', 'template', 'web', 'shots.js')}
+
+EXAMPLE 2 shots.js (an everyday story using env2.js):
+{open(os.path.join(ASSETS, 'example_story.js'), encoding='utf-8').read()}
 
 VOICE-OVER with timings (seconds) - {total:.2f} s total:
 {lines}
@@ -281,8 +295,15 @@ Write the complete new shots.js:
 - Same globals as the example (lib.js, chars.js, env.js functions; W, H, FPS). Start with `const SHOTS = [];` after any
   helper consts, then 8 to 16 `SHOTS.push({{start, end, tr, draw(ctx, lt, t)}})` covering 0 to {total:.2f} s with no gaps;
   the last shot ends at exactly {total:.2f}. tr is 'whip' or 'cut'.
-- Every shot shows what the voice says at that moment, with stick people, props and places drawn with the library
-  (draw new props yourself with path/rrect/circle/ellipse/fillStroke). Constant camera motion, expressive faces.
+- QUALITY like example 1: every shot is a full illustrated scene: a background (sky + city/hills/mountains or a
+  room), a ground, 3+ props, and the characters acting out exactly what the voice says at that moment. Never an
+  empty or plain background. Use applyCam with depth layers for parallax and a slow push-in or pan in every shot.
+- Characters: give each recurring person a fixed look (PAL colour, hat:'none' unless the story needs a hat) and
+  keep it the same in every shot. They gesture, walk (walk cycles), react with faces (eyes/mouth/brows change on the
+  words), and things move: cars drive, coins fall, clocks tick, rain falls. Use speech or thought bubbles and
+  drawScreenTitle for key numbers or words, sparingly.
+- Use the story's real setting (e.g. a Filipino street with a jeep, a classroom, a kitchen) and draw any missing
+  prop yourself in the same style (ink outline 5-6 px, flat colour + soft shade).
 - Keep faces and key props out of y 1250-1420 (captions) and inside x 100-980, y 220-1500.
 - Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
 - Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
@@ -301,6 +322,7 @@ Return ONLY the JavaScript code."""
                      f"Previous code:\n{code[:60000]}\n\nReturn the fixed complete shots.js only.")
     if err:
         raise RuntimeError("the animation code didn't run: " + err[:300])
+    code = _review_stick(job, d, eng, total, ask_text, base, code, update)
     shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
     n = 4
@@ -323,7 +345,80 @@ Return ONLY the JavaScript code."""
     silent = os.path.join(work, "silent.mp4")
     _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps), "-c:v", "libx264",
          "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
-    return silent, {}, f"stick-figure animation · {shots} shots", True
+    audio = None
+    try:
+        audio = _stick_sound(d, segs, total, ask_gemini_json(ask_text), work)
+    except Exception as e:  # noqa: BLE001
+        print("sound mix failed, voice only:", str(e)[-400:])
+    return silent, {}, f"stick-figure animation · {shots} shots" + (" · music + sound effects" if audio else ""), True, audio
+
+
+def ask_gemini_json(ask_text):
+    return ASK_JSON.get("f")
+
+
+ASK_JSON = {}
+
+
+def _stills(d, eng, times):
+    shutil.rmtree(os.path.join(d, "stills"), ignore_errors=True)
+    _sh(["node", os.path.join(eng, "tools", "render.js"), "stills", ",".join(f"{t:.2f}" for t in times)], cwd=d, timeout=600)
+    return sorted(glob.glob(os.path.join(d, "stills", "*.jpg")))
+
+
+def _review_stick(job, d, eng, total, ask_text, base, code, update):
+    """Gemini looks at frames of its own animation and improves it once (empty scenes, bad framing)."""
+    try:
+        update(job, status="picking", progress=36, message="AI is checking how the animation looks…")
+        imgs = _stills(d, eng, [total * k for k in (.06, .22, .38, .55, .72, .9)])
+        small = []
+        for i, im in enumerate(imgs):
+            o = os.path.join(d, f"rv_{i}.jpg")
+            _sh(["ffmpeg", "-v", "error", "-y", "-i", im, "-vf", "scale=540:-1", "-q:v", "4", o])
+            small.append(o)
+        better = _code(lambda p: ask_text(p, small), base + f"""
+
+Here is your current shots.js:
+{code[:60000]}
+
+The attached pictures are frames of it at {', '.join(f'{total * k:.1f}s' for k in (.06, .22, .38, .55, .72, .9))}.
+Review them like an art director: empty or flat backgrounds, characters too small or cut off, things hidden behind
+the caption band (y 1250-1420), scenes that don't show what the voice says, nothing moving. Then return the improved
+complete shots.js (same timings), fixing every problem. Return ONLY the code.""")
+        with open(os.path.join(d, "web", "shots.js"), "w", encoding="utf-8") as f:
+            f.write(better)
+        if not _check_stick(d, eng, total):
+            return better
+        print("reviewed code failed its check, keeping the first version")
+    except Exception as e:  # noqa: BLE001
+        print("review skipped:", str(e)[-300:])
+    with open(os.path.join(d, "web", "shots.js"), "w", encoding="utf-8") as f:
+        f.write(code)
+    return code
+
+
+def _stick_sound(d, segs, total, ask_json, work):
+    import sys
+    sys.path.insert(0, ASSETS)
+    import sound
+    spans = json.loads(_sh(["node", "-e", "const fs=require('fs');const vm=require('vm');const c={};vm.createContext(c);"
+                            "for(const f of ['lib.js','chars.js','env.js','env2.js','words.js','warp.js','shots.js'])"
+                            "{try{vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/^const |^let /gm,'var '),c)}catch(e){}}"
+                            "console.log(JSON.stringify((c.SHOTS||[]).map(s=>[s.start,s.end,s.tr])))"], cwd=d).strip() or "[]")
+    whips = [e for (_, e, tr) in spans[:-1] if tr == "whip"]
+    cues, mood = [], "playful"
+    if ask_json:
+        lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:8000]
+        shots = "\n".join(f"shot {i}: {a:.2f}-{b:.2f}" for i, (a, b, _) in enumerate(spans))
+        out = ask_json(f"""Add cartoon sound effects to this animated story reel. Voice-over:
+{lines}
+Shots:
+{shots}
+Pick the background music mood (playful, warm, tense or epic) and 8-25 sound effects on the key moments
+(impacts, reveals, jokes, things appearing). Kinds: {', '.join(sound.KINDS)}.
+Return ONLY JSON: {{"mood": "playful", "sfx": [{{"t": seconds, "kind": "pop"}}]}}""")
+        cues, mood = out.get("sfx") or [], out.get("mood") or "playful"
+    return sound.mix(os.path.join(work, "voice_in.wav"), total, whips, cues, mood, os.path.join(work, "mix.wav"))
 
 
 def _check_stick(d, eng, total):
@@ -427,7 +522,7 @@ Return ONLY the JavaScript code."""
     silent = os.path.join(work, "silent.mp4")
     _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-vf", f"scale={W}:{H}:flags=lanczos,fps={fps}",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
-    return silent, {}, "3D cartoon animation", True
+    return silent, {}, "3D cartoon animation", True, None
 
 
 def _check_zach(d, total):
@@ -458,16 +553,18 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
     os.makedirs(work)
     update(job, status="picking", progress=22, message="Getting the animation tools ready…")
     setup()
+    ASK_JSON["f"] = ask_gemini
+    _sh(["ffmpeg", "-v", "error", "-y", "-i", audio, "-ac", "1", "-ar", "44100", os.path.join(work, "voice_in.wav")])
     tries = [style] + (["mix"] if style in ENGINES else [])
     last = None
     for s in tries:
         try:
             if s == "stick-figure":
-                silent, meta, desc, own_caps = stick_video(job, opts, segs, total, ask_text, update, work, fps)
+                silent, meta, desc, own_caps, mixed = stick_video(job, opts, segs, total, ask_text, update, work, fps)
             elif s == "zach-d-films":
-                silent, meta, desc, own_caps = zach_video(job, opts, segs, total, ask_text, update, work, fps)
+                silent, meta, desc, own_caps, mixed = zach_video(job, opts, segs, total, ask_text, update, work, fps)
             else:
-                silent, meta, desc, own_caps = quick_video(job, dict(opts, anim=s), segs, total, ask_gemini, update, work, fps)
+                silent, meta, desc, own_caps, mixed = quick_video(job, dict(opts, anim=s), segs, total, ask_gemini, update, work, fps)
             break
         except Exception as e:  # noqa: BLE001
             last = e
@@ -489,7 +586,7 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
             f.write(reel_ass([x for s in segs for x in s["w"]], 0, total, ow, oh))
         fc += f",subtitles={ass}"
     name = "skill_video.mp4"
-    cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", audio, "-filter_complex", fc + "[v]",
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", mixed or audio, "-filter_complex", fc + "[v]",
            "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
            "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
            os.path.join(outdir, name)]
