@@ -48,7 +48,7 @@ def fetch(path, out):
 def config():
     if not CFG:
         CFG.update(site("/bridge/clipper/config?job=" + JOB["id"]))
-        for v in (CFG.get("neon_url"), CFG.get("gemini_key")):
+        for v in (CFG.get("neon_url"), CFG.get("gemini_key"), CFG.get("cf_token"), CFG.get("pollinations_key")):
             if v:
                 print(f"::add-mask::{v}")
     return CFG
@@ -302,6 +302,20 @@ def cut(src, clip, i, segs, opts, sw, sh_):
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
+    if opts.get("style") == "skillvideo":
+        import skillvideo
+        update(job, status="downloading", progress=5, message="Getting your voice-over…")
+        src = download(job, kind, url)
+        total = duration(src)
+        if total > skillvideo.MAX_SECONDS + 1:
+            raise RuntimeError("The voice-over is longer than 2 minutes. Use a shorter one.")
+        update(job, status="transcribing", progress=15, message="Listening to your voice-over…")
+        segs, lang = transcribe(src, opts.get("lang", "auto"))
+        update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
+        os.makedirs(OUT, exist_ok=True)
+        done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
+        update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
+        return
     update(job, status="downloading", progress=5, message="Getting your video…")
     src = download(job, kind, url)
     total = duration(src)

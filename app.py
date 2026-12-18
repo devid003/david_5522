@@ -6478,6 +6478,8 @@ async def clipper_config(request):
     jid = request.query_params.get("job", "")[:32]
     url = (await run(autoclipper.url_of, jid) if jid else "") or await run(autoclipper.neon_url)
     return JSONResponse({"neon_url": url, "gemini_key": await run(apikeys.get, "gemini"),
+                         "cf_account": await run(apikeys.get, "cf_account"), "cf_token": await run(apikeys.get, "cf_token"),
+                         "pollinations_key": await run(apikeys.get, "pollinations"),
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
@@ -6553,7 +6555,7 @@ async def member_autoclip_page(request):
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     need_key = not owner and not await run(toolkeys.has_access, "ac", user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
-        "mode": "edit" if request.url.path.startswith("/watch/autoedit") else "clip",
+        "mode": "skill" if request.url.path.startswith("/watch/skill-video") else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
@@ -6568,7 +6570,7 @@ async def member_autoclip_start(request):
     if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
         return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
     try:
-        form = await request.form(max_files=1, max_fields=12, max_part_size=1024 * 1024)
+        form = await request.form(max_files=2, max_fields=20, max_part_size=1024 * 1024)
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
     if str(form.get("csrf", "")) != request.session.get("csrf"):
@@ -6596,9 +6598,32 @@ async def member_autoclip_start(request):
             "versions": num("versions", 1, 1, 5)}
     if opts["max_len"] < opts["min_len"] + 5:
         opts["max_len"] = opts["min_len"] + 5
+    if form.get("style") == "skillvideo":
+        opts["style"] = "skillvideo"
+        opts["fps"] = "60" if form.get("fps") == "60" else "30"
+        opts["aspect"] = str(form.get("aspect", "9:16")) if form.get("aspect") in ("9:16", "16:9", "1:1") else "9:16"
+        opts["topic"] = str(form.get("topic", ""))[:3000]
+        skill_txt = str(form.get("skill_text", ""))[:20000]
+        sk = form.get("skill")
+        if sk is not None and hasattr(sk, "file") and getattr(sk, "filename", ""):
+            raw = await run(sk.file.read, 2 * 1024 * 1024)
+            try:
+                import io as _io
+                import zipfile as _zf
+                with _zf.ZipFile(_io.BytesIO(raw)) as z:
+                    names = [n for n in z.namelist() if n.lower().endswith("skill.md")] or \
+                            [n for n in z.namelist() if n.lower().endswith((".md", ".txt"))]
+                    skill_txt = "\n\n".join(z.read(n).decode("utf-8", "replace") for n in names[:5])[:20000] or skill_txt
+            except Exception:  # noqa: BLE001  (a plain .md / .txt file)
+                skill_txt = raw.decode("utf-8", "replace")[:20000] or skill_txt
+        if len(skill_txt.strip()) < 20:
+            return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
+        opts["skill"] = skill_txt
     link = str(form.get("link", "")).strip()
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
+    if opts.get("style") == "skillvideo" and not has_file:
+        return JSONResponse({"ok": False, "message": "Upload your voice-over (max 2 minutes)."})
     if not has_file and not re.match(r"^https?://\S+$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
     try:
@@ -6640,12 +6665,7 @@ async def member_autoclip_jobs(request):
         log.warning("autoclip jobs failed: %s", e)
         return JSONResponse({"jobs": [], "error": "database"}, status_code=503)
     kind = request.query_params.get("kind", "clip")
-    def _is_edit(j):
-        try:
-            return json.loads(j.options or "{}").get("style", "normal") != "normal"
-        except ValueError:
-            return False
-    rows = [j for j in rows if _is_edit(j) == (kind == "edit")]
+    rows = [j for j in rows if _job_kind(j) == kind]
     return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})
 
 
@@ -6654,7 +6674,7 @@ async def member_autoclip_clip(request):
     if not ok:
         return redirect("/members/login")
     jid, name = request.path_params["jid"], request.path_params["name"]
-    if not re.match(r"^clip_\d{2}(_raw|_v\d)?\.mp4$", name):
+    if not re.match(r"^(clip_\d{2}(_raw|_v\d)?|skill_video)\.mp4$", name):
         return Response("Not found", status_code=404)
     j = await run(autoclipper.get, jid)
     if not j or j.username != request.session.get("member", "") or j.status != "done":
@@ -6676,6 +6696,14 @@ def _mask_url(u: str) -> str:
     return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1••••@", u or "")[:120]
 
 
+def _job_kind(j) -> str:
+    try:
+        st = json.loads(j.options or "{}").get("style", "normal")
+    except ValueError:
+        st = "normal"
+    return "skill" if st == "skillvideo" else ("edit" if st != "normal" else "clip")
+
+
 async def member_autoclip_feed(request):
     """Live log of everyone's clip jobs (all members), newest first. Owner jobs are hidden like the other logs."""
     ok, _new = await _watch_device_ok(request)
@@ -6690,11 +6718,7 @@ async def member_autoclip_feed(request):
     items = []
     kind = request.query_params.get("kind", "clip")
     for j in rows:
-        try:
-            is_edit = json.loads(j.options or "{}").get("style", "normal") != "normal"
-        except ValueError:
-            is_edit = False
-        if is_edit != (kind == "edit"):
+        if _job_kind(j) != kind:
             continue
         if j.discord_id in owners and j.username != me:
             continue
@@ -7261,6 +7285,7 @@ app = Starlette(
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
         Route("/watch/autoedit-pro", member_autoclip_page),
+        Route("/watch/skill-video", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/feed", member_autoclip_feed),
