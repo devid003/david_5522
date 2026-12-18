@@ -96,9 +96,10 @@
 </form>
 <form method="post" action="/gateway-admin/protect" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:-6px 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div style="flex:1;min-width:220px"><b>🛡️ Staff line</b><div class="hint">Pick the highest role that CAN be kicked (e.g. <b>Hustler</b>). Every role above it (admins, mods) is never auto-kicked. That role and all below it are kicked if they have no website account.</div></div>
+  <div style="flex:1;min-width:220px"><b>🛡️ Staff line + required role</b><div class="hint">Pick <b>Hustler</b>. Every role above it (admins, mods) is never auto-kicked. Tick the box to remove everyone who doesn't have Hustler (except approved website members, who get it automatically). Each one gets a DM with the website link first. Bans are never changed.</div></div>
   <label class="hint">Kick from this role down<br><select name="role_id"><option value="">(not set: only roles besides the member role are safe)</option>
     {% for r in guild_roles %}<option value="{{ r.id }}" {{ 'selected' if r.id == protect_role }}>{{ r.name }}</option>{% endfor %}</select></label>
+  <label class="hint" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="require" value="1" {{ 'checked' if require_role }}> Kick everyone who doesn't have this role (DM first)</label>
   <button class="btn primary">Save</button>
   {% if not guild_roles %}<div class="hint" style="width:100%">Roles load when the Discord bot is online.</div>{% endif %}
 </form>

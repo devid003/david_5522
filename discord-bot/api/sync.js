@@ -132,7 +132,7 @@ export async function GET(request) {
         if (kicked) notes.push(`auto-kick: ${kicked}`);
       }
       // 3b. no website account = kick (everyone, old members too). DM first with the website link. Never touches bans.
-      if (cfg.no_account_kick) {
+      if (cfg.no_account_kick || cfg.require_role) {
         const acc = new Set([...(cfg.accounts || []), ...(cfg.approved || []), ...(cfg.owners || [])]);
         // staff = any role ABOVE the protect role (e.g. everything above "Hustler"); that role and below can be kicked
         let staff = null;
@@ -144,10 +144,15 @@ export async function GET(request) {
         let out = 0;
         for (const m of members) {
           if (out >= 8 || changes >= 15) break;
-          if (m.user.bot || acc.has(m.user.id)) continue;
-          if (staff ? (m.roles || []).some((r) => staff.has(r)) : (m.roles || []).some((r) => r !== cfg.role_id)) continue;   // staff stay
+          if (m.user.bot || (cfg.owners || []).includes(m.user.id)) continue;
+          if (staff ? (m.roles || []).some((r) => staff.has(r)) : (m.roles || []).some((r) => r !== cfg.role_id && r !== cfg.protect_role)) continue;   // staff stay
+          const approved = (cfg.approved || []).includes(m.user.id);                // approved get the role from the website
+          const noRole = cfg.require_role && cfg.protect_role && !(m.roles || []).includes(cfg.protect_role) && !approved;
+          const noAcc = cfg.no_account_kick && !acc.has(m.user.id);
+          if (!noRole && !noAcc) continue;
           await sendDM(m.user.id, { embeds: [{ title: "You need a website account", color: 0xF5B54A,
-            description: `You were removed from the server because your Discord isn't linked to a website account.\n\n` +
+            description: (noAcc ? `You were removed from the server because your Discord isn't linked to a website account.\n\n`
+              : `You were removed from the server because you don't have the member role yet.\n\n`) +
               `1. Make an account (or log in): ${cfg.site_url}/join\n2. Link your Discord and wait for approval\n` +
               `3. Tap **Authorize & join** on the website to come back.` }] }).catch(() => {});
           let limited = false;
@@ -157,7 +162,7 @@ export async function GET(request) {
           if (limited) break;
           await new Promise((r) => setTimeout(r, 1100));
         }
-        if (out) notes.push(`no website account: removed ${out}`);
+        if (out) notes.push(`no account / no role: removed ${out}`);
       }
       // 3a. website-only join: people who got in with a Discord invite link (not approved on the website) are removed.
       //     Approved members join through the website's "Authorize & join" button, so they are in cfg.approved.

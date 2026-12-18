@@ -5567,6 +5567,7 @@ async def gateway_admin_page(request):
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "noacct_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
+        "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "guild_roles": await run(_guild_roles),
         "slot_keys": await run(slotkeys.all_keys),
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
@@ -5692,6 +5693,9 @@ async def gateway_admin_protect(request):
         return resp
     rid = str(form.get("role_id", "")).strip()
     await run(db.set_setting, "gw_protect_role", rid if rid.isdigit() else "")
+    await run(db.set_setting, "gw_require_role", "1" if form.get("require") == "1" and rid.isdigit() else "0")
+    if form.get("require") == "1" and rid.isdigit():
+        _bg(_quick_sync)
     flash(request, "Saved. Roles ABOVE the chosen role are staff and never auto-kicked. The chosen role and everything below it can be kicked."
           if rid else "Saved: only owners and bots are protected.")
     return redirect(request.headers.get("referer") or "/gateway-admin")
@@ -6362,6 +6366,7 @@ async def bridge_config(request):
         "web_only_since": await run(_web_only_since),
         "no_account_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
+        "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "accounts": await run(_account_discord_ids),
         "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
@@ -7170,7 +7175,8 @@ _QS = {"busy": False}
 
 
 def _quick_sync_wanted() -> bool:
-    return (db.get_setting("gw_web_only", "1") == "1" or db.get_setting("gw_noacct_kick", "0") == "1" or _tag_ban_cfg(db.get_setting("gw_tag_ban", "{}"))["on"]
+    return (db.get_setting("gw_web_only", "1") == "1" or db.get_setting("gw_noacct_kick", "0") == "1"
+            or db.get_setting("gw_require_role", "0") == "1" or _tag_ban_cfg(db.get_setting("gw_tag_ban", "{}"))["on"]
             or int(db.get_setting("gw_auto_kick_hours", "0") or 0) > 0)
 
 
