@@ -123,7 +123,8 @@ def send(action: str, **payload) -> tuple[bool, str]:
         s.flush()
         jid = job.id
     ok, msg = _post_to_bot(action, payload)
-    finish(jid, ok, msg, retry=not ok)
+    # A DM to someone who shares no server with the bot can never work: don't retry it.
+    finish(jid, ok, msg, retry=not ok and "mutual guild" not in msg and "50007" not in msg)
     return ok, msg
 
 
