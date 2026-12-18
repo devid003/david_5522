@@ -5650,6 +5650,7 @@ async def gateway_admin_page(request):
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
         "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "purge": dict(_PURGE),
+        "signup_cd": await run(gateway.active_cooldowns),
         "guild_roles": await run(_guild_roles),
         "slot_keys": await run(slotkeys.all_keys),
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
@@ -5852,8 +5853,8 @@ async def member_signup_cooldown_reset(request):
     if resp:
         return resp
     n = await run(gateway.clear_cooldowns)
-    flash(request, f"Sign-up cooldown reset ({n // 2 if n > 1 else n} waiting). They can make an account again. Bans were not touched.")
-    return redirect("/member-accounts")
+    flash(request, f"⏳ Sign-up cooldown reset. They can make an account again. Bans were not touched.")
+    return redirect("/gateway-admin" if form.get("back") == "/gateway-admin" else "/member-accounts")
 
 
 async def member_times_page(request):
