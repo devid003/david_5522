@@ -86,6 +86,14 @@
   <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if web_only }}>ON</option><option value="0" {{ 'selected' if not web_only }}>OFF</option></select></label>
   <button class="btn primary">Save</button>
 </form>
+<form method="post" action="/gateway-admin/noacct" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid {{ '#f5b54a88' if noacct_kick else '#ffffff1c' }};border-radius:10px"
+  onsubmit="return this.on.value!=='1'||confirm('Kick EVERYONE in the server who has no website account? They get a DM with the website link. Owners, bots and staff (anyone with a role besides the member role) stay. Bans are not changed.')">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div style="flex:1;min-width:220px"><b>👢 No website account = kick</b> {% if noacct_kick %}<span style="color:#f5b54a;font-weight:700">ON</span>{% else %}<span class="hint">OFF</span>{% endif %}
+    <div class="hint">Everyone in Discord without a website account (old members too) is kicked, about 16 a minute, and the bot DMs them first: make a website account, link Discord, then join again through the website. Stays on, so anyone new without an account is removed too. Owners, bots and staff (anyone with a role besides the member role) are left alone. Kicking never lifts a ban: hardware, IP and device bans stay.</div></div>
+  <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if noacct_kick }}>ON</option><option value="0" {{ 'selected' if not noacct_kick }}>OFF</option></select></label>
+  <button class="btn primary">Save</button>
+</form>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px">
   <div style="flex:1;min-width:220px"><b>⚡ Kick or ban someone now</b><div class="hint">Type a Discord ID, @username or website username, then press Kick or Ban.</div></div>
   <form method="post" action="/gateway-admin/kick" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end" id="qform">

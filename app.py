@@ -5559,6 +5559,7 @@ async def gateway_admin_page(request):
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
+        "noacct_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
         "del_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
@@ -5934,6 +5935,34 @@ async def gateway_admin_webonly(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
+def _account_discord_ids() -> list:
+    """Discord IDs that belong to a website account (linked on the account, or joined through the website)."""
+    ids = {str(u.discord_user_id) for u in db.list_web_users() if getattr(u, "discord_user_id", 0)}
+    for r in gateway.list_requests(None, 100000):
+        if r.discord_user_id:
+            ids.add(str(r.discord_user_id))
+    with db.Session() as s:
+        from sqlalchemy import select
+        for (k, v) in s.execute(select(db.Setting.key, db.Setting.value).where(db.Setting.key.like("gw_joined:%"))):
+            if str(v).isdigit():
+                ids.add(str(v))
+    return sorted(ids)
+
+
+async def gateway_admin_noacct(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    on = form.get("on") == "1"
+    await run(db.set_setting, "gw_noacct_kick", "1" if on else "0")
+    if on:
+        _bg(_quick_sync)
+    flash(request, "👢 No website account = kick is ON. Everyone in the server without a website account is removed "
+          "(about 16 a minute) and gets a DM with the website link. Bans are not touched." if on else
+          "👢 No website account = kick is OFF.")
+    return redirect(request.headers.get("referer") or "/gateway-admin")
+
+
 def _tag_ban_cfg(raw: str) -> dict:
     try:
         c = json.loads(raw or "{}")
@@ -6244,6 +6273,8 @@ async def bridge_config(request):
         "role_keep_before": await run(_role_keep_before),
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "web_only_since": await run(_web_only_since),
+        "no_account_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
+        "accounts": await run(_account_discord_ids),
         "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "owners": [str(x) for x in OWNER_IDS],
@@ -6305,6 +6336,10 @@ async def bridge_report(request):
             _bg(bridge.log_line, "hopin", f"🏷️ **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) was {act}: wears server tag **{str(k[2])[:12]}**", 0xEF4B5F)
             if k[3] == "ban":
                 _bg(gateway.add_ban, int(k[0]) if str(k[0]).isdigit() else 0, "", str(k[1])[:40], f"Tag ban: {str(k[2])[:12]}")
+    for k in (data.get("noacct_kicked") or [])[:20]:
+        if isinstance(k, list) and len(k) >= 2:
+            _bg(bridge.log_line, "hopin", f"👢 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) has no website account: removed and sent the website link", 0xF5B54A)
+            await run(namehist.log_kick, k[0], k[1], "no_account", "No website account (DM sent with the website link)")
     for k in (data.get("web_only_kicked") or [])[:20]:
         if isinstance(k, list) and len(k) >= 2:
             _bg(bridge.log_line, "hopin", f"🌐 **{str(k[1])[:40]}** (<@{str(k[0])[:22]}>) joined with a Discord link, not the website: removed", 0xF5B54A)
@@ -7036,7 +7071,7 @@ _QS = {"busy": False}
 
 
 def _quick_sync_wanted() -> bool:
-    return (db.get_setting("gw_web_only", "1") == "1" or _tag_ban_cfg(db.get_setting("gw_tag_ban", "{}"))["on"]
+    return (db.get_setting("gw_web_only", "1") == "1" or db.get_setting("gw_noacct_kick", "0") == "1" or _tag_ban_cfg(db.get_setting("gw_tag_ban", "{}"))["on"]
             or int(db.get_setting("gw_auto_kick_hours", "0") or 0) > 0)
 
 
@@ -7307,6 +7342,7 @@ app = Starlette(
         Route("/gateway-admin/autokick", gateway_admin_autokick, methods=["POST"]),
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
+        Route("/gateway-admin/noacct", gateway_admin_noacct, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
         Route("/gateway-admin/rolekeep", gateway_admin_rolekeep, methods=["POST"]),
         Route("/gateway-admin/lookup", gateway_admin_lookup),

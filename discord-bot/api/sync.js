@@ -131,6 +131,27 @@ export async function GET(request) {
         }
         if (kicked) notes.push(`auto-kick: ${kicked}`);
       }
+      // 3b. no website account = kick (everyone, old members too). DM first with the website link. Never touches bans.
+      if (cfg.no_account_kick) {
+        const acc = new Set([...(cfg.accounts || []), ...(cfg.approved || []), ...(cfg.owners || [])]);
+        let out = 0;
+        for (const m of members) {
+          if (out >= 8 || changes >= 15) break;
+          if (m.user.bot || acc.has(m.user.id)) continue;
+          if ((m.roles || []).some((r) => r !== cfg.role_id)) continue;     // staff / special roles stay
+          await sendDM(m.user.id, { embeds: [{ title: "You need a website account", color: 0xF5B54A,
+            description: `You were removed from the server because your Discord isn't linked to a website account.\n\n` +
+              `1. Make an account (or log in): ${cfg.site_url}/join\n2. Link your Discord and wait for approval\n` +
+              `3. Tap **Authorize & join** on the website to come back.` }] }).catch(() => {});
+          let limited = false;
+          await discord("DELETE", `/guilds/${guild}/members/${m.user.id}`, undefined, { reason: "No website account" })
+            .then(() => { out++; changes++; (report.noacct_kicked ||= []).push([m.user.id, m.user.username]); })
+            .catch((e) => { limited = e.status === 429; notes.push(`no-account ${m.user.id}: ${e.message}`); });
+          if (limited) break;
+          await new Promise((r) => setTimeout(r, 1100));
+        }
+        if (out) notes.push(`no website account: removed ${out}`);
+      }
       // 3a. website-only join: people who got in with a Discord invite link (not approved on the website) are removed.
       //     Approved members join through the website's "Authorize & join" button, so they are in cfg.approved.
       if (cfg.web_only) {
