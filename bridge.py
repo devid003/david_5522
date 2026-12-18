@@ -67,12 +67,17 @@ def setting(key: str, env: str = "") -> str:
     return (db.get_setting(key, "") or (os.getenv(env) if env else "") or "").strip()
 
 
+def _env_first(key: str, env: str) -> str:
+    """Render's environment wins over a value saved on the website (an old or auto-made one caused 401s)."""
+    return (os.getenv(env) or "").strip() or (db.get_setting(key, "") or "").strip()
+
+
 def bot_url() -> str:
-    return setting(URL_KEY, "BOT_URL").rstrip("/")
+    return _env_first(URL_KEY, "BOT_URL").rstrip("/")
 
 
 def secret() -> str:
-    return setting(SECRET_KEY, "BRIDGE_SECRET")
+    return _env_first(SECRET_KEY, "BRIDGE_SECRET")
 
 
 def ready() -> bool:
@@ -216,6 +221,8 @@ def call(action: str, _timeout: int = 15, **payload) -> tuple[bool, object]:
         with urllib.request.urlopen(req, timeout=_timeout) as r:
             res = json.loads(r.read(400000) or b"{}")
         return bool(res.get("ok")), res.get("result") if res.get("ok") else res.get("error")
+    except urllib.error.HTTPError as e:
+        return False, f"bot answered {e.code}" + (" (BRIDGE_SECRET on Render and Vercel are different)" if e.code == 401 else "")
     except Exception as e:  # noqa: BLE001
         return False, f"bot not reachable ({type(e).__name__})"
 
