@@ -94,6 +94,35 @@
   <label class="hint">On/Off<br><select name="on"><option value="1" {{ 'selected' if noacct_kick }}>ON</option><option value="0" {{ 'selected' if not noacct_kick }}>OFF</option></select></label>
   <button class="btn primary">Save</button>
 </form>
+<form method="post" action="/gateway-admin/protect" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:-6px 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div style="flex:1;min-width:220px"><b>🛡️ Staff line</b><div class="hint">Pick the highest role that CAN be kicked (e.g. <b>Hustler</b>). Every role above it (admins, mods) is never auto-kicked. That role and all below it are kicked if they have no website account.</div></div>
+  <label class="hint">Kick from this role down<br><select name="role_id"><option value="">(not set: only roles besides the member role are safe)</option>
+    {% for r in guild_roles %}<option value="{{ r.id }}" {{ 'selected' if r.id == protect_role }}>{{ r.name }}</option>{% endfor %}</select></label>
+  <button class="btn primary">Save</button>
+  {% if not guild_roles %}<div class="hint" style="width:100%">Roles load when the Discord bot is online.</div>{% endif %}
+</form>
+<details style="margin:0 0 12px;padding:10px 12px;border:1px solid #f5b54a55;border-radius:10px" {{ 'open' if request.query_params.get('s') == 'slots' }}>
+  <summary><b>🎟️ Slot keys</b> <span class="hint">first come, first served access</span></summary>
+  <div class="hint" style="margin:6px 0 10px">Make a key with a number of slots and share it (Discord, FB...). Members enter it on the website after linking Discord: the first ones get approved right away, the rest see "all slots are taken". Banned accounts can't use it.</div>
+  <form method="post" action="/gateway-admin/slots" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="act" value="new">
+    <label class="hint">Slots<br><input name="slots" type="number" min="1" max="10000" value="10" style="width:90px"></label>
+    <label class="hint" style="flex:1;min-width:160px">Label (optional)<br><input name="label" maxlength="100" placeholder="e.g. Batch 1 launch"></label>
+    <button class="btn primary">Make slot key</button>
+  </form>
+  {% for x in slot_keys %}
+  <div style="margin-top:10px;padding:8px 10px;border:1px solid #ffffff14;border-radius:8px">
+    <b style="font-family:monospace;font-size:15px;letter-spacing:.05em">{{ x.code }}</b>
+    <button type="button" class="btn" style="padding:2px 8px" onclick="navigator.clipboard.writeText('{{ x.code }}');this.textContent='Copied'">Copy</button>
+    {{ x.k.label }} · <b style="color:{{ '#3ccf7a' if x.left else '#ff8a8a' }}">{{ x.k.used }}/{{ x.k.slots }} used · {{ x.left }} left</b>
+    {% if not x.k.active %}<span class="pill rejected">Off</span>{% endif %}
+    <form method="post" action="/gateway-admin/slots" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ x.k.id }}"><input type="hidden" name="act" value="{{ 'off' if x.k.active else 'on' }}"><button class="btn" style="padding:2px 8px">{{ 'Turn off' if x.k.active else 'Turn on' }}</button></form>
+    <form method="post" action="/gateway-admin/slots" style="display:inline" onsubmit="return confirm('Delete this key? People already in stay in.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ x.k.id }}"><input type="hidden" name="act" value="del"><button class="btn" style="padding:2px 8px">Delete</button></form>
+    {% if x.who %}<div class="hint" style="margin-top:6px">{% for r in x.who %}#{{ r.slot_no }} {{ r.discord_name or r.username }} ({{ r.username }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+  </div>
+  {% endfor %}
+</details>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;padding:10px 12px;border:1px solid #ffffff1c;border-radius:10px">
   <div style="flex:1;min-width:220px"><b>⚡ Kick or ban someone now</b><div class="hint">Type a Discord ID, @username or website username, then press Kick or Ban.</div></div>
   <form method="post" action="/gateway-admin/kick" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end" id="qform">

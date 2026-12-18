@@ -66,6 +66,11 @@ export async function runAction(job) {
     }
     return res ? "joined" : "already in the server";
   }
+  if (a === "roles") {
+    const all = await discord("GET", `/guilds/${job.guild_id}/roles`);
+    return all.filter((r) => r.name !== "@everyone" && !r.managed).sort((x, y) => y.position - x.position)
+      .map((r) => ({ id: r.id, name: r.name, position: r.position }));
+  }
   if (a === "channels") {
     const all = await discord("GET", `/guilds/${job.guild_id}/channels`);
     const cats = Object.fromEntries(all.filter((c) => c.type === 4).map((c) => [c.id, c.name]));

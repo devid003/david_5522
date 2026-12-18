@@ -21,6 +21,7 @@ a.btn{display:grid;place-items:center;text-decoration:none}
 </style>
 <h1>{% if status == 'approved' %}You're in{% elif status == 'rejected' %}Not approved{% else %}Almost there{% endif %}</h1>
 <p class="sub">Signed in as <b>{{ username }}</b>.</p>
+{% if flash %}<p class="flash" style="padding:10px 12px;border:1px solid;border-radius:12px">{{ flash }}</p>{% endif %}
 
 <div class="gw-step done"><div class="gw-ico">✓</div><div><b>Website account</b><span>Created.</span></div></div>
 
@@ -40,6 +41,14 @@ a.btn{display:grid;place-items:center;text-decoration:none}
   <span>{% if status == 'approved' %}Approved.{% elif status == 'rejected' %}The owner didn't approve this account.{% if note %} Reason: {{ note }}{% endif %}{% elif linked %}Waiting for the owner. This page updates by itself.{% else %}After you link Discord.{% endif %}</span></div>
 </div>
 
+{% if linked and status == 'pending' %}
+<form method="post" action="/gateway/slot" style="margin:4px 0 14px;padding:12px;border:1px dashed #f5b54a88;border-radius:12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <b>🎟️ Have a slot key?</b><div style="font-size:13px;opacity:.8;margin:4px 0 8px">Limited slots, first come first served. Enter it to get in right away without waiting.</div>
+  <div style="display:flex;gap:8px"><input name="key" required maxlength="30" placeholder="SLOT-XXXXXXXX" autocomplete="off" spellcheck="false" style="flex:1;padding:10px;border-radius:10px;border:1px solid #ffffff2a;background:#0b101b;color:#fff;font-weight:700;letter-spacing:.05em">
+  <button style="padding:10px 16px;border:0;border-radius:10px;background:#f5b54a;color:#1a1204;font-weight:800;cursor:pointer">Use key</button></div>
+</form>
+{% endif %}
 <div class="gw-step {{ 'now' if status == 'approved' else '' }}"><div class="gw-ico">4</div><div><b>Join the Discord server</b>
   <span>{% if status == 'approved' %}{% if in_server %}Done — you're in the server.{% else %}Use the button below.{% endif %}{% else %}Unlocks once you're approved.{% endif %}</span></div></div>
 

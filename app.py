@@ -54,6 +54,7 @@ import voice_over  # noqa: E402  (free keyless voice-over studio)
 import video_ai  # noqa: E402  (AI video studio, Agnes AI)
 import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
+import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
 
@@ -5560,6 +5561,9 @@ async def gateway_admin_page(request):
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "noacct_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
+        "protect_role": await run(db.get_setting, "gw_protect_role", ""),
+        "guild_roles": await run(_guild_roles),
+        "slot_keys": await run(slotkeys.all_keys),
         "role_keep": (await run(db.get_setting, "gw_role_keep_before", "")) not in ("", "off"),
         "del_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "banned_ids": {str(b.discord_user_id) for b in bans if b.discord_user_id}, "bans": bans, "device_bans": device_bans, "extra": extra, "bot": bot,
@@ -5625,6 +5629,67 @@ async def gateway_admin_decide(request):
                     "rejected": f"Rejected {row.discord_name or username}.",
                     "pending": f"Moved {row.discord_name or username} back to waiting."}[status] + " " + " · ".join(notes))
     return redirect("/gateway-admin?s=pending")
+
+
+async def gateway_slot_redeem(request):
+    """Member enters a slot key on the gateway page: first N get approved right away."""
+    form, resp = await public_post(request)
+    if resp:
+        return resp
+    username = request.session.get("member")
+    if not username:
+        return redirect("/members/login")
+    row = await run(gateway.get, username)
+    uid = int(getattr(row, "discord_user_id", 0) or 0)
+    if row is None or not uid:
+        flash(request, "Link your Discord first, then enter the slot key.")
+        return redirect("/gateway")
+    if row.status == "approved":
+        flash(request, "You're already approved.")
+        return redirect("/gateway")
+    if await run(gateway.is_banned, uid, username):
+        flash(request, "This account is banned. A slot key can't be used.")
+        return redirect("/gateway")
+    ok, msg = await run(slotkeys.redeem, str(form.get("key", "")), username, uid, row.discord_name or "")
+    if not ok:
+        flash(request, msg)
+        return redirect("/gateway")
+    row = await run(gateway.decide, username, "approved", "Slot key")
+    _ACCESS_CACHE.pop(username, None)
+    await run(gateway.push_role, username, True)
+    if await run(bridge.ready):
+        await run(bridge.set_member_role, uid, True)
+        nick = await run(gateway.nick_for, username, row.discord_name)
+        await run(bridge.set_nick, uid, nick)
+        await run(bridge.log_line, "hopin", f"🎟️ **{row.discord_name or username}** (<@{uid}>) got in with a slot key ({msg})", 0x3CCF7A)
+    flash(request, "🎟️ " + msg + " You're approved. Tap Authorize & join below.")
+    return redirect("/gateway")
+
+
+async def gateway_admin_slots(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    act = str(form.get("act", ""))
+    if act == "new":
+        code = await run(slotkeys.create, parse_int(form.get("slots")) or 10, str(form.get("label", "")).strip())
+        flash(request, f"🎟️ New slot key: {code} · {parse_int(form.get('slots')) or 10} slots. Share it: the first ones to enter it on the website get in.")
+    elif act in ("on", "off"):
+        await run(slotkeys.set_active, parse_int(form.get("id")), act == "on")
+    elif act == "del":
+        await run(slotkeys.remove, parse_int(form.get("id")))
+    return redirect("/gateway-admin?s=slots")
+
+
+async def gateway_admin_protect(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    rid = str(form.get("role_id", "")).strip()
+    await run(db.set_setting, "gw_protect_role", rid if rid.isdigit() else "")
+    flash(request, "Saved. Roles ABOVE the chosen role are staff and never auto-kicked. The chosen role and everything below it can be kicked."
+          if rid else "Saved: only owners and bots are protected.")
+    return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
 async def member_times_page(request):
@@ -5933,6 +5998,23 @@ async def gateway_admin_webonly(request):
     flash(request, "🌐 Website-only join is ON: anyone who joins Discord without being approved on the website is removed."
           if on else "🌐 Website-only join is OFF.")
     return redirect(request.headers.get("referer") or "/gateway-admin")
+
+
+_ROLES_CACHE = {"at": 0.0, "list": []}
+
+
+def _guild_roles() -> list:
+    """Server roles, highest first (cached 5 minutes)."""
+    if time.time() - _ROLES_CACHE["at"] < 300 and _ROLES_CACHE["list"]:
+        return _ROLES_CACHE["list"]
+    guild = bridge.setting(bridge.GUILD_KEY)
+    if not guild or not bridge.ready():
+        return []
+    ok, res = bridge.call("roles", guild_id=guild)
+    if ok and isinstance(res, list):
+        _ROLES_CACHE.update(at=time.time(), list=res)
+        return res
+    return _ROLES_CACHE["list"]
 
 
 def _account_discord_ids() -> list:
@@ -6274,6 +6356,7 @@ async def bridge_config(request):
         "web_only": (await run(db.get_setting, "gw_web_only", "1")) == "1",
         "web_only_since": await run(_web_only_since),
         "no_account_kick": (await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
+        "protect_role": await run(db.get_setting, "gw_protect_role", ""),
         "accounts": await run(_account_discord_ids),
         "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
@@ -7343,6 +7426,9 @@ app = Starlette(
         Route("/gateway-admin/tagban", gateway_admin_tagban, methods=["POST"]),
         Route("/gateway-admin/webonly", gateway_admin_webonly, methods=["POST"]),
         Route("/gateway-admin/noacct", gateway_admin_noacct, methods=["POST"]),
+        Route("/gateway-admin/slots", gateway_admin_slots, methods=["POST"]),
+        Route("/gateway-admin/protect", gateway_admin_protect, methods=["POST"]),
+        Route("/gateway/slot", gateway_slot_redeem, methods=["POST"]),
         Route("/gateway-admin/hwban", gateway_admin_hwban, methods=["POST"]),
         Route("/gateway-admin/rolekeep", gateway_admin_rolekeep, methods=["POST"]),
         Route("/gateway-admin/lookup", gateway_admin_lookup),

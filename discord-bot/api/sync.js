@@ -134,11 +134,18 @@ export async function GET(request) {
       // 3b. no website account = kick (everyone, old members too). DM first with the website link. Never touches bans.
       if (cfg.no_account_kick) {
         const acc = new Set([...(cfg.accounts || []), ...(cfg.approved || []), ...(cfg.owners || [])]);
+        // staff = any role ABOVE the protect role (e.g. everything above "Hustler"); that role and below can be kicked
+        let staff = null;
+        if (cfg.protect_role) {
+          const roles = await discord("GET", `/guilds/${guild}/roles`).catch(() => null);
+          const cut = roles && roles.find((r) => r.id === cfg.protect_role);
+          if (cut) staff = new Set(roles.filter((r) => r.position > cut.position).map((r) => r.id));
+        }
         let out = 0;
         for (const m of members) {
           if (out >= 8 || changes >= 15) break;
           if (m.user.bot || acc.has(m.user.id)) continue;
-          if ((m.roles || []).some((r) => r !== cfg.role_id)) continue;     // staff / special roles stay
+          if (staff ? (m.roles || []).some((r) => staff.has(r)) : (m.roles || []).some((r) => r !== cfg.role_id)) continue;   // staff stay
           await sendDM(m.user.id, { embeds: [{ title: "You need a website account", color: 0xF5B54A,
             description: `You were removed from the server because your Discord isn't linked to a website account.\n\n` +
               `1. Make an account (or log in): ${cfg.site_url}/join\n2. Link your Discord and wait for approval\n` +
