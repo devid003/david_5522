@@ -572,11 +572,17 @@ body.v-clip .ac-progress-fill{background:linear-gradient(90deg,#735cff,#b18aff)}
 #ytcover{position:absolute;inset:0;display:grid;place-items:center;background:#000c}
 #ytcover span{width:74px;height:74px;border-radius:50%;background:#ffffffe6;color:#000;display:grid;place-items:center;font-size:30px;padding-left:5px}
 #ytshield.playing #ytcover{display:none}
-#ytbar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 12px;background:linear-gradient(transparent,#000d);opacity:0;transition:opacity .2s}
-#ytshield:hover #ytbar,#ytshield:not(.playing) #ytbar{opacity:1}
-#ytbar button{background:none;border:0;color:#fff;font-size:17px;cursor:pointer;width:30px}
-#ytseek{flex:1;accent-color:#7c6cff}
-#yttime{color:#fff;font:12px monospace;min-width:84px;text-align:right}
+#ytbar{position:absolute;left:0;right:0;bottom:0;padding:18px 12px 8px;background:linear-gradient(transparent,#000e)}
+#ytprog{position:relative;height:16px;display:flex;align-items:center}
+#ytprog::before{content:"";position:absolute;left:0;right:0;height:5px;border-radius:9px;background:#ffffff40}
+#ytfill{position:absolute;left:0;height:5px;border-radius:9px;background:#7c6cff;width:0}
+#ytseek{position:relative;width:100%;margin:0;background:transparent;-webkit-appearance:none;appearance:none;height:16px}
+#ytseek::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff}
+#ytseek::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:0}
+#ytrow{display:flex;align-items:center;gap:8px;margin-top:4px}
+#ytbar button{background:none;border:0;color:#fff;font-size:17px;cursor:pointer;width:30px;padding:0}
+#yttime{color:#fff;font:600 12.5px system-ui,sans-serif}
+#ytvol{width:90px;accent-color:#fff}
 </style>
 <style id="lessons-workspace-final">
 /* Lessons gallery: responsive cards with a focused modal player */
@@ -793,7 +799,9 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
           <div class="notop"></div>
           <div id="ytwrap" hidden><div id="ytp"></div></div>
           <div id="ytshield" hidden><div id="ytcover"><span>▶</span></div>
-            <div id="ytbar"><button type="button" id="ytplay">▶</button><input type="range" id="ytseek" min="0" max="1000" value="0"><span id="yttime">0:00</span><button type="button" id="ytmute">🔊</button></div></div><div class="wm tl">{{ watermark }}</div><div class="wm mid">{{ watermark }} &middot; {{ username }}</div><div class="wm br">{{ watermark }}</div>
+            <div id="ytbar"><div id="ytprog"><i id="ytfill"></i><input type="range" id="ytseek" min="0" max="1000" value="0" aria-label="Seek"></div>
+              <div id="ytrow"><button type="button" id="ytplay">▶</button><span id="yttime">0:00 / 0:00</span><span style="flex:1"></span>
+              <button type="button" id="ytmute">🔊</button><input type="range" id="ytvol" min="0" max="100" value="100" aria-label="Volume"></div></div></div><div class="wm tl">{{ watermark }}</div><div class="wm mid">{{ watermark }} &middot; {{ username }}</div><div class="wm br">{{ watermark }}</div>
         </div>
         <section class="about" aria-live="polite">
           <p class="count" id="count">Lesson 1 of {{ vids|length }}</p><h1 id="title">{{ vids[0].title }}</h1><p id="desc">{{ vids[0].description }}</p>
@@ -1439,7 +1447,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
   var YTP=null, YTQ=null, ytTimer=null, seeking=false;
   function fmt(t){t=Math.max(0,Math.floor(t||0));return Math.floor(t/60)+':'+('0'+t%60).slice(-2);}
   function ytUI(){ if(!YTP||!YTP.getDuration)return; var d=YTP.getDuration()||0,c=YTP.getCurrentTime()||0;
-    if(!seeking) $('ytseek').value=d?Math.round(c/d*1000):0; $('yttime').textContent=fmt(c)+' / '+fmt(d);
+    if(!seeking){ $('ytseek').value=d?Math.round(c/d*1000):0; $('ytfill').style.width=(d?c/d*100:0)+'%'; } $('yttime').textContent=fmt(c)+' / '+fmt(d);
     var st=YTP.getPlayerState(); if((st===1||st===3)&&!ytArmed) ytArm(true); $('ytshield').classList.toggle('playing',st===1||st===3); $('ytplay').textContent=(st===1||st===3)?'❚❚':'▶'; }
   var ytArmed=false;
   function ytArm(on){ ytArmed=on; $('ytshield').classList.toggle('arm',!on); $('ytwrap').classList.toggle('arm',!on); }
@@ -1463,6 +1471,10 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     function doSeek(){ if(YTP&&YTP.getDuration){ YTP.seekTo(YTP.getDuration()*sk.value/1000,true); } seeking=false; }
     sk.addEventListener('change',doSeek); sk.addEventListener('pointerup',doSeek); sk.addEventListener('touchend',doSeek);
     sk.addEventListener('click',function(e){e.stopPropagation();});
+    sk.addEventListener('input',function(){ $('ytfill').style.width=(sk.value/10)+'%'; if(YTP&&YTP.getDuration) $('yttime').textContent=fmt(YTP.getDuration()*sk.value/1000)+' / '+fmt(YTP.getDuration()); });
+    var vol=$('ytvol'); ['click','pointerdown','touchstart'].forEach(function(ev){ vol.addEventListener(ev,function(e){e.stopPropagation();},{passive:true}); });
+    vol.addEventListener('input',function(){ if(!YTP||!YTP.setVolume)return; YTP.setVolume(+vol.value); if(+vol.value===0){YTP.mute();$('ytmute').textContent='🔇';} else {YTP.unMute();$('ytmute').textContent='🔊';} });
+    $('ytbar').addEventListener('click',function(e){e.stopPropagation();});
     $('ytmute').addEventListener('click',function(e){ e.stopPropagation(); if(!YTP)return; if(YTP.isMuted()){YTP.unMute();this.textContent='🔊';}else{YTP.mute();this.textContent='🔇';} });
   })();
   function show(i,load){
