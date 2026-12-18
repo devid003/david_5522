@@ -39,13 +39,15 @@ def _norm(code: str) -> str:
 
 
 def create(slots: int, label: str = "") -> str:
-    code = "SLOT-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    code = "DAVID_5522-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
     with db.Session.begin() as s:
         s.add(SlotKey(code=_norm(code), label=(label or "")[:100], slots=max(1, min(10000, int(slots)))))
     return code
 
 
 def pretty(code: str) -> str:
+    if code.startswith("DAVID5522"):
+        return "DAVID_5522-" + code[9:]
     return code[:4] + "-" + code[4:] if code.startswith("SLOT") else code
 
 
@@ -78,8 +80,10 @@ def remove(kid: int) -> None:
 def redeem(code: str, username: str, discord_id: int, discord_name: str) -> tuple[bool, str]:
     """Takes one slot (atomic: two people can't get the last slot)."""
     norm = _norm(code)
+    if norm.startswith("DAVD5522"):
+        norm = "DAVID5522" + norm[8:]
     if len(norm) < 8:
-        return False, "Enter the full slot key (for example SLOT-ABCD2345)."
+        return False, "Enter the full slot key (for example DAVID_5522-AB7KQ2MX)."
     with db.Session.begin() as s:
         if s.scalars(select(SlotRedeem).where(SlotRedeem.username == username)).first():
             return False, "You already used a slot key."

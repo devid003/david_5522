@@ -66,6 +66,10 @@ export async function runAction(job) {
     }
     return res ? "joined" : "already in the server";
   }
+  if (a === "ban_check") {
+    try { await discord("GET", `/guilds/${job.guild_id}/bans/${job.user_id}`); return { banned: true }; }
+    catch (e) { if (e.status === 404) return { banned: false }; throw e; }
+  }
   if (a === "roles") {
     const all = await discord("GET", `/guilds/${job.guild_id}/roles`);
     return all.filter((r) => r.name !== "@everyone" && !r.managed).sort((x, y) => y.position - x.position)

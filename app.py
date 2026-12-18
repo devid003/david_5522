@@ -5436,9 +5436,14 @@ async def gateway_discord_callback(request):
                                       and int(cur.discord_user_id) != uid):
         flash(request, "This account is locked to the Discord account it was approved with. It can't be changed.")
         return redirect("/gateway" if not request.session.get("gw_join") else "/watch")
-    if await run(db.discord_user_is_banned, uid) or await run(gateway.is_banned, uid):
-        flash(request, "That Discord account is banned from this server.")
-        return redirect("/gateway")
+    banned = await run(db.discord_user_is_banned, uid) or await run(gateway.is_banned, uid)
+    if not banned and uid not in OWNER_IDS and await run(bridge.ready):
+        # The database is new, but Discord still remembers its bans: ask the server too.
+        okb, resb = await run(bridge.call, "ban_check", 8, guild_id=await run(bridge.setting, bridge.GUILD_KEY), user_id=str(uid))
+        banned = bool(okb and isinstance(resb, dict) and resb.get("banned"))
+    if banned and uid not in OWNER_IDS:
+        # A banned Discord account on a new account / device / WiFi is a bypass: hardware + IP ban this device too.
+        return await _ban_bypass(request, username, uid, f"Banned Discord account {uid} tried to come back with website account '{username}'")
     ip = _client_ip(request)
     geo = await run(gateway.geolocate, ip)
     linked = await run(db.link_web_user_discord, username, uid, me["name"])
@@ -7037,9 +7042,19 @@ def _banned_page(reason: str = "") -> str:
     import html as _h
     tag = reason[len("Tag ban: wears server tag "):] if reason.startswith("Tag ban: wears server tag ") else \
         (reason[len("Tag ban: "):] if reason.startswith("Tag ban: ") else "")
-    if not tag:
-        return _BANNED_PAGE
     t = _h.escape(tag[:12])
+    if tag:
+        why = f'You are banned because of your server tag <b style="background:#ff2d4d22;color:#ff8a99;padding:2px 9px;border-radius:7px">{t}</b>'
+        more = "That tag isn't allowed here. This device and network can't use this website with any account."
+    elif "Banned Discord account" in reason:
+        why = "You are banned because this Discord account is <b style=\"color:#ff8a99\">banned</b>"
+        more = "Coming back with a new account, device or WiFi doesn't work. This device and network are now banned too."
+    elif "already belongs" in reason or "second account" in reason or "one-account" in reason or "Bypass" in reason or "bypass" in reason:
+        why = "You are banned for <b style=\"color:#ff8a99\">using more than one account</b>"
+        more = "One person, one account. This device and network can't use this website with any account."
+    else:
+        why = "This device is <b style=\"color:#ff8a99\">banned</b>"
+        more = "This device and network can't use this website with any account."
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Banned</title>
 <style>@keyframes p{{0%,100%{{transform:scale(1)}}50%{{transform:scale(1.08)}}}}@keyframes g{{0%,100%{{box-shadow:0 0 0 0 #ff2d4d00}}50%{{box-shadow:0 0 40px 4px #ff2d4d55}}}}</style></head>
@@ -7047,8 +7062,8 @@ def _banned_page(reason: str = "") -> str:
 <div style="max-width:460px;padding:30px;text-align:center;border:1px solid #ff2d4d55;border-radius:18px;background:#0b0607;animation:g 2s ease-in-out infinite">
 <div style="font-size:52px;animation:p 1.6s ease-in-out infinite">🚫</div>
 <h1 style="font-size:23px;margin:10px 0 6px;color:#ff4d66">HARDWARE DEVICE IS BANNED</h1>
-<p style="margin:0 0 14px;font-size:16px">You are banned because of your server tag <b style="background:#ff2d4d22;color:#ff8a99;padding:2px 9px;border-radius:7px">{t}</b></p>
-<p style="color:#97a3ba;margin:0">That tag isn't allowed here. This device and network can't use this website with any account.</p>
+<p style="margin:0 0 14px;font-size:16px">{why}</p>
+<p style="color:#97a3ba;margin:0">{more}</p>
 <p style="color:#5d6880;font-size:13px;margin-top:14px">Only the owner can lift this ban.</p>
 </div></body></html>"""
 
@@ -7073,6 +7088,7 @@ async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = 
         for t in targets:
             _bg(bridge.dm, t, "🚫 You are banned from the website",
                 ("🚫 **HARDWARE BANNED**\n" + (f"You are banned because of your server tag **{tag}**." if tag else
+                 "This Discord account is banned. Coming back with a new account doesn't work." if "Banned Discord account" in reason else
                  "You tried to make or use a second account."))
                 + (f"\n📱 **Device:** {label}" if label else "")
                 + "\nThis device and network can't use the website. Only the owner can lift this ban.")
