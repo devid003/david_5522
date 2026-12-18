@@ -1,6 +1,6 @@
 // Calls to the website (Render), which keeps all the data.
 const site = () => (process.env.WEBSITE_URL || "").replace(/\/$/, "");
-const auth = () => ({ Authorization: `Bearer ${process.env.BRIDGE_SECRET}`, "Content-Type": "application/json" });
+const auth = () => ({ Authorization: `Bearer ${(process.env.BRIDGE_SECRET || "").trim().replace(/^["']|["']$/g, "")}`, "Content-Type": "application/json" });
 
 export async function siteGet(path, params = {}) {
   const q = new URLSearchParams(params).toString();
@@ -16,7 +16,8 @@ export async function sitePost(path, body) {
 }
 
 export function secretOk(given) {
-  const s = process.env.BRIDGE_SECRET || "";
+  const s = (process.env.BRIDGE_SECRET || "").trim().replace(/^["']|["']$/g, "");
+  given = typeof given === "string" ? given.trim() : given;
   if (s.length < 16 || typeof given !== "string" || given.length !== s.length) return false;
   let diff = 0;
   for (let i = 0; i < s.length; i++) diff |= s.charCodeAt(i) ^ given.charCodeAt(i);

@@ -1,10 +1,10 @@
 // POST /api/do  — the website asks the bot to do one thing in Discord (DM, role, ban, post).
 import { runAction } from "../lib/actions.js";
-import { secretOk, json } from "../lib/site.js";
+import { secretOk, whyUnauthorized, json } from "../lib/site.js";
 
 export async function POST(request) {
   const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!secretOk(token)) return json({ ok: false, error: "unauthorized" }, 401);
+  if (!secretOk(token)) return json(whyUnauthorized(token), 401);
   let job;
   try { job = await request.json(); } catch { return json({ ok: false, error: "bad json" }, 400); }
   try {

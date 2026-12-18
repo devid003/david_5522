@@ -222,7 +222,16 @@ def call(action: str, _timeout: int = 15, **payload) -> tuple[bool, object]:
             res = json.loads(r.read(400000) or b"{}")
         return bool(res.get("ok")), res.get("result") if res.get("ok") else res.get("error")
     except urllib.error.HTTPError as e:
-        return False, f"bot answered {e.code}" + (" (BRIDGE_SECRET on Render and Vercel are different)" if e.code == 401 else "")
+        if e.code == 401:
+            try:
+                w = json.loads(e.read(2000) or b"{}")
+            except Exception:  # noqa: BLE001
+                w = {}
+            s = secret()
+            return False, (f"bot answered 401: Render secret is {len(s)} characters, Vercel's is "
+                           f"{w.get('vercel_secret_length', '?')}, same first 4 letters: {w.get('same_start', '?')}. "
+                           + ("Vercel has an old one: redeploy the bot on Vercel." if w.get('vercel_secret_length') else ""))
+        return False, f"bot answered {e.code}"
     except Exception as e:  # noqa: BLE001
         return False, f"bot not reachable ({type(e).__name__})"
 

@@ -1329,7 +1329,7 @@ def _overview_health() -> list:
         ms = BOT_STATUS.get("ms") or 0
         out.append(("Discord bot", "warn" if ms > 1500 else "ok", f"Online · {ms} ms"))
     else:
-        out.append(("Discord bot", "down", "Offline · " + (BOT_STATUS.get("error") or "no answer")[:120]))
+        out.append(("Discord bot", "down", "Offline · " + (BOT_STATUS.get("error") or "no answer")[:220]))
     crdy, cwhy = autoclipper.ready()
     if not crdy:
         out.append(("Auto clipper", "down", cwhy))
@@ -6984,7 +6984,7 @@ async def _bot_ping_loop():
                 total = int((time.monotonic() - t) * 1000)
                 ms = res.get("discord_ms") if ok and isinstance(res, dict) else None
                 BOT_STATUS.update(online=bool(ok), ms=(ms if ms is not None else total) if ok else None, at=time.time(),
-                                  error="" if ok else str(res)[:200])
+                                  error="" if ok else str(res)[:250])
                 if not ok:
                     log.warning("bot ping failed: %s", str(res)[:200])
                 await run(bridge.add_ping, BOT_STATUS["ms"])
