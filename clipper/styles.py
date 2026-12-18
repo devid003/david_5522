@@ -236,3 +236,25 @@ def render(src, clip, segs, opts, sw, sh, out, version, seed):
            "-r", "30", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]
     _run(cmd)
     return {"layout": layout, "music": bool(mus), "sfx": len(labels) - 1 - (1 if mus else 0)}
+
+
+def reel_ass(words, a, b, w, h):
+    """Captions like popular animated story reels: white bold text with a soft dark shadow, lower middle, 2-4 words."""
+    size = int(min(w, h) * 0.062)
+    out = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "", "[V4+ Styles]",
+           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+           "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+           f"Style: Cap,DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00202020,&H96000000,-1,0,0,0,100,100,0,0,1,2,4,2,60,60,{int(h * 0.26)},1",
+           "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    ws = [x for x in words if x[0] >= a - 0.05 and x[1] <= b + 0.05 and x[2].strip()]
+    i = 0
+    while i < len(ws):
+        grp = [ws[i]]
+        while len(grp) < 4 and i + len(grp) < len(ws) and ws[i + len(grp)][0] - grp[-1][1] < 0.35 \
+                and not grp[-1][2].rstrip().endswith((".", "!", "?", ",")):
+            grp.append(ws[i + len(grp)])
+        end = grp[-1][1] if i + len(grp) >= len(ws) else min(ws[i + len(grp)][0], grp[-1][1] + 0.6)
+        txt = " ".join(x[2] for x in grp).replace("{", "").replace("}", "")
+        out.append(f"Dialogue: 0,{ass_time(grp[0][0] - a)},{ass_time(end - a)},Cap,,0,0,0,,{{\\fad(60,60)}}{txt}")
+        i += len(grp)
+    return "\n".join(out) + "\n"

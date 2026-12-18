@@ -12,6 +12,7 @@ import os
 import random
 import subprocess
 import urllib.parse
+import urllib.error
 import urllib.request
 
 import styles
@@ -38,7 +39,11 @@ TOPIC / REFERENCES from the member: {topic[:3000] or '(none)'}
 Below is the member's voice-over ({total:.1f} s) with timestamps. Split it into about {n_hint} scenes that cover the
 whole voice-over with no gaps (each 2-6 s, cut on sentence or phrase ends). For each scene write ONE image prompt in
 the SKILL's visual style that shows what is being said at that moment, keeping characters consistent between scenes.
+If the skill does not say the visual style, use: "3D Pixar-style animated film still, soft cinematic lighting,
+shallow depth of field, rich colors, expressive cartoon characters". Describe every recurring character ONCE in
+"characters" (species, colors, clothes, size) and repeat that exact description in every prompt where they appear.
 Return ONLY JSON: {{"style": "one line describing the shared look to add to every prompt",
+"characters": "fixed description of each recurring character",
 "scenes": [{{"start": s, "end": s, "prompt": "detailed image prompt", "motion": "zoom_in|zoom_out|pan_left|pan_right|pan_up|still",
 "text": "optional 1-4 word on-screen text or empty"}}]}}
 
@@ -64,7 +69,73 @@ VOICE-OVER:
     for i in range(len(scenes) - 1):           # no gaps: each scene runs until the next one starts
         scenes[i]["end"] = scenes[i + 1]["start"]
     scenes[-1]["end"] = total
-    return scenes, str(out.get("style") or "")[:300]
+    look = (str(out.get("style") or "") + ". " + str(out.get("characters") or "")).strip(". ")[:600]
+    return scenes, look
+
+
+_GIMG = {"model": None, "tried": False}
+
+
+def _gemini_image_model(key):
+    if _GIMG["tried"]:
+        return _GIMG["model"]
+    _GIMG["tried"] = True
+    try:
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                                     headers={"x-goog-api-key": key})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            ms = [m["name"].split("/", 1)[-1] for m in json.loads(r.read()).get("models", [])
+                  if "generateContent" in (m.get("supportedGenerationMethods") or []) and "image" in m["name"]
+                  and "imagen" not in m["name"]]
+        ms.sort(key=lambda n: ("preview" not in n, n), reverse=True)
+        _GIMG["model"] = ms[0] if ms else None
+        print("gemini image model:", _GIMG["model"])
+    except Exception as e:  # noqa: BLE001
+        print("gemini image list:", str(e)[:200])
+    return _GIMG["model"]
+
+
+def _gemini(cfg, prompt, w, h, out, ref=None):
+    key = cfg.get("gemini_key")
+    model = _gemini_image_model(key) if key else None
+    if not model:
+        return False
+    ratio = "9:16" if h > w else ("16:9" if w > h else "1:1")
+    parts = []
+    if ref and os.path.exists(ref):
+        with open(ref, "rb") as f:
+            parts.append({"inline_data": {"mime_type": "image/png", "data": base64.b64encode(f.read()).decode()}})
+        parts.append({"text": "Keep the same characters, look and style as this reference picture. New scene: "})
+    parts.append({"text": f"{prompt}. Aspect ratio {ratio}. No text, no captions, no watermark."})
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": ratio}}}
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                         data=json.dumps(body).encode(), method="POST",
+                                         headers={"x-goog-api-key": key, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                j = json.loads(r.read())
+            for p in j["candidates"][0]["content"]["parts"]:
+                d = p.get("inlineData") or p.get("inline_data")
+                if d and d.get("data"):
+                    with open(out, "wb") as f:
+                        f.write(base64.b64decode(d["data"]))
+                    return True
+            return False
+        except urllib.error.HTTPError as e:
+            print("gemini image:", e.code, e.read(300).decode("utf-8", "replace")[:200])
+            if e.code in (429, 503) and attempt == 0:
+                import time
+                time.sleep(20)
+                continue
+            if e.code in (400, 403, 404):
+                _GIMG["model"] = None        # not on this key's free plan: stop trying
+            return False
+        except Exception as e:  # noqa: BLE001
+            print("gemini image:", str(e)[:200])
+            return False
+    return False
 
 
 def _cloudflare(cfg, prompt, w, h, out):
@@ -114,9 +185,10 @@ def _card(text, w, h, out, seed):
          f"x=(w-text_w)/2:y=(h-text_h)/2:line_spacing=14", out])
 
 
-def image(cfg, prompt, w, h, out, seed):
-    """Cloudflare (free daily quota) first, then Pollinations, then a plain card, so a scene is never missing."""
-    if _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
+def image(cfg, prompt, w, h, out, seed, ref=None):
+    """Gemini (keeps characters the same using the first picture), then Cloudflare, then Pollinations,
+    then a plain card, so a scene is never missing."""
+    if _gemini(cfg, prompt, w, h, out, ref) or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"
     _card(prompt.split(",")[0][:80], w, h, out, seed)
     return "card"
@@ -127,9 +199,9 @@ def scene_clip(img, sc, w, h, fps, out):
     n = max(2, int(round(d * fps)))
     p = "on/%d" % (n - 1)                       # 0 -> 1 over the scene
     m = sc["motion"]
-    z = {"zoom_in": f"1.0+0.12*{p}", "zoom_out": f"1.12-0.12*{p}"}.get(m, "1.10")
+    z = {"zoom_in": f"1.02+0.09*{p}", "zoom_out": f"1.11-0.09*{p}"}.get(m, "1.08")
     x = {"pan_left": f"(iw-iw/zoom)*(1-{p})", "pan_right": f"(iw-iw/zoom)*{p}"}.get(m, "(iw-iw/zoom)/2")
-    y = {"pan_up": f"(ih-ih/zoom)*(1-{p})"}.get(m, "(ih-ih/zoom)/2")
+    y = {"pan_up": f"(ih-ih/zoom)*(1-{p})"}.get(m, "(ih-ih/zoom)/2") + f"+(ih-ih/zoom)*0.06*sin(on/{fps}*1.6)"
     if m == "still":
         z = "1.02"
     vf = (f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
@@ -148,7 +220,8 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir):
     for i, sc in enumerate(scenes):
         update(job, status="cutting", progress=40 + int(45 * i / len(scenes)), message=f"Drawing scene {i + 1} of {len(scenes)}…")
         img = f"scene_{i:03d}.png"
-        made[image(cfg, (sc["prompt"] + (", " + look if look else "")), w, h, img, 1000 + i)] += 1
+        ref = "scene_000.png" if i > 0 and os.path.exists("scene_000.png") else None
+        made[image(cfg, (sc["prompt"] + (", " + look if look else "")), w, h, img, 1000 + i, ref)] += 1
         part = f"part_{i:03d}.mp4"
         scene_clip(img, sc, w, h, fps, part)
         parts.append(part)
@@ -161,7 +234,7 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir):
         rng = random.Random(job)
         with open("sv.ass", "w", encoding="utf-8") as f:
             words = [x for s in segs for x in s["w"]]
-            txt = styles.caption_ass(words, 0, total, rng).replace(f"PlayResX: {styles.W}", f"PlayResX: {w}").replace(
+            txt = styles.reel_ass(words, 0, total, w, h) if opts.get("caption_look", "reel") == "reel" else styles.caption_ass(words, 0, total, rng).replace(f"PlayResX: {styles.W}", f"PlayResX: {w}").replace(
                 f"PlayResY: {styles.H}", f"PlayResY: {h}")
             f.write(txt)
         vf.append("subtitles=sv.ass")
