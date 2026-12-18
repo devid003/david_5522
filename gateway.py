@@ -585,6 +585,27 @@ def start_cooldown(device_hash: str, ip: str) -> None:
         db.set_setting(f"invcd:i:{ip}", until)
 
 
+def active_cooldowns() -> int:
+    """How many devices / networks are waiting out a sign-up cooldown right now."""
+    now = time.time()
+    with db.Session() as s:
+        rows = s.execute(select(db.Setting.key, db.Setting.value).where(db.Setting.key.like("invcd:%"))).all()
+    n = 0
+    for _k, v in rows:
+        try:
+            n += float(v or 0) > now
+        except ValueError:
+            pass
+    return n
+
+
+def clear_cooldowns() -> int:
+    """Lifts every sign-up cooldown (does NOT touch bans)."""
+    from sqlalchemy import delete as _del
+    with db.Session.begin() as s:
+        return s.execute(_del(db.Setting).where(db.Setting.key.like("invcd:%"))).rowcount or 0
+
+
 def save_inviter(username: str, row) -> None:
     with db.Session.begin() as s:
         s.merge(GatewayInvite(username=username, inviter_uid=int(row.discord_user_id or 0),

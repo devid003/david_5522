@@ -15,6 +15,10 @@
 {% block content %}
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel" id="signup-cd"><div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+  <div style="flex:1;min-width:240px"><b>⏳ Sign-up cooldown</b><p class="muted small" style="margin:2px 0 0">People who typed a wrong inviter wait 24 hours before they can make an account. Waiting now: <b>{{ signup_cd }}</b> device/network{{ '' if signup_cd == 1 else 's' }}. Resetting does not lift any ban.</p></div>
+  <form method="post" action="/member-accounts/signup-cooldown" onsubmit="return confirm('Reset every sign-up cooldown? They can make an account right away.')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">Reset sign-up cooldown</button></form>
+</div></section>
 <section class="panel" id="cooldown-all"><div class="panel-body">
   <p style="margin:0 0 4px"><b>⏳ Prompt cooldown for all members</b></p>
   <p class="muted small" style="margin:0 0 10px">Everyone waits this long after getting a prompt. 0 = no cooldown. Accounts with their own cooldown (set on their row below) keep it. Now: <b>{% set ds = pcd_default|int %}{% if ds %}{% if ds % 2592000 == 0 %}{{ ds // 2592000 }} months{% elif ds % 86400 == 0 %}{{ ds // 86400 }} days{% elif ds % 3600 == 0 %}{{ ds // 3600 }} hours{% else %}{{ ds // 60 }} minutes{% endif %}{% else %}off{% endif %}</b></p>

@@ -143,7 +143,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -733,6 +733,7 @@ async def member_accounts_page(request):
     if not authed(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
+        "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
         "members": await run(db.list_web_users), "pcd": await run(db.prompt_cooldowns),
@@ -5846,6 +5847,15 @@ async def gateway_admin_protect(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
+async def member_signup_cooldown_reset(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    n = await run(gateway.clear_cooldowns)
+    flash(request, f"Sign-up cooldown reset ({n // 2 if n > 1 else n} waiting). They can make an account again. Bans were not touched.")
+    return redirect("/member-accounts")
+
+
 async def member_times_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -7573,6 +7583,7 @@ app = Starlette(
         Route("/api-keys/env", api_env_save, methods=["POST"]),
         Route("/api-keys/prompt-creator", prompt_creator_admin, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
+        Route("/member-accounts/signup-cooldown", member_signup_cooldown_reset, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),
         Route("/prompts/delete", prompt_delete, methods=["POST"]),
