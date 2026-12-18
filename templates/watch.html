@@ -563,6 +563,19 @@ body.v-clip .ac-progress-fill{background:linear-gradient(90deg,#735cff,#b18aff)}
 #lessons-view .step.unof button{border-style:dashed !important}
 .unof-note{margin:10px 0 4px;padding:10px 12px;border:1px solid #6b5420;background:#2a2210;color:#ffd98a;border-radius:12px;font-size:13.5px;line-height:1.45}
 </style>
+<style>
+#ytwrap{position:absolute;inset:0;overflow:hidden;background:#000}
+#ytwrap iframe,#ytp{position:absolute;left:0;width:100%;top:-70px;height:calc(100% + 140px);border:0;pointer-events:none}
+#ytshield{position:absolute;inset:0;z-index:6;cursor:pointer}
+#ytcover{position:absolute;inset:0;display:grid;place-items:center;background:#000c}
+#ytcover span{width:74px;height:74px;border-radius:50%;background:#ffffffe6;color:#000;display:grid;place-items:center;font-size:30px;padding-left:5px}
+#ytshield.playing #ytcover{display:none}
+#ytbar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 12px;background:linear-gradient(transparent,#000d);opacity:0;transition:opacity .2s}
+#ytshield:hover #ytbar,#ytshield:not(.playing) #ytbar{opacity:1}
+#ytbar button{background:none;border:0;color:#fff;font-size:17px;cursor:pointer;width:30px}
+#ytseek{flex:1;accent-color:#7c6cff}
+#yttime{color:#fff;font:12px monospace;min-width:84px;text-align:right}
+</style>
 <style id="lessons-workspace-final">
 /* Lessons gallery: responsive cards with a focused modal player */
 #lessons-view.page{display:block !important;box-sizing:border-box !important;width:100% !important;max-width:1320px !important;margin:0 auto !important;padding:clamp(20px,2.4vw,40px) clamp(16px,2.5vw,36px) 72px !important}
@@ -773,7 +786,10 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
       <main class="stage">
         <div class="frame" id="frame">
           <iframe id="vid" title="Tutorial video" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-          <div class="notop"></div><div class="wm tl">{{ watermark }}</div><div class="wm mid">{{ watermark }} &middot; {{ username }}</div><div class="wm br">{{ watermark }}</div>
+          <div class="notop"></div>
+          <div id="ytwrap" hidden><div id="ytp"></div></div>
+          <div id="ytshield" hidden><div id="ytcover"><span>▶</span></div>
+            <div id="ytbar"><button type="button" id="ytplay">▶</button><input type="range" id="ytseek" min="0" max="1000" value="0"><span id="yttime">0:00</span><button type="button" id="ytmute">🔊</button></div></div><div class="wm tl">{{ watermark }}</div><div class="wm mid">{{ watermark }} &middot; {{ username }}</div><div class="wm br">{{ watermark }}</div>
         </div>
         <section class="about" aria-live="polite">
           <p class="count" id="count">Lesson 1 of {{ vids|length }}</p><h1 id="title">{{ vids[0].title }}</h1><p id="desc">{{ vids[0].description }}</p>
@@ -1416,6 +1432,27 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     fetch('/watch/ping',{method:'POST',body:f,credentials:'same-origin',cache:'no-store'})
       .then(function(r){if(r.status===401)location.href='/members/login';}).catch(function(){});
   }
+  var YTP=null, YTQ=null, ytTimer=null;
+  function fmt(t){t=Math.max(0,Math.floor(t||0));return Math.floor(t/60)+':'+('0'+t%60).slice(-2);}
+  function ytUI(){ if(!YTP||!YTP.getDuration)return; var d=YTP.getDuration()||0,c=YTP.getCurrentTime()||0;
+    $('ytseek').value=d?Math.round(c/d*1000):0; $('yttime').textContent=fmt(c)+' / '+fmt(d);
+    var st=YTP.getPlayerState(); $('ytshield').classList.toggle('playing',st===1||st===3); $('ytplay').textContent=(st===1||st===3)?'❚❚':'▶'; }
+  function ytLoad(id){ $('ytwrap').hidden=false; $('ytshield').hidden=false; $('ytshield').classList.remove('playing');
+    if(YTP&&YTP.cueVideoById){ YTP.cueVideoById(id); return; }
+    YTQ=id; if(window.YT&&YT.Player){ ytMake(); return; }
+    if(!document.getElementById('ytapi')){ var sc=document.createElement('script'); sc.id='ytapi'; sc.src='https://www.youtube.com/iframe_api'; document.head.appendChild(sc); }
+    window.onYouTubeIframeAPIReady=ytMake; }
+  function ytMake(){ if(YTP||!YTQ)return; YTP=new YT.Player('ytp',{host:'https://www.youtube-nocookie.com',videoId:YTQ,
+      playerVars:{controls:0,rel:0,modestbranding:1,iv_load_policy:3,disablekb:1,fs:0,playsinline:1,cc_load_policy:0},
+      events:{onStateChange:ytUI,onReady:ytUI}});
+    clearInterval(ytTimer); ytTimer=setInterval(ytUI,500); }
+  function ytStop(){ $('ytwrap').hidden=true; $('ytshield').hidden=true; if(YTP&&YTP.stopVideo)YTP.stopVideo(); }
+  (function(){ var sh=$('ytshield'); if(!sh)return;
+    sh.addEventListener('click',function(e){ if(e.target.closest('#ytbar'))return; if(!YTP||!YTP.getPlayerState)return; var st=YTP.getPlayerState(); if(st===1)YTP.pauseVideo(); else YTP.playVideo(); });
+    $('ytplay').addEventListener('click',function(){ if(!YTP)return; YTP.getPlayerState()===1?YTP.pauseVideo():YTP.playVideo(); });
+    $('ytseek').addEventListener('input',function(){ if(YTP&&YTP.getDuration)YTP.seekTo(YTP.getDuration()*this.value/1000,true); });
+    $('ytmute').addEventListener('click',function(){ if(!YTP)return; if(YTP.isMuted()){YTP.unMute();this.textContent='🔊';}else{YTP.mute();this.textContent='🔇';} });
+  })();
   function show(i,load){
     if(i<0||i>=steps.length)return;
     cur=i; var b=btn(i);
@@ -1426,7 +1463,8 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     $('prev').disabled=i===0; $('next').disabled=i===steps.length-1;
     var un=$('unof-note'); if(un){ var off=b.getAttribute('data-official')!=='0'; un.hidden=off; var cr=b.getAttribute('data-credit')||''; $('unof-credit').textContent=cr?' ('+cr+')':''; }
     if(load){var player=$('vid'),drive=b.getAttribute('data-drive');var yt=drive&&drive.indexOf('yt:')===0?drive.slice(3):'';
-      if(player&&drive){player.src=yt?'https://www.youtube-nocookie.com/embed/'+encodeURIComponent(yt)+'?rel=0&modestbranding=1&playsinline=1':'https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/preview';}
+      if(player&&drive){ if(yt){ player.src='about:blank'; player.style.display='none'; ytLoad(yt); }
+        else { ytStop(); player.style.display=''; player.src='https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/preview'; } }
       var driveOpen=$('drive-open');if(driveOpen&&drive){driveOpen.href=yt?'https://www.youtube.com/watch?v='+encodeURIComponent(yt):'https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/view';}}
     store('lastLesson',b.getAttribute('data-vid'));
     markSeenLater(b.getAttribute('data-vid')); ping();
