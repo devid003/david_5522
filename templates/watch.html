@@ -557,6 +557,12 @@ body.v-clip .ac-progress-fill{background:linear-gradient(90deg,#735cff,#b18aff)}
 </style>
 <link rel="stylesheet" href="/static/ui-refresh.css?v=7">
 
+<style>
+#lessons-view .rail .sec{grid-column:1/-1;list-style:none;font-weight:800;font-size:14px;letter-spacing:.02em;color:#9fe3b6;margin:10px 0 -4px}
+#lessons-view .rail .sec.unof{color:#ffc56b;margin-top:22px}
+#lessons-view .step.unof button{border-style:dashed !important}
+.unof-note{margin:10px 0 4px;padding:10px 12px;border:1px solid #6b5420;background:#2a2210;color:#ffd98a;border-radius:12px;font-size:13.5px;line-height:1.45}
+</style>
 <style id="lessons-workspace-final">
 /* Lessons gallery: responsive cards with a focused modal player */
 #lessons-view.page{display:block !important;box-sizing:border-box !important;width:100% !important;max-width:1320px !important;margin:0 auto !important;padding:clamp(20px,2.4vw,40px) clamp(16px,2.5vw,36px) 72px !important}
@@ -771,6 +777,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
         </div>
         <section class="about" aria-live="polite">
           <p class="count" id="count">Lesson 1 of {{ vids|length }}</p><h1 id="title">{{ vids[0].title }}</h1><p id="desc">{{ vids[0].description }}</p>
+          <div id="unof-note" class="unof-note" {% if vids[0].official is none or vids[0].official %}hidden{% endif %}>⚠️ <b>Unofficial lesson.</b> This video is not owned or made by {{ watermark }}. All rights belong to its creator<span id="unof-credit">{% if vids[0].credit %} ({{ vids[0].credit }}){% endif %}</span>. Shared here for learning only.</div>
           <div class="ctl"><button class="btn" type="button" id="prev">&larr; Previous</button><button class="btn go" type="button" id="next">Next lesson &rarr;</button><span class="grow"></span><button class="btn" type="button" id="fs">Fullscreen</button></div>
         </section>
         <section class="fb" id="fb" aria-labelledby="fb-q">
@@ -790,8 +797,12 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
       </div>
       <ol class="rail" id="rail">
         {% for v in vids %}
-        <li class="step{{ ' on' if loop.first }}" data-i="{{ loop.index0 }}">
-          <button type="button" data-vid="{{ v.id }}" data-drive="{{ v.drive_id }}" data-title="{{ v.title }}" data-desc="{{ v.description }}"{% if loop.first %} aria-current="true"{% endif %}>
+        {% set off = v.official if v.official is not none else true %}
+        {% if loop.first or (loop.previtem.official if loop.previtem.official is not none else true) != off %}
+        <li class="sec{{ ' unof' if not off }}">{{ '✅ Official lessons' if off else '📺 Unofficial lessons (videos from other creators)' }}</li>
+        {% endif %}
+        <li class="step{{ ' on' if loop.first }}{{ ' unof' if not off }}" data-i="{{ loop.index0 }}">
+          <button type="button" data-vid="{{ v.id }}" data-drive="{{ v.drive_id }}" data-title="{{ v.title }}" data-desc="{{ v.description }}" data-official="{{ '1' if off else '0' }}" data-credit="{{ v.credit or '' }}"{% if loop.first %} aria-current="true"{% endif %}>
             <span class="cp-state" aria-hidden="true"><span class="n">{{ loop.index }}</span><svg class="ok" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="pl" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
             <span class="lc-thumb c{{ loop.index0 % 8 }}{% if not v.thumb %} no{% endif %}">{% if v.thumb %}<img src="{{ v.thumb }}" alt="" loading="lazy" decoding="async" onerror="this.closest('.lc-thumb').classList.add('no')">{% endif %}</span>
             <span class="txt"><b>{{ v.title }}</b><span class="playing">Playing now</span></span>
@@ -913,10 +924,10 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
 </section>{% endif %}
 
 <!-- Floating feedback button + popup (sends to the owner) -->
-{% if can_join %}
+{% if can_join or gw_joined %}
 <button type="button" id="gw-join" {% if gw_joined %}disabled aria-disabled="true"{% endif %}
   style="position:fixed;right:18px;bottom:74px;z-index:60;display:inline-flex;align-items:center;gap:8px;padding:12px 16px;border:none;border-radius:999px;background:{{ '#1f6f45' if gw_joined else '#5865F2' }};line-height:1;box-shadow:0 8px 24px #0005;color:#fff;font-weight:700;font-size:14px;cursor:{{ 'default' if gw_joined else 'pointer' }};box-shadow:0 10px 30px rgba(0,0,0,.35);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none">
-  {% if gw_joined %}<span style="position:relative;display:inline-flex"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14.1 14.1 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1L18 21a19.7 19.7 0 0 0 6-3c.5-5.1-.9-9.6-3.7-13.6ZM8 15.3c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Z"/></svg><span style="position:absolute;right:-5px;bottom:-4px;width:11px;height:11px;border-radius:50%;background:#23a55a;border:2px solid #1f6f45;display:flex;align-items:center;justify-content:center;font-size:7px;line-height:1">✓</span></span> Connected to Discord{% else %}<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14.1 14.1 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1L18 21a19.7 19.7 0 0 0 6-3c.5-5.1-.9-9.6-3.7-13.6ZM8 15.3c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Z"/></svg> Tap to authorize &amp; join{% endif %}
+  {% if gw_joined %}<span style="position:relative;display:inline-flex"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14.1 14.1 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1L18 21a19.7 19.7 0 0 0 6-3c.5-5.1-.9-9.6-3.7-13.6ZM8 15.3c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Z"/></svg><span style="position:absolute;right:-5px;bottom:-4px;width:11px;height:11px;border-radius:50%;background:#23a55a;border:2px solid #1f6f45;display:flex;align-items:center;justify-content:center;font-size:7px;line-height:1">✓</span></span> Connected to Discord{% if linked_discord %}<span style="opacity:.85;font-weight:600"> · {{ linked_discord.name or ('ID ' ~ linked_discord.id) }}</span>{% endif %}{% else %}<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14.1 14.1 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1L18 21a19.7 19.7 0 0 0 6-3c.5-5.1-.9-9.6-3.7-13.6ZM8 15.3c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4Z"/></svg> Tap to authorize &amp; join{% endif %}
 </button>
 <script>
 (function(){
@@ -1413,7 +1424,10 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     $('title').textContent=b.getAttribute('data-title');
     var d=b.getAttribute('data-desc')||''; $('desc').textContent=d; $('desc').style.display=d?'':'none';
     $('prev').disabled=i===0; $('next').disabled=i===steps.length-1;
-    if(load){var player=$('vid'),drive=b.getAttribute('data-drive');if(player&&drive){player.src='https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/preview';}var driveOpen=$('drive-open');if(driveOpen&&drive){driveOpen.href='https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/view';}}
+    var un=$('unof-note'); if(un){ var off=b.getAttribute('data-official')!=='0'; un.hidden=off; var cr=b.getAttribute('data-credit')||''; $('unof-credit').textContent=cr?' ('+cr+')':''; }
+    if(load){var player=$('vid'),drive=b.getAttribute('data-drive');var yt=drive&&drive.indexOf('yt:')===0?drive.slice(3):'';
+      if(player&&drive){player.src=yt?'https://www.youtube-nocookie.com/embed/'+encodeURIComponent(yt)+'?rel=0&modestbranding=1&playsinline=1':'https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/preview';}
+      var driveOpen=$('drive-open');if(driveOpen&&drive){driveOpen.href=yt?'https://www.youtube.com/watch?v='+encodeURIComponent(yt):'https://drive.google.com/file/d/'+encodeURIComponent(drive)+'/view';}}
     store('lastLesson',b.getAttribute('data-vid'));
     markSeenLater(b.getAttribute('data-vid')); ping();
   }

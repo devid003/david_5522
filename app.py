@@ -3081,8 +3081,12 @@ async def watch_page(request):
     username = request.session.get("member", "")
     await _record_member_activity(request, username, "prompt_page_access", "/watch",
                                   "Tutorials and prompt workspace opened")
-    vids = await run(db.list_videos, True)
+    vids = sorted(await run(db.list_videos, True), key=lambda v: 0 if getattr(v, "official", True) else 1)
+    _acct = await run(db.get_web_user, username)
+    _jid = await run(gateway.joined, username)
     return templates.TemplateResponse(request=request, name="watch.html", context={
+        "linked_discord": {"id": str(_jid or getattr(_acct, "discord_user_id", 0) or ""),
+                           "name": getattr(_acct, "discord_name", "") or ""} if (_jid or getattr(_acct, "discord_user_id", 0)) else None,
         "csrf": csrf_token(request), "videos": vids, "vids": vids, "username": request.session.get("member"),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
         "watermark": await run(db.get_setting, "video_watermark", "") or "David_5522",
@@ -3097,9 +3101,24 @@ async def watch_page(request):
 
 
 # ---------- admin: videos management ----------
+def _yt_id(url: str) -> str:
+    """YouTube video id from any YouTube link (watch, youtu.be, shorts, embed, live)."""
+    import re as _re
+    m = _re.search(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})", (url or "").strip())
+    return m.group(1) if m else ""
+
+
+def _video_src(url: str) -> str:
+    """What we store in drive_id: a Drive file id, or yt:<id> for YouTube."""
+    y = _yt_id(url)
+    return ("yt:" + y) if y else _drive_id(url)
+
+
 def _drive_id(url: str) -> str:
     """Extract the Google Drive file id from a share link or raw id."""
     u = (url or "").strip()
+    if u.startswith("yt:") and len(u) == 14:
+        return u
     import re as _re
     m = _re.search(r"/d/([a-zA-Z0-9_-]{20,})", u) or _re.search(r"[?&]id=([a-zA-Z0-9_-]{20,})", u)
     if m:
@@ -3144,16 +3163,18 @@ async def video_add(request):
     form, resp = await guarded_post(request)
     if resp:
         return resp
-    did = _drive_id(str(form.get("link", "")))
+    did = _video_src(str(form.get("link", "")))
     title = str(form.get("title", "")).strip()
     if not did:
-        flash(request, "Could not read that Google Drive link. Use the file's Share link.")
+        flash(request, "Could not read that link. Use a Google Drive Share link or a YouTube link.")
         return redirect("/videos")
     if not title:
         flash(request, "Please add a title.")
         return redirect("/videos")
-    await run(db.add_video, title, str(form.get("description", "")).strip(), did,
-              _thumb_url(str(form.get("thumb", ""))))
+    thumb = _thumb_url(str(form.get("thumb", ""))) or (f"https://i.ytimg.com/vi/{did[3:]}/hqdefault.jpg" if did.startswith("yt:") else "")
+    official = form.get("official", "official") == "official"
+    await run(db.add_video, title, str(form.get("description", "")).strip(), did, thumb,
+              official, str(form.get("credit", "")).strip())
     flash(request, "Video added.")
     return redirect("/videos")
 
@@ -3163,11 +3184,13 @@ async def video_edit(request):
     if resp:
         return resp
     vid = parse_int(form.get("id"))
-    did = _drive_id(str(form.get("link", "")))
+    did = _video_src(str(form.get("link", "")))
     if vid and did:
         await run(db.update_video, vid, str(form.get("title", "")).strip(),
                   str(form.get("description", "")).strip(), did,
-                  _thumb_url(str(form.get("thumb", ""))))
+                  _thumb_url(str(form.get("thumb", ""))) or (f"https://i.ytimg.com/vi/{did[3:]}/hqdefault.jpg" if did.startswith("yt:") else ""),
+                  (form.get("official", "official") == "official") if form.get("official") else None,
+                  str(form.get("credit", "")).strip() if "credit" in form else None)
         flash(request, "Video updated.")
     return redirect("/videos")
 

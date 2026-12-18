@@ -39,8 +39,15 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label class="field" style="margin-bottom:12px">Title
         <input type="text" name="title" placeholder="How to use the Ghibli prompt" required></label>
-      <label class="field" style="margin-bottom:12px">Google Drive link
-        <input type="text" name="link" placeholder="https://drive.google.com/file/d/.../view" required></label>
+      <label class="field" style="margin-bottom:12px">Google Drive or YouTube link
+        <input type="text" name="link" placeholder="https://drive.google.com/file/d/.../view  or  https://youtu.be/..." required></label>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+        <label><input type="radio" name="official" value="official" checked> ✅ Official (my own video)</label>
+        <label><input type="radio" name="official" value="unofficial"> 📺 Unofficial (from another creator)</label>
+      </div>
+      <label class="field" style="margin-bottom:12px">Credit / creator (for unofficial videos)
+        <input type="text" name="credit" maxlength="200" placeholder="e.g. YouTube channel name"></label>
+      <p class="muted small" style="margin:-6px 0 12px">Unofficial lessons show under their own section with a note: not owned by you, all rights to the creator, shared for learning only.</p>
       <label class="field" style="margin-bottom:12px">Description (optional)
         <input type="text" name="description" placeholder="Short note about this tutorial"></label>
       <label class="field" style="margin-bottom:12px">Thumbnail (optional)
@@ -175,7 +182,7 @@
       <span class="badge {{ 'live' if v.active else 'off' }}">{{ 'Active' if v.active else 'Off' }}</span>
       {% set vs = vstats.per_video.get(v.id) %}
       <span class="muted small">{{ vs.views if vs else 0 }} view{{ '' if vs and vs.views == 1 else 's' }} &middot; {{ vs.viewers if vs else 0 }} member{{ '' if vs and vs.viewers == 1 else 's' }}</span>
-      <span class="mono small">{{ v.drive_id[:12] }}...</span>
+      <span class="mono small">{{ 'YouTube' if v.drive_id.startswith('yt:') else v.drive_id[:12] ~ '...' }}</span> {% if v.official is not none and not v.official %}<b style="color:#ffc56b">Unofficial</b>{% else %}<b style="color:#3ccf7a">Official</b>{% endif %}
       <div style="margin-left:auto" class="row">
         <form method="post" action="/videos/toggle" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}"><button class="btn sm">{{ 'Turn off' if v.active else 'Turn on' }}</button></form>
         <form method="post" action="/videos/delete" class="inline" onsubmit="return confirm('Delete this video?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}"><button class="btn sm bad">Delete</button></form>
@@ -185,7 +192,9 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ v.id }}">
       <div class="row">
         <label class="field" style="flex:1;min-width:200px">Title<input type="text" name="title" value="{{ v.title }}"></label>
-        <label class="field" style="flex:1;min-width:200px">Drive link or ID<input type="text" name="link" value="{{ v.drive_id }}"></label>
+        <label class="field" style="flex:1;min-width:200px">Drive / YouTube link<input type="text" name="link" value="{{ 'https://youtu.be/' ~ v.drive_id[3:] if v.drive_id.startswith('yt:') else v.drive_id }}"></label>
+        <label class="field" style="min-width:150px">Type<select name="official"><option value="official" {{ 'selected' if v.official is none or v.official }}>Official</option><option value="unofficial" {{ 'selected' if v.official is not none and not v.official }}>Unofficial</option></select></label>
+        <label class="field" style="min-width:160px">Credit<input type="text" name="credit" maxlength="200" value="{{ v.credit or '' }}"></label>
       </div>
       <label class="field" style="margin-top:8px">Description<input type="text" name="description" value="{{ v.description }}"></label>
       <label class="field" style="margin-top:8px">Thumbnail (optional)<input type="text" name="thumb" value="{{ v.thumb }}" placeholder="Image URL, or a Google Drive image link"></label>

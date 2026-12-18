@@ -274,6 +274,8 @@ class Video(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     drive_id: Mapped[str] = mapped_column(String(100), default="")
     thumb: Mapped[str] = mapped_column(String(500), default="")
+    official: Mapped[bool] = mapped_column(default=True)
+    credit: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -624,6 +626,22 @@ def migrate_video_thumb_column() -> None:
 
 
 migrate_video_thumb_column()
+
+
+def migrate_video_official_columns() -> None:
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    if "videos" not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns("videos")}
+    with engine.begin() as conn:
+        if "official" not in existing:
+            conn.execute(text("ALTER TABLE videos ADD COLUMN official BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "credit" not in existing:
+            conn.execute(text("ALTER TABLE videos ADD COLUMN credit VARCHAR(200) NOT NULL DEFAULT ''"))
+
+
+migrate_video_official_columns()
 
 
 def migrate_access_code_number_column() -> None:
@@ -1397,16 +1415,17 @@ def list_videos(active_only: bool = False) -> list:
         return list(s.scalars(q.order_by(Video.created_at.desc())))
 
 
-def add_video(title: str, description: str, drive_id: str, thumb: str = "") -> int:
+def add_video(title: str, description: str, drive_id: str, thumb: str = "", official: bool = True, credit: str = "") -> int:
     with Session.begin() as s:
         v = Video(title=title[:200], description=(description or "")[:2000], drive_id=drive_id[:100],
-                  thumb=(thumb or "")[:500])
+                  thumb=(thumb or "")[:500], official=bool(official), credit=(credit or "")[:200])
         s.add(v)
         s.flush()
         return v.id
 
 
-def update_video(vid: int, title: str, description: str, drive_id: str, thumb: str = "") -> None:
+def update_video(vid: int, title: str, description: str, drive_id: str, thumb: str = "",
+                 official: bool | None = None, credit: str | None = None) -> None:
     with Session.begin() as s:
         v = s.get(Video, vid)
         if v:
@@ -1414,6 +1433,10 @@ def update_video(vid: int, title: str, description: str, drive_id: str, thumb: s
             v.description = (description or "")[:2000]
             v.drive_id = drive_id[:100]
             v.thumb = (thumb or "")[:500]
+            if official is not None:
+                v.official = bool(official)
+            if credit is not None:
+                v.credit = credit[:200]
 
 
 def toggle_video(vid: int) -> None:
