@@ -95,7 +95,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crFlow{to{background-position:-200% 0}}
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
-.jact{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.jact button{background:#1d2333;border:1px solid #2c3550;color:#e8ecf6;border-radius:9px;padding:6px 11px;font:600 13px Inter,system-ui,sans-serif;cursor:pointer}.jact button:hover{border-color:#7785ff}.jact .del{color:#ff9a9a}.jact button:disabled{opacity:.5}
+.jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}
 .chase{position:relative;height:30px;margin-top:8px}
 .chase .trk{position:absolute;left:0;right:0;bottom:4px;height:8px;border-radius:9px;background:#ffffff14;overflow:hidden}
 .chase .trk i{display:block;height:100%;background:linear-gradient(90deg,#7785ff,#ffd66b);transition:width .8s ease}
@@ -375,10 +375,11 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       if(!d.jobs||!d.jobs.length){ box.innerHTML='<div class="s">No clip jobs yet.</div>'; return; }
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
-        var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span></div>';
-        h+='<div class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'">⏹ Stop</button>':'')
-          +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'">🔄 Retry</button>':'')
-          +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'">🗑 Delete</button></div>';
+        var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'
+          +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
+          +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
+          +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
+
         if(!done){ var pg=failed?100:Math.max(3,j.progress);
           if(failed) h+='<div class="vbar" style="display:block"><i style="width:100%;background:#ef4b5f"></i></div>';
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
