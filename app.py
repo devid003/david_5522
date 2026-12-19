@@ -2316,6 +2316,16 @@ def _mnav_html(path: str) -> str:
             f'<span class="msp"></span><a class="mout" href="/members/logout">Log out</a></nav>')
 
 
+try:
+    _NEON_CSS = (Path(__file__).parent / "static" / "neon.css").read_text(encoding="utf-8").replace("@import", "/* @import")\
+        .replace('display=swap");', 'display=swap"); */', 1)
+except OSError:
+    _NEON_CSS = ""
+# Inline, so the theme can never fail to load (no extra request, no cache)
+_NEON_TAG = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap">'
+             '<style id="neon-theme">' + _NEON_CSS + '</style>')
+
+
 class NeonTheme:
     """Gives every HTML page the Neon theme, and member pages the top feature menu."""
 
@@ -2344,8 +2354,8 @@ class NeonTheme:
             body = b"".join(chunks)
             try:
                 text = body.decode("utf-8")
-                if "</head>" in text and "neon.css" not in text:
-                    text = text.replace("</head>", '<link rel="stylesheet" href="/static/neon.css?v=2"></head>', 1)
+                if "</head>" in text and 'id="neon-theme"' not in text:
+                    text = text.replace("</head>", _NEON_TAG + "</head>", 1)
                     sess = scope.get("session") or {}
                     if sess.get("member") and _is_member_path(path) and not path.startswith(_MNAV_SKIP) \
                             and path not in ("/members/login", "/members/reset-password", "/gateway", "/join") \
