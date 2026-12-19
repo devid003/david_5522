@@ -295,6 +295,8 @@ def decide(username: str, status: str, note: str = "") -> object:
         if row is None:
             return None
         row.status = status
+        if status == "rejected":
+            db.set_setting(f"gw_num:{username}", "")      # rejected people keep no member ID
         row.note = (note or "")[:300]
         row.decided_at = db.utcnow() if status != "pending" else None
         s.flush()
@@ -791,7 +793,10 @@ def add_ban(uid: int, username: str, name: str, reason: str) -> int:
                        reason=(reason or "")[:400])
         s.add(b)
         s.flush()
-        return b.id
+        bid = b.id
+    if username:
+        db.set_setting(f"gw_num:{username}", "")          # banned people keep no member ID
+    return bid
 
 
 def set_ban_result(bid: int, text: str) -> None:
@@ -956,6 +961,8 @@ def member_number(username: str) -> int:
     v = db.get_setting(f"gw_num:{username}", "")
     if v.isdigit():
         return int(v)
+    if is_banned(0, username) or (status_for(username, 0) == "rejected"):
+        return 0                                          # never give an ID to rejected/banned people
     nxt = int(db.get_setting("gw_num_next", "1") or 1)
     db.set_setting("gw_num_next", str(nxt + 1))
     db.set_setting(f"gw_num:{username}", str(nxt))

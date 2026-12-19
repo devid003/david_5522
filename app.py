@@ -1286,13 +1286,19 @@ def _overview_members() -> list:
     except Exception:  # noqa: BLE001
         pass
     out = []
+    dban = {b.username for b in gateway.list_device_bans() if getattr(b, "username", "")}
     for u in db.list_web_users(100000):
         r = reqs.get(u.username)
+        uid0 = int((r.discord_user_id if r else 0) or u.discord_user_id or 0)
+        bad = (r is not None and r.status == "rejected") or u.username in dban or gateway.is_banned(uid0, u.username)
+        if bad and db.get_setting(f"gw_num:{u.username}", ""):
+            db.set_setting(f"gw_num:{u.username}", "")    # rejected/banned keep no member ID
         sd = sign.get(u.username)
         dv = devs.get(u.username) or {}
         out.append({"username": u.username, "discord": (r.discord_name if r else "") or (u.discord_name or ""),
                     "discord_id": str((r.discord_user_id if r else 0) or u.discord_user_id or "") if ((r and r.discord_user_id) or u.discord_user_id) else "",
-                    "status": r.status if r else "no Discord", "num": db.get_setting(f"gw_num:{u.username}", ""),
+                    "status": ("banned" if bad and not (r is not None and r.status == "rejected") else (r.status if r else "no Discord")),
+                    "bad": bad, "num": "" if bad else db.get_setting(f"gw_num:{u.username}", ""),
                     "ip": (r.ip_address if r and r.ip_address else (sd.ip_address if sd else "")),
                     "location": (r.location if r else "") or "", "isp": (r.isp if r else "") or "",
                     "device": (sd.device if sd else "") or dv.get("label", "") or "",
