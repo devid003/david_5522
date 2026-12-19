@@ -215,7 +215,32 @@ def set_status(jid, **f):
                 setattr(j, k, v)
 
 
+KEEP_DAYS = 3
+_LAST_CLEAN = [0.0]
+
+
+def clean_old() -> int:
+    """Clips last 3 days: finished/failed jobs older than that are removed from the clip databases."""
+    import time as _t
+    if _t.time() - _LAST_CLEAN[0] < 3600:
+        return 0
+    _LAST_CLEAN[0] = _t.time()
+    cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    from sqlalchemy import delete as _del
+
+    def go(s, u):
+        r = s.execute(_del(ClipJob).where(ClipJob.created_at < cut, ClipJob.status.in_(("done", "failed"))))
+        s.commit()
+        return [r.rowcount or 0]
+    try:
+        return sum(_each(go))
+    except Exception as e:  # noqa: BLE001
+        log.warning("clip cleanup skipped: %s", e)
+        return 0
+
+
 def jobs_of(user, limit=20):
+    clean_old()
     rows = _each(lambda s, u: list(s.scalars(select(ClipJob).where(ClipJob.username == user)
                                              .order_by(ClipJob.created_at.desc()).limit(limit))))
     return sorted(rows, key=lambda j: j.created_at or "", reverse=True)[:limit]

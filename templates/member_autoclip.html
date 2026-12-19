@@ -83,25 +83,46 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="topright">{% if mode == 'skill' %}<a id="crpill" href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
+<style>
+.crani{position:relative;overflow:hidden;animation:crIn .6s cubic-bezier(.2,1.3,.4,1) both,crGlow 2.6s ease-in-out .6s infinite}
+.crani::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 35%,rgba(255,214,107,.14) 50%,transparent 65%);transform:translateX(-100%);animation:crShine 3.2s ease-in-out 1s infinite}
+.crbolt{display:inline-block;animation:crZap 2.2s ease-in-out infinite;filter:drop-shadow(0 0 6px #ffd66b88)}
+.crfill{background:linear-gradient(90deg,#7785ff,#ffd66b,#7785ff);background-size:200% 100%;animation:crFlow 2.5s linear infinite;transform-origin:left;animation-name:crFlow,crGrow;animation-duration:2.5s,1s;animation-iteration-count:infinite,1;animation-timing-function:linear,ease-out}
+@keyframes crIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@keyframes crGlow{0%,100%{box-shadow:0 0 0 0 #7785ff00}50%{box-shadow:0 0 22px 1px #7785ff55}}
+@keyframes crShine{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+@keyframes crZap{0%,70%,100%{transform:scale(1) rotate(0)}76%{transform:scale(1.3) rotate(-12deg)}84%{transform:scale(.95) rotate(8deg)}}
+@keyframes crFlow{to{background-position:-200% 0}}
+@keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+/* cat chasing a mouse along the job progress bar */
+.chase{position:relative;height:30px;margin-top:8px}
+.chase .trk{position:absolute;left:0;right:0;bottom:4px;height:8px;border-radius:9px;background:#ffffff14;overflow:hidden}
+.chase .trk i{display:block;height:100%;background:linear-gradient(90deg,#7785ff,#ffd66b);transition:width .8s ease}
+.chase .run{position:absolute;bottom:8px;transition:left .8s ease;white-space:nowrap;font-size:20px;line-height:1;transform:translateX(-100%)}
+.chase .run .ms{display:inline-block;transform:scaleX(-1);animation:hop .32s ease-in-out infinite}
+.chase .run .ct{display:inline-block;transform:scaleX(-1);margin-right:12px;animation:hop .4s ease-in-out .1s infinite}
+@keyframes hop{0%,100%{translate:0 0}50%{translate:0 -5px}}
+@media (prefers-reduced-motion:reduce){.crani,.crani::after,.crbolt,.crfill,.chase .run span{animation:none}}
+</style>
+
   {% if mode == 'skill' and cr %}
-  <div id="crbar" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #7785ff55;border-radius:14px;background:linear-gradient(90deg,#2a2f6b55,#1a1f3a55)">
-    <div style="font-size:22px">⚡</div>
+  <div id="crbar" class="crani" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #7785ff55;border-radius:14px;background:linear-gradient(90deg,#2a2f6b55,#1a1f3a55)">
+    <div class="crbolt" style="font-size:22px">⚡</div>
     <div style="flex:1;min-width:200px"><div id="crleft" style="font-weight:800;font-size:16px">{{ cr.left }} credits</div>
       <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
       {% if cr.reset_in %} · back to {{ cr.daily }} in <b id="crt" data-s="{{ cr.reset_in }}">…</b>{% endif %}</div>
-      <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%;background:#7785ff"></i></div></div>
+      <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i class="crfill" style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%"></i></div></div>
     <a class="btn" href="{{ cr.contact or '/gateway' }}" {% if cr.contact %}target="_blank" rel="noopener"{% endif %} style="text-decoration:none;white-space:nowrap">💬 Buy credits: message the owner</a>
   </div>
   <script>(function(){var e=document.getElementById('crt');if(!e)return;var l=+e.dataset.s;function f(){var h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;e.textContent=h+'h '+String(m).padStart(2,'0')+'m '+String(x).padStart(2,'0')+'s';}
   f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();</script>
   {% endif %}
-  {% if mode == 'skill' %}<div class="eyebrow">Skill video</div>
-  <h1>Your skill + your voice = finished video</h1>
+  {% if mode == 'skill' %}
   {% elif mode == 'edit' %}<div class="eyebrow">Auto edit</div>
   <h1>Whop clips and meme edits, done for you</h1>
   {% else %}<div class="eyebrow">Auto clip</div>
   <h1>Long video in, viral clips out</h1>{% endif %}
-  {% if mode == 'skill' %}<p class="lead">Add your .skill (or write the style), the topic and references, and upload your voice-over (max 1:30). The AI plans the scenes, draws a picture for each one in your skill's style, animates them to your voice and adds captions. 1080p at 30 or 60 fps. You get a Discord DM when it's ready.</p>
+  {% if mode == 'skill' %}
   {% elif mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
   {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
   {% if ready %}<p class="s" style="margin-top:-6px">You can start {{ left }} more today.</p>{% endif %}
@@ -354,9 +375,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
         var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span></div>';
-        if(!done) h+='<div class="vbar" style="display:block"><i style="width:'+(failed?100:j.progress)+'%;'+(failed?'background:#ef4b5f':'')+'"></i></div><div class="s" style="margin-top:6px">'+esc(j.message)+'</div>';
+        if(!done){ var pg=failed?100:Math.max(3,j.progress);
+          if(failed) h+='<div class="vbar" style="display:block"><i style="width:100%;background:#ef4b5f"></i></div>';
+          else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
+          h+='<div class="s" style="margin-top:6px">'+esc(j.message)+'</div>'; }
         if(done){ h+='<div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
-          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 7 days.</div>'; }
+          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div>'; }
         return h+'</div>'; }).join('');
       SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);

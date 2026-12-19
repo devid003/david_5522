@@ -7261,7 +7261,7 @@ async def member_autoclip_clip(request):
         log.warning("clip download failed: %s", e)
         data = None
     if not data:
-        return HTMLResponse("This clip expired (clips are kept for 7 days) or isn't ready. Make it again.", status_code=404)
+        return HTMLResponse("This clip expired (clips are kept for 3 days) or isn't ready. Make it again.", status_code=404)
     dl = "attachment" if request.query_params.get("dl") else "inline"
     return Response(data, media_type="video/mp4", headers={"Content-Disposition": f'{dl}; filename="{jid}-{name}"',
                                                             "Cache-Control": "private, max-age=3600"})
