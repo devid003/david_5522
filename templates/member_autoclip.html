@@ -196,8 +196,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="s" id="animinfo" hidden style="margin:6px 0 10px">Drawn fully in code, no image AI. Free.</div>
     <span id="skillopt" hidden></span>
     <div id="skusing" class="skusing" hidden>✅ Using skill: <b id="skusingname"></b> <button type="button" id="skclear">Change</button></div>
-    <div id="sknew"><input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
-    <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea><button type="button" class="btnp" id="skuse" style="margin-top:8px">Use this skill →</button><div class="msg" id="skerr"></div></div>
+    <div id="sknew"><div class="tabs2" id="sksrc"><button type="button" class="t2 on" data-s="file">📁 File</button><button type="button" class="t2" data-s="link">🔗 Link</button><button type="button" class="t2" data-s="paste">✍️ Paste</button></div>
+    <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
+    <input type="url" id="skilllink" class="inp" hidden placeholder="https://github.com/…/SKILL.md  ·  gist  ·  raw .md / .skill link">
+    <textarea id="skilltxt" hidden class="inp" rows="5" maxlength="20000" placeholder="Paste your skill here"></textarea><button type="button" class="btnp" id="skuse" style="margin-top:8px">Use this skill →</button><div class="msg" id="skerr"></div></div>
     <div id="sk2" hidden>
     <label class="s" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
@@ -268,7 +270,6 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% if mode == 'skill' %}
   <aside class="skpanel" id="skpanel">
     <div class="skhead"><b>📚 My skills</b><span class="s" id="skcount"></span></div>
-    <div class="s" style="margin:2px 0 10px">Upload once, pick it next time. The video follows everything in the skill.</div>
     <div id="sklist"><div class="s">Loading…</div></div>
     <div id="skview" class="skview" hidden>
       <div class="skvhead"><b id="skvname"></b><button type="button" id="skvclose" title="Close">✕</button></div>
@@ -491,7 +492,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       +'<button type="button" data-k="view" title="See what is inside">👁</button><button type="button" data-k="ren" title="Rename">✎</button><button type="button" data-k="del" title="Delete">✕</button></div>'
       +'<div class="s" style="font-size:12px">'+esc(s.created)+' · '+Math.round(s.chars/100)/10+'k characters</div>'
       +(s.sections.length?'<div class="skchips">'+s.sections.slice(0,5).map(function(x){return '<i>'+esc(x)+'</i>';}).join('')+'</div>':'')+'</div>'; }).join('')
-      :'<div class="s">No saved skills yet. Upload a .skill file or paste a style once — it is saved here for next time.</div>';
+      :'<div class="s">Empty</div>';
     var keep=SKSEL&&SKS.find(function(x){return x.id===SKSEL.id;}); skUse(keep||null); }
   function skLoad(after){ fetch('/watch/skills/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ SKS=d.skills||[];
     if(after==='restore'){ var id=0; try{ id=+localStorage.getItem('sk_sel_{{ username }}')||0; }catch(e){} SKSEL=SKS.find(function(x){return x.id===id;})||null; }
@@ -533,12 +534,21 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   document.getElementById('skskip').onclick=function(e){ e.preventDefault(); document.getElementById('briefbox').hidden=false; document.getElementById('topic').focus(); skStep(3); };
   document.getElementById('brieftok').onclick=function(){ if(document.getElementById('topic').value.trim().length<5){ document.getElementById('topic').focus(); return; } skStep(3);
     document.getElementById('sk3').scrollIntoView({behavior:'smooth',block:'start'}); };
-  document.getElementById('skuse').onclick=function(){ var f=document.getElementById('skillf').files[0], t=document.getElementById('skilltxt').value.trim(), e=document.getElementById('skerr');
-    e.textContent=''; if(!f&&t.length<20){ e.textContent='Choose a .skill file or paste your skill first.'; return; }
-    var b=this; b.disabled=true; b.textContent='Saving…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}'); if(f) fd.append('file',f); else fd.append('text',t);
+  var SKSRC='file';
+  document.querySelectorAll('#sksrc .t2').forEach(function(b){ b.onclick=function(){ SKSRC=b.dataset.s;
+    document.querySelectorAll('#sksrc .t2').forEach(function(x){x.classList.toggle('on',x===b);});
+    document.getElementById('skillf').hidden=SKSRC!=='file'; document.getElementById('skilllink').hidden=SKSRC!=='link'; document.getElementById('skilltxt').hidden=SKSRC!=='paste';
+    document.getElementById('skerr').textContent=''; }; });
+  document.getElementById('skuse').onclick=function(){ var f=document.getElementById('skillf').files[0], t=document.getElementById('skilltxt').value.trim(), u=document.getElementById('skilllink').value.trim(), e=document.getElementById('skerr');
+    e.textContent='';
+    if(SKSRC==='file'&&!f){ e.textContent='Choose a file.'; return; }
+    if(SKSRC==='link'&&!/^https:\/\/\S+$/.test(u)){ e.textContent='Paste an https link.'; return; }
+    if(SKSRC==='paste'&&t.length<20){ e.textContent='Paste more of your skill.'; return; }
+    var b=this; b.disabled=true; b.textContent='Saving…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    if(SKSRC==='file') fd.append('file',f); else if(SKSRC==='link') fd.append('url',u); else fd.append('text',t);
     fetch('/watch/skills/save',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
       b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ e.textContent=d.message||'Could not save the skill.'; return; }
-      SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value='';
+      SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value=''; document.getElementById('skilllink').value='';
       var s=SKS.find(function(x){return x.id===d.id;}); skDraw(); if(s){ skUse(s); } })
     .catch(function(){ b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };
   {% endif %}

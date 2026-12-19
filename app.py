@@ -7403,6 +7403,11 @@ async def member_skills_api(request):
             up = form.get("file")
             if up is not None and hasattr(up, "file") and getattr(up, "filename", ""):
                 txt, fname = _skill_text_from(await run(up.file.read, 2 * 1024 * 1024)) or txt, up.filename
+            elif str(form.get("url", "")).strip():
+                ok2, got = await run_slow(_fetch_skill_url, str(form.get("url")).strip())
+                if not ok2:
+                    return JSONResponse({"ok": False, "message": got})
+                txt, fname = got, str(form.get("url")).strip().rstrip("/").rsplit("/", 1)[-1]
             if len(txt.strip()) < 20:
                 return JSONResponse({"ok": False, "message": "That skill is empty. Upload a .skill / .md file or paste more text."})
             nid = await run(memskills.save, user, txt, fname)
@@ -7419,6 +7424,42 @@ async def member_skills_api(request):
             reply, brief = await run_slow(chatbox.skill_chat, row.text, hist)
             return JSONResponse({"ok": True, "reply": reply, "brief": brief})
     return JSONResponse({"ok": True, "skills": await run(memskills.listing, user)}, headers={"Cache-Control": "no-store"})
+
+
+def _fetch_skill_url(url: str) -> tuple:
+    """Download a skill from a public https link (GitHub page/raw, gist, any .md/.skill). Private networks are refused."""
+    import ipaddress
+    import socket
+    import urllib.parse as up
+    u = up.urlparse(url)
+    if u.scheme != "https" or not u.hostname:
+        return False, "Use an https link."
+    if u.hostname == "github.com" and "/blob/" in u.path:            # page -> raw file
+        url = "https://raw.githubusercontent.com" + u.path.replace("/blob/", "/", 1)
+    elif u.hostname == "github.com" and u.path.count("/") <= 2:         # a repo -> its SKILL.md
+        url = f"https://raw.githubusercontent.com{u.path.rstrip('/')}/HEAD/SKILL.md"
+    elif u.hostname == "gist.github.com":
+        url = url.rstrip("/") + "/raw"
+    host = up.urlparse(url).hostname
+    try:
+        for fam, *_r, addr in socket.getaddrinfo(host, 443):
+            ip = ipaddress.ip_address(addr[0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False, "That link can't be used."
+    except OSError:
+        return False, "That link doesn't open."
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "devinity-skills"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read(2 * 1024 * 1024 + 1)
+    except Exception as e:  # noqa: BLE001
+        return False, f"Couldn't download it ({type(e).__name__}). Use a public link."
+    if len(raw) > 2 * 1024 * 1024:
+        return False, "That file is too big (max 2 MB)."
+    txt = _skill_text_from(raw)
+    if "<html" in txt[:500].lower():
+        return False, "That link is a web page, not a skill file. Use the raw / download link."
+    return True, txt
 
 
 def _skill_text_from(raw: bytes) -> str:
