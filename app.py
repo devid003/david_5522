@@ -7123,6 +7123,13 @@ async def member_autoclip_clip(request):
 
 # ======================================================================= HQ (pixel office of AI agents)
 HQ_USER = "__hq__"
+HQ_KEY = os.getenv("HQ_KEY", "").strip()
+
+
+def _hq_ok(request) -> bool:
+    """The owner's separate HQ website calls these endpoints with the shared HQ_KEY (or an admin session)."""
+    k = request.headers.get("x-hq-key", "")
+    return (bool(HQ_KEY) and len(k) == len(HQ_KEY) and secrets.compare_digest(k, HQ_KEY)) or authed(request)
 HQ_STAGE = {  # job status -> (agent working, bubble)
     "queued": ("edi", "Starting the render server…"), "downloading": ("edi", "Starting…"),
     "research": ("rina", "Finding a topic…"), "script": ("marco", "Writing the script…"),
@@ -7152,12 +7159,14 @@ def _hq_jobs() -> list:
 async def hq_page(request):
     if not authed(request):
         return redirect("/login")
+    if os.getenv("HQ_URL"):
+        return RedirectResponse(os.getenv("HQ_URL"), status_code=303)
     return templates.TemplateResponse(request=request, name="hq.html", context={"csrf": csrf_token(request),
                                                                          "niche": await run(db.get_setting, "hq_niche", "")})
 
 
 async def hq_state(request):
-    if not authed(request):
+    if not _hq_ok(request):
         return JSONResponse({"ok": False}, status_code=401)
     jobs = await run(_hq_jobs)
     pending = len(await run(gateway.list_requests, "pending", 200))
@@ -7191,10 +7200,10 @@ async def hq_state(request):
 
 
 async def hq_new(request):
-    if not authed(request):
+    if not _hq_ok(request):
         return JSONResponse({"ok": False}, status_code=401)
     form = await request.form()
-    if form.get("csrf") != request.session.get("csrf"):
+    if not request.headers.get("x-hq-key") and form.get("csrf") != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "Reload the page."}, status_code=403)
     opts = {"style": "longform", "topic": str(form.get("topic", "")).strip()[:200], "niche": str(form.get("niche", "")).strip()[:120],
             "minutes": max(3, min(12, parse_int(form.get("minutes")) or 8)), "lang": str(form.get("lang", "English"))[:30],
@@ -7227,13 +7236,13 @@ HQ_PEOPLE = {
 
 async def hq_chat(request):
     """Talk to an agent. They answer in character, knowing what the HQ is doing right now."""
-    if not authed(request):
+    if not _hq_ok(request):
         return JSONResponse({"ok": False}, status_code=401)
     try:
         data = await request.json()
     except Exception:  # noqa: BLE001
         data = {}
-    if data.get("csrf") != request.session.get("csrf"):
+    if not request.headers.get("x-hq-key") and data.get("csrf") != request.session.get("csrf"):
         return JSONResponse({"ok": False, "reply": "Reload the page."}, status_code=403)
     who = str(data.get("agent", "rina"))
     name, role = HQ_PEOPLE.get(who, HQ_PEOPLE["rina"])
@@ -7277,10 +7286,10 @@ Owner: {msg}
 
 
 async def hq_approve(request):
-    if not authed(request):
+    if not _hq_ok(request):
         return JSONResponse({"ok": False}, status_code=401)
     form = await request.form()
-    if form.get("csrf") != request.session.get("csrf"):
+    if not request.headers.get("x-hq-key") and form.get("csrf") != request.session.get("csrf"):
         return JSONResponse({"ok": False}, status_code=403)
     jid = str(form.get("job", ""))[:20]
     await run(db.set_setting, f"hq_ok:{jid}", "1" if form.get("ok") == "1" else "")
@@ -7288,7 +7297,7 @@ async def hq_approve(request):
 
 
 async def hq_file(request):
-    if not authed(request):
+    if not _hq_ok(request):
         return redirect("/login")
     jid = request.path_params["jid"]
     j = await run(autoclipper.get, jid)
