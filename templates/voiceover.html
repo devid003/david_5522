@@ -62,4 +62,5 @@ loadVoices();refresh();setInterval(refresh,5000);
 })();
 </script>
 {% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body></html>

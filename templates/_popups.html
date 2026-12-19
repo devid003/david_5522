@@ -1,0 +1,92 @@
+<style>
+#verse-card{position:fixed;left:18px;bottom:18px;z-index:64;width:min(330px,calc(100vw - 36px));overflow:hidden;margin:0;display:flex;gap:12px;align-items:flex-start;padding:14px 16px 17px;border-radius:14px;
+  background:linear-gradient(135deg,#141a33,#0f1326);border:1px solid #4a52a8;color:#dfe3ff;font-size:13px;line-height:1.45;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;transform:translateX(-40px);animation:vcIn .7s cubic-bezier(.2,1.4,.4,1) .2s forwards,vcGlow 2.4s ease-in-out 1s infinite}
+#verse-card .vic{font-size:22px;display:inline-block;animation:vcSway 3s ease-in-out 1s infinite;transform-origin:50% 90%}
+#verse-card .vttl{display:block;font-weight:800;color:#9aa6ff;letter-spacing:.08em;font-size:12px;margin-bottom:3px}
+#verse-card .vttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffd36e;margin-right:6px;vertical-align:middle;animation:vcDot 1.4s ease-in-out infinite}
+#verse-card .vscan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(154,166,255,.13) 50%,transparent 70%);transform:translateX(-100%);animation:vcScan 3.2s ease-in-out 1.2s infinite}
+#verse-card .vbar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#7785ff,#ffd36e);transform-origin:left}
+#verse-card .vtxt{font-size:14px;line-height:1.55;font-style:italic;color:#f2f4ff;transition:opacity .45s ease}
+#verse-card .vtxt.fade{opacity:0}
+@keyframes vcIn{to{opacity:1;transform:none}}
+@keyframes vcGlow{0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 0 rgba(119,133,255,0)}50%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 22px 2px rgba(119,133,255,.35)}}
+@keyframes vcSway{0%,60%,100%{transform:rotate(0)}70%{transform:rotate(-8deg)}80%{transform:rotate(6deg)}90%{transform:rotate(-3deg)}}
+@keyframes vcDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes vcScan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+@media (max-width:640px){ #verse-card{bottom:84px;padding:11px 13px 14px} #verse-card .vtxt{font-size:13px} }
+@media (prefers-reduced-motion:reduce){ #verse-card,#verse-card .vic,#verse-card .vttl i,#verse-card .vscan{animation:none;opacity:1;transform:none} }
+</style>
+<div id="verse-card" role="note">
+  <div class="vscan" aria-hidden="true"></div>
+  <span class="vic" aria-hidden="true">✝️</span>
+  <div style="flex:1;min-width:0">
+    <div id="verse-text" class="vtxt"></div>
+    <div style="margin-top:6px;font-size:12.5px;color:#9aa6bc"><b id="verse-ref" style="color:#cdd5e6"></b> · World English Bible</div>
+  </div>
+  <div class="vbar" id="verse-bar" aria-hidden="true"></div>
+</div>
+<script>
+(function(){
+  var V=[["Jeremiah 29:11", "“For I know the thoughts that I think toward you,” says the LORD, “thoughts of peace, and not of evil, to give you hope and a future.”"], ["Romans 8:28", "We know that all things work together for good for those who love God, for those who are called according to his purpose."], ["Philippians 4:13", "I can do all things through Christ, who strengthens me."], ["Isaiah 40:31", "But those who wait for the LORD will renew their strength. They will mount up with wings like eagles. They will run, and not be weary. They will walk, and not faint."], ["Galatians 6:9", "Let’s not be weary in doing good, for we will reap in due season, if we don’t give up."], ["Joshua 1:9", "Haven’t I commanded you? Be strong and courageous. Don’t be afraid. Don’t be dismayed, for the LORD your God is with you wherever you go."], ["Proverbs 3:5-6", "Trust in the LORD with all your heart, and don’t lean on your own understanding. In all your ways acknowledge him, and he will make your paths straight."], ["Proverbs 16:9", "A man’s heart plans his course, but the LORD directs his steps."], ["Philippians 1:6", "Being confident of this very thing, that he who began a good work in you will complete it until the day of Jesus Christ."], ["Isaiah 41:10", "Don’t you be afraid, for I am with you. Don’t be dismayed, for I am your God. I will strengthen you. Yes, I will help you. Yes, I will uphold you with the right hand of my righteousness."], ["Psalm 46:1", "God is our refuge and strength, a very present help in trouble."], ["Matthew 11:28", "Come to me, all you who labor and are heavily burdened, and I will give you rest."], ["Lamentations 3:22-23", "It is because of the LORD’s loving kindnesses that we are not consumed, because his compassion doesn’t fail. They are new every morning. Great is your faithfulness."], ["Romans 5:3-4", "Not only this, but we also rejoice in our sufferings, knowing that suffering produces perseverance; and perseverance, proven character; and proven character, hope."], ["1 Corinthians 15:58", "Therefore, my beloved brothers, be steadfast, immovable, always abounding in the Lord’s work, because you know that your labor is not in vain in the Lord."], ["Deuteronomy 31:6", "Be strong and courageous. Don’t be afraid or scared of them, for the LORD your God himself is who goes with you. He will not fail you nor forsake you."], ["Psalm 23:1", "The LORD is my shepherd; I shall lack nothing."], ["2 Corinthians 4:16", "Therefore we don’t faint, but though our outward person is decaying, yet our inward person is renewed day by day."]], last=-1;
+  function show(){ var h=Math.floor(Date.now()/3600000), i=((h*7)%V.length+V.length)%V.length, v=V[i];
+    var t=document.getElementById('verse-text'), r=document.getElementById('verse-ref');
+    function put(){ t.textContent=v[1]; r.textContent=v[0]; t.classList.remove('fade'); }
+    if(last!==-1 && last!==i){ t.classList.add('fade'); setTimeout(put,450); } else put();
+    last=i;
+    var d=new Date(), left=60-d.getMinutes();
+    document.getElementById('verse-bar').style.transform='scaleX('+(1-(d.getMinutes()*60+d.getSeconds())/3600)+')'; }
+  show(); setInterval(show,30000);
+  function lift(){ var c=document.getElementById('verse-card'), a=document.getElementById('sys-alert'); if(!c||!a) return;
+    a.style.bottom=(parseInt(getComputedStyle(c).bottom)||18)+c.offsetHeight+12+'px'; }
+  lift(); window.addEventListener('resize',lift); setInterval(lift,2000);
+})();
+</script>
+<style>
+#sys-alert{position:fixed;left:18px;bottom:18px;z-index:65;width:min(340px,calc(100vw - 36px));display:none;gap:11px;align-items:flex-start;padding:13px 14px 16px;border-radius:14px;
+  background:linear-gradient(135deg,#21150c,#160f0a);border:1px solid #7a4a14;color:#ffd9a8;font-size:13px;line-height:1.45;overflow:hidden;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);transform:translateX(-120%);opacity:0}
+#sys-alert.show{display:flex;animation:saIn .7s cubic-bezier(.2,1.4,.4,1) forwards,saGlow 1.8s ease-in-out .7s infinite}
+#sys-alert.hide{display:flex;animation:saOut .45s ease-in forwards}
+#sys-alert .ic{font-size:20px;display:inline-block;animation:saShake 2.4s ease-in-out .8s infinite;transform-origin:50% 80%}
+#sys-alert .ttl{display:block;font-weight:800;color:#ffb347;letter-spacing:.04em;font-size:12px;margin-bottom:2px}
+#sys-alert .ttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff4d4d;margin-right:6px;vertical-align:middle;animation:saDot 1s ease-in-out infinite}
+#sys-alert .scan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(255,179,71,.13) 50%,transparent 70%);transform:translateX(-100%);animation:saScan 2.6s ease-in-out 1s infinite}
+#sys-alert .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#ff4d4d,#ffb347);transform-origin:left;animation:saBar 15s linear forwards}
+@keyframes saIn{0%{transform:translateX(-120%);opacity:0}100%{transform:none;opacity:1}}
+@keyframes saOut{to{transform:translateX(-120%);opacity:0}}
+@keyframes saGlow{0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 0 rgba(255,140,40,0)}50%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 22px 2px rgba(255,140,40,.35)}}
+@keyframes saShake{0%,60%,100%{transform:rotate(0)}65%{transform:rotate(-14deg)}70%{transform:rotate(12deg)}75%{transform:rotate(-8deg)}80%{transform:rotate(5deg)}}
+@keyframes saDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes saScan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+@keyframes saBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){ #sys-alert.show,#sys-alert.hide{animation:none;transform:none;opacity:1}#sys-alert .ic,#sys-alert .ttl i,#sys-alert .scan{animation:none}}
+</style>
+<div id="sys-alert" role="status">
+  <div class="scan" aria-hidden="true"></div>
+  <span class="ic" aria-hidden="true">⚠️</span>
+  <span><span class="ttl"><i aria-hidden="true"></i>SERVER ALERT</span><span id="sys-alert-text"></span></span>
+  <div class="bar" aria-hidden="true"></div>
+</div>
+<script>
+(function(){
+  var MSG=["If the website is slow when requesting, there may be a DDoS attack or a server outage. Please wait a few minutes and refresh."];
+  // PC: every 2 minutes. Phone / tablet: every 10 minutes and shown a bit shorter (small screens, it covers more).
+  var MOBILE=(window.matchMedia && matchMedia('(pointer:coarse)').matches) || /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent)
+    || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  var KEY='sysAlertAt', EVERY=(MOBILE?10:2)*60*1000, SHOW_MS=MOBILE?10000:15000;
+  var box=document.getElementById('sys-alert'), t=null, showing=false;
+  function lastShown(){ try{ return +localStorage.getItem(KEY)||0; }catch(e){ return 0; } }
+  function hide(){ clearTimeout(t); box.classList.remove('show'); box.classList.add('hide');
+    setTimeout(function(){ box.classList.remove('hide'); box.style.display='none'; showing=false; },460); }
+  function show(){ if(showing) return; showing=true;
+    document.getElementById('sys-alert-text').textContent=MSG[0];
+    box.classList.remove('hide'); box.style.display=''; var bb=box.querySelector('.bar'); if(bb) bb.style.animationDuration=(SHOW_MS/1000)+'s'; void box.offsetWidth; box.classList.add('show');
+    try{ localStorage.setItem(KEY,String(Date.now())); }catch(e){}
+    t=setTimeout(hide,SHOW_MS); }
+  var force=/[?&]alert=1/.test(location.search);
+  // also while the page stays open (checked every 10 s)
+  function check(){ if(force || Date.now()-lastShown()>=EVERY){ force=false; show(); } }
+  setTimeout(check,2500); setInterval(check,10000);
+})();
+</script>

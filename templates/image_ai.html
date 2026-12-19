@@ -138,5 +138,6 @@ h2{font-size:18px;margin:34px 0 12px}
 })();
 </script>
 {% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body>
 </html>

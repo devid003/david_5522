@@ -69,4 +69,5 @@ audio.addEventListener('ended',()=>{if(cur){cur.classList.remove('on');cur.textC
 })();</script>
 {% include '_download_progress.html' %}
 {% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body></html>

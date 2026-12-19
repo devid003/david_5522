@@ -154,5 +154,6 @@ details.h summary{cursor:pointer;font-weight:600}
 })();
 </script>
 {% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body>
 </html>

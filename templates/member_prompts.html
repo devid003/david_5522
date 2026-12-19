@@ -108,4 +108,5 @@ document.getElementById('download').addEventListener('click',()=>{if(!current)re
 document.getElementById('again').addEventListener('click',()=>{if(lastKey){origin=lastO;generate(lastKey,null);}});
 })();
 </script>{% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body></html>
