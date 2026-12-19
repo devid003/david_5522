@@ -7000,14 +7000,25 @@ async def clipper_callback(request):
     await run(autoclipper.drop_src, jid)
     if data.get("status") != "done":
         await run(_refund_credits, j)
+    try:
+        sv = json.loads(j.options or "{}").get("style") == "skillvideo"
+    except ValueError:
+        sv = False
+    base = _site_url(request)
+    page = f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip"
+    done = data.get("status") == "done"
+    if sv:
+        title = "🎬 Your Skill video is ready" if done else "⚠️ Skill video failed"
+        body = ("Your video is done. Watch and download it here:" if done else
+                f"{(j.message or 'Something went wrong.')[:300]}\nYour credits were given back.") + f"\n{page}"
+    else:
+        n = len(autoclipper.as_dict(j)["clips"]) if done else 0
+        title = "🎬 Your clips are ready" if done else "⚠️ Auto clip failed"
+        body = (f"{n} clip(s) from **{(j.filename or j.source_url)[:80]}** are ready.\nDownload them here: " if done else
+                f"{(j.message or 'Something went wrong.')[:300]}\n") + page
+    await run(notice_add, j.username, title, body)            # pop-up on the website too
     if j.discord_id and j.discord_id.isdigit():
-        base = _site_url(request)
-        if data.get("status") == "done":
-            n = len(autoclipper.as_dict(j)["clips"])
-            _bg(bridge.dm, int(j.discord_id), "🎬 Your clips are ready",
-                f"{n} clip(s) from **{(j.filename or j.source_url)[:80]}** are ready.\nDownload them here: {base}/watch/autoclip")
-        else:
-            _bg(bridge.dm, int(j.discord_id), "⚠️ Auto clip failed", f"{(j.message or 'Something went wrong.')[:300]}\n{base}/watch/autoclip")
+        _bg(bridge.dm, int(j.discord_id), title, body)
     return JSONResponse({"ok": True})
 
 
