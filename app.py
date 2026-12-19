@@ -7434,12 +7434,28 @@ def _fetch_skill_url(url: str) -> tuple:
     u = up.urlparse(url)
     if u.scheme != "https" or not u.hostname:
         return False, "Use an https link."
-    if u.hostname == "github.com" and "/blob/" in u.path:            # page -> raw file
+    import re as _re
+    hostn = u.hostname.lower()
+    if hostn in ("claude.ai", "www.claude.ai", "claude.site") or hostn.endswith(".claude.site") or hostn.endswith(".claude.ai"):
+        return False, ("Claude links need your Claude login, so the website can't open them. In Claude, download the "
+                       ".skill file (or copy its text) and use 📁 File or ✍️ Paste - or put it on GitHub / Google Drive.")
+    if hostn == "github.com" and "/blob/" in u.path:                  # file page -> raw file
         url = "https://raw.githubusercontent.com" + u.path.replace("/blob/", "/", 1)
-    elif u.hostname == "github.com" and u.path.count("/") <= 2:         # a repo -> its SKILL.md
+    elif hostn == "github.com" and "/tree/" in u.path:                 # a folder -> its SKILL.md
+        url = "https://raw.githubusercontent.com" + u.path.replace("/tree/", "/", 1).rstrip("/") + "/SKILL.md"
+    elif hostn == "github.com" and u.path.strip("/").count("/") == 1:  # a repo -> its SKILL.md
         url = f"https://raw.githubusercontent.com{u.path.rstrip('/')}/HEAD/SKILL.md"
-    elif u.hostname == "gist.github.com":
-        url = url.rstrip("/") + "/raw"
+    elif hostn == "gist.github.com":
+        url = url.split("#")[0].rstrip("/") + "/raw"
+    elif hostn in ("drive.google.com", "docs.google.com"):
+        m = _re.search(r"/d/([A-Za-z0-9_-]{10,})", u.path) or _re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", url)
+        if not m:
+            return False, "Use the Google Drive link of the FILE (not a folder), shared as 'Anyone with the link'."
+        fid = m.group(1)
+        if hostn == "docs.google.com" and "/document/" in u.path:      # Google Doc -> plain text
+            url = f"https://docs.google.com/document/d/{fid}/export?format=txt"
+        else:
+            url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
     host = up.urlparse(url).hostname
     try:
         for fam, *_r, addr in socket.getaddrinfo(host, 443):
@@ -7457,8 +7473,17 @@ def _fetch_skill_url(url: str) -> tuple:
     if len(raw) > 2 * 1024 * 1024:
         return False, "That file is too big (max 2 MB)."
     txt = _skill_text_from(raw)
-    if "<html" in txt[:500].lower():
-        return False, "That link is a web page, not a skill file. Use the raw / download link."
+    low = txt[:3000].lower()
+    if "<html" in low or "<!doctype" in low:
+        if "accounts.google.com" in low or "servicelogin" in low or "google drive" in low:
+            return False, "That Google Drive file is private. Share it as 'Anyone with the link', then try again."
+        import html as _h                                          # a normal web page: keep its readable text
+        body = _re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", txt)
+        body = _h.unescape(_re.sub(r"(?s)<[^>]+>", "\n", body))
+        body = "\n".join(x.strip() for x in body.splitlines() if x.strip())
+        if len(body) < 200:
+            return False, "That page has no readable skill text. Use the raw / download link of the file."
+        txt = body[:20000]
     return True, txt
 
 
