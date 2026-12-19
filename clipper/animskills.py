@@ -171,13 +171,15 @@ def render_quick(sc, i, work, fps):
     name = sc["skill"]
     builder = os.path.join(ROOT, "skills", name, "build.py")
     out = os.path.join(work, f"part_{i:03d}.mp4")
-    for spec in (sc["spec"], {}):                     # the AI's spec, then the skill's own defaults
+    # A scene that hangs must not hold the whole video: 2D scenes get 7 min, 3D 15 min, the retry less.
+    limit = 900 if name in THREE_D else 420
+    for n, spec in enumerate((sc["spec"], {})):        # the AI's spec, then the skill's own defaults
         spec = {k: v for k, v in spec.items() if k not in ("out", "template", "hold")}
         p = os.path.join(d, f"s.{name}.json")
         with open(p, "w", encoding="utf-8") as f:
             json.dump(spec, f, ensure_ascii=False)
         try:
-            _sh(["python3", builder, p], cwd=d, timeout=1500)
+            _sh(["python3", builder, p], cwd=d, timeout=limit if n == 0 else limit // 2)
             mp4 = os.path.join(d, f"s.{name}.mp4")
             if os.path.exists(mp4):
                 _fit(mp4, sc["end"] - sc["start"], out, fps)
@@ -202,8 +204,21 @@ def quick_video(job, opts, segs, total, ask_gemini, update, work, fps):
                message=f"Animating scene {done[0]} of {len(scenes)}…")
     # 3D scenes are heavy on the free 4-core server: 2 at a time, 2D ones 3 at a time
     workers = 2 if any(s["skill"] in THREE_D for s in scenes) else 3
-    with ThreadPoolExecutor(workers) as ex:
-        errs = [f.exception() for f in [ex.submit(one, i) for i in range(len(scenes))]]
+    import threading
+    import time as _t
+    stop, t0 = threading.Event(), _t.time()
+
+    def beat():                                        # the page keeps moving while a long scene renders
+        while not stop.wait(30):
+            m = int((_t.time() - t0) // 60)
+            update(job, status="cutting", progress=38 + int(50 * done[0] / len(scenes)),
+                   message=f"Animating scene {min(done[0] + 1, len(scenes))} of {len(scenes)}… ({m} min so far)")
+    threading.Thread(target=beat, daemon=True).start()
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            errs = [f.exception() for f in [ex.submit(one, i) for i in range(len(scenes))]]
+    finally:
+        stop.set()
     bad = [e for e in errs if e]
     if len(bad) > len(scenes) // 3:
         raise RuntimeError(f"{len(bad)} of {len(scenes)} scenes failed: {bad[0]}")
