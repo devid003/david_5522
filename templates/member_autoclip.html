@@ -95,6 +95,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crFlow{to{background-position:-200% 0}}
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
+.jact{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.jact button{background:#1d2333;border:1px solid #2c3550;color:#e8ecf6;border-radius:9px;padding:6px 11px;font:600 13px Inter,system-ui,sans-serif;cursor:pointer}.jact button:hover{border-color:#7785ff}.jact .del{color:#ff9a9a}.jact button:disabled{opacity:.5}
 .chase{position:relative;height:30px;margin-top:8px}
 .chase .trk{position:absolute;left:0;right:0;bottom:4px;height:8px;border-radius:9px;background:#ffffff14;overflow:hidden}
 .chase .trk i{display:block;height:100%;background:linear-gradient(90deg,#7785ff,#ffd66b);transition:width .8s ease}
@@ -375,6 +376,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
         var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span></div>';
+        h+='<div class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'">⏹ Stop</button>':'')
+          +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'">🔄 Retry</button>':'')
+          +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'">🗑 Delete</button></div>';
         if(!done){ var pg=failed?100:Math.max(3,j.progress);
           if(failed) h+='<div class="vbar" style="display:block"><i style="width:100%;background:#ef4b5f"></i></div>';
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
@@ -402,6 +406,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   try{ var f0=JSON.parse(localStorage.getItem('ac_feed_{{ mode }}')||'null'); if(f0) drawFeed(f0); }catch(e){}
   feed(); setInterval(feed,5000);
 
+
+  document.addEventListener('click',function(e){ var b=e.target.closest('.jact button'); if(!b) return;
+    var a=b.dataset.act, q={stop:'Stop this video? Your credits come back.',retry:'Start this video again from the beginning? It uses credits again.',delete:'Delete this video for good?'}[a];
+    if(!confirm(q)) return; b.disabled=true; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    fetch('/watch/autoclip/job/'+b.dataset.id+'/'+a,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      var cp=document.getElementById('crpill'); alert(d.message||'Done.'); if(d.ok&&a!=='delete'&&cp) location.reload(); else load(); })
+      .catch(function(){ b.disabled=false; alert('Network error. Try again.'); }); });
   // Time left: measured from how fast this job's progress actually moves, counted down every second.
   var ETA={};
   function etaNote(j){ var now=Date.now(), e=ETA[j.id];

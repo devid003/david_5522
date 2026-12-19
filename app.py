@@ -7231,6 +7231,59 @@ async def member_autoclip_start(request):
     return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits")})
 
 
+async def member_autoclip_job_action(request):
+    """Stop / retry / delete one of the member's own clip jobs."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    user = request.session.get("member", "")
+    jid, what = request.path_params["jid"][:32], request.path_params["what"]
+    j = await run(autoclipper.get, jid)
+    if j is None or j.username != user:
+        return JSONResponse({"ok": False, "message": "That video isn't yours or is gone."}, status_code=404)
+    running = j.status not in ("done", "failed")
+    if what == "stop":
+        if not running:
+            return JSONResponse({"ok": False, "message": "This video already finished."})
+        await run_slow(autoclipper.cancel_worker, jid)
+        msg = "Stopped by you." + (" Your credits were given back." if '"credits"' in (j.options or "") else "")
+        await run(autoclipper.set_status, jid, status="failed", message=msg)
+        j.status = "failed"
+        await run(_refund_credits, j)
+        return JSONResponse({"ok": True, "message": msg})
+    if what == "retry":
+        if running:
+            return JSONResponse({"ok": False, "message": "Stop it first, then retry."})
+        try:
+            o = json.loads(j.options or "{}")
+        except ValueError:
+            o = {}
+        if o.get("style") == "skillvideo":
+            okc, st = await run(credits.spend, user)
+            if not okc:
+                return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
+            await run(db.set_setting, f"cr_ref:{jid}", "")          # a failed retry gives credits back again
+        await run(autoclipper.set_status, jid, status="queued", progress=0, message="Starting again from the beginning…", clips="[]")
+        started, why = await run_slow(autoclipper.start_worker, jid)
+        if not started:
+            await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
+            j.status = "failed"
+            await run(_refund_credits, j)
+            return JSONResponse({"ok": False, "message": "The clip server didn't start: " + why})
+        return JSONResponse({"ok": True, "message": "Started again." + (" ⚡ -" + str(o.get("credits")) + " credits." if o.get("credits") else "")})
+    if what == "delete":
+        if running:
+            await run_slow(autoclipper.cancel_worker, jid)
+            j.status = "failed"
+            await run(_refund_credits, j)
+        await run(autoclipper.delete_job, jid)
+        return JSONResponse({"ok": True, "message": "Deleted."})
+    return JSONResponse({"ok": False, "message": "Unknown action."}, status_code=400)
+
+
 async def member_autoclip_jobs(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -7902,6 +7955,7 @@ app = Starlette(
         Route("/watch/skill-video", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
+        Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),

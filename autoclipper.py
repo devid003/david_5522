@@ -299,6 +299,38 @@ def start_worker(jid) -> tuple[bool, str]:
         return False, f"Couldn't reach GitHub ({type(e).__name__})"
 
 
+def cancel_worker(jid) -> bool:
+    """Stop the GitHub run that is making this job (found by its run name 'autoclip <job>')."""
+    hit = False
+    for st in ("in_progress", "queued", "waiting", "pending"):
+        try:
+            runs = _gh("GET", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/runs?status={st}&per_page=50").get("workflow_runs", [])
+        except Exception:  # noqa: BLE001
+            continue
+        for r in runs:
+            if jid in (r.get("display_title") or r.get("name") or ""):
+                try:
+                    _gh("POST", f"/repos/{gh_repo()}/actions/runs/{r['id']}/cancel")
+                    hit = True
+                except Exception as e:  # noqa: BLE001
+                    log.warning("cancel %s failed: %s", jid, e)
+    return hit
+
+
+def delete_job(jid) -> None:
+    u = url_of(jid)
+    if not u:
+        return
+    with _session(u).begin() as s:
+        j = s.get(ClipJob, jid)
+        if j:
+            s.delete(j)
+    try:
+        drop_src(jid)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def test_github() -> tuple[bool, str]:
     try:
         w = _gh("GET", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}")
