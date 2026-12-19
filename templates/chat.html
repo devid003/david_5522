@@ -55,7 +55,7 @@ a{color:#aab4ff}
   </div>
 </aside>
 <main id="main">
-  <div id="bar"><button class="btn" id="menu">☰</button><b>{{ public_name }} AI</b><span class="sp"></span><span class="mut" id="left">{{ left }} messages left today</span><span class="mut">· {{ username }}</span></div>
+  <div id="bar"><button class="btn" id="menu">☰</button><b>{{ public_name }} AI</b><span class="sp"></span>{% if cr %}<a class="mut" href="{{ cr.contact or '#' }}" style="background:#1d2333;border:1px solid #2c3550;border-radius:99px;padding:3px 10px;color:#ffd66b;text-decoration:none" title="Skill video credits · Buy more">🪙 {{ cr.left }} credits</a>{% else %}<span class="mut">🪙 ∞ credits</span>{% endif %}<span class="mut" id="left">{{ left }} messages left today</span><span class="mut">· {{ username }}</span></div>
   <div id="log"><div class="wrap" id="msgs">
     <div id="hello"><h1>Hi {{ username }} 👋</h1><div class="mut">Ask anything. Tagalog, Taglish or English.</div>
       <div class="sugg">
@@ -101,7 +101,8 @@ inp.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.i
 $('form').onsubmit=function(e){e.preventDefault();send();};
 function send(){var t=inp.value.trim();if(!t||busy)return;busy=true;$('send').disabled=true;inp.value='';inp.style.height='auto';
   add('user',t);var w=add('ai',null);
-  fetch('/watch/chat/send',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify({thread:TID,text:t})})
+  var ac=new AbortController();setTimeout(function(){ac.abort();},75000);
+  fetch('/watch/chat/send',{signal:ac.signal,method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify({thread:TID,text:t})})
   .then(function(r){return r.json();}).then(function(d){busy=false;$('send').disabled=false;
     if(!d.ok){w.querySelector('.bub').innerHTML='<span style="color:#ff8a8a">'+esc(d.message||'Something went wrong.')+'</span>';return;}
     w.querySelector('.bub').innerHTML=md(d.reply);var first=!TID;TID=d.thread;if(first)loadThreads();

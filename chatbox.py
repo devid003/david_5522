@@ -92,11 +92,23 @@ def _gemini(hist):
     key = apikeys.get("gemini")
     if not key:
         raise RuntimeError("no Gemini key")
-    import prompt_creator
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"][:12000]}]} for m in hist]
-    res = prompt_creator.gemini_generate("gemini-3.8-flash", {
-        "systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
-        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 4000}}, 90)
+    body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 4000}}
+    good = db.get_setting("chat_model", "") or db.get_setting("pc_model", "")
+    models = [m for m in dict.fromkeys([good, "gemini-flash-latest", "gemini-flash-lite-latest"]) if m]
+    res, last = None, None
+    for m in models[:3]:                     # quick: one try each, short timeout, no long retries
+        try:
+            res = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                        body, {"x-goog-api-key": key}, timeout=25)
+            if m != good:
+                db.set_setting("chat_model", m)
+            break
+        except Exception as e:  # noqa: BLE001
+            last = e
+    if res is None:
+        raise RuntimeError(f"Gemini failed: {last}")
     text = "".join(p.get("text", "") for p in res["candidates"][0]["content"]["parts"] if not p.get("thought")).strip()
     if not text:
         raise RuntimeError("empty answer")
