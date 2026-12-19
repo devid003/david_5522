@@ -7069,7 +7069,7 @@ async def member_autoclip_page(request):
         "mode": "skill" if request.url.path.startswith("/watch/skill-video") else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
-        "cr": None if owner or not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
+        "cr": None if not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -7156,7 +7156,7 @@ async def member_autoclip_start(request):
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
-    if opts.get("style") == "skillvideo" and uid not in OWNER_IDS:
+    if opts.get("style") == "skillvideo":
         okc, st = await run(credits.spend, user)
         if not okc:
             h = st["reset_in"] // 3600
