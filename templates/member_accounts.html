@@ -22,6 +22,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg">
     <label class="muted small">Daily credits (everyone)<br><input name="daily" type="number" min="0" value="{{ credits_cfg.daily }}" style="width:110px"></label>
     <label class="muted small">Cost per video<br><input name="cost" type="number" min="1" value="{{ credits_cfg.cost }}" style="width:100px"></label>
+    <label class="muted small">AI chat messages / day<br><input name="chat_daily" type="number" min="0" value="{{ chat_daily }}" style="width:110px"></label>
     <label class="muted small" style="flex:1;min-width:220px">"Buy credits" link (your Discord DM / FB page)<br><input name="contact" value="{{ credits_cfg.contact }}" placeholder="https://discord.com/users/YOUR_ID"></label>
     <button class="btn sm">Save</button>
   </form>

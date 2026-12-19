@@ -55,6 +55,7 @@ import video_ai  # noqa: E402  (AI video studio, Agnes AI)
 import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
+import chatbox  # noqa: E402  (members' AI chat)
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
@@ -734,6 +735,7 @@ async def member_accounts_page(request):
     if not authed(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
+        "chat_daily": await run(chatbox.daily_limit),
         "credits_cfg": await run(credits.cfg),
         "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
@@ -3053,7 +3055,7 @@ async def member_login_submit(request):
     if u is not None and u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_success")
         request.session["member"] = username
-        return redirect("/watch")
+        return redirect("/watch/chat")
     if u is not None and not u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_failed")
         flash(request, "Your account is disabled. Contact the owner.")
@@ -5906,6 +5908,8 @@ async def member_credits_admin(request):
         return resp
     if form.get("action") == "cfg":
         await run(credits.save_cfg, parse_int(form.get("daily")) or 0, parse_int(form.get("cost")) or 30, str(form.get("contact", "")))
+        if form.get("chat_daily") is not None and str(form.get("chat_daily")).strip().isdigit():
+            await run(db.set_setting, "chat_daily", str(min(10000, int(form.get("chat_daily")))))
         flash(request, "Credits settings saved.")
         return redirect("/member-accounts#credits")
     who = str(form.get("user", "")).strip().lstrip("@")
@@ -6994,6 +6998,51 @@ async def clipper_callback(request):
     return JSONResponse({"ok": True})
 
 
+async def member_chat_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    lim = await run(chatbox.daily_limit)
+    resp = templates.TemplateResponse(request=request, name="chat.html", context={
+        "username": user, "csrf": csrf_token(request), "owner": owner,
+        "left": "∞" if owner else max(0, lim - await run(chatbox.used_today, user)),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_chat_api(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    user = request.session.get("member", "")
+    what = request.path_params["what"]
+    if what == "threads":
+        return JSONResponse({"ok": True, "threads": await run(chatbox.threads, user)})
+    if what == "thread":
+        return JSONResponse({"ok": True, "messages": await run(chatbox.messages, user, parse_int(request.query_params.get("id")) or 0)})
+    if request.method != "POST" or request.headers.get("x-csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    data = await request.json()
+    if what == "delete":
+        await run(chatbox.delete_thread, user, parse_int(data.get("id")) or 0)
+        return JSONResponse({"ok": True})
+    if what == "send":
+        text = str(data.get("text", "")).strip()
+        if not text:
+            return JSONResponse({"ok": False, "message": "Type a message."})
+        acct = await run(db.get_web_user, user)
+        owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+        if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
+            return JSONResponse({"ok": False, "message": "You used all your messages for today. Come back tomorrow."})
+        res = await run(chatbox.ask, user, parse_int(data.get("thread")) or 0, text)
+        return JSONResponse(dict(res, ok=True))
+    return JSONResponse({"ok": False}, status_code=404)
+
+
 async def member_autoclip_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -7797,6 +7846,8 @@ app = Starlette(
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
+        Route("/watch/chat", member_chat_page),
+        Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),
         Route("/watch/autoedit-pro", member_autoclip_page),
         Route("/watch/skill-video", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),

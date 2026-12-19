@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{ public_name }} AI</title>
+<style>
+:root{--bg:#0d0f14;--side:#121620;--line:#ffffff14;--t:#ececf1;--mut:#9aa3b5;--acc:#7c6cff;--me:#262b3a}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;display:flex}
+a{color:#aab4ff}
+#side{width:270px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100%}
+#side .top{padding:12px;display:flex;gap:8px}
+.btn{border:1px solid var(--line);background:#1b2030;color:var(--t);padding:9px 12px;border-radius:10px;cursor:pointer;font:inherit;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:#232a3d}
+#threads{flex:1;overflow:auto;padding:4px 8px}
+.th{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:9px;cursor:pointer;color:#cfd5e2;font-size:14px}
+.th:hover,.th.on{background:#1f2535}.th span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.th button{background:none;border:0;color:var(--mut);cursor:pointer;visibility:hidden}.th:hover button{visibility:visible}
+#links{border-top:1px solid var(--line);padding:10px;display:grid;gap:4px}
+#links a{color:#cfd5e2;text-decoration:none;padding:7px 10px;border-radius:8px;font-size:14px}#links a:hover{background:#1f2535}
+#main{flex:1;display:flex;flex-direction:column;height:100%;min-width:0}
+#bar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+#bar b{font-size:16px}#bar .sp{flex:1}.mut{color:var(--mut);font-size:13px}
+#menu{display:none}
+#log{flex:1;overflow:auto;padding:24px 16px}
+.wrap{max-width:780px;margin:0 auto}
+.m{margin:0 0 22px;display:flex;gap:12px}
+.m .av{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:15px;background:var(--acc)}
+.m.me{justify-content:flex-end}.m.me .bub{background:var(--me);border-radius:18px;padding:10px 15px;max-width:80%}
+.m .bub{min-width:0;overflow-wrap:anywhere}
+.bub p{margin:0 0 10px}.bub p:last-child{margin:0}
+.bub pre{background:#0a0c10;border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;font-size:13px;position:relative}
+.bub code{background:#ffffff14;padding:1px 5px;border-radius:5px;font-size:.9em}.bub pre code{background:none;padding:0}
+.bub ul,.bub ol{margin:4px 0 10px;padding-left:22px}
+.copy{position:absolute;right:8px;top:6px;font-size:11px;padding:3px 7px}
+.dots span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--mut);animation:b 1.2s infinite}
+.dots span:nth-child(2){animation-delay:.15s}.dots span:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+#hello{text-align:center;margin-top:12vh}
+#hello h1{font-size:30px;margin:0 0 6px}
+.sugg{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:24px;text-align:left}
+.sugg button{background:#151a26;border:1px solid var(--line);color:var(--t);border-radius:14px;padding:12px;cursor:pointer;font:inherit;font-size:14px;text-align:left}
+.sugg button:hover{background:#1c2232}
+#form{padding:12px 16px 18px}
+#box{max-width:780px;margin:0 auto;display:flex;align-items:flex-end;gap:8px;background:#1a1f2c;border:1px solid #ffffff22;border-radius:22px;padding:8px 8px 8px 16px}
+#inp{flex:1;background:none;border:0;color:var(--t);font:inherit;resize:none;max-height:200px;outline:none;padding:6px 0}
+#send{width:38px;height:38px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-size:18px;cursor:pointer}
+#send:disabled{opacity:.4;cursor:default}
+.foot{max-width:780px;margin:6px auto 0;text-align:center}
+@media(max-width:820px){ #side{position:fixed;z-index:20;left:0;top:0;transform:translateX(-100%);transition:transform .2s}#side.open{transform:none;box-shadow:0 0 40px #000}#menu{display:inline-flex}}
+</style></head><body>
+<aside id="side">
+  <div class="top"><button class="btn" id="newc" style="flex:1">✏️ New chat</button></div>
+  <div id="threads"></div>
+  <div id="links">
+    <a href="/watch">📚 Lessons</a><a href="/watch/prompts">✨ Prompts</a><a href="/watch/autoclip">✂️ Auto clip</a><a href="/watch/skill-video">🎬 Skill video</a><a href="/watch/voiceover">🎙️ Voice-over</a>
+    <form method="post" action="/members/logout" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" style="width:100%;justify-content:center;margin-top:6px">Log out</button></form>
+  </div>
+</aside>
+<main id="main">
+  <div id="bar"><button class="btn" id="menu">☰</button><b>{{ public_name }} AI</b><span class="sp"></span><span class="mut" id="left">{{ left }} messages left today</span><span class="mut">· {{ username }}</span></div>
+  <div id="log"><div class="wrap" id="msgs">
+    <div id="hello"><h1>Hi {{ username }} 👋</h1><div class="mut">Ask anything. Tagalog, Taglish or English.</div>
+      <div class="sugg">
+        <button data-q="Bigyan mo ako ng 5 video ideas na viral sa Pinas ngayon.">💡 5 viral video ideas sa Pinas</button>
+        <button data-q="Write a hook for a 60-second TikTok about saving money.">🎣 A hook for a money TikTok</button>
+        <button data-q="Paano gumawa ng magandang prompt para sa AI image?">🖼️ Paano gumawa ng magandang prompt</button>
+        <button data-q="Explain how to grow a new YouTube channel step by step.">📈 Grow a new YouTube channel</button>
+      </div></div>
+  </div></div>
+  <form id="form"><div id="box"><textarea id="inp" rows="1" placeholder="Message {{ public_name }} AI…" maxlength="6000"></textarea><button id="send" type="submit" title="Send">↑</button></div>
+    <div class="foot mut">AI can make mistakes. Check important info.</div></form>
+</main>
+<script>
+(function(){
+var CS='{{ csrf }}',TID=0,busy=false,$=function(i){return document.getElementById(i);};
+function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function md(t){ // small, safe markdown: code blocks, inline code, bold, italic, links, lists, paragraphs
+  var blocks=[];t=String(t||'').replace(/```(\w*)\n?([\s\S]*?)```/g,function(_,l,c){blocks.push(c);return'\u0000'+(blocks.length-1)+'\u0000';});
+  t=esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|\s)\*([^*\n]+)\*/g,'$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+  var out=[],list=null;t.split('\n').forEach(function(l){var m=l.match(/^\s*([-*•]|\d+\.)\s+(.*)$/);
+    if(m){var tag=/\d/.test(m[1])?'ol':'ul';if(!list||list.tag!==tag){if(list)out.push('</'+list.tag+'>');list={tag:tag};out.push('<'+tag+'>');}out.push('<li>'+m[2]+'</li>');return;}
+    if(list){out.push('</'+list.tag+'>');list=null;}
+    if(/^#{1,4}\s/.test(l))out.push('<p><b>'+l.replace(/^#+\s/,'')+'</b></p>');else if(l.trim())out.push('<p>'+l+'</p>');});
+  if(list)out.push('</'+list.tag+'>');
+  return out.join('').replace(/\u0000(\d+)\u0000/g,function(_,i){return'<pre><button type="button" class="btn copy">Copy</button><code>'+esc(blocks[+i])+'</code></pre>';});}
+function add(role,text,id){$('hello')&&$('hello').remove();var d=document.createElement('div');d.className='m'+(role==='user'?' me':'');if(id)d.id=id;
+  d.innerHTML=role==='user'?'<div class="bub">'+esc(text).replace(/\n/g,'<br>')+'</div>':'<div class="av">✦</div><div class="bub">'+(text===null?'<span class="dots"><span></span><span></span><span></span></span>':md(text))+'</div>';
+  $('msgs').appendChild(d);$('log').scrollTop=$('log').scrollHeight;return d;}
+document.addEventListener('click',function(e){var b=e.target.closest('.copy');if(b){navigator.clipboard.writeText(b.parentNode.querySelector('code').textContent);b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1200);}
+  var q=e.target.closest('[data-q]');if(q){$('inp').value=q.dataset.q;send();}});
+function loadThreads(){fetch('/watch/chat/threads',{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+  $('threads').innerHTML=(d.threads||[]).map(function(t){return'<div class="th'+(t.id===TID?' on':'')+'" data-id="'+t.id+'"><span>'+esc(t.title)+'</span><button type="button" data-del="'+t.id+'" title="Delete">🗑</button></div>';}).join('')||'<div class="mut" style="padding:8px">No chats yet</div>';});}
+$('threads').onclick=function(e){var del=e.target.closest('[data-del]');if(del){if(!confirm('Delete this chat?'))return;
+    fetch('/watch/chat/delete',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify({id:+del.dataset.del})}).then(function(){if(+del.dataset.del===TID)newChat();loadThreads();});return;}
+  var th=e.target.closest('.th');if(th)openThread(+th.dataset.id);};
+function openThread(id){TID=id;$('side').classList.remove('open');fetch('/watch/chat/thread?id='+id,{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+  $('msgs').innerHTML='';(d.messages||[]).forEach(function(m){add(m.role,m.text);});loadThreads();});}
+function newChat(){TID=0;location.hash='';$('msgs').innerHTML='';location.reload();}
+$('newc').onclick=newChat;$('menu').onclick=function(){$('side').classList.toggle('open');};
+var inp=$('inp');inp.addEventListener('input',function(){inp.style.height='auto';inp.style.height=Math.min(200,inp.scrollHeight)+'px';});
+inp.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
+$('form').onsubmit=function(e){e.preventDefault();send();};
+function send(){var t=inp.value.trim();if(!t||busy)return;busy=true;$('send').disabled=true;inp.value='';inp.style.height='auto';
+  add('user',t);var w=add('ai',null);
+  fetch('/watch/chat/send',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify({thread:TID,text:t})})
+  .then(function(r){return r.json();}).then(function(d){busy=false;$('send').disabled=false;
+    if(!d.ok){w.querySelector('.bub').innerHTML='<span style="color:#ff8a8a">'+esc(d.message||'Something went wrong.')+'</span>';return;}
+    w.querySelector('.bub').innerHTML=md(d.reply);var first=!TID;TID=d.thread;if(first)loadThreads();
+    var l=$('left');if(l&&/^\d+/.test(l.textContent))l.textContent=Math.max(0,parseInt(l.textContent)-1)+' messages left today';$('log').scrollTop=$('log').scrollHeight;})
+  .catch(function(){busy=false;$('send').disabled=false;w.querySelector('.bub').innerHTML='<span style="color:#ff8a8a">Network error. Try again.</span>';});}
+loadThreads();inp.focus();
+})();
+</script>
+{% include "_notices.html" %}
+</body></html>
