@@ -51,6 +51,15 @@ def status(user: str) -> dict:
             "own_daily": r["daily"] is not None, "contact": c["contact"]}
 
 
+def _log(user: str, text: str, status: str) -> None:
+    """Shows in the Global Logcat, e.g. '-30 credits (Skill video) · 30 left'."""
+    try:
+        import db as _db
+        _db.log_usage(0, user, 0, "", "⚡ Credits", text, status, 0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def spend(user: str) -> tuple[bool, dict]:
     st = status(user)
     if st["left"] < st["cost"]:
@@ -62,7 +71,9 @@ def spend(user: str) -> tuple[bool, dict]:
     if not r["start"]:
         r["start"] = time.time()
     _put(user, r)
-    return True, status(user)
+    st2 = status(user)
+    _log(user, f"-{st['cost']} credits (Skill video) · {st2['left']} left", "spent")
+    return True, st2
 
 
 def refund(user: str) -> None:
@@ -73,6 +84,7 @@ def refund(user: str) -> None:
     r["used"] -= back
     r["bonus"] += give - back
     _put(user, r)
+    _log(user, f"+{give} credits back (video failed) · {status(user)['left']} left", "refund")
 
 
 def set_member(user: str, daily=None, add_bonus: int = 0, reset: bool = False) -> dict:
@@ -85,4 +97,8 @@ def set_member(user: str, daily=None, add_bonus: int = 0, reset: bool = False) -
     if reset:
         r["used"], r["start"] = 0, 0
     _put(user, r)
-    return status(user)
+    st = status(user)
+    bits = ([f"+{int(add_bonus)} bonus"] if add_bonus else []) + ([f"daily set to {st['daily']}"] if daily is not None else []) + (["refilled"] if reset else [])
+    if bits:
+        _log(user, "Owner: " + ", ".join(bits) + f" · {st['left']} left", "admin")
+    return st
