@@ -189,9 +189,26 @@ def render_quick(sc, i, work, fps):
 
 def quick_video(job, opts, segs, total, ask_gemini, update, work, fps):
     style = opts.get("anim", "mix")
-    allowed = list(QUICK) if style == "mix" else [style]
+    allowed = list(opts.get("allowed") or QUICK) if style == "mix" else [style]
     update(job, status="picking", progress=30, message="Planning the animated scenes…")
-    scenes, meta = plan_scenes(ask_gemini, opts, segs, total, allowed)
+    if total <= 150:
+        scenes, meta = plan_scenes(ask_gemini, opts, segs, total, allowed)
+    else:                                    # long videos: plan ~2-minute parts so the AI stays precise
+        scenes, meta, part, t0 = [], {}, [], 0.0
+        chunks = []
+        for sg in segs:
+            part.append(sg)
+            if sg["e"] - t0 >= 120:
+                chunks.append((t0, sg["e"], part))
+                t0, part = sg["e"], []
+        if part:
+            chunks.append((t0, total, part))
+        for (a, b, part) in chunks:
+            shifted = [dict(x, s=x["s"] - a, e=x["e"] - a, w=[(p - a, q - a, w) for (p, q, w) in x["w"]]) for x in part]
+            sc, m = plan_scenes(ask_gemini, opts, shifted, b - a, allowed)
+            meta = meta or m
+            scenes += [dict(x, start=x["start"] + a, end=x["end"] + a) for x in sc]
+            update(job, status="picking", progress=30 + int(8 * b / total), message=f"Planning scenes {int(b // 60)}/{int(total // 60)} min…")
     parts = [None] * len(scenes)
     done = [0]
 

@@ -7121,6 +7121,120 @@ async def member_autoclip_clip(request):
                                                             "Cache-Control": "private, max-age=3600"})
 
 
+# ======================================================================= HQ (pixel office of AI agents)
+HQ_USER = "__hq__"
+HQ_STAGE = {  # job status -> (agent working, bubble)
+    "queued": ("edi", "Starting the render server…"), "downloading": ("edi", "Starting…"),
+    "research": ("rina", "Finding a topic…"), "script": ("marco", "Writing the script…"),
+    "voice": ("voxy", "Recording the voice…"), "transcribing": ("voxy", "Timing the words…"),
+    "picking": ("edi", "Planning scenes…"), "cutting": ("edi", "Animating…"), "uploading": ("edi", "Saving the video…"),
+}
+
+
+def _hq_jobs() -> list:
+    out = []
+    for j in autoclipper.recent(60):
+        if _job_kind(j) != "long":
+            continue
+        d = autoclipper.as_dict(j)
+        try:
+            o = json.loads(j.options or "{}")
+        except ValueError:
+            o = {}
+        c = (d["clips"] or [{}])[0] if d["clips"] else {}
+        d.update(topic=o.get("topic") or c.get("title") or "(Rina picks a topic)", minutes=o.get("minutes", 8),
+                 title=c.get("title", ""), description=c.get("description", ""), hashtags=c.get("hashtags", []),
+                 file=c.get("file", ""), approved=db.get_setting(f"hq_ok:{j.id}", "") or "")
+        out.append(d)
+    return out
+
+
+async def hq_page(request):
+    if not authed(request):
+        return redirect("/login")
+    return templates.TemplateResponse(request=request, name="hq.html", context={"csrf": csrf_token(request)})
+
+
+async def hq_state(request):
+    if not authed(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    jobs = await run(_hq_jobs)
+    pending = len(await run(gateway.list_requests, "pending", 200))
+    members_running = 0
+    try:
+        members_running = len([j for j in await run(autoclipper.recent, 40)
+                               if _job_kind(j) != "long" and j.status not in ("done", "failed")])
+    except Exception:  # noqa: BLE001
+        pass
+    agents = {k: {"state": "idle", "say": ""} for k in ("rina", "marco", "voxy", "edi", "uppy", "gatekeeper", "botty")}
+    for d in jobs:
+        if d["status"] in HQ_STAGE:
+            who, say = HQ_STAGE[d["status"]]
+            agents[who] = {"state": "working", "say": (d["message"] or say)[:60]}
+        elif d["status"] == "done" and not d["approved"]:
+            agents["uppy"] = {"state": "waiting", "say": "Video ready, needs your OK"}
+        elif d["status"] == "failed" and agents["edi"]["state"] == "idle":
+            agents["edi"] = {"state": "error", "say": "A job failed"}
+    if members_running and agents["edi"]["state"] == "idle":
+        agents["edi"] = {"state": "working", "say": f"Rendering {members_running} member clip{'s' if members_running > 1 else ''}"}
+    if pending:
+        agents["gatekeeper"] = {"state": "waiting", "say": f"{pending} waiting for approval"}
+    agents["botty"] = ({"state": "working", "say": f"Discord online · {BOT_STATUS.get('ms') or '?'} ms"} if BOT_STATUS.get("online")
+                       else {"state": "error", "say": "Discord bot offline"})
+    day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    stats = {"made_today": len([d for d in jobs if (d["created"] or "").startswith(day)]),
+             "ready": len([d for d in jobs if d["status"] == "done" and not d["approved"]]),
+             "approved": len([d for d in jobs if d["approved"]]), "pending": pending,
+             "running": len([d for d in jobs if d["status"] not in ("done", "failed")])}
+    return JSONResponse({"ok": True, "agents": agents, "jobs": jobs[:12], "stats": stats})
+
+
+async def hq_new(request):
+    if not authed(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    form = await request.form()
+    if form.get("csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Reload the page."}, status_code=403)
+    opts = {"style": "longform", "topic": str(form.get("topic", "")).strip()[:200], "niche": str(form.get("niche", "")).strip()[:120],
+            "minutes": max(3, min(12, parse_int(form.get("minutes")) or 8)), "lang": str(form.get("lang", "English"))[:30],
+            "voice": str(form.get("voice", ""))[:60], "notes": str(form.get("notes", ""))[:2000],
+            "aspect": "9:16" if form.get("aspect") == "9:16" else "16:9"}
+    try:
+        jid = await run(autoclipper.create_job, HQ_USER, next(iter(sorted(OWNER_IDS)), 0), "script", "", "", opts)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": f"Clip database not reachable ({type(e).__name__}). Add one on Databases."})
+    started, why = await run(autoclipper.start_worker, jid)
+    if not started:
+        await run(autoclipper.set_status, jid, status="failed", message="The render server didn't start: " + why)
+        return JSONResponse({"ok": False, "message": "The render server didn't start (" + why + ")."})
+    return JSONResponse({"ok": True, "job": jid})
+
+
+async def hq_approve(request):
+    if not authed(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    form = await request.form()
+    if form.get("csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False}, status_code=403)
+    jid = str(form.get("job", ""))[:20]
+    await run(db.set_setting, f"hq_ok:{jid}", "1" if form.get("ok") == "1" else "")
+    return JSONResponse({"ok": True})
+
+
+async def hq_file(request):
+    if not authed(request):
+        return redirect("/login")
+    jid = request.path_params["jid"]
+    j = await run(autoclipper.get, jid)
+    if not j or j.username != HQ_USER or j.status != "done":
+        return Response("Not found", status_code=404)
+    data = await run(autoclipper.clip_file, jid, "skill_video.mp4")
+    if not data:
+        return HTMLResponse("This video expired (kept 7 days) or isn't ready.", status_code=404)
+    dl = "attachment" if request.query_params.get("dl") else "inline"
+    return Response(data, media_type="video/mp4", headers={"Content-Disposition": f'{dl}; filename="hq-{jid}.mp4"'})
+
+
 def _mask_url(u: str) -> str:
     """postgresql://user:secret@host/db -> postgresql://user:••••@host/db (safe to show)."""
     return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1••••@", u or "")[:120]
@@ -7131,7 +7245,7 @@ def _job_kind(j) -> str:
         st = json.loads(j.options or "{}").get("style", "normal")
     except ValueError:
         st = "normal"
-    return "skill" if st == "skillvideo" else ("edit" if st != "normal" else "clip")
+    return "skill" if st == "skillvideo" else ("long" if st == "longform" else ("edit" if st != "normal" else "clip"))
 
 
 async def member_autoclip_feed(request):
@@ -7753,6 +7867,11 @@ app = Starlette(
         Route("/databases/import", databases_import, methods=["POST"]),
         Route("/databases/import/status", databases_import_status),
         Route("/clipper-admin", clipper_admin_page),
+        Route("/hq", hq_page),
+        Route("/hq/state", hq_state),
+        Route("/hq/new", hq_new, methods=["POST"]),
+        Route("/hq/approve", hq_approve, methods=["POST"]),
+        Route("/hq/video/{jid}", hq_file),
         Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),
         Route("/bot/status.png", bot_status_png),

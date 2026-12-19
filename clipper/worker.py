@@ -356,6 +356,8 @@ def styles_reel_ass():
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
+    if opts.get("style") == "longform":
+        return longform(job, opts)
     if opts.get("style") == "skillvideo":
         import skillvideo
         import animskills
@@ -428,6 +430,60 @@ def run(job):
         done.append(c)
     update(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
            source_seconds=int(total), language=lang)
+
+
+LONG_2D = ["kurzgesagt", "minimalistic-graphics", "dan-koe", "graph"]
+
+
+def longform(job, opts):
+    """HQ agents: research -> script -> voice -> animate -> title/description. Owner approves before upload."""
+    import animskills
+    lang = opts.get("lang") or "English"
+    minutes = max(3, min(12, int(opts.get("minutes") or 8)))
+    topic = (opts.get("topic") or "").strip()
+    niche = (opts.get("niche") or "").strip()
+    if not topic:
+        update(job, status="research", progress=4, message="Rina is looking for a topic people want to watch…")
+        out = ask_gemini(f"""You find long-form YouTube/Facebook video topics that get views.
+Niche: {niche or 'self-improvement, money, motivation, facts'}. Language of the video: {lang}.
+Suggest ONE evergreen topic with a strong curiosity hook that works as a {minutes}-minute faceless explainer.
+Return ONLY JSON: {{"topic": "...", "why": "one sentence"}}""")
+        topic = str(out.get("topic") or "How small habits change your life")[:200]
+    update(job, status="script", progress=10, message=f"Marco is writing the script: {topic[:80]}")
+    words = minutes * 150
+    sc = ask_gemini(f"""Write the narration for a {minutes}-minute faceless explainer video (about {words} words) in {lang}.
+Topic: {topic}
+{('Notes from the owner: ' + opts.get('notes', '')[:2000]) if opts.get('notes') else ''}
+Rules: a strong hook in the first 10 seconds, short spoken sentences, concrete examples and numbers only if true,
+an open loop that keeps people watching, a clear ending with a call to subscribe/follow. No stage directions, no
+headings, no emojis: only the words the narrator says.
+Return ONLY JSON: {{"title": "YouTube title under 70 characters", "description": "3-4 sentence description",
+"hashtags": ["#..."], "script": "the full narration"}}""")
+    script = str(sc.get("script") or "").strip()
+    if len(script.split()) < words * 0.4:
+        raise RuntimeError("The script came out too short. Try again.")
+    update(job, status="voice", progress=18, message="Voxy is recording the voice-over…")
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], check=True)
+    voice = opts.get("voice") or ("fil-PH-AngeloNeural" if lang.lower().startswith(("fil", "tag")) else "en-US-AndrewNeural")
+    with open("script.txt", "w", encoding="utf-8") as f:
+        f.write(script)
+    subprocess.run(["edge-tts", "--voice", voice, "--rate", "+4%", "-f", "script.txt", "--write-media", "vo.mp3"],
+                   check=True, timeout=1200)
+    src = os.path.abspath("vo.mp3")
+    total = duration(src)
+    update(job, status="transcribing", progress=24, message=f"Voxy is timing the words ({int(total // 60)} min voice)…")
+    segs, lang_code = transcribe(src, "auto")
+    os.makedirs(OUT, exist_ok=True)
+    o = dict(opts, anim="mix", allowed=LONG_2D, aspect=opts.get("aspect") or "16:9", captions=True,
+             topic=topic, fps=30)
+    done = animskills.build(job, src, o, segs, total, ask_gemini, ask_text, update, os.path.abspath(OUT), styles_reel_ass())
+    for d in done:
+        d["title"] = str(sc.get("title") or topic)[:100]
+        d["description"] = str(sc.get("description") or "")[:1000]
+        d["hashtags"] = [h for h in sc.get("hashtags", []) if isinstance(h, str)][:10]
+        d["script"] = script[:20000]
+    update(job, status="uploading", progress=97, message="Edi is saving the video…", clips=done,
+           source_seconds=int(total), language=lang_code)
 
 
 def main():
