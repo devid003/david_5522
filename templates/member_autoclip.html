@@ -378,7 +378,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         if(!done){ var pg=failed?100:Math.max(3,j.progress);
           if(failed) h+='<div class="vbar" style="display:block"><i style="width:100%;background:#ef4b5f"></i></div>';
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
-          h+='<div class="s" style="margin-top:6px">'+esc(j.message)+'</div>'; }
+          h+='<div class="s" style="margin-top:6px">'+esc(j.message)+(failed?'':' <b class="eta" data-id="'+j.id+'"></b>')+'</div>';
+          if(!failed) etaNote(j); }
         if(done){ h+='<div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
           return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div>'; }
         return h+'</div>'; }).join('');
@@ -400,6 +401,19 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   }
   try{ var f0=JSON.parse(localStorage.getItem('ac_feed_{{ mode }}')||'null'); if(f0) drawFeed(f0); }catch(e){}
   feed(); setInterval(feed,5000);
+
+  // Time left: measured from how fast this job's progress actually moves, counted down every second.
+  var ETA={};
+  function etaNote(j){ var now=Date.now(), e=ETA[j.id];
+    var t0=Date.parse((j.created||'').replace(' ','T')+'Z')||now;
+    if(!e){ e=ETA[j.id]={p:j.progress,at:now,rate:0,left:null}; }
+    if(j.progress>e.p){ var r=(j.progress-e.p)/((now-e.at)/1000); e.rate=e.rate?e.rate*0.6+r*0.4:r; e.p=j.progress; e.at=now; }
+    var p=Math.max(1,j.progress), avg=p/Math.max(1,(now-t0)/1000);      // % per second since start
+    var rate=e.rate?(e.rate*0.5+avg*0.5):avg;
+    e.left=Math.max(5,Math.round((100-p)/Math.max(rate,0.0005))); e.set=now; }
+  function fmt(s){ var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60; return (h?h+'h ':'')+(h||m?m+'m ':'')+x+'s'; }
+  setInterval(function(){ document.querySelectorAll('.eta').forEach(function(b){ var e=ETA[b.dataset.id]; if(!e||e.left==null)return;
+    var s=Math.max(1,e.left-Math.round((Date.now()-e.set)/1000)); b.textContent='· ⏱ about '+fmt(s)+' left'; }); },1000);
   // remember the settings and notes
   var KEEP=['style','versions','count','len','lang','crop','reframe','caps','cpreset','cstyle','notes'];
   try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
