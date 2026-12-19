@@ -68,6 +68,9 @@ def gh_repo() -> str:
 
 
 def secret() -> str:
+    env = os.getenv("CLIPPER_SECRET", "").strip()
+    if env:                      # Render env wins: survives a database change, matches GitHub's secret
+        return env
     s = db.get_setting("clip_secret", "")
     if len(s) < 32:
         s = secrets.token_urlsafe(32)
