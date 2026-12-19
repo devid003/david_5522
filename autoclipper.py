@@ -231,13 +231,15 @@ def recent(limit=40):
 def as_dict(j) -> dict:
     stuck = j.status not in ("done", "failed") and j.updated_at and \
         (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(j.updated_at, "%Y-%m-%d %H:%M:%S")
-         .replace(tzinfo=dt.timezone.utc)).total_seconds() > (1200 if j.status == "queued" else 3600)
+         .replace(tzinfo=dt.timezone.utc)).total_seconds() > (300 if j.status == "queued" else 3600)
     try:
         clips = json.loads(j.clips or "[]")
     except ValueError:
         clips = []
     return {"id": j.id, "status": "failed" if stuck else j.status, "progress": j.progress or 0,
-            "message": "The clip server didn't answer. Try again." if stuck else (j.message or ""),
+            "message": ("The clip server never started or couldn't log in to the website. Owner: check that CLIPPER_SECRET in "
+                        "GitHub matches the one on Auto clipper settings." if j.status == "queued" else
+                        "The clip server didn't answer. Try again.") if stuck else (j.message or ""),
             "clips": clips, "source": j.filename or j.source_url, "created": j.created_at,
             "seconds": j.source_seconds or 0}
 

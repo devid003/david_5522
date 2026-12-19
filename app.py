@@ -7033,6 +7033,7 @@ async def member_autoclip_start(request):
                     skill_txt = "\n\n".join(z.read(n).decode("utf-8", "replace") for n in names[:5])[:20000] or skill_txt
             except Exception:  # noqa: BLE001  (a plain .md / .txt file)
                 skill_txt = raw.decode("utf-8", "replace")[:20000] or skill_txt
+        opts["max_seconds"] = min(90, max(15, parse_int(form.get("max_seconds")) or 90))
         anim = str(form.get("anim", "ai"))
         opts["anim"] = anim if anim in ("ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
@@ -7051,7 +7052,7 @@ async def member_autoclip_start(request):
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
     if opts.get("style") == "skillvideo" and not has_file and opts.get("voice") != "kokoro":
-        return JSONResponse({"ok": False, "message": "Upload your voice-over (max 2 minutes)."})
+        return JSONResponse({"ok": False, "message": "Upload your voice-over (max 1:30)."})
     if opts.get("voice") == "kokoro":
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):

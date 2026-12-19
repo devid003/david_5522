@@ -368,8 +368,13 @@ def run(job):
             update(job, status="downloading", progress=5, message="Getting your voice-over…")
             src = download(job, kind, url)
         total = duration(src)
-        if total > skillvideo.MAX_SECONDS + 1:
-            raise RuntimeError("The voice-over is longer than 2 minutes. Use a shorter one.")
+        cap = max(15, min(skillvideo.MAX_SECONDS, int(opts.get("max_seconds") or skillvideo.MAX_SECONDS)))
+        if total > cap + 0.5:      # trim to the chosen length with a short fade out
+            cut_to = os.path.abspath("vo_cut.wav")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-t", str(cap), "-af", f"afade=t=out:st={cap - 1.2}:d=1.2",
+                            cut_to], check=True)
+            src, total = cut_to, float(cap)
+            update(job, status="transcribing", progress=12, message=f"Voice-over trimmed to {cap // 60}:{cap % 60:02d}…")
         update(job, status="transcribing", progress=15, message="Listening to your voice-over…")
         segs, lang = transcribe(src, opts.get("lang", "auto"))
         update(job, status="picking", progress=30, message="Planning the scenes from your skill…")

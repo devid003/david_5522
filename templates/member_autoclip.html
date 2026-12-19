@@ -89,7 +89,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <h1>Whop clips and meme edits, done for you</h1>
   {% else %}<div class="eyebrow">Auto clip</div>
   <h1>Long video in, viral clips out</h1>{% endif %}
-  {% if mode == 'skill' %}<p class="lead">Add your .skill (or write the style), the topic and references, and upload your voice-over (max 2 minutes). The AI plans the scenes, draws a picture for each one in your skill's style, animates them to your voice and adds captions. 1080p at 30 or 60 fps. You get a Discord DM when it's ready.</p>
+  {% if mode == 'skill' %}<p class="lead">Add your .skill (or write the style), the topic and references, and upload your voice-over (max 1:30). The AI plans the scenes, draws a picture for each one in your skill's style, animates them to your voice and adds captions. 1080p at 30 or 60 fps. You get a Discord DM when it's ready.</p>
   {% elif mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
   {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
   {% if ready %}<p class="s" style="margin-top:-6px">You can start {{ left }} more today.</p>{% endif %}
@@ -135,10 +135,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea>
     <label class="s" style="font-weight:700;display:block;margin-top:12px">2. Topic and references</label>
     <textarea id="topic" class="inp" rows="3" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
-    <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Voice (max 2 minutes)</label>
+    <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Voice (max 1:30)</label>
     <div class="tabs2" id="vtabs"><button type="button" class="t2 on" data-v="upload">📁 Upload my voice-over</button><button type="button" class="t2" data-v="site">🗣️ Website AI voice</button><button type="button" class="t2" data-v="kokoro">🤖 Free AI voice (English)</button></div>
     <div id="v-script" hidden>
-      <textarea id="script" class="inp" rows="5" maxlength="2500" placeholder="Write what the voice will say (about 250 words max for 2 minutes)."></textarea>
+      <textarea id="script" class="inp" rows="5" maxlength="2500" placeholder="Write what the voice will say (about 190 words max for 1:30)."></textarea>
       <select id="vsite" class="inp" style="margin-top:6px"><option value="fil-PH-BlessicaNeural">Blessica (Filipino, female)</option><option value="fil-PH-AngeloNeural">Angelo (Filipino, male)</option><option value="en-US-AndrewNeural">Andrew (English, male)</option><option value="en-US-GuyNeural">Guy (English, male)</option><option value="en-US-JennyNeural">Jenny (English, female)</option><option value="en-US-AriaNeural">Aria (English, female)</option></select>
       <select id="kvoice" class="inp" style="margin-top:6px" hidden><option value="am_michael">Michael (male)</option><option value="af_heart">Heart (female)</option><option value="am_adam">Adam (male)</option><option value="af_bella">Bella (female)</option><option value="bm_george">George (British male)</option><option value="bf_emma">Emma (British female)</option></select>
       <div class="s" id="vnote" style="margin-top:6px"></div>
@@ -148,7 +148,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div id="m-file">
       <div class="vdrop" id="drop" role="button" tabindex="0" onclick="document.getElementById('vid').click()">
         <div style="font-size:30px">🎬</div><div style="font-weight:700;margin-top:6px" id="dropText">{{ 'Tap to choose your voice-over' if mode == 'skill' else 'Tap to choose a video' }}</div>
-        <div class="s">{{ 'MP3, WAV, M4A (or a video) · max 2 minutes' if mode == 'skill' else 'MP4, MOV or WEBM · up to 1 GB · up to 3 hours' }}</div>
+        <div class="s">{{ 'MP3, WAV, M4A (or a video) · max 1:30 (longer is cut to the length you pick)' if mode == 'skill' else 'MP4, MOV or WEBM · up to 1 GB · up to 3 hours' }}</div>
       </div>
       <input type="file" id="vid" accept="{{ 'audio/*,video/*' if mode == 'skill' else 'video/*' }}" hidden>
     </div>
@@ -158,6 +158,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     {% if mode == 'skill' %}
     <div class="opts">
       <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
+      <label>Length<select id="maxs"><option value="30">0:30</option><option value="45">0:45</option><option value="60" selected>1:00</option><option value="75">1:15</option><option value="90">1:30 (max)</option></select></label>
       <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
@@ -247,7 +248,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     var link=document.getElementById('link').value.trim();
     {% if mode == 'skill' %}if(VOICE==='site'&&!file){ makeSiteVoice(); return; }{% endif %}
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
-    {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Keep it under 2 minutes.'; return; }
+    {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
     if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
     if(document.getElementById('anim').value==='ai'&&!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
@@ -263,7 +264,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     {% if mode == 'skill' %}var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf);
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
-    fd.append('fps',document.getElementById('fps').value); fd.append('aspect',document.getElementById('aspect').value);
+    fd.append('fps',document.getElementById('fps').value); fd.append('max_seconds',document.getElementById('maxs').value); fd.append('aspect',document.getElementById('aspect').value);
     fd.append('anim',document.getElementById('anim').value); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
     if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }{% endif %}
     go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
