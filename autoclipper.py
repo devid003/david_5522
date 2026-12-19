@@ -242,7 +242,9 @@ def read_log(jid, j=None) -> list:
         p = ln.split("|", 2)
         if len(p) == 3 and p[0].isdigit():
             lines.append([int(p[0]), p[1], _IPRE.sub("[hidden]", p[2])])
-    lines.sort(key=lambda x: x[0])
+    lines.sort(key=lambda x: (x[2].startswith("==> RESULT"), x[0]))   # the RESULT line is always last
+    if any(x[2].startswith("==> RESULT") for x in lines):              # the RESULT already says it
+        lines = [x for x in lines if x[2].startswith("==> RESULT") or x[1] not in ("DONE",)]
     out = []
     for x in lines:
         if not out or out[-1][1:] != x[1:]:
@@ -333,7 +335,9 @@ def as_dict(j) -> dict:
     return {"id": j.id, "status": "failed" if stuck else j.status, "progress": j.progress or 0,
             "message": ("The clip server never started or couldn't log in to the website. Owner: check that CLIPPER_SECRET in "
                         "GitHub matches the one on Auto clipper settings." if j.status == "queued" else
-                        "The clip server didn't answer. Try again.") if stuck else (j.message or ""),
+                        "The clip server didn't answer. Try again.") if stuck else
+                       ("Your video is ready." if j.status == "done" and '"skillvideo"' in (j.options or "")
+                        else (j.message or "")),
             "clips": clips, "source": _label(j), "created": j.created_at,
             "seconds": j.source_seconds or 0}
 

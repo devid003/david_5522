@@ -7318,7 +7318,8 @@ async def member_autoclip_log(request):
     lines = await run(autoclipper.read_log, jid, j)
     # Older clip servers don't write a log: record what the job says now, so the log still fills up.
     now_txt = (d["message"] or d["status"]) + (f" [{d['progress']}%]" if d["status"] not in ("done", "failed") else "")
-    if d["message"] and (not lines or lines[-1][2] != now_txt) and not any(x[2] == now_txt for x in lines[-5:]):
+    finished = any(x[2].startswith("==> RESULT") for x in lines)
+    if d["message"] and not finished and (not lines or lines[-1][2] != now_txt) and not any(x[2] == now_txt for x in lines[-5:]):
         lvl = "ERROR" if d["status"] == "failed" else ("DONE" if d["status"] == "done" else "INFO")
         await run(autoclipper.log_line, jid, now_txt, lvl)
         lines = await run(autoclipper.read_log, jid, j)
