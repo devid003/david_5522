@@ -297,6 +297,7 @@ def decide(username: str, status: str, note: str = "") -> object:
         row.status = status
         if status == "rejected":
             db.set_setting(f"gw_num:{username}", "")      # rejected people keep no member ID
+            compact_numbers()
         row.note = (note or "")[:300]
         row.decided_at = db.utcnow() if status != "pending" else None
         s.flush()
@@ -796,6 +797,7 @@ def add_ban(uid: int, username: str, name: str, reason: str) -> int:
         bid = b.id
     if username:
         db.set_setting(f"gw_num:{username}", "")          # banned people keep no member ID
+        compact_numbers()
     return bid
 
 
@@ -961,12 +963,32 @@ def member_number(username: str) -> int:
     v = db.get_setting(f"gw_num:{username}", "")
     if v.isdigit():
         return int(v)
-    if is_banned(0, username) or (status_for(username, 0) == "rejected"):
+    if is_banned(0, username) or (status_for(username, 0) != "approved"):
         return 0                                          # never give an ID to rejected/banned people
     nxt = int(db.get_setting("gw_num_next", "1") or 1)
     db.set_setting("gw_num_next", str(nxt + 1))
     db.set_setting(f"gw_num:{username}", str(nxt))
     return nxt
+
+
+def compact_numbers() -> None:
+    """Close the gaps left by rejected/banned people: ID007 becomes ID006 when ID006 was taken away.
+    Order stays the same; the lowest number in use stays where it is."""
+    rows = []
+    for u in db.list_web_users(100000):
+        v = db.get_setting(f"gw_num:{u.username}", "")
+        if v.isdigit():
+            rows.append((int(v), u.username))
+    rows.sort()
+    if not rows:
+        db.set_setting("gw_num_next", "1")
+        return
+    n = rows[0][0]
+    for old, name in rows:
+        if old != n:
+            db.set_setting(f"gw_num:{name}", str(n))
+        n += 1
+    db.set_setting("gw_num_next", str(n))
 
 
 def nick_for(username: str, discord_name: str) -> str:
@@ -1003,6 +1025,6 @@ def nicks_map() -> dict:
     """Discord ID -> server name, for every linked member (the bot applies them on its sync)."""
     out = {}
     for r in list_requests(None, 100000):
-        if r.discord_user_id and r.status != "rejected":
+        if r.discord_user_id and r.status == "approved":
             out[str(r.discord_user_id)] = nick_for(r.username, r.discord_name)
     return out

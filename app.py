@@ -1287,12 +1287,14 @@ def _overview_members() -> list:
         pass
     out = []
     dban = {b.username for b in gateway.list_device_bans() if getattr(b, "username", "")}
+    fixed = False
     for u in db.list_web_users(100000):
         r = reqs.get(u.username)
         uid0 = int((r.discord_user_id if r else 0) or u.discord_user_id or 0)
         bad = (r is not None and r.status == "rejected") or u.username in dban or gateway.is_banned(uid0, u.username)
         if bad and db.get_setting(f"gw_num:{u.username}", ""):
             db.set_setting(f"gw_num:{u.username}", "")    # rejected/banned keep no member ID
+            fixed = True
         sd = sign.get(u.username)
         dv = devs.get(u.username) or {}
         out.append({"username": u.username, "discord": (r.discord_name if r else "") or (u.discord_name or ""),
@@ -1304,6 +1306,10 @@ def _overview_members() -> list:
                     "device": (sd.device if sd else "") or dv.get("label", "") or "",
                     "created": u.created_at.strftime("%Y-%m-%d") if getattr(u, "created_at", None) else "",
                     "active": bool(getattr(u, "active", True))})
+    gateway.compact_numbers()                          # no gaps: IDs stay 1, 2, 3 ... in order
+    for x in out:
+        if not x["bad"]:
+            x["num"] = db.get_setting(f"gw_num:{x['username']}", "")
     out.sort(key=lambda x: x["created"], reverse=True)
     return out
 
