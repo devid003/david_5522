@@ -7121,195 +7121,6 @@ async def member_autoclip_clip(request):
                                                             "Cache-Control": "private, max-age=3600"})
 
 
-# ======================================================================= HQ (pixel office of AI agents)
-HQ_USER = "__hq__"
-HQ_KEY = os.getenv("HQ_KEY", "").strip()
-
-
-def _hq_ok(request) -> bool:
-    """The owner's separate HQ website calls these endpoints with the shared HQ_KEY (or an admin session)."""
-    k = request.headers.get("x-hq-key", "")
-    return (bool(HQ_KEY) and len(k) == len(HQ_KEY) and secrets.compare_digest(k, HQ_KEY)) or authed(request)
-HQ_STAGE = {  # job status -> (agent working, bubble)
-    "queued": ("edi", "Starting the render server…"), "downloading": ("edi", "Starting…"),
-    "research": ("rina", "Finding a topic…"), "script": ("marco", "Writing the script…"),
-    "voice": ("voxy", "Recording the voice…"), "transcribing": ("voxy", "Timing the words…"),
-    "picking": ("edi", "Planning scenes…"), "cutting": ("edi", "Animating…"), "uploading": ("edi", "Saving the video…"),
-}
-
-
-def _hq_jobs() -> list:
-    out = []
-    for j in autoclipper.recent(60):
-        if _job_kind(j) != "long":
-            continue
-        d = autoclipper.as_dict(j)
-        try:
-            o = json.loads(j.options or "{}")
-        except ValueError:
-            o = {}
-        c = (d["clips"] or [{}])[0] if d["clips"] else {}
-        d.update(topic=o.get("topic") or c.get("title") or "(Rina picks a topic)", minutes=o.get("minutes", 8),
-                 title=c.get("title", ""), description=c.get("description", ""), hashtags=c.get("hashtags", []),
-                 file=c.get("file", ""), approved=db.get_setting(f"hq_ok:{j.id}", "") or "")
-        out.append(d)
-    return out
-
-
-async def hq_page(request):
-    if not authed(request):
-        return redirect("/login")
-    if os.getenv("HQ_URL"):
-        return RedirectResponse(os.getenv("HQ_URL"), status_code=303)
-    return templates.TemplateResponse(request=request, name="hq.html", context={"csrf": csrf_token(request),
-                                                                         "niche": await run(db.get_setting, "hq_niche", "")})
-
-
-async def hq_state(request):
-    if not _hq_ok(request):
-        return JSONResponse({"ok": False}, status_code=401)
-    jobs = await run(_hq_jobs)
-    pending = len(await run(gateway.list_requests, "pending", 200))
-    members_running = 0
-    try:
-        members_running = len([j for j in await run(autoclipper.recent, 40)
-                               if _job_kind(j) != "long" and j.status not in ("done", "failed")])
-    except Exception:  # noqa: BLE001
-        pass
-    agents = {k: {"state": "idle", "say": ""} for k in ("rina", "marco", "voxy", "edi", "uppy", "gatekeeper", "botty", "wendy")}
-    for d in jobs:
-        if d["status"] in HQ_STAGE:
-            who, say = HQ_STAGE[d["status"]]
-            agents[who] = {"state": "working", "say": (d["message"] or say)[:60]}
-        elif d["status"] == "done" and not d["approved"]:
-            agents["uppy"] = {"state": "waiting", "say": "Video ready, needs your OK"}
-        elif d["status"] == "failed" and agents["edi"]["state"] == "idle":
-            agents["edi"] = {"state": "error", "say": "A job failed"}
-    if members_running and agents["edi"]["state"] == "idle":
-        agents["edi"] = {"state": "working", "say": f"Rendering {members_running} member clip{'s' if members_running > 1 else ''}"}
-    if pending:
-        agents["gatekeeper"] = {"state": "waiting", "say": f"{pending} waiting for approval"}
-    agents["botty"] = ({"state": "working", "say": f"Discord online · {BOT_STATUS.get('ms') or '?'} ms"} if BOT_STATUS.get("online")
-                       else {"state": "error", "say": "Discord bot offline"})
-    day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    stats = {"made_today": len([d for d in jobs if (d["created"] or "").startswith(day)]),
-             "ready": len([d for d in jobs if d["status"] == "done" and not d["approved"]]),
-             "approved": len([d for d in jobs if d["approved"]]), "pending": pending,
-             "running": len([d for d in jobs if d["status"] not in ("done", "failed")])}
-    return JSONResponse({"ok": True, "agents": agents, "jobs": jobs[:12], "stats": stats})
-
-
-async def hq_new(request):
-    if not _hq_ok(request):
-        return JSONResponse({"ok": False}, status_code=401)
-    form = await request.form()
-    if not request.headers.get("x-hq-key") and form.get("csrf") != request.session.get("csrf"):
-        return JSONResponse({"ok": False, "message": "Reload the page."}, status_code=403)
-    opts = {"style": "longform", "topic": str(form.get("topic", "")).strip()[:200], "niche": str(form.get("niche", "")).strip()[:120],
-            "minutes": max(3, min(12, parse_int(form.get("minutes")) or 8)), "lang": str(form.get("lang", "English"))[:30],
-            "voice": str(form.get("voice", ""))[:60], "notes": str(form.get("notes", ""))[:2000],
-            "aspect": "9:16" if form.get("aspect") == "9:16" else "16:9"}
-    if opts["niche"]:
-        await run(db.set_setting, "hq_niche", opts["niche"])
-    try:
-        jid = await run(autoclipper.create_job, HQ_USER, next(iter(sorted(OWNER_IDS)), 0), "script", "", "", opts)
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"ok": False, "message": f"Clip database not reachable ({type(e).__name__}). Add one on Databases."})
-    started, why = await run(autoclipper.start_worker, jid)
-    if not started:
-        await run(autoclipper.set_status, jid, status="failed", message="The render server didn't start: " + why)
-        return JSONResponse({"ok": False, "message": "The render server didn't start (" + why + ")."})
-    return JSONResponse({"ok": True, "job": jid})
-
-
-HQ_PEOPLE = {
-    "rina": ("Rina", "trend researcher: finds topics and angles that get views in the owner's niche, studies what top channels post"),
-    "marco": ("Marco", "scriptwriter: writes hooks, long-form scripts, titles and outlines"),
-    "voxy": ("Voxy", "voice producer: picks voices, pacing and pronunciation for narration"),
-    "edi": ("Edi", "video editor: animation styles, scenes, captions, thumbnails ideas, rendering"),
-    "uppy": ("Uppy", "publishing manager: titles, descriptions, hashtags, posting times, and the daily channel warm-up plan"),
-    "gatekeeper": ("Gate", "gatekeeper of the Discord server: approvals, bans, kicks, slot keys"),
-    "botty": ("Botty", "the Discord bot: server status, logs, DMs"),
-    "wendy": ("Wendy", "channel warm-up coach: gives a day-by-day plan for warming up a new YouTube/Facebook account in the owner's niche, done BY HAND by the owner (search niche keywords, watch full videos of top niche channels, like/subscribe/comment genuinely, set up profile, post schedule)"),
-}
-
-
-async def hq_chat(request):
-    """Talk to an agent. They answer in character, knowing what the HQ is doing right now."""
-    if not _hq_ok(request):
-        return JSONResponse({"ok": False}, status_code=401)
-    try:
-        data = await request.json()
-    except Exception:  # noqa: BLE001
-        data = {}
-    if not request.headers.get("x-hq-key") and data.get("csrf") != request.session.get("csrf"):
-        return JSONResponse({"ok": False, "reply": "Reload the page."}, status_code=403)
-    who = str(data.get("agent", "rina"))
-    name, role = HQ_PEOPLE.get(who, HQ_PEOPLE["rina"])
-    msg = str(data.get("message", "")).strip()[:2000]
-    if not msg:
-        return JSONResponse({"ok": False, "reply": "Type a message."})
-    hist = [h for h in (data.get("history") or [])[-12:] if isinstance(h, dict)]
-    jobs = await run(_hq_jobs)
-    pending = len(await run(gateway.list_requests, "pending", 200))
-    niche = await run(db.get_setting, "hq_niche", "")
-    ctx = "\n".join(f"- {j['title'] or j['topic']}: {j['status']} {j['progress']}% {j['message'][:80]}" for j in jobs[:8]) or "- none yet"
-    convo = "\n".join(("Owner: " if h.get("me") else f"{name}: ") + str(h.get("t", ""))[:800] for h in hist)
-    prompt = f"""You are {name}, an AI teammate in David_5522's HQ (a pixel office of AI agents that make long-form
-faceless videos for YouTube and Facebook and run his Discord community). Your job: {role}.
-Talk like a friendly, sharp coworker: short, practical, concrete. Reply in the language the owner writes in
-(Tagalog/Taglish if he writes that way). No markdown headings. Max ~150 words unless he asks for a full script or list.
-Owner's niche: {niche or 'not set yet: ask him'}.
-Right now in HQ: {pending} people waiting for Discord approval; Discord bot {'online' if BOT_STATUS.get('online') else 'offline'}.
-Videos:
-{ctx}
-Rules: never claim you did something you can't do (you can't post, like, comment or watch on YouTube/Facebook for
-him; you plan and advise, the team makes videos when he presses Send to the team). Channel warm-up means HE uses the
-account by hand: you can give him a daily plan (what to search, which kind of channels to watch and follow, how long),
-never a bot or fake engagement.
-{('Conversation so far:' + chr(10) + convo) if convo else ''}
-Owner: {msg}
-{name}:"""
-    try:
-        import prompt_creator
-        res = await run(prompt_creator.gemini_generate, "gemini-3.8-flash",
-                        {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                         "generationConfig": {"temperature": 0.8, "maxOutputTokens": 2000}}, 90)
-        reply = "".join(p.get("text", "") for p in res["candidates"][0]["content"]["parts"] if not p.get("thought")).strip()
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"ok": False, "reply": f"({name} can't answer right now: {type(e).__name__}. Check the Gemini key.)"})
-    if re.search(r"(?i)\bniche\b", msg) and len(msg) < 200 and who in ("rina", "uppy"):
-        m = re.search(r"(?i)niche(?: ko| is|:)?\s*(?:ay|is)?\s*(.+)$", msg)
-        if m and len(m.group(1)) < 80:
-            await run(db.set_setting, "hq_niche", m.group(1).strip(" .!"))
-    return JSONResponse({"ok": True, "reply": reply[:4000]})
-
-
-async def hq_approve(request):
-    if not _hq_ok(request):
-        return JSONResponse({"ok": False}, status_code=401)
-    form = await request.form()
-    if not request.headers.get("x-hq-key") and form.get("csrf") != request.session.get("csrf"):
-        return JSONResponse({"ok": False}, status_code=403)
-    jid = str(form.get("job", ""))[:20]
-    await run(db.set_setting, f"hq_ok:{jid}", "1" if form.get("ok") == "1" else "")
-    return JSONResponse({"ok": True})
-
-
-async def hq_file(request):
-    if not _hq_ok(request):
-        return redirect("/login")
-    jid = request.path_params["jid"]
-    j = await run(autoclipper.get, jid)
-    if not j or j.username != HQ_USER or j.status != "done":
-        return Response("Not found", status_code=404)
-    data = await run(autoclipper.clip_file, jid, "skill_video.mp4")
-    if not data:
-        return HTMLResponse("This video expired (kept 7 days) or isn't ready.", status_code=404)
-    dl = "attachment" if request.query_params.get("dl") else "inline"
-    return Response(data, media_type="video/mp4", headers={"Content-Disposition": f'{dl}; filename="hq-{jid}.mp4"'})
-
-
 def _mask_url(u: str) -> str:
     """postgresql://user:secret@host/db -> postgresql://user:••••@host/db (safe to show)."""
     return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1••••@", u or "")[:120]
@@ -7320,7 +7131,7 @@ def _job_kind(j) -> str:
         st = json.loads(j.options or "{}").get("style", "normal")
     except ValueError:
         st = "normal"
-    return "skill" if st == "skillvideo" else ("long" if st == "longform" else ("edit" if st != "normal" else "clip"))
+    return "skill" if st == "skillvideo" else ("edit" if st != "normal" else "clip")
 
 
 async def member_autoclip_feed(request):
@@ -7942,12 +7753,6 @@ app = Starlette(
         Route("/databases/import", databases_import, methods=["POST"]),
         Route("/databases/import/status", databases_import_status),
         Route("/clipper-admin", clipper_admin_page),
-        Route("/hq", hq_page),
-        Route("/hq/state", hq_state),
-        Route("/hq/new", hq_new, methods=["POST"]),
-        Route("/hq/approve", hq_approve, methods=["POST"]),
-        Route("/hq/chat", hq_chat, methods=["POST"]),
-        Route("/hq/video/{jid}", hq_file),
         Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),
         Route("/bot/status.png", bot_status_png),
