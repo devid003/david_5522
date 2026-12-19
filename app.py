@@ -7314,8 +7314,14 @@ async def member_autoclip_log(request):
     j = await run(autoclipper.get, jid)
     if j is None or j.username != request.session.get("member", ""):
         return JSONResponse({"lines": []}, status_code=404)
-    lines = await run(autoclipper.read_log, jid, j)
     d = autoclipper.as_dict(j)
+    lines = await run(autoclipper.read_log, jid, j)
+    # Older clip servers don't write a log: record what the job says now, so the log still fills up.
+    now_txt = (d["message"] or d["status"]) + (f" [{d['progress']}%]" if d["status"] not in ("done", "failed") else "")
+    if d["message"] and (not lines or lines[-1][2] != now_txt) and not any(x[2] == now_txt for x in lines[-5:]):
+        lvl = "ERROR" if d["status"] == "failed" else ("DONE" if d["status"] == "done" else "INFO")
+        await run(autoclipper.log_line, jid, now_txt, lvl)
+        lines = await run(autoclipper.read_log, jid, j)
     return JSONResponse({"lines": [[dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M:%S %p"), lv, tx] for t, lv, tx in lines],
                          "status": d["status"], "progress": d["progress"], "source": d["source"]},
                         headers={"Cache-Control": "no-store"})
