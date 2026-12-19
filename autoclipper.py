@@ -259,7 +259,7 @@ def recent(limit=40):
 def as_dict(j) -> dict:
     stuck = j.status not in ("done", "failed") and j.updated_at and \
         (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(j.updated_at, "%Y-%m-%d %H:%M:%S")
-         .replace(tzinfo=dt.timezone.utc)).total_seconds() > (300 if j.status == "queued" else 1500)
+         .replace(tzinfo=dt.timezone.utc)).total_seconds() > (300 if j.status == "queued" else 2700)
     try:
         clips = json.loads(j.clips or "[]")
     except ValueError:
