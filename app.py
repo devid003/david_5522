@@ -80,6 +80,16 @@ except Exception:
 
 run = asyncio.to_thread
 
+# Slow outside calls (AI chat, image/video/prompt AI) get their own threads, so many people using AI
+# at once never block the quick page/database work everyone else is waiting on.
+import concurrent.futures as _cf
+import functools as _ft
+_SLOW = _cf.ThreadPoolExecutor(max_workers=24, thread_name_prefix="slow")
+
+
+async def run_slow(fn, *a, **k):
+    return await asyncio.get_running_loop().run_in_executor(_SLOW, _ft.partial(fn, *a, **k))
+
 
 _DB_DOWN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Be right back</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#eef0fb;font:15px/1.6 system-ui,sans-serif">
@@ -4386,7 +4396,7 @@ async def prompt_creator_create(request):
     acct = await run(db.get_web_user, user)
     is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     # The upload stays in a temporary file on disk; it is read in pieces, never all at once.
-    res = await run(prompt_creator.create, user, up.file, up.content_type or "", up.filename or "",
+    res = await run_slow(prompt_creator.create, user, up.file, up.content_type or "", up.filename or "",
                     str(form.get("output", "both")), is_owner, size)
     if res.get("ok"):
         res["when"] = prompt_creator.stamp(res["at"], TZ)
@@ -4480,7 +4490,7 @@ async def image_studio_create(request):
     prompt = str(body.get("prompt", ""))[:4000]
     if body.get("enhance") is True and len(prompt.strip()) >= 3:
         prompt = image_ai.enhance(prompt)
-    res = await run(image_ai.generate, user, prompt, str(body.get("model", ""))[:120],
+    res = await run_slow(image_ai.generate, user, prompt, str(body.get("model", ""))[:120],
                     str(body.get("ratio", ""))[:8], is_owner)
     if res.get("ok"):
         res["url"] = f"/watch/image/{res['id']}"
@@ -4576,7 +4586,7 @@ async def video_studio_create(request):
     size = body.get("size") if body.get("size") in video_ai.SIZES else "1080P"
     secs = str(body.get("seconds")) if str(body.get("seconds")) in video_ai.SECONDS else "5"
     ratio = body.get("ratio") if body.get("ratio") in video_ai.RATIOS else "16:9"
-    res = await run(video_ai.create_sync, user, prompt, model, size, secs, ratio)
+    res = await run_slow(video_ai.create_sync, user, prompt, model, size, secs, ratio)
     _bg_task(_gen_log("video", user, model, prompt, bool(res.get("ok")),
                                  ("Started, waiting for the video. " + res.get("note", "")) if res.get("ok")
                                  else res.get("message", "")))
@@ -7065,7 +7075,7 @@ async def member_chat_api(request):
         owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
         if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
             return JSONResponse({"ok": False, "message": "You used all your messages for today. Come back tomorrow."})
-        res = await run(chatbox.ask, user, parse_int(data.get("thread")) or 0, text)
+        res = await run_slow(chatbox.ask, user, parse_int(data.get("thread")) or 0, text)
         return JSONResponse(dict(res, ok=True))
     return JSONResponse({"ok": False}, status_code=404)
 
@@ -7665,7 +7675,7 @@ async def gateway_admin_nick(request):
 @asynccontextmanager
 async def lifespan(app):
     from concurrent.futures import ThreadPoolExecutor
-    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32, thread_name_prefix="work"))
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=40, thread_name_prefix="work"))
     log.info("Startup: initializing database schema...")
     await run(db.init)
     await run(clipfinder.ensure_columns)
