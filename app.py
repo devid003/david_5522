@@ -7029,6 +7029,17 @@ async def clipper_callback(request):
         title = "🎬 Your clips are ready" if done else "⚠️ Auto clip failed"
         body = (f"{n} clip(s) from **{(j.filename or j.source_url)[:80]}** are ready.\nDownload them here: " if done else
                 f"{(j.message or 'Something went wrong.')[:300]}\n") + page
+    def _result():
+        L = autoclipper.log_line
+        if done:
+            cl = autoclipper.as_dict(j)["clips"]
+            secs = sum(int(c.get("dur") or 0) for c in cl)
+            L(jid, f"==> RESULT: ✅ {len(cl)} video{'s' if len(cl) != 1 else ''} ready" + (f" · {secs} s" if secs else "")
+              + " · watch and download it above", "DONE")
+        else:
+            L(jid, "==> RESULT: ❌ failed · " + (j.message or "something went wrong")
+              + (" · credits given back" if sv else ""), "ERROR")
+    await run(_result)
     await run(notice_add, j.username, title, body)            # pop-up on the website too
     if j.discord_id and j.discord_id.isdigit():
         _bg(bridge.dm, int(j.discord_id), title, body)
@@ -7227,6 +7238,15 @@ async def member_autoclip_start(request):
             await run(credits.refund, user)
         return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
+    def _startlog():
+        L = autoclipper.log_line
+        L(jid, "==> Job created: " + ("Skill video" if opts.get("style") == "skillvideo" else "Auto clip"))
+        if opts.get("anim"):
+            L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · max {opts.get('max_seconds', 90)} s")
+        if opts.get("credits"):
+            L(jid, f"==> Credits: -{opts['credits']} · {credits.status(user)['left']} left")
+        L(jid, "==> Waking up the clip server…")
+    await run(_startlog)
     left = (await run(credits.status, user))["left"] if opts.get("credits") else None
     return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits")})
 
@@ -7266,6 +7286,7 @@ async def member_autoclip_job_action(request):
             if not okc:
                 return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
             await run(db.set_setting, f"cr_ref:{jid}", "")          # a failed retry gives credits back again
+        await run(autoclipper.log_line, jid, "==> Retry: starting again from the beginning" + (f" (credits -{o.get('credits')})" if o.get("credits") else ""))
         await run(autoclipper.set_status, jid, status="queued", progress=0, message="Starting again from the beginning…", clips="[]")
         started, why = await run_slow(autoclipper.start_worker, jid)
         if not started:
@@ -7282,6 +7303,22 @@ async def member_autoclip_job_action(request):
         await run(autoclipper.delete_job, jid)
         return JSONResponse({"ok": True, "message": "Deleted."})
     return JSONResponse({"ok": False, "message": "Unknown action."}, status_code=400)
+
+
+async def member_autoclip_log(request):
+    """The build log of one of the member's own jobs (no IPs)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"lines": []}, status_code=401)
+    jid = request.path_params["jid"][:32]
+    j = await run(autoclipper.get, jid)
+    if j is None or j.username != request.session.get("member", ""):
+        return JSONResponse({"lines": []}, status_code=404)
+    lines = await run(autoclipper.read_log, jid, j)
+    d = autoclipper.as_dict(j)
+    return JSONResponse({"lines": [[dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M:%S %p"), lv, tx] for t, lv, tx in lines],
+                         "status": d["status"], "progress": d["progress"], "source": d["source"]},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def member_autoclip_jobs(request):
@@ -7956,6 +7993,7 @@ app = Starlette(
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
+        Route("/watch/autoclip/log/{jid}", member_autoclip_log),
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),

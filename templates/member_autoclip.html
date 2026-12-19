@@ -96,6 +96,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
 .jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}
+.blog{margin-top:14px;border:1px solid #262d3d;border-radius:12px;background:#0a0d13;overflow:hidden}
+.bloghead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #1c2230;background:#0f131c;font-size:13px}
+.bloghead .dot{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 8px #4ade80;animation:saDot 1.2s ease-in-out infinite}
+.blog.off .bloghead .dot{background:#64748b;box-shadow:none;animation:none}.blog.bad .bloghead .dot{background:#ef4b5f;box-shadow:0 0 8px #ef4b5f;animation:none}
+.bloghead #blogstate{margin-left:auto}.bloghead button{background:none;border:1px solid #ffffff22;color:#c9d1e3;border-radius:7px;cursor:pointer;padding:2px 7px}
+.blogbody{max-height:280px;overflow:auto;padding:6px 0;font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.bl{display:flex;gap:12px;padding:0 12px;white-space:pre-wrap;word-break:break-word}.bl:hover{background:#ffffff08}
+.bl .t{color:#6b7488;flex:none}.bl .l{flex:none;width:44px;color:#8b95a8}.bl .m{color:#d7dce6}
+.bl.DONE .l,.bl.DONE .m{color:#4ade80}.bl.ERROR .l,.bl.ERROR .m{color:#ff7b7b}.bl .m b{color:#fbbf24;font-weight:600}
+@keyframes saDot{0%,100%{opacity:1}50%{opacity:.35}}
 .chase{position:relative;height:30px;margin-top:8px}
 .chase .trk{position:absolute;left:0;right:0;bottom:4px;height:8px;border-radius:9px;background:#ffffff14;overflow:hidden}
 .chase .trk i{display:block;height:100%;background:linear-gradient(90deg,#7785ff,#ffd66b);transition:width .8s ease}
@@ -224,6 +234,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
     <div class="msg" id="err"></div>
+    <div id="blog" class="blog" hidden>
+      <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
+      <div class="blogbody" id="blogbody"></div>
+    </div>
   </div>
 
   <div class="acgrid">
@@ -372,7 +386,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   }
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
-      if(!d.jobs||!d.jobs.length){ box.innerHTML='<div class="s">No clip jobs yet.</div>'; return; }
+      if(!d.jobs||!d.jobs.length){ box.innerHTML='<div class="s">No clip jobs yet.</div>'; document.getElementById('blog').hidden=true; BLOG.id=null; return; }
+      if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
+      if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
         var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'
@@ -414,6 +430,25 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fetch('/watch/autoclip/job/'+b.dataset.id+'/'+a,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
       var cp=document.getElementById('crpill'); alert(d.message||'Done.'); if(d.ok&&a!=='delete'&&cp) location.reload(); else load(); })
       .catch(function(){ b.disabled=false; alert('Network error. Try again.'); }); });
+
+  // Build log: the newest job (or the one tapped) streams its steps here, like a server log. No IPs.
+  var BLOG={id:null,pinned:false,t:null};
+  function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
+  function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
+    fetch('/watch/autoclip/log/'+BLOG.id,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      var box=document.getElementById('blog'), body=document.getElementById('blogbody'); box.hidden=false;
+      var atEnd=body.scrollHeight-body.scrollTop-body.clientHeight<30;
+      body.innerHTML=(d.lines||[]).map(function(x){ var m=esc(x[2]).replace(/^==&gt;/,'<b>==&gt;</b>');
+        return '<div class="bl '+x[1]+'"><span class="t">'+esc(x[0])+'</span><span class="l">'+esc(x[1])+'</span><span class="m">'+m+'</span></div>'; }).join('')||'<div class="bl"><span class="m">Waiting for the first step…</span></div>';
+      if(atEnd) body.scrollTop=body.scrollHeight;
+      document.getElementById('blogtitle').textContent='Build log · '+(d.source||'');
+      var run=d.status!=='done'&&d.status!=='failed';
+      box.className='blog'+(run?'':(d.status==='failed'?' bad':' off'));
+      document.getElementById('blogstate').textContent=run?(d.progress+'% · live'):(d.status==='done'?'finished':'failed');
+      if(run) BLOG.t=setTimeout(pullLog,3000); }).catch(function(){ BLOG.t=setTimeout(pullLog,6000); }); }
+  document.getElementById('blogcopy').onclick=function(){ var t=[].map.call(document.querySelectorAll('#blogbody .bl'),function(r){return r.innerText.replace(/\n/g,' ');}).join('\n');
+    navigator.clipboard.writeText(t); this.textContent='✓'; var b=this; setTimeout(function(){b.textContent='⧉';},1200); };
+  document.addEventListener('click',function(e){ var c=e.target.closest('.job'); if(!c||e.target.closest('button,a,video')) return; var b=c.querySelector('[data-id]'); if(b){ showLog(b.dataset.id,true); document.getElementById('blog').scrollIntoView({behavior:'smooth',block:'nearest'}); } });
   // Time left: measured from how fast this job's progress actually moves, counted down every second.
   var ETA={};
   function etaNote(j){ var now=Date.now(), e=ETA[j.id];

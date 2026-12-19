@@ -59,12 +59,42 @@ def db():
     return psycopg2.connect(config()["neon_url"])
 
 
+_LOGCOL = [False]
+_LAST = [""]
+
+
+def _logline(f) -> str:
+    """The line members see in the job's build log (no IPs, no secrets)."""
+    import re
+    msg = f.get("message") or ""
+    st = f.get("status", "")
+    if not msg and st not in ("done", "failed"):
+        return ""
+    lvl = "ERROR" if st == "failed" else ("DONE" if st == "done" else "INFO")
+    pct = f" [{f['progress']}%]" if isinstance(f.get("progress"), int) and st not in ("done", "failed") else ""
+    msg = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "[hidden]", " ".join(str(msg or st).split()))[:300]
+    line = f"{int(time.time())}|{lvl}|{msg}{pct}"
+    if line.split("|", 1)[1] == _LAST[0]:
+        return ""
+    _LAST[0] = line.split("|", 1)[1]
+    return line + "\n"
+
+
 def update(job, **f):
     f["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    line = _logline(f)
     cols = ", ".join(f"{k} = %s" for k in f)
     with db() as c, c.cursor() as cur:
+        if not _LOGCOL[0]:
+            try:
+                cur.execute("ALTER TABLE clip_jobs ADD COLUMN IF NOT EXISTS log TEXT DEFAULT ''")
+            except Exception as e:  # noqa: BLE001
+                print("log column:", e)
+            _LOGCOL[0] = True
+        if line:
+            cols += ", log = RIGHT(COALESCE(log, '') || %s, 30000)"
         cur.execute(f"UPDATE clip_jobs SET {cols} WHERE id = %s",
-                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + [job])
+                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + ([line] if line else []) + [job])
     print("status:", {k: v for k, v in f.items() if k in ("status", "progress", "message")})
 
 

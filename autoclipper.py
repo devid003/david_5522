@@ -45,6 +45,7 @@ class ClipJob(Base):
     progress = Column(Integer, default=0)
     message = Column(Text, default="")
     clips = Column(Text, default="[]")
+    log = Column(Text, default="")
     run_id = Column(String(30), default="")
     source_seconds = Column(Integer, default=0)
     language = Column(String(10), default="")
@@ -101,6 +102,15 @@ def _session(url: str | None = None):
     if url not in _MADE:
         eng = databases.engine(url)
         Base.metadata.create_all(eng)
+        from sqlalchemy import text as _txt
+        for sql in ("ALTER TABLE clip_jobs ADD COLUMN IF NOT EXISTS log TEXT DEFAULT ''",
+                    "ALTER TABLE clip_jobs ADD COLUMN log TEXT DEFAULT ''"):
+            try:
+                with eng.begin() as c:
+                    c.execute(_txt(sql))
+                break
+            except Exception:  # noqa: BLE001  (already there, or the other database's syntax)
+                continue
         _MADE[url] = sessionmaker(eng, expire_on_commit=False)
     return _MADE[url]
 
@@ -203,7 +213,51 @@ def get(jid):
     return _retry(q)
 
 
+_IPRE = __import__("re").compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b", __import__("re").I)
+
+
+def log_line(jid, text, level="INFO") -> None:
+    """One line in the job's build log (what members see under the button). IPs are never kept."""
+    text = _IPRE.sub("[hidden]", " ".join(str(text or "").split()))[:300]
+    if not text:
+        return
+    key = f"aclog:{jid}"
+    try:
+        lines = json.loads(db.get_setting(key, "[]") or "[]")
+    except ValueError:
+        lines = []
+    if lines and lines[-1][2] == text and lines[-1][1] == level:
+        return
+    lines.append([int(time.time()), level, text])
+    db.set_setting(key, json.dumps(lines[-250:]))
+
+
+def read_log(jid, j=None) -> list:
+    """Website lines + clip-server lines, oldest first."""
+    try:
+        lines = json.loads(db.get_setting(f"aclog:{jid}", "[]") or "[]")
+    except ValueError:
+        lines = []
+    for ln in (getattr(j, "log", "") or "").splitlines():
+        p = ln.split("|", 2)
+        if len(p) == 3 and p[0].isdigit():
+            lines.append([int(p[0]), p[1], _IPRE.sub("[hidden]", p[2])])
+    lines.sort(key=lambda x: x[0])
+    out = []
+    for x in lines:
+        if not out or out[-1][1:] != x[1:]:
+            out.append(x)
+    return out[-300:]
+
+
 def set_status(jid, **f):
+    if f.get("message") or f.get("status") in ("done", "failed"):
+        st = f.get("status", "")
+        pct = f" [{f['progress']}%]" if isinstance(f.get("progress"), int) and st not in ("done", "failed") else ""
+        try:
+            log_line(jid, (f.get("message") or st) + pct, "ERROR" if st == "failed" else ("DONE" if st == "done" else "INFO"))
+        except Exception:  # noqa: BLE001
+            pass
     f["updated_at"] = _now()
     u = url_of(jid)
     if not u:
@@ -339,6 +393,7 @@ def delete_job(jid) -> None:
             s.delete(j)
     try:
         drop_src(jid)
+        db.set_setting(f"aclog:{jid}", "[]")
     except Exception:  # noqa: BLE001
         pass
 
