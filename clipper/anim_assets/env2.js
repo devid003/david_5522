@@ -218,3 +218,70 @@ function drawScreenTitle(ctx, str, y, t0, lt, o = {}) {
   ctx.save(); ctx.translate(540, y); const sc = .6 + .4 * backOut(k); ctx.scale(sc, sc); ctx.globalAlpha = Math.min(1, k * 2);
   text(ctx, str, 0, 0, o.size || 110, o.fill || '#fff', INK, 16, 'Poppins', 700); ctx.restore();
 }
+
+// ---------- safer characters: colours by name, everyday hats, ready poses ----------
+// drawStick({cols:'blue'}) used to draw an invisible body (a colour NAME is not a colour pair). Fix it here,
+// make the default hat "none" (the pirate bandana only when asked), and add Filipino everyday hats.
+const _drawStick0 = drawStick;
+const SKIN_HATS = ['salakot', 'cap', 'hardhat', 'hair', 'longhair', 'hijab'];
+drawStick = function (ctx, o) {
+  o = Object.assign({}, o || {});
+  if (typeof o.cols === 'string') o.cols = PAL[o.cols] || [o.cols, o.cols];
+  if (!Array.isArray(o.cols) || o.cols.length < 2) o.cols = PAL.blue;
+  if (o.arms && (!o.arms.L || !o.arms.R)) delete o.arms;
+  if (o.legs && (!o.legs.L || !o.legs.R)) delete o.legs;
+  if (!o.s || o.s < 120) o.s = Math.max(120, o.s || 400);
+  const hat = o.hat || 'none';
+  _drawStick0(ctx, Object.assign({}, o, { hat: ['bandana', 'sailor', 'captain'].includes(hat) ? hat : 'none' }));
+  if (SKIN_HATS.includes(hat) && !o.sil) drawExtraHat(ctx, o, hat);
+};
+function drawExtraHat(ctx, o, hat) {
+  const s = o.s || 400, flip = o.flip || 1, hx = 0, hy = -.765, hr = .19;
+  ctx.save(); ctx.translate(o.x, o.y); if (o.alpha != null) ctx.globalAlpha = o.alpha;
+  ctx.scale(s * flip, s * (o.squash || 1)); ctx.rotate(o.lean || 0); ctx.translate(0, o.bob || 0);
+  ctx.translate(hx, hy); ctx.rotate(o.headTilt || 0); ctx.translate(-hx, -hy);
+  const col = o.hatCol, lw = .017;
+  if (hat === 'salakot') {
+    ctx.beginPath(); ctx.moveTo(hx - hr * 1.9, hy - hr * .35); ctx.quadraticCurveTo(hx, hy - hr * 2.1, hx + hr * 1.9, hy - hr * .35);
+    ctx.quadraticCurveTo(hx, hy - hr * .7, hx - hr * 1.9, hy - hr * .35); ctx.closePath(); ctx.fillStyle = col || '#d9b46a'; ctx.fill();
+    ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke();
+    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(hx, hy - hr * 1.35); ctx.lineTo(hx + i * hr * .5, hy - hr * .5); ctx.lineWidth = lw * .5; ctx.stroke(); }
+  } else if (hat === 'cap') {
+    ctx.beginPath(); ctx.arc(hx, hy, hr + .008, Math.PI + .25, -.25); ctx.closePath(); ctx.fillStyle = col || '#2f63c9'; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(hx + hr * .75, hy - hr * .28, hr * .55, hr * .12, 0, 0, TAU); ctx.fillStyle = col || '#2f63c9'; ctx.fill(); ctx.stroke();
+  } else if (hat === 'hardhat') {
+    ctx.beginPath(); ctx.arc(hx, hy - .01, hr + .02, Math.PI, 0); ctx.closePath(); ctx.fillStyle = col || '#f2c230'; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.fillRect(hx - hr * 1.25, hy - .02, hr * 2.5, .03); ctx.strokeRect(hx - hr * 1.25, hy - .02, hr * 2.5, .03);
+  } else if (hat === 'hair' || hat === 'longhair') {
+    ctx.beginPath(); ctx.arc(hx, hy, hr + .012, Math.PI * 1.02, -.02); ctx.quadraticCurveTo(hx + hr * .2, hy - hr * .55, hx - hr, hy - hr * .1); ctx.closePath();
+    ctx.fillStyle = col || '#2b1d14'; ctx.fill();
+    if (hat === 'longhair') { ctx.beginPath(); ctx.roundRect(hx - hr * 1.08, hy - hr * .3, hr * .32, hr * 1.5, .03); ctx.roundRect(hx + hr * .76, hy - hr * .3, hr * .32, hr * 1.5, .03); ctx.fill(); }
+  } else if (hat === 'hijab') {
+    ctx.beginPath(); ctx.arc(hx, hy, hr + .03, Math.PI * .85, Math.PI * .15, false); ctx.lineTo(hx + hr * .7, hy + hr * 1.2); ctx.lineTo(hx - hr * .7, hy + hr * 1.2); ctx.closePath();
+    ctx.fillStyle = col || '#7a4bc4'; ctx.globalCompositeOperation = 'destination-over'; ctx.fill(); ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.restore();
+}
+// actor(ctx, CAST.david, {x, y, s, pose, t, face, flip, prop}) - pose: stand | walk | point | cheer | sad | think | shrug | talk | run
+const POSES = {
+  stand: { arms: { L: [.25, -.1], R: [.25, -.1] }, legs: { L: [.1, -.05], R: [.1, -.05] } },
+  point: { arms: { L: [.25, -.1], R: [2.0, .1] } }, cheer: { arms: { L: [2.7, .2], R: [2.7, .2] } },
+  sad: { arms: { L: [.1, .05], R: [.1, .05] }, face: { eyes: 'sad', mouth: 'frown' }, headTilt: .12 },
+  think: { arms: { L: [.25, -.1], R: [1.2, 2.2] }, face: { eyes: 'side', mouth: 'flat' } },
+  shrug: { arms: { L: [1.4, -2.0], R: [1.4, -2.0] }, face: { mouth: 'flat' } },
+  talk: { arms: { L: [.25, -.1], R: [1.3, -.6] } },
+};
+function actor(ctx, who, o) {
+  o = o || {};
+  const t = o.t || 0, pose = o.pose || 'stand';
+  let p = POSES[pose] || POSES.stand;
+  if (pose === 'walk' || pose === 'run') {
+    const k = Math.sin(t * (pose === 'run' ? 14 : 8)) * (pose === 'run' ? .7 : .45);
+    p = { arms: { L: [.3 - k * .6, -.3], R: [.3 + k * .6, -.3] }, legs: { L: [.1 + k, -.1 - Math.max(0, -k)], R: [.1 - k, -.1 - Math.max(0, k)] },
+          bob: Math.abs(Math.sin(t * 8)) * -.015 };
+  }
+  const talking = pose === 'talk' || o.talking;
+  const face = Object.assign({}, p.face || {}, (who && who.face) || {}, o.face || {});
+  if (talking && !o.face) face.mouth = Math.sin(t * 18) > 0 ? 'open' : 'smile';
+  drawStick(ctx, Object.assign({}, who || {}, p, o, { face }));
+}

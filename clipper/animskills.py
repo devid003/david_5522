@@ -285,6 +285,9 @@ speech bubbles, arrows, title pops, rain, fire, trophy...):
 EXAMPLE 1 shots.js (a pirate reel: study how rich each shot is, the camera moves and the acting):
 {_read('skills', 'stick-figure', 'engine', 'template', 'web', 'shots.js')}
 
+EXAMPLE 3 shots.js (how to use CAST + actor):
+{open(os.path.join(ASSETS, 'example_cast.js'), encoding='utf-8').read()}
+
 EXAMPLE 2 shots.js (an everyday story using env2.js):
 {open(os.path.join(ASSETS, 'example_story.js'), encoding='utf-8').read()}
 
@@ -298,21 +301,31 @@ Write the complete new shots.js:
 - QUALITY like example 1: every shot is a full illustrated scene: a background (sky + city/hills/mountains or a
   room), a ground, 3+ props, and the characters acting out exactly what the voice says at that moment. Never an
   empty or plain background. Use applyCam with depth layers for parallax and a slow push-in or pan in every shot.
-- Characters: give each recurring person a fixed look (PAL colour, hat:'none' unless the story needs a hat) and
-  keep it the same in every shot. They gesture, walk (walk cycles), react with faces (eyes/mouth/brows change on the
+- Characters: a const CAST is ALREADY defined before your code (see CAST below). Draw people ONLY with
+  actor(ctx, CAST.<name>, {{x, y, s, pose, t, face, flip, prop}}) where pose is stand | walk | run | point | cheer |
+  sad | think | shrug | talk. Never redefine CAST, never call drawStick directly, never give a hat that isn't in CAST.
+  s is 330-520 for a main character (never smaller than 250). Feet (y) between 1150 and 1500. They gesture, walk (walk cycles), react with faces (eyes/mouth/brows change on the
   words), and things move: cars drive, coins fall, clocks tick, rain falls. Use speech or thought bubbles and
   drawScreenTitle for key numbers or words, sparingly.
 - Use the story's real setting (e.g. a Filipino street with a jeep, a classroom, a kitchen) and draw any missing
   prop yourself in the same style (ink outline 5-6 px, flat colour + soft shade).
-- Keep faces and key props out of y 1250-1420 (captions) and inside x 100-980, y 220-1500.
+- Captions are drawn at y 1250-1420: keep faces, labels and any text OUT of that band.
+- On-screen text: at most ONE short label or number per shot (drawScreenTitle at y 300-520, or a sign/bubble),
+  never two texts overlapping, never text on top of a character. No pie charts or dense infographics.
+- Prefer the story world (houses, fields, roads, rooms) over flat single-colour backgrounds.
 - Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
 - Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
 Return ONLY the JavaScript code."""
+    update(job, status="picking", progress=28, message="AI is casting the characters…")
+    cast = _make_cast(opts, segs)
+    cast_js = "const CAST = " + json.dumps(cast, ensure_ascii=False) + ";\n"
+    base = base.replace("CAST below", "CAST = " + json.dumps(cast, ensure_ascii=False))
     update(job, status="picking", progress=30, message="AI is writing the animation…")
     code, err = _code(ask_text, base), ""
     for attempt in range(3):
+        code = re.sub(r"(?m)^\s*(const|let|var)\s+CAST\s*=.*?;\s*$", "", code)
         with open(os.path.join(web, "shots.js"), "w", encoding="utf-8") as f:
-            f.write(code)
+            f.write(cast_js + code)
         err = _check_stick(d, eng, total)
         if not err:
             break
@@ -360,6 +373,39 @@ def ask_gemini_json(ask_text):
 ASK_JSON = {}
 
 
+CAST_ASK = {}
+
+
+def _make_cast(opts, segs):
+    """The same people, the same look, in every shot (the AI picks them once from the story)."""
+    story = " ".join(x["t"] for x in segs)[:3000]
+    try:
+        out = CAST_ASK["f"](f"""Pick the recurring characters for an animated stick-figure story.
+Story: {story}
+Topic notes: {opts.get('topic', '')[:800]}
+Style notes: {opts.get('skill', '')[:1500]}
+For each character (max 5): a short id (lowercase, no spaces), shirt colour: one of red, blue, yellow, green, navy,
+purple or a hex colour, and a hat: one of none, salakot, cap, hardhat, hair, longhair, hijab (use hair/longhair for
+people with no hat; salakot for a Filipino farmer; hardhat for engineers/workers), optional hatCol hex.
+Return ONLY JSON: {{"cast": [{{"id": "david", "cols": "navy", "hat": "salakot", "hatCol": "#d9b46a"}}]}}""")
+        cast = {}
+        for c in out.get("cast", [])[:5]:
+            cid = re.sub(r"[^a-z0-9_]", "", str(c.get("id", "")).lower())[:20] or f"p{len(cast)}"
+            cols = c.get("cols", "blue")
+            if isinstance(cols, str) and cols.startswith("#"):
+                cols = [cols, cols]
+            hat = c.get("hat", "hair")
+            cast[cid] = {"cols": cols if isinstance(cols, (str, list)) else "blue",
+                         "hat": hat if hat in ("none", "salakot", "cap", "hardhat", "hair", "longhair", "hijab") else "hair"}
+            if isinstance(c.get("hatCol"), str) and c["hatCol"].startswith("#"):
+                cast[cid]["hatCol"] = c["hatCol"][:9]
+        if cast:
+            return cast
+    except Exception as e:  # noqa: BLE001
+        print("cast failed:", e)
+    return {"main": {"cols": "navy", "hat": "hair"}, "friend": {"cols": "red", "hat": "longhair"}}
+
+
 def _stills(d, eng, times):
     shutil.rmtree(os.path.join(d, "stills"), ignore_errors=True)
     _sh(["node", os.path.join(eng, "tools", "render.js"), "stills", ",".join(f"{t:.2f}" for t in times)], cwd=d, timeout=600)
@@ -382,18 +428,23 @@ Here is your current shots.js:
 {code[:60000]}
 
 The attached pictures are frames of it at {', '.join(f'{total * k:.1f}s' for k in (.06, .22, .38, .55, .72, .9))}.
-Review them like an art director: empty or flat backgrounds, characters too small or cut off, things hidden behind
-the caption band (y 1250-1420), scenes that don't show what the voice says, nothing moving. Then return the improved
+Review them like an art director and fix every one of these: a person with a missing body or limbs, a character
+whose look changes between shots (must always be the same CAST entry), two texts overlapping or text on a person,
+text inside the caption band (y 1250-1420), empty or flat single-colour backgrounds, characters too small or cut
+off, scenes that don't show what the voice says, nothing moving. Then return the improved
 complete shots.js (same timings), fixing every problem. Return ONLY the code.""")
+        better = re.sub(r"(?m)^\s*(const|let|var)\s+CAST\s*=.*?;\s*$", "", better)
+        cast_line = open(os.path.join(d, "web", "shots.js"), encoding="utf-8").read().split("\n", 1)[0]
         with open(os.path.join(d, "web", "shots.js"), "w", encoding="utf-8") as f:
-            f.write(better)
+            f.write(cast_line + "\n" + better)
         if not _check_stick(d, eng, total):
             return better
         print("reviewed code failed its check, keeping the first version")
     except Exception as e:  # noqa: BLE001
         print("review skipped:", str(e)[-300:])
+    cast_line = open(os.path.join(d, "web", "shots.js"), encoding="utf-8").read().split("\n", 1)[0]
     with open(os.path.join(d, "web", "shots.js"), "w", encoding="utf-8") as f:
-        f.write(code)
+        f.write((cast_line + "\n" if cast_line.startswith("const CAST") else "") + code)
     return code
 
 
@@ -554,6 +605,7 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
     update(job, status="picking", progress=22, message="Getting the animation tools ready…")
     setup()
     ASK_JSON["f"] = ask_gemini
+    CAST_ASK["f"] = ask_gemini
     _sh(["ffmpeg", "-v", "error", "-y", "-i", audio, "-ac", "1", "-ar", "44100", os.path.join(work, "voice_in.wav")])
     tries = [style] + (["mix"] if style in ENGINES else [])
     last = None

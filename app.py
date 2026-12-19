@@ -7075,6 +7075,8 @@ async def member_autoclip_start(request):
             except Exception:  # noqa: BLE001  (a plain .md / .txt file)
                 skill_txt = raw.decode("utf-8", "replace")[:20000] or skill_txt
         opts["max_seconds"] = min(90, max(15, parse_int(form.get("max_seconds")) or 90))
+        if form.get("script_text"):
+            opts["script_text"] = str(form.get("script_text"))[:3000]
         anim = str(form.get("anim", "ai"))
         opts["anim"] = anim if anim in ("ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",

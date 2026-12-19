@@ -154,6 +154,43 @@ def transcribe(src, lang):
     return out, info.language
 
 
+def align_to_script(segs, script):
+    """Captions use the real script words (Whisper mishears Tagalog: 'rau sa' -> 'raw sa'), keeping Whisper's timing."""
+    import difflib
+    words = [w for w in re.findall(r"\S+", script or "")]
+    if len(words) < 3:
+        return segs
+    norm = lambda x: re.sub(r"[^\w]", "", x.lower())  # noqa: E731
+    heard = [(si, wi, w[2]) for si, sg in enumerate(segs) for wi, w in enumerate(sg["w"])]
+    a = [norm(w[2]) for w in heard]
+    b = [norm(w) for w in words]
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    new = {}
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal" or (tag == "replace" and (i2 - i1) == (j2 - j1)):
+            for k in range(i2 - i1):
+                new[i1 + k] = [words[j1 + k]]
+        elif tag == "replace" and i2 > i1:
+            per = (j2 - j1) / (i2 - i1)
+            for k in range(i2 - i1):
+                new[i1 + k] = words[j1 + int(k * per): j1 + int((k + 1) * per)] or [words[min(j2 - 1, j1 + int(k * per))]]
+        elif tag == "insert" and i1 > 0:
+            new.setdefault(i1 - 1, [heard[i1 - 1][2]])
+            new[i1 - 1] = new[i1 - 1] + words[j1:j2]
+    out = []
+    for si, sg in enumerate(segs):
+        ws = []
+        for wi, (st, en, w) in enumerate(sg["w"]):
+            idx = next(k for k, h in enumerate(heard) if h[0] == si and h[1] == wi)
+            rep = new.get(idx)
+            if rep is None:
+                continue                       # Whisper heard something the script doesn't have
+            step = (en - st) / len(rep)
+            ws += [(round(st + k * step, 2), round(st + (k + 1) * step, 2), x) for k, x in enumerate(rep)]
+        out.append(dict(sg, w=ws, t=" ".join(x[2] for x in ws) or sg["t"]))
+    return out
+
+
 def ask_gemini(prompt):
     return _gemini(prompt, True)
 
@@ -377,6 +414,12 @@ def run(job):
             update(job, status="transcribing", progress=12, message=f"Voice-over trimmed to {cap // 60}:{cap % 60:02d}…")
         update(job, status="transcribing", progress=15, message="Listening to your voice-over…")
         segs, lang = transcribe(src, opts.get("lang", "auto"))
+        known = opts.get("script_text") or (opts.get("script") if opts.get("voice") == "kokoro" else "")
+        if known:
+            try:
+                segs = align_to_script(segs, known)
+            except Exception as e:  # noqa: BLE001
+                print("caption alignment skipped:", e)
         update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
         os.makedirs(OUT, exist_ok=True)
         done = None
