@@ -129,14 +129,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();</script>
   {% endif %}
   {% if mode == 'skill' %}
-  {% elif mode == 'edit' %}<div class="eyebrow">Auto edit</div>
-  <h1>Whop clips and meme edits, done for you</h1>
+  {% elif mode == 'edit' %}
   {% else %}<div class="eyebrow">Auto clip</div>
   <h1>Long video in, viral clips out</h1>{% endif %}
   {% if mode == 'skill' %}
-  {% elif mode == 'edit' %}<p class="lead">Upload a video or paste a link, pick Whop or meme style, and get several different edits of each best moment: hook box, word-by-word captions, zooms, meme sounds, emoji, music and color. Slow but free. You get a Discord DM when they're ready.</p>
+  {% elif mode == 'edit' %}
   {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
-  {% if ready %}<p class="s" style="margin-top:-6px">You can start {{ left }} more today.</p>{% endif %}
   {% if pflash %}<div class="fxcard" style="margin:16px 0;border-color:#7785ff">{{ pflash }}</div>{% endif %}
   {% if need_key %}
   <div class="fxcard" style="margin:20px 0;max-width:560px">
@@ -227,7 +225,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label id="presetbox">Caption style<select id="cpreset"><option value="highlight">✨ Word highlight</option><option value="bold">💥 Bold pop</option><option value="clean">🤍 Clean white</option><option value="simple">📝 Simple</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option><option value="white">White</option><option value="green">Green</option></select></label>
     </div>
-    <div class="s" id="styleinfo" style="margin-top:8px"></div>
+    <div class="s" id="styleinfo" hidden style="margin-top:8px"></div>
     <textarea id="notes" class="inp" rows="2" maxlength="800" placeholder="Optional: tell the AI what to look for (e.g. funny parts only, money tips, skip the intro)"></textarea>
     {% endif %}
     <div style="margin-top:14px"><button class="btnp" id="go" {{ 'disabled' if not can }}>{{ 'Make my video' if mode == 'skill' else 'Make clips' }}</button></div>
