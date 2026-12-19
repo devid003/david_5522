@@ -80,7 +80,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 <body>
 <header class="top">
   <a class="brand" href="/watch"><span class="mark">{{ public_name[:1]|upper }}</span>{{ public_name }}</a>
-  <div class="topright"><span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
+  <div class="topright">{% if mode == 'skill' %}<a href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
   {% if mode == 'skill' and cr %}

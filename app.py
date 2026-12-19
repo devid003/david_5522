@@ -7009,7 +7009,6 @@ async def member_chat_page(request):
     resp = templates.TemplateResponse(request=request, name="chat.html", context={
         "username": user, "csrf": csrf_token(request), "owner": owner,
         "left": "∞" if owner else max(0, lim - await run(chatbox.used_today, user)),
-        "cr": None if owner else await run(credits.status, user),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp

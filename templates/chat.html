@@ -55,7 +55,7 @@ a{color:#aab4ff}
   </div>
 </aside>
 <main id="main">
-  <div id="bar"><button class="btn" id="menu">☰</button><b>{{ public_name }} AI</b><span class="sp"></span>{% if cr %}<a class="mut" href="{{ cr.contact or '#' }}" style="background:#1d2333;border:1px solid #2c3550;border-radius:99px;padding:3px 10px;color:#ffd66b;text-decoration:none" title="Skill video credits · Buy more">🪙 {{ cr.left }} credits</a>{% else %}<span class="mut">🪙 ∞ credits</span>{% endif %}<span class="mut" id="left">{{ left }} messages left today</span><span class="mut">· {{ username }}</span></div>
+  <div id="bar"><button class="btn" id="menu">☰</button><b>{{ public_name }} AI</b><span class="sp"></span><span class="mut" id="left">{{ left }} messages left today</span><span class="mut">· {{ username }}</span></div>
   <div id="log"><div class="wrap" id="msgs">
     <div id="hello"><h1>Hi {{ username }} 👋</h1><div class="mut">Ask anything. Tagalog, Taglish or English.</div>
       <div class="sugg">
