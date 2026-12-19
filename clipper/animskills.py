@@ -264,7 +264,8 @@ def stick_video(job, opts, segs, total, ask_text, update, work, fps):
     words = _words(segs)
     web = os.path.join(d, "web")
     with open(os.path.join(web, "words.js"), "w", encoding="utf-8") as f:
-        f.write("const WORDS=" + json.dumps(words, ensure_ascii=False) + ";")
+        # captions off: no words for the caption drawer (WORDS is only used for captions)
+        f.write("const WORDS=" + json.dumps(words if opts.get("captions", True) else [], ensure_ascii=False) + ";")
     with open(os.path.join(web, "warp.js"), "w") as f:
         f.write("window.WARP=null;")
     shutil.copy(os.path.join(ASSETS, "env2.js"), os.path.join(web, "env2.js"))
@@ -520,6 +521,8 @@ def zach_video(job, opts, segs, total, ask_text, update, work, fps):
         cur.append(w)
     if cur:
         caps.append([round(cur[0]["s"], 2), " ".join(x["w"] for x in cur).strip(".,"), round(cur[-1]["e"] + .3, 2)])
+    if not opts.get("captions", True):              # member turned captions off
+        caps = []
     lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
     src = lambda n: _read("skills", "zach-d-films", "engine", "src", n)  # noqa: E731
     base = f"""You write src/shots.js for a three.js 3D cartoon explainer (Zack D. Films style), 9:16.

@@ -203,7 +203,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     {% if mode == 'skill' %}
     <div class="opts">
       <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
-      <label>Length<select id="maxs"><option value="30">0:30</option><option value="45">0:45</option><option value="60" selected>1:00</option><option value="75">1:15</option><option value="90">1:30 (max)</option></select></label>
+      <label>Length (seconds)<input id="maxs" type="number" min="15" max="90" step="1" value="60" inputmode="numeric" style="width:90px" title="15 to 90 seconds"></label>
       <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
@@ -313,7 +313,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     {% if mode == 'skill' %}var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf);
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
-    fd.append('fps',document.getElementById('fps').value); fd.append('max_seconds',document.getElementById('maxs').value); fd.append('aspect',document.getElementById('aspect').value);
+    fd.append('fps',document.getElementById('fps').value); var ms=Math.round(+document.getElementById('maxs').value||60); if(ms<15||ms>90){ err.textContent='Length must be 15 to 90 seconds.'; go.disabled=false; return; } fd.append('max_seconds',ms); fd.append('aspect',document.getElementById('aspect').value);
     fd.append('anim',document.getElementById('anim').value); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
     if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }
     if(VOICE==='site'||VOICE==='eleven') fd.append('script_text',document.getElementById('script').value);{% endif %}
@@ -335,7 +335,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     ai:'One AI picture per scene in your skill\'s style, animated with zoom and pan. Needs your .skill or style notes.'};
   function animUI(){ var a=document.getElementById('anim').value; document.getElementById('animinfo').textContent=ANIMINFO[a]||'Every scene uses this one style, filled with your words. Drawn in code, free.';
     document.getElementById('skillopt').textContent=a==='ai'?'(needed)':'(optional)';
-    document.getElementById('caps').checked=(a==='ai'||a==='stick-figure'||a==='zach-d-films'); }
+ }
   document.getElementById('anim').addEventListener('change',animUI); animUI();
   document.querySelectorAll('#vtabs .t2').forEach(function(b){ b.onclick=function(){
     document.querySelectorAll('#vtabs .t2').forEach(function(x){x.classList.toggle('on',x===b);}); VOICE=b.dataset.v;
@@ -467,7 +467,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
   styleUI();
   KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
-    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
+    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); if(!e2) return; o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
 })();
 </script>
 {% include "_notices.html" %}
