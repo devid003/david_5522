@@ -88,12 +88,12 @@ def _post(url, body, headers, timeout=90):
         return json.loads(r.read() or b"{}")
 
 
-def _gemini(hist):
+def _gemini(hist, system=None):
     key = apikeys.get("gemini")
     if not key:
         raise RuntimeError("no Gemini key")
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"][:12000]}]} for m in hist]
-    body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
+    body = {"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents,
             "generationConfig": {"temperature": 0.7, "maxOutputTokens": 4000}}
     good = db.get_setting("chat_model", "") or db.get_setting("pc_model", "")
     models = [m for m in dict.fromkeys([good, "gemini-flash-latest", "gemini-flash-lite-latest"]) if m]
@@ -115,11 +115,11 @@ def _gemini(hist):
     return text, "Gemini"
 
 
-def _groq(hist):
+def _groq(hist, system=None):
     key = apikeys.env("GROQ_API_KEY")
     if not key:
         raise RuntimeError("no Groq key")
-    msgs = [{"role": "system", "content": SYSTEM}] + [
+    msgs = [{"role": "system", "content": system or SYSTEM}] + [
         {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"][:12000]} for m in hist]
     last = None
     for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
@@ -159,3 +159,44 @@ def ask(user: str, tid: int, text: str) -> dict:
     with db.Session.begin() as s:
         s.add(ChatMsg(thread_id=tid, username=user, role="ai", text=reply, model=model))
     return {"thread": tid, "reply": reply, "model": model, "ts": int(time.time())}
+
+
+SKILL_CHAT = """You are the assistant for a member's video SKILL on the Devinity website. The skill below is the
+member's own rules for their videos. Your job: interview the member, step by step, to get everything THIS skill
+needs to make one short video (max 90 seconds): the topic, the story or points, names, places, characters,
+tone, references - whatever the skill itself asks for or depends on.
+
+Rules:
+- Ask 1 or 2 short questions at a time. Talk in the member's language (Tagalog, Taglish or English).
+- Use the skill's own words and options when you ask (e.g. if the skill has a list of characters or formats,
+  offer them as choices like "A) ... B) ...").
+- Do not invent facts the member did not give. Do not write the script yet unless they ask.
+- Usually 2-4 rounds is enough. When you have enough, reply with ONE short line saying it's ready, then a line
+  that starts exactly with BRIEF: followed by the full brief for the video (topic, story/points in order,
+  names, places, characters, tone, must-show things, and how the skill's rules apply). Plain text, no markdown.
+- If the member says "go", "ok na", "gawin mo na" or similar, write the BRIEF right away with what you have.
+
+THE SKILL:
+"""
+
+
+def skill_chat(skill_text: str, hist: list) -> tuple:
+    """One turn of the skill interview. hist: [{"role": "user"|"ai", "text": ...}]. Returns (reply, brief or '')."""
+    system = SKILL_CHAT + (skill_text or "")[:20000]
+    hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Ask me what you need for my video."}]
+    if hist[0]["role"] != "user":
+        hist = [{"role": "user", "text": "Hi! Ask me what you need for my video."}] + hist
+    reply, errors = "", []
+    for fn in (_gemini, _groq):
+        try:
+            reply, _m = fn(hist, system)
+            break
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{fn.__name__[1:]}: {str(e)[:60]}")
+    if not reply:
+        return "Sorry, the AI is busy right now. Try again in a minute, or tap Skip and write the topic yourself.", ""
+    brief = ""
+    if "BRIEF:" in reply:
+        head, brief = reply.split("BRIEF:", 1)
+        reply, brief = head.strip() or "Ready! Check the brief below.", brief.strip()[:3000]
+    return reply, brief

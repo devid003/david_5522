@@ -7334,8 +7334,39 @@ async def member_skills_api(request):
         elif what == "rename":
             await run(memskills.rename, user, sid, str(form.get("name", "")))
         elif what == "save":
-            await run(memskills.save, user, str(form.get("text", "")), str(form.get("name", "")))
+            txt, fname = str(form.get("text", "")), str(form.get("name", ""))
+            up = form.get("file")
+            if up is not None and hasattr(up, "file") and getattr(up, "filename", ""):
+                txt, fname = _skill_text_from(await run(up.file.read, 2 * 1024 * 1024)) or txt, up.filename
+            if len(txt.strip()) < 20:
+                return JSONResponse({"ok": False, "message": "That skill is empty. Upload a .skill / .md file or paste more text."})
+            nid = await run(memskills.save, user, txt, fname)
+            return JSONResponse({"ok": True, "id": nid, "skills": await run(memskills.listing, user)})
+        elif what == "chat":
+            row = await run(memskills.get, user, sid)
+            if row is None:
+                return JSONResponse({"ok": False, "message": "Pick a skill first."})
+            try:
+                hist = json.loads(str(form.get("hist", "[]")))[-24:]
+            except ValueError:
+                hist = []
+            hist = [{"role": "ai" if h.get("role") == "ai" else "user", "text": str(h.get("text", ""))[:4000]} for h in hist if isinstance(h, dict)]
+            reply, brief = await run_slow(chatbox.skill_chat, row.text, hist)
+            return JSONResponse({"ok": True, "reply": reply, "brief": brief})
     return JSONResponse({"ok": True, "skills": await run(memskills.listing, user)}, headers={"Cache-Control": "no-store"})
+
+
+def _skill_text_from(raw: bytes) -> str:
+    """Text of a .skill / .zip (its SKILL.md and other .md/.txt files) or a plain .md / .txt file."""
+    try:
+        import io as _io
+        import zipfile as _zf
+        with _zf.ZipFile(_io.BytesIO(raw)) as z:
+            names = [n for n in z.namelist() if n.lower().endswith("skill.md")] or \
+                    [n for n in z.namelist() if n.lower().endswith((".md", ".txt"))]
+            return "\n\n".join(z.read(n).decode("utf-8", "replace") for n in names[:5])[:20000]
+    except Exception:  # noqa: BLE001
+        return raw.decode("utf-8", "replace")[:20000]
 
 
 async def member_autoclip_log(request):
