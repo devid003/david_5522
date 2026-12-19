@@ -750,6 +750,7 @@ async def member_accounts_page(request):
         "chat_daily": await run(chatbox.daily_limit),
         "credits_cfg": await run(credits.cfg),
         "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
+        "gdmap": await run(lambda: {u.username: gdrive.status(u.username) for u in db.list_web_users()}),
         "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
@@ -6005,6 +6006,21 @@ async def gateway_admin_protect(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
+async def member_drive_unlink_admin(request):
+    """Owner only: unlink a member's Google Drive (they must link again before making videos)."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    user = str(form.get("username", ""))[:40]
+    if await run(gdrive.unlink, user):
+        await run(notice_add, user, "Google Drive unlinked",
+                  "The owner unlinked your Google Drive. Link it again on Skill video before you make a video.")
+        flash(request, f"{user}: Google Drive unlinked.")
+    else:
+        flash(request, f"{user} has no Google Drive linked.")
+    return redirect("/member-accounts")
+
+
 async def member_credits_admin(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8264,6 +8280,7 @@ app = Starlette(
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/member-accounts/signup-cooldown", member_signup_cooldown_reset, methods=["POST"]),
         Route("/member-accounts/credits", member_credits_admin, methods=["POST"]),
+        Route("/member-accounts/drive-unlink", member_drive_unlink_admin, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),
         Route("/prompts/delete", prompt_delete, methods=["POST"]),

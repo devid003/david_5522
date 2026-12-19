@@ -160,3 +160,17 @@ def upload(user: str, name: str, data: bytes, mime: str = "video/mp4") -> dict:
 def folder_link(user: str) -> str:
     d = _get(user)
     return f"https://drive.google.com/drive/folders/{d['folder']}" if d.get("folder") else "https://drive.google.com/drive/my-drive"
+
+
+def unlink(user: str) -> bool:
+    """Owner action: remove the member's Drive link (and tell Google to cancel the key)."""
+    d = _get(user)
+    if not d.get("rt"):
+        return False
+    try:
+        rt = _fernet().decrypt(d["rt"].encode()).decode()
+        _post_form("https://oauth2.googleapis.com/revoke", {"token": rt})
+    except Exception as e:  # noqa: BLE001  (already removed on Google's side is fine)
+        log.info("drive revoke for %s: %s", user, e)
+    _put(user, {"folder": "", "email": "", "rt": "", "at": 0})
+    return True
