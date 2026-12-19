@@ -7242,7 +7242,19 @@ async def member_autoclip_jobs(request):
         return JSONResponse({"jobs": [], "error": "database"}, status_code=503)
     kind = request.query_params.get("kind", "clip")
     rows = [j for j in rows if _job_kind(j) == kind]
-    return JSONResponse({"jobs": [autoclipper.as_dict(j) for j in rows]}, headers={"Cache-Control": "no-store"})
+    out = []
+    for j in rows:
+        d = autoclipper.as_dict(j)
+        if d["status"] == "failed" and j.status != "failed":     # the clip server went quiet: close it for good
+            msg = "The clip server stopped answering, so this video was stopped." + \
+                (" Your credits were given back." if '"credits"' in (j.options or "") else "")
+            await run(autoclipper.set_status, j.id, status="failed", message=msg)
+            j.status, j.message = "failed", msg
+            await run(_refund_credits, j)
+            await run(notice_add, j.username, "⚠️ Video stopped", msg)
+            d["message"] = msg
+        out.append(d)
+    return JSONResponse({"jobs": out}, headers={"Cache-Control": "no-store"})
 
 
 async def member_autoclip_clip(request):

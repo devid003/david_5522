@@ -74,5 +74,5 @@ jobs:
       - name: Done
         run: python clipper/worker.py finish "${{ inputs.job_id }}"
       - name: Report failure
-        if: failure()
+        if: failure() || cancelled()
         run: python clipper/worker.py fail "${{ inputs.job_id }}"
