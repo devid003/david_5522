@@ -212,12 +212,16 @@ function drawTrophy(ctx, x, y, s = 1) {
   ctx.beginPath(); ctx.moveTo(-100, -300); ctx.lineTo(100, -300); ctx.quadraticCurveTo(100, -110, 0, -110); ctx.quadraticCurveTo(-100, -110, -100, -300); fillStroke(ctx, '#f2c94c', 5);
   ctx.restore();
 }
-function drawScreenTitle(ctx, str, y, t0, lt, o = {}) {
-  // big title card text that pops in at t0 (seconds inside the shot)
-  const k = clamp((lt - t0) / .25); if (k <= 0) return;
-  ctx.save(); ctx.translate(540, y); const sc = .6 + .4 * backOut(k); ctx.scale(sc, sc); ctx.globalAlpha = Math.min(1, k * 2);
-  text(ctx, str, 0, 0, o.size || 110, o.fill || '#fff', INK, 16, 'Poppins', 700); ctx.restore();
+function drawScreenTitle() {
+  // Big title text on screen is turned off (members asked for no "VENICE NA?!" style titles).
 }
+// Same for any other big shouting text: words 80 px or bigger are not drawn. Captions (70 px),
+// signs, labels and speech bubbles are smaller and still show.
+const _text0 = text;
+text = function (ctx, str, x, y, size, ...rest) {
+  if ((size || 0) >= 80) return;
+  return _text0(ctx, str, x, y, size, ...rest);
+};
 
 // ---------- safer characters: colours by name, everyday hats, ready poses ----------
 // drawStick({cols:'blue'}) used to draw an invisible body (a colour NAME is not a colour pair). Fix it here,

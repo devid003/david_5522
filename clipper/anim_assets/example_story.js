@@ -16,5 +16,4 @@ SHOTS.push({ start: 3, end: 6, tr: 'cut', draw(ctx, lt, t) {
   applyCam(ctx, cam, 1); drawRoom(ctx, 1350, { night: true }); drawTable(ctx, 540, 1350); drawMoney(ctx, 520, 1090, 1.2, 4, t);
   drawCoin(ctx, 700, 1000 - kf(lt, [[0, 0], [.6, 120, easeOut]]), 50, t * 5); drawClock(ctx, 240, 520, 110, t, .3);
   drawStick(ctx, C(JUAN, { x: 820, y: 1500, s: 520, face: { eyes: 'wide', mouth: 'grin' }, arms: { L: [2.4, .2], R: [2.4, .2] } }));
-  drawScreenTitle(ctx, '₱100 a day', 420, .3, lt);
 } });

@@ -295,7 +295,7 @@ env.js:
 {_read('skills', 'stick-figure', 'engine', 'template', 'web', 'env.js')}
 
 env2.js (everyday sets and props you should use: city, room, road, house, tree, jeep/car, phone, money, clock,
-speech bubbles, arrows, title pops, rain, fire, trophy...):
+speech bubbles, arrows, rain, fire, trophy...):
 {open(os.path.join(ASSETS, 'env2.js'), encoding='utf-8').read()}
 
 EXAMPLE 1 shots.js (a pirate reel: study how rich each shot is, the camera moves and the acting):
@@ -321,13 +321,13 @@ Write the complete new shots.js:
   actor(ctx, CAST.<name>, {{x, y, s, pose, t, face, flip, prop}}) where pose is stand | walk | run | point | cheer |
   sad | think | shrug | talk. Never redefine CAST, never call drawStick directly, never give a hat that isn't in CAST.
   s is 330-520 for a main character (never smaller than 250). Feet (y) between 1150 and 1500. They gesture, walk (walk cycles), react with faces (eyes/mouth/brows change on the
-  words), and things move: cars drive, coins fall, clocks tick, rain falls. Use speech or thought bubbles and
-  drawScreenTitle for key numbers or words, sparingly.
+  words), and things move: cars drive, coins fall, clocks tick, rain falls. Use speech or thought bubbles
+  sparingly. NO big title text on screen (no "VENICE NA?!" style headings).
 - Use the story's real setting (e.g. a Filipino street with a jeep, a classroom, a kitchen) and draw any missing
   prop yourself in the same style (ink outline 5-6 px, flat colour + soft shade).
 - Captions are drawn at y 1250-1420: keep faces, labels and any text OUT of that band.
-- On-screen text: at most ONE short label or number per shot (drawScreenTitle at y 300-520, or a sign/bubble),
-  never two texts overlapping, never text on top of a character. No pie charts or dense infographics.
+- On-screen text: NO titles or big words. Only a small sign, label or speech bubble when the story needs it
+  (text size under 70), at most one per shot, never overlapping, never on top of a character. No pie charts or dense infographics.
 - Prefer the story world (houses, fields, roads, rooms) over flat single-colour backgrounds.
 - Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
 - Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
@@ -561,6 +561,7 @@ Write the complete new src/shots.js with the same imports and exports as the exa
 - Each shot shows what the voice says then, with makeHuman people (any outfit name from human.js), props from
   props.js or simple new meshes you build with THREE, slow-motion beats and camera moves. update(t) is a pure
   function of t. No Math.random, no DOM, no network.
+- No on-screen title text or big words (no 3D text headings); captions are added separately.
 Return ONLY the JavaScript code."""
     update(job, status="picking", progress=30, message="AI is writing the 3D animation…")
     code, err = _code(ask_text, base), ""
