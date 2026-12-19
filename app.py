@@ -2300,6 +2300,71 @@ def _is_member_path(p: str) -> bool:
     return p in _MEMBER_EXACT or p == "/watch" or p.startswith(_MEMBER_PREFIX)
 
 
+
+_MNAV = [("/watch/chat", "💬 AI Chat"), ("/watch", "📚 Lessons"), ("/watch/prompts", "🧠 Prompts"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
+         ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
+_MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
+
+
+def _mnav_html(path: str) -> str:
+    best = max((p for p, _ in _MNAV if path == p or path.startswith(p + "/")), key=len, default="")
+    tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}</a>' for p, t in _MNAV)
+    return (f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch/chat" title="Devinity">D</a>{tabs}'
+            f'<span class="msp"></span><a class="mout" href="/members/logout">Log out</a></nav>')
+
+
+class NeonTheme:
+    """Gives every HTML page the Neon theme, and member pages the top feature menu."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path", "").startswith("/static"):
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        start, chunks = {}, []
+
+        async def wrapped(msg):
+            if msg["type"] == "http.response.start":
+                hdr = dict((k.lower(), v) for k, v in msg.get("headers", []))
+                if b"text/html" not in hdr.get(b"content-type", b"") or hdr.get(b"content-encoding"):
+                    start["pass"] = True
+                    return await send(msg)
+                start["msg"] = msg
+                return
+            if start.get("pass") or "msg" not in start or msg["type"] != "http.response.body":
+                return await send(msg)
+            chunks.append(msg.get("body", b""))
+            if msg.get("more_body"):
+                return
+            body = b"".join(chunks)
+            try:
+                text = body.decode("utf-8")
+                if "</head>" in text and "neon.css" not in text:
+                    text = text.replace("</head>", '<link rel="stylesheet" href="/static/neon.css?v=2"></head>', 1)
+                    sess = scope.get("session") or {}
+                    if sess.get("member") and _is_member_path(path) and not path.startswith(_MNAV_SKIP) \
+                            and path not in ("/members/login", "/members/reset-password", "/gateway", "/join") \
+                            and not path.startswith("/gateway/") and "<body" in text:
+                        i = text.index(">", text.index("<body")) + 1
+                        text = text[:i] + _mnav_html(path) + text[i:]
+                        text = text.replace("<body", '<body data-mnav="1"', 1)
+                        text = text.replace("</head>", "<script>document.addEventListener('DOMContentLoaded',function(){document.body.classList.add('has-mnav')})</script></head>", 1)
+                body = text.encode("utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+            m = start["msg"]
+            m["headers"] = [(k, v) for k, v in m.get("headers", []) if k.lower() != b"content-length"] + \
+                [(b"content-length", str(len(body)).encode())]
+            await send(m)
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+
+        await self.app(scope, receive, wrapped)
+
+
 class AdminPath:
     """With ADMIN_PATH set, the panel only answers at /<ADMIN_PATH>/...; the site root is a plain page."""
 
@@ -8169,7 +8234,8 @@ app = Starlette(
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
                 Middleware(DiscordBanWebsiteGate),
                 Middleware(GatewayBlackScreen),
-                Middleware(DeviceBanGate)],          # banned device/network -> banned page, any account     # not through the gateway -> black screen   # banned Discord members lose website access
+                Middleware(DeviceBanGate),
+                Middleware(NeonTheme)],          # banned device/network -> banned page, any account     # not through the gateway -> black screen   # banned Discord members lose website access
     lifespan=lifespan,
 )
 

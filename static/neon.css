@@ -1,0 +1,79 @@
+/* Devinity "Neon Gamer" theme: one look for every page (admin and members).
+   Loaded last on every HTML page; overrides each page's colour variables and common parts. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap");
+
+:root{
+  --nx-bg:#0a0a0f; --nx-bg2:#120a1f; --nx-card:#15121f; --nx-card2:#1b1729; --nx-line:#2a2140; --nx-line2:#3a2d5a;
+  --nx-ink:#f5f3ff; --nx-mut:#a59cc9; --nx-faint:#7d74a3; --nx-pink:#ff2d95; --nx-violet:#7b2dff; --nx-cyan:#22d3ee;
+  --nx-grad:linear-gradient(90deg,#ff2d95,#7b2dff);
+  /* the variables the pages already use */
+  --paper:var(--nx-bg)!important; --surface:var(--nx-card)!important; --sunk:var(--nx-card2)!important;
+  --ink:var(--nx-ink)!important; --text:var(--nx-ink)!important; --t:var(--nx-ink)!important;
+  --muted:var(--nx-mut)!important; --faint:var(--nx-faint)!important; --mut:var(--nx-mut)!important;
+  --line:var(--nx-line)!important; --line2:var(--nx-line2)!important;
+  --accent:var(--nx-pink)!important; --accent-ink:#fff!important; --accent-soft:#ff2d9522!important;
+  --bg:var(--nx-bg)!important; --panel:var(--nx-card)!important; --panel2:var(--nx-card2)!important;
+  --card:var(--nx-card)!important; --soft:var(--nx-card2)!important;
+  --side:#0d0a16!important; --side-ink:#c9c2e6!important; --side-hi:#fff!important;
+  --violet:var(--nx-violet)!important; --cyan:var(--nx-cyan)!important;
+  color-scheme:dark;
+}
+html{background:var(--nx-bg)}
+body{background:linear-gradient(180deg,var(--nx-bg),var(--nx-bg2)) fixed!important;color:var(--nx-ink)!important;
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif!important}
+::selection{background:#ff2d9555}
+a{color:#ff7ac0}
+h1{font-weight:900!important;letter-spacing:.02em!important;text-transform:uppercase}
+h2,h3{font-weight:800!important}
+:focus-visible{outline:2px solid var(--nx-pink)!important;outline-offset:2px}
+
+/* cards and panels */
+.panel,.card,.fxcard,.strip,.job,.logcat,.saved,.skpanel,.blog,section.card,.box,.tile{
+  background:var(--nx-card)!important;border-color:var(--nx-line)!important;
+  box-shadow:0 0 0 1px #ff2d9512,0 0 28px #7b2dff1f!important}
+.panel-head,.panel-foot{border-color:var(--nx-line)!important}
+
+/* buttons */
+.btn.primary,.btnp,button.primary,.primary.btn,#go,#send,.sendbtn{
+  background:var(--nx-grad)!important;color:#fff!important;border:0!important;font-weight:800!important;
+  box-shadow:0 0 18px #ff2d9540!important}
+.btn.primary:hover,.btnp:hover,#go:hover{filter:brightness(1.12);box-shadow:0 0 26px #ff2d9566!important}
+.btn:not(.primary){background:var(--nx-card2)!important;color:var(--nx-ink)!important;border-color:var(--nx-line2)!important}
+.btn:not(.primary):hover{border-color:var(--nx-pink)!important}
+
+/* inputs */
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select,textarea,.inp{
+  background:#0f0c18!important;color:var(--nx-ink)!important;border-color:var(--nx-line2)!important}
+input:focus,select:focus,textarea:focus,.inp:focus{border-color:var(--nx-pink)!important;box-shadow:0 0 0 3px #ff2d9533!important;outline:0}
+input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--nx-pink)}
+
+/* tables */
+table tr.hdr,table th{color:var(--nx-mut)!important}
+table tr{border-color:#ffffff10!important}
+
+/* pills, tabs, bars */
+.t2.on,.tab.on,.tabs a.on,.nav a.on{background:var(--nx-grad)!important;color:#fff!important;border-color:transparent!important}
+.vbar i,.chase .trk i,.crfill,#barFill{background:var(--nx-grad)!important}
+.pill.p-run{background:#ff2d9522!important;color:#ff7ac0!important}
+
+/* admin side menu */
+.side{background:linear-gradient(180deg,#0d0a16,#150d24)!important;border-right:1px solid var(--nx-line)!important}
+.nav a.on{box-shadow:0 0 16px #ff2d9544!important}
+.brand{font-weight:900!important;letter-spacing:.04em}
+
+/* member top menu (added on member pages) */
+#mnav{position:sticky;top:0;z-index:90;display:flex;align-items:center;gap:6px;padding:8px 14px;overflow-x:auto;scrollbar-width:none;
+  background:#0a0a0fe6;backdrop-filter:blur(14px);border-bottom:1px solid var(--nx-line)}
+#mnav::-webkit-scrollbar{display:none}
+#mnav .mlogo{width:30px;height:30px;border-radius:9px;background:var(--nx-grad);display:grid;place-items:center;color:#fff;font:900 14px Inter,sans-serif;flex:none;
+  box-shadow:0 0 14px #ff2d9566;margin-right:6px;text-decoration:none}
+#mnav a.mt{flex:none;padding:7px 12px;border-radius:10px;color:var(--nx-mut);font:600 13.5px Inter,sans-serif;text-decoration:none;border:1px solid transparent;white-space:nowrap}
+#mnav a.mt:hover{color:#fff;border-color:var(--nx-line2)}
+#mnav a.mt.on{color:#fff;background:var(--nx-grad);box-shadow:0 0 16px #ff2d9555}
+#mnav .msp{flex:1}
+#mnav a.mout{flex:none;color:var(--nx-mut);font:600 13px Inter,sans-serif;text-decoration:none;padding:7px 10px;border-radius:10px;border:1px solid var(--nx-line)}
+#mnav a.mout:hover{color:#fff;border-color:var(--nx-pink)}
+/* the page's own header is no longer at the very top: let it scroll normally */
+body.has-mnav header.top,body.has-mnav header.bar{position:relative!important;top:auto!important}
+/* the main button of the login / reset / sign-up forms */
+form button.btn:only-of-type:not(.sm),.auth .btn,form > .btn:last-child{background:var(--nx-grad)!important;color:#fff!important;border:0!important;font-weight:800!important;box-shadow:0 0 18px #ff2d9540!important}
