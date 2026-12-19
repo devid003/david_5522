@@ -256,6 +256,18 @@ def recent(limit=40):
     return sorted(rows, key=lambda j: j.created_at or "", reverse=True)[:limit]
 
 
+def _label(j) -> str:
+    """Skill videos are named by their topic ('Video: ...'), not the voice file."""
+    try:
+        o = json.loads(j.options or "{}")
+    except ValueError:
+        o = {}
+    if o.get("style") == "skillvideo":
+        t = " ".join(str(o.get("topic") or o.get("script_text") or o.get("script") or "").split())
+        return "Video: " + (t[:60] + ("…" if len(t) > 60 else "")) if t else "Skill video"
+    return j.filename or j.source_url
+
+
 def as_dict(j) -> dict:
     stuck = j.status not in ("done", "failed") and j.updated_at and \
         (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(j.updated_at, "%Y-%m-%d %H:%M:%S")
@@ -268,7 +280,7 @@ def as_dict(j) -> dict:
             "message": ("The clip server never started or couldn't log in to the website. Owner: check that CLIPPER_SECRET in "
                         "GitHub matches the one on Auto clipper settings." if j.status == "queued" else
                         "The clip server didn't answer. Try again.") if stuck else (j.message or ""),
-            "clips": clips, "source": j.filename or j.source_url, "created": j.created_at,
+            "clips": clips, "source": _label(j), "created": j.created_at,
             "seconds": j.source_seconds or 0}
 
 
