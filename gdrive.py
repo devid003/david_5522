@@ -78,7 +78,7 @@ def finish(user: str, code: str, redirect: str) -> tuple:
     except Exception as e:  # noqa: BLE001
         return False, f"Couldn't reach Google ({type(e).__name__})."
     if "drive.file" not in (tok.get("scope") or ""):
-        return False, "Please allow Google Drive (the checkbox on Google's page), then try again."
+        return False, ("Google Drive was not allowed. Tap Link Google Drive again and on Google's page tick \"Select all\" (or the box \"See, edit, create, and delete only the specific Google Drive files you use with this app\"), then Continue.")
     rt = tok.get("refresh_token")
     if not rt:
         return False, "Google didn't give a Drive key. Try again."
