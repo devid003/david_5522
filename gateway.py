@@ -42,7 +42,7 @@ DISCORD_API = "https://discord.com/api/v10"
 INVITE_KEY = "gw_invite_url"
 CLIENT_ID_KEY = "gw_client_id"
 CLIENT_SECRET_KEY = "gw_client_secret"
-PLATFORM_NAME = os.getenv("GATEWAY_PLATFORM_NAME", "Syndicate website")
+PLATFORM_NAME = os.getenv("GATEWAY_PLATFORM_NAME", "Devinity website")
 ROLE_KEY = "approved"            # the linked-role requirement Discord checks
 
 

@@ -2249,7 +2249,7 @@ async def android_logcat_page(request):
 # ---------- hide the admin panel behind a secret path ----------
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
-SITE_NAME = os.getenv("SITE_NAME", "Syndicate")
+SITE_NAME = os.getenv("SITE_NAME", "Devinity")
 _PUBLIC = ("/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"

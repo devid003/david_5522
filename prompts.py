@@ -24,7 +24,7 @@ PROMPT_NICHES = {
     "stickman":  ("Stickman Long-Form", "\U0001f58a", (90, 90, 100)),
 }
 
-BRAND = os.getenv("PROMPT_BRAND", os.getenv("SITE_NAME", "Syndicate"))
+BRAND = os.getenv("PROMPT_BRAND", os.getenv("SITE_NAME", "Devinity"))
 OWNER = os.getenv("PROMPT_OWNER", "$SYNDICATE")
 CREATOR = os.getenv("PROMPT_CREATOR", "david_5522")
 WIDTH = 1200

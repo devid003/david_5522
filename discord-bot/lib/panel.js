@@ -5,7 +5,7 @@ const row = (...components) => ({ type: 1, components });
 
 export function panelMessage(kind = "full", st = null) {
   const site = (process.env.WEBSITE_URL || "").replace(/\/$/, "");
-  const name = (st && st.title) || process.env.SERVER_NAME || "Syndicate";
+  const name = (st && st.title) || process.env.SERVER_NAME || "Devinity";
   const when = Math.floor(Date.now() / 1000);
   const online = st ? st.online : null;
   const verifyHere = false;   // Verify lives only in its own channel (kind "verify")

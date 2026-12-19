@@ -9,7 +9,7 @@ Environment variables:
   RESEND_API_KEY   - a Resend API key (starts with re_). Primary. Sign up free at
                      resend.com with devidexplain@gmail.com, create a key, set it here.
   FEEDBACK_TO      - where feedback is delivered (default devidexplain@gmail.com)
-  FEEDBACK_FROM    - the sender (default "Syndicate Feedback <onboarding@resend.dev>")
+  FEEDBACK_FROM    - the sender (default "Devinity Feedback <onboarding@resend.dev>")
                      onboarding@resend.dev works without verifying a domain.
   SMTP_HOST/PORT/USER/PASS/FROM - optional SMTP fallback (host must allow SMTP).
 """
@@ -17,7 +17,7 @@ import os
 import apikeys  # dashboard keys (API keys page), Render as fallback
 
 FEEDBACK_TO = os.getenv("FEEDBACK_TO", "devidexplain@gmail.com").strip() or "devidexplain@gmail.com"
-FEEDBACK_FROM = os.getenv("FEEDBACK_FROM", "").strip() or "Syndicate Feedback <onboarding@resend.dev>"
+FEEDBACK_FROM = os.getenv("FEEDBACK_FROM", "").strip() or "Devinity Feedback <onboarding@resend.dev>"
 
 
 def provider() -> str:
