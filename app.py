@@ -2279,7 +2279,7 @@ async def android_logcat_page(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Devinity")
-_PUBLIC = ("/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
+_PUBLIC = ("/privacy", "/terms", "/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -7197,6 +7197,43 @@ def _save_to_drive(jid: str) -> None:
         L(jid, f"==> Google Drive save failed: {str(e)[:120]}. Download it here within 3 days.", "ERROR")
 
 
+_PRIV = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy Policy - Devinity</title><style>body{max-width:760px;margin:40px auto;padding:0 20px;font:16px/1.65 system-ui,sans-serif}
+h1{margin-bottom:4px}h2{margin-top:28px}</style></head><body>
+<h1>Privacy Policy</h1><p><i>Devinity · last updated December 20, 2026</i></p>
+<p>Devinity is a members-only community website made by David_5522. This page explains what we keep and why.</p>
+<h2>What we keep</h2><ul>
+<li>Your website account: username and a hashed password.</li>
+<li>Your linked Discord account (ID and name) to check that you are a member.</li>
+<li>Security data used only to stop abuse and ban evaders: device and network information. It is never shown to other members.</li>
+<li>What you make on the website (prompts, chat messages, video jobs, your saved skills).</li></ul>
+<h2>Google Drive</h2>
+<p>If you link Google Drive, Devinity asks only for the <b>drive.file</b> permission and your email address. With it, Devinity can only create and see
+the files it makes for you: your finished videos, saved in a "Devinity" folder in your own Drive. Devinity cannot see, read or change any other file in your
+Drive. Your Google access key is stored encrypted and used only to save your videos. We never sell, share or use Google data for ads, and we do not use it to
+train AI. Devinity's use of information received from Google APIs follows the
+<a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<p>You can remove Devinity's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<h2>How long</h2><p>Video jobs are removed after 3 days. Ask the owner to delete your account and its data.</p>
+<h2>Contact</h2><p>Message the owner, David_5522, on the Devinity Discord server.</p>
+</body></html>"""
+
+_TERMS = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terms - Devinity</title><style>body{max-width:760px;margin:40px auto;padding:0 20px;font:16px/1.65 system-ui,sans-serif}</style></head><body>
+<h1>Terms of Service</h1><p><i>Devinity · last updated December 20, 2026</i></p>
+<p>Devinity is a members-only community website. Use it only for your own legal content. Do not share your account, try to get around bans or limits,
+or upload content you do not have the right to use. The owner may remove accounts that break these rules. The website is provided as is, without warranty.</p>
+<p>See also the <a href="/privacy">Privacy Policy</a>.</p></body></html>"""
+
+
+async def privacy_page(request):
+    return HTMLResponse(_PRIV)
+
+
+async def terms_page(request):
+    return HTMLResponse(_TERMS)
+
+
 async def member_chat_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -8285,6 +8322,8 @@ app = Starlette(
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/log/{jid}", member_autoclip_log),
         Route("/watch/drive/start", member_drive_start),
+        Route("/privacy", privacy_page),
+        Route("/terms", terms_page),
         Route("/watch/drive/callback", member_drive_callback),
         Route("/watch/skills/{what}", member_skills_api, methods=["GET", "POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
