@@ -737,6 +737,7 @@ async def member_accounts_page(request):
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
         "chat_daily": await run(chatbox.daily_limit),
         "credits_cfg": await run(credits.cfg),
+        "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
         "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",

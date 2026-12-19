@@ -77,7 +77,7 @@
   </div>
   {% if members %}
   <div class="scroll acct"><table>
-    <tr class="hdr"><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th class="nowrap">Gateway</th><th>Prompt cooldown</th><th>Created</th><th></th></tr>
+    <tr class="hdr"><th>Username</th><th>Discord</th><th>Device</th><th class="nowrap">Blocked tries</th><th class="nowrap">Gateway</th><th class="nowrap">⚡ Credits</th><th>Prompt cooldown</th><th>Created</th><th></th></tr>
     {% for m in members %}
     {% set d = devices.get(m.username) %}{% if d and d.user_id != m.id %}{% set d = none %}{% endif %}
     <tr>
@@ -87,6 +87,11 @@
           {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
       <td>{% if d and d.blocked %}<b style="color:var(--warn)">{{ d.blocked }}</b><div class="muted small nowrap">last: {{ d.blocked_label }}{% if d.blocked_at %}, {{ (d.blocked_at|local)[:16] }}{% endif %}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="nowrap">{% set g = days.get(m.username) %}{% if g == 'approved' %}<b style="color:#3ccf7a">Approved</b>{% elif g == 'rejected' %}<b style="color:#ff8080">Rejected</b>{% elif g == 'pending' %}<b style="color:var(--warn)">Waiting</b>{% else %}<span class="muted small">Discord not linked</span>{% endif %}</td>
+      <td class="nowrap">{% set c = crmap.get(m.username) %}{% if c %}<b style="color:#ffd66b">{{ c.left }}</b> left
+        <div class="muted small">daily {{ c.daily }}{% if c.own_daily %} (own){% endif %}{% if c.bonus %} · +{{ c.bonus }} bonus{% endif %}</div>
+        {% if c.reset_in %}<div class="muted small">refills in {{ c.reset_in // 3600 }}h {{ (c.reset_in % 3600) // 60 }}m</div>{% endif %}
+        <form method="post" action="/member-accounts/credits" style="display:flex;gap:4px;margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="member"><input type="hidden" name="user" value="{{ m.username }}">
+          <input name="daily" type="number" min="0" placeholder="daily" style="width:64px" aria-label="Daily credits for {{ m.username }}"><input name="bonus" type="number" min="0" placeholder="+bonus" style="width:64px" aria-label="Bonus for {{ m.username }}"><button class="btn sm">Save</button></form>{% endif %}</td>
       <td>{% set own = pcd.get(m.username) %}
         <details class="cd"><summary class="small">{% if own %}{% if own[0] == 0 %}<b>No cooldown</b>{% else %}<b>Own: {{ own[0] }} {{ own[1] }}</b>{% endif %}{% else %}Same as all{% endif %}</summary>
         <form method="post" action="/member-accounts/prompt-cooldown" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
