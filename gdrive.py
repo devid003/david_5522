@@ -1,0 +1,162 @@
+"""Members link their own Google Drive (official Google sign-in, 'drive.file' permission only).
+Finished videos are saved to THEIR Drive in a "Devinity" folder, so the website keeps no video files.
+
+The 'drive.file' permission only lets the website see files it made itself, never the member's other files.
+The member's Drive key (refresh token) is stored encrypted.
+"""
+import base64
+import hashlib
+import json
+import logging
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import db
+
+log = logging.getLogger("gdrive")
+SCOPES = "openid email https://www.googleapis.com/auth/drive.file"
+FOLDER = "Devinity"
+
+
+def client() -> tuple:
+    return (os.getenv("GOOGLE_CLIENT_ID", "").strip(), os.getenv("GOOGLE_CLIENT_SECRET", "").strip())
+
+
+def ready() -> bool:
+    cid, sec = client()
+    return bool(cid and sec)
+
+
+def _fernet():
+    from cryptography.fernet import Fernet
+    key = hashlib.sha256(("gdrive:" + (os.getenv("SECRET_KEY") or "devinity")).encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _get(user: str) -> dict:
+    try:
+        return json.loads(db.get_setting(f"gd:{user}", "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+def _put(user: str, d: dict) -> None:
+    db.set_setting(f"gd:{user}", json.dumps(d))
+
+
+def status(user: str) -> dict:
+    d = _get(user)
+    return {"linked": bool(d.get("rt")), "email": d.get("email", ""), "folder": d.get("folder", ""),
+            "ready": ready(), "at": d.get("at", 0)}
+
+
+def auth_url(redirect: str, state: str) -> str:
+    cid, _ = client()
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+        "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": SCOPES,
+        "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true", "state": state})
+
+
+def _post_form(url: str, data: dict) -> dict:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def finish(user: str, code: str, redirect: str) -> tuple:
+    """Swap Google's code for the member's Drive key. Returns (ok, message)."""
+    cid, sec = client()
+    try:
+        tok = _post_form("https://oauth2.googleapis.com/token", {
+            "code": code, "client_id": cid, "client_secret": sec, "redirect_uri": redirect, "grant_type": "authorization_code"})
+    except urllib.error.HTTPError as e:
+        return False, f"Google said no ({e.code}). Try again."
+    except Exception as e:  # noqa: BLE001
+        return False, f"Couldn't reach Google ({type(e).__name__})."
+    if "drive.file" not in (tok.get("scope") or ""):
+        return False, "Please allow Google Drive (the checkbox on Google's page), then try again."
+    rt = tok.get("refresh_token")
+    if not rt:
+        return False, "Google didn't give a Drive key. Try again."
+    email = ""
+    try:
+        idt = tok.get("id_token", "").split(".")[1]
+        email = json.loads(base64.urlsafe_b64decode(idt + "=" * (-len(idt) % 4))).get("email", "")
+    except Exception:  # noqa: BLE001
+        pass
+    d = _get(user)
+    d.update({"rt": _fernet().encrypt(rt.encode()).decode(), "email": email, "at": int(time.time()), "folder": ""})
+    _put(user, d)
+    return True, email
+
+
+def _access(user: str) -> str:
+    d = _get(user)
+    if not d.get("rt"):
+        raise RuntimeError("Google Drive is not linked")
+    cid, sec = client()
+    rt = _fernet().decrypt(d["rt"].encode()).decode()
+    try:
+        tok = _post_form("https://oauth2.googleapis.com/token", {
+            "refresh_token": rt, "client_id": cid, "client_secret": sec, "grant_type": "refresh_token"})
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):                     # they removed access in their Google account
+            d["rt"] = ""
+            _put(user, d)
+            raise RuntimeError("Google Drive access was removed. Link Google Drive again.") from e
+        raise
+    return tok["access_token"]
+
+
+def _api(method: str, url: str, token: str, body=None, headers=None, timeout=60):
+    h = {"Authorization": "Bearer " + token}
+    h.update(headers or {})
+    data = None
+    if body is not None:
+        if isinstance(body, (bytes, bytearray)):
+            data = bytes(body)
+        else:
+            data = json.dumps(body).encode()
+            h.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.headers, r.read()
+
+
+def _folder(user: str, token: str) -> str:
+    d = _get(user)
+    if d.get("folder"):
+        try:
+            _h, raw = _api("GET", f"https://www.googleapis.com/drive/v3/files/{d['folder']}?fields=id,trashed", token)
+            if not json.loads(raw).get("trashed"):
+                return d["folder"]
+        except Exception:  # noqa: BLE001
+            pass
+    _h, raw = _api("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
+                   {"name": FOLDER, "mimeType": "application/vnd.google-apps.folder"})
+    fid = json.loads(raw)["id"]
+    d["folder"] = fid
+    _put(user, d)
+    return fid
+
+
+def upload(user: str, name: str, data: bytes, mime: str = "video/mp4") -> dict:
+    """Put one file in the member's Devinity folder. Returns {id, link}."""
+    token = _access(user)
+    folder = _folder(user, token)
+    meta = {"name": name, "parents": [folder]}
+    hdrs, _r = _api("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink",
+                    token, meta, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(len(data))})
+    loc = hdrs.get("Location")
+    _h, raw = _api("PUT", loc, token, data, {"Content-Type": mime}, timeout=900)
+    f = json.loads(raw)
+    return {"id": f["id"], "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view"}
+
+
+def folder_link(user: str) -> str:
+    d = _get(user)
+    return f"https://drive.google.com/drive/folders/{d['folder']}" if d.get("folder") else "https://drive.google.com/drive/my-drive"

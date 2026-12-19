@@ -32,10 +32,25 @@ KOKORO_VOICES = ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm
 
 
 def _sh(cmd, cwd=None, timeout=1800, env=None):
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
-    if r.returncode:
-        raise RuntimeError((r.stdout[-1500:] + "\n" + r.stderr[-1500:]).strip())
-    return r.stdout
+    """Run a command; on timeout kill it AND everything it started (browsers, node), so nothing hangs."""
+    import signal
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+        raise RuntimeError(f"took longer than {timeout // 60} min, stopped")
+    if p.returncode:
+        raise RuntimeError(((out or "")[-1500:] + "\n" + (err or "")[-1500:]).strip())
+    return out
 
 
 def _dur(path):
@@ -173,7 +188,7 @@ def render_quick(sc, i, work, fps):
     builder = os.path.join(ROOT, "skills", name, "build.py")
     out = os.path.join(work, f"part_{i:03d}.mp4")
     # A scene that hangs must not hold the whole video: 2D scenes get 7 min, 3D 15 min, the retry less.
-    limit = 900 if name in THREE_D else 420
+    limit = 600 if name in THREE_D else 360
     for n, spec in enumerate((sc["spec"], {})):        # the AI's spec, then the skill's own defaults
         spec = {k: v for k, v in spec.items() if k not in ("out", "template", "hold")}
         p = os.path.join(d, f"s.{name}.json")

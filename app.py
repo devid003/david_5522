@@ -57,6 +57,7 @@ import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
 import memskills
+import gdrive
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
@@ -7106,10 +7107,84 @@ async def clipper_callback(request):
             L(jid, "==> RESULT: ❌ failed · " + (j.message or "something went wrong")
               + (" · credits given back" if sv else ""), "ERROR")
     await run(_result)
+    if done and (await run(gdrive.status, j.username))["linked"]:
+        _bg(_save_to_drive, jid)
     await run(notice_add, j.username, title, body)            # pop-up on the website too
     if j.discord_id and j.discord_id.isdigit():
         _bg(bridge.dm, int(j.discord_id), title, body)
     return JSONResponse({"ok": True})
+
+
+
+async def member_drive_start(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    if not gdrive.ready():
+        await run(notice_add, request.session.get("member", ""), "Google Drive isn't ready", "The owner hasn't set up Google Drive on the website yet. Please tell the owner.")
+        return redirect("/watch/skill-video")
+    st = secrets.token_urlsafe(24)
+    request.session["gd_state"] = st
+    nxt = request.query_params.get("next", "/watch/skill-video")
+    request.session["gd_next"] = nxt if nxt.startswith("/watch") else "/watch/skill-video"
+    return RedirectResponse(gdrive.auth_url(_site_url(request) + "/watch/drive/callback", st), status_code=303)
+
+
+async def member_drive_callback(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    nxt = request.session.pop("gd_next", "/watch/skill-video")
+    st = request.session.pop("gd_state", "")
+    if not st or request.query_params.get("state") != st:
+        flash(request, "That Google link expired. Try again.")
+        return redirect(nxt)
+    if request.query_params.get("error"):
+        flash(request, "Google Drive was not linked (you pressed Cancel).")
+        return redirect(nxt)
+    good, msg = await run_slow(gdrive.finish, user, request.query_params.get("code", ""),
+                               _site_url(request) + "/watch/drive/callback")
+    if good:
+        await run(notice_add, user, "✅ Google Drive verified", f"Linked to {msg or 'your Google account'}. Every finished video is saved to the Devinity folder in your Drive.")
+    else:
+        await run(notice_add, user, "⚠️ Google Drive not linked", msg)
+    return redirect(nxt)
+
+
+def _save_to_drive(jid: str) -> None:
+    """After a video is done: copy it to the member's Google Drive, then drop the website's copy."""
+    j = autoclipper.get(jid)
+    if j is None:
+        return
+    try:
+        clips = json.loads(j.clips or "[]")
+    except ValueError:
+        return
+    L = autoclipper.log_line
+    L(jid, "==> Saving to your Google Drive…")
+    title = (autoclipper.as_dict(j)["source"] or "Devinity video").replace("/", "-")[:80]
+    saved = 0
+    try:
+        for n, c in enumerate(clips):
+            names = [x for x in [c.get("file")] + list(c.get("versions") or []) + [c.get("raw")] if x]
+            c["drive"] = []
+            for name in dict.fromkeys(names):
+                data = clip_bytes = autoclipper.clip_file(jid, name)
+                if not clip_bytes:
+                    continue
+                f = gdrive.upload(j.username, f"{title}{' ' + str(n + 1) if len(clips) > 1 else ''} - {name}", data)
+                c["drive"].append({"name": name, "link": f["link"]})
+                saved += 1
+        autoclipper.set_status(jid, clips=json.dumps(clips))
+        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity)", "DONE")
+        try:
+            os.remove(os.path.join(autoclipper.CACHE_DIR, jid + ".zip"))
+        except OSError:
+            pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("drive save %s failed: %s", jid, e)
+        L(jid, f"==> Google Drive save failed: {str(e)[:120]}. Download it here within 3 days.", "ERROR")
 
 
 async def member_chat_page(request):
@@ -7177,6 +7252,7 @@ async def member_autoclip_page(request):
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "cr": None if not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
+        "drive": await run(gdrive.status, user),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -7194,6 +7270,8 @@ async def member_autoclip_start(request):
         return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."})
+    if not (await run(gdrive.status, request.session.get("member", "")))["linked"]:
+        return JSONResponse({"ok": False, "message": "Link your Google Drive first. Your videos are saved there."})
     rdy, why = await run(autoclipper.ready)
     if not rdy:
         return JSONResponse({"ok": False, "message": "The auto clipper isn't set up yet. Tell the owner."})
@@ -8196,6 +8274,8 @@ app = Starlette(
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/log/{jid}", member_autoclip_log),
+        Route("/watch/drive/start", member_drive_start),
+        Route("/watch/drive/callback", member_drive_callback),
         Route("/watch/skills/{what}", member_skills_api, methods=["GET", "POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
