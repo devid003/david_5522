@@ -80,13 +80,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 <body>
 <header class="top">
   <a class="brand" href="/watch"><span class="mark">{{ public_name[:1]|upper }}</span>{{ public_name }}</a>
-  <div class="topright">{% if mode == 'skill' %}<a href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
+  <div class="topright">{% if mode == 'skill' %}<a id="crpill" href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
   {% if mode == 'skill' and cr %}
   <div id="crbar" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #7785ff55;border-radius:14px;background:linear-gradient(90deg,#2a2f6b55,#1a1f3a55)">
     <div style="font-size:22px">⚡</div>
-    <div style="flex:1;min-width:200px"><div style="font-weight:800;font-size:16px">{{ cr.left }} credits</div>
+    <div style="flex:1;min-width:200px"><div id="crleft" style="font-weight:800;font-size:16px">{{ cr.left }} credits</div>
       <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
       {% if cr.reset_in %} · back to {{ cr.daily }} in <b id="crt" data-s="{{ cr.reset_in }}">…</b>{% endif %}</div>
       <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%;background:#7785ff"></i></div></div>
@@ -286,7 +286,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
     x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){} go.disabled=false; bar.style.display='none';
       if(!d.ok){ st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
-      st.textContent='✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
+      if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
+      st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.send(fd);
   };

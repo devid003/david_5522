@@ -7227,7 +7227,8 @@ async def member_autoclip_start(request):
             await run(credits.refund, user)
         return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
-    return JSONResponse({"ok": True, "job": jid})
+    left = (await run(credits.status, user))["left"] if opts.get("credits") else None
+    return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits")})
 
 
 async def member_autoclip_jobs(request):

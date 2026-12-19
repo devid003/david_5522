@@ -1,4 +1,6 @@
 <style>
+#verse-card,#verse-card *,#sys-alert,#sys-alert *{box-sizing:border-box}
+#verse-card div,#sys-alert div{margin:0}
 #verse-card{position:fixed;left:18px;bottom:18px;z-index:64;width:min(330px,calc(100vw - 36px));overflow:hidden;margin:0;display:flex;gap:12px;align-items:flex-start;padding:14px 16px 17px;border-radius:14px;
   background:linear-gradient(135deg,#141a33,#0f1326);border:1px solid #4a52a8;color:#dfe3ff;font-size:13px;line-height:1.45;
   box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;transform:translateX(-40px);animation:vcIn .7s cubic-bezier(.2,1.4,.4,1) .2s forwards,vcGlow 2.4s ease-in-out 1s infinite}
@@ -48,11 +50,11 @@
   box-shadow:0 12px 32px rgba(0,0,0,.45);transform:translateX(-120%);opacity:0}
 #sys-alert.show{display:flex;animation:saIn .7s cubic-bezier(.2,1.4,.4,1) forwards,saGlow 1.8s ease-in-out .7s infinite}
 #sys-alert.hide{display:flex;animation:saOut .45s ease-in forwards}
-#sys-alert .ic{font-size:20px;display:inline-block;animation:saShake 2.4s ease-in-out .8s infinite;transform-origin:50% 80%}
-#sys-alert .ttl{display:block;font-weight:800;color:#ffb347;letter-spacing:.04em;font-size:12px;margin-bottom:2px}
-#sys-alert .ttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff4d4d;margin-right:6px;vertical-align:middle;animation:saDot 1s ease-in-out infinite}
-#sys-alert .scan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(255,179,71,.13) 50%,transparent 70%);transform:translateX(-100%);animation:saScan 2.6s ease-in-out 1s infinite}
-#sys-alert .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#ff4d4d,#ffb347);transform-origin:left;animation:saBar 15s linear forwards}
+#sys-alert .sa-ic{font-size:20px;display:inline-block;animation:saShake 2.4s ease-in-out .8s infinite;transform-origin:50% 80%}
+#sys-alert .sa-ttl{display:block;font-weight:800;color:#ffb347;letter-spacing:.04em;font-size:12px;margin-bottom:2px}
+#sys-alert .sa-ttl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff4d4d;margin-right:6px;vertical-align:middle;animation:saDot 1s ease-in-out infinite}
+#sys-alert .sa-scan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,rgba(255,179,71,.13) 50%,transparent 70%);transform:translateX(-100%);animation:saScan 2.6s ease-in-out 1s infinite}
+#sys-alert .sa-bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#ff4d4d,#ffb347);transform-origin:left;animation:saBar 15s linear forwards}
 @keyframes saIn{0%{transform:translateX(-120%);opacity:0}100%{transform:none;opacity:1}}
 @keyframes saOut{to{transform:translateX(-120%);opacity:0}}
 @keyframes saGlow{0%,100%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 0 rgba(255,140,40,0)}50%{box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 22px 2px rgba(255,140,40,.35)}}
@@ -60,13 +62,13 @@
 @keyframes saDot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
 @keyframes saScan{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
 @keyframes saBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
-@media (prefers-reduced-motion:reduce){ #sys-alert.show,#sys-alert.hide{animation:none;transform:none;opacity:1}#sys-alert .ic,#sys-alert .ttl i,#sys-alert .scan{animation:none}}
+@media (prefers-reduced-motion:reduce){ #sys-alert.show,#sys-alert.hide{animation:none;transform:none;opacity:1}#sys-alert .sa-ic,#sys-alert .sa-ttl i,#sys-alert .sa-scan{animation:none}}
 </style>
 <div id="sys-alert" role="status">
-  <div class="scan" aria-hidden="true"></div>
-  <span class="ic" aria-hidden="true">⚠️</span>
-  <span><span class="ttl"><i aria-hidden="true"></i>SERVER ALERT</span><span id="sys-alert-text"></span></span>
-  <div class="bar" aria-hidden="true"></div>
+  <div class="sa-scan" aria-hidden="true"></div>
+  <span class="sa-ic" aria-hidden="true">⚠️</span>
+  <span><span class="sa-ttl"><i aria-hidden="true"></i>SERVER ALERT</span><span id="sys-alert-text"></span></span>
+  <div class="sa-bar" aria-hidden="true"></div>
 </div>
 <script>
 (function(){
@@ -81,7 +83,7 @@
     setTimeout(function(){ box.classList.remove('hide'); box.style.display='none'; showing=false; },460); }
   function show(){ if(showing) return; showing=true;
     document.getElementById('sys-alert-text').textContent=MSG[0];
-    box.classList.remove('hide'); box.style.display=''; var bb=box.querySelector('.bar'); if(bb) bb.style.animationDuration=(SHOW_MS/1000)+'s'; void box.offsetWidth; box.classList.add('show');
+    box.classList.remove('hide'); box.style.display=''; var bb=box.querySelector('.sa-bar'); if(bb) bb.style.animationDuration=(SHOW_MS/1000)+'s'; void box.offsetWidth; box.classList.add('show');
     try{ localStorage.setItem(KEY,String(Date.now())); }catch(e){}
     t=setTimeout(hide,SHOW_MS); }
   var force=/[?&]alert=1/.test(location.search);
