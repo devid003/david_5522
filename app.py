@@ -7152,7 +7152,8 @@ def _hq_jobs() -> list:
 async def hq_page(request):
     if not authed(request):
         return redirect("/login")
-    return templates.TemplateResponse(request=request, name="hq.html", context={"csrf": csrf_token(request)})
+    return templates.TemplateResponse(request=request, name="hq.html", context={"csrf": csrf_token(request),
+                                                                         "niche": await run(db.get_setting, "hq_niche", "")})
 
 
 async def hq_state(request):
@@ -7166,7 +7167,7 @@ async def hq_state(request):
                                if _job_kind(j) != "long" and j.status not in ("done", "failed")])
     except Exception:  # noqa: BLE001
         pass
-    agents = {k: {"state": "idle", "say": ""} for k in ("rina", "marco", "voxy", "edi", "uppy", "gatekeeper", "botty")}
+    agents = {k: {"state": "idle", "say": ""} for k in ("rina", "marco", "voxy", "edi", "uppy", "gatekeeper", "botty", "wendy")}
     for d in jobs:
         if d["status"] in HQ_STAGE:
             who, say = HQ_STAGE[d["status"]]
@@ -7199,6 +7200,8 @@ async def hq_new(request):
             "minutes": max(3, min(12, parse_int(form.get("minutes")) or 8)), "lang": str(form.get("lang", "English"))[:30],
             "voice": str(form.get("voice", ""))[:60], "notes": str(form.get("notes", ""))[:2000],
             "aspect": "9:16" if form.get("aspect") == "9:16" else "16:9"}
+    if opts["niche"]:
+        await run(db.set_setting, "hq_niche", opts["niche"])
     try:
         jid = await run(autoclipper.create_job, HQ_USER, next(iter(sorted(OWNER_IDS)), 0), "script", "", "", opts)
     except Exception as e:  # noqa: BLE001
@@ -7208,6 +7211,69 @@ async def hq_new(request):
         await run(autoclipper.set_status, jid, status="failed", message="The render server didn't start: " + why)
         return JSONResponse({"ok": False, "message": "The render server didn't start (" + why + ")."})
     return JSONResponse({"ok": True, "job": jid})
+
+
+HQ_PEOPLE = {
+    "rina": ("Rina", "trend researcher: finds topics and angles that get views in the owner's niche, studies what top channels post"),
+    "marco": ("Marco", "scriptwriter: writes hooks, long-form scripts, titles and outlines"),
+    "voxy": ("Voxy", "voice producer: picks voices, pacing and pronunciation for narration"),
+    "edi": ("Edi", "video editor: animation styles, scenes, captions, thumbnails ideas, rendering"),
+    "uppy": ("Uppy", "publishing manager: titles, descriptions, hashtags, posting times, and the daily channel warm-up plan"),
+    "gatekeeper": ("Gate", "gatekeeper of the Discord server: approvals, bans, kicks, slot keys"),
+    "botty": ("Botty", "the Discord bot: server status, logs, DMs"),
+    "wendy": ("Wendy", "channel warm-up coach: gives a day-by-day plan for warming up a new YouTube/Facebook account in the owner's niche, done BY HAND by the owner (search niche keywords, watch full videos of top niche channels, like/subscribe/comment genuinely, set up profile, post schedule)"),
+}
+
+
+async def hq_chat(request):
+    """Talk to an agent. They answer in character, knowing what the HQ is doing right now."""
+    if not authed(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:  # noqa: BLE001
+        data = {}
+    if data.get("csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "reply": "Reload the page."}, status_code=403)
+    who = str(data.get("agent", "rina"))
+    name, role = HQ_PEOPLE.get(who, HQ_PEOPLE["rina"])
+    msg = str(data.get("message", "")).strip()[:2000]
+    if not msg:
+        return JSONResponse({"ok": False, "reply": "Type a message."})
+    hist = [h for h in (data.get("history") or [])[-12:] if isinstance(h, dict)]
+    jobs = await run(_hq_jobs)
+    pending = len(await run(gateway.list_requests, "pending", 200))
+    niche = await run(db.get_setting, "hq_niche", "")
+    ctx = "\n".join(f"- {j['title'] or j['topic']}: {j['status']} {j['progress']}% {j['message'][:80]}" for j in jobs[:8]) or "- none yet"
+    convo = "\n".join(("Owner: " if h.get("me") else f"{name}: ") + str(h.get("t", ""))[:800] for h in hist)
+    prompt = f"""You are {name}, an AI teammate in David_5522's HQ (a pixel office of AI agents that make long-form
+faceless videos for YouTube and Facebook and run his Discord community). Your job: {role}.
+Talk like a friendly, sharp coworker: short, practical, concrete. Reply in the language the owner writes in
+(Tagalog/Taglish if he writes that way). No markdown headings. Max ~150 words unless he asks for a full script or list.
+Owner's niche: {niche or 'not set yet: ask him'}.
+Right now in HQ: {pending} people waiting for Discord approval; Discord bot {'online' if BOT_STATUS.get('online') else 'offline'}.
+Videos:
+{ctx}
+Rules: never claim you did something you can't do (you can't post, like, comment or watch on YouTube/Facebook for
+him; you plan and advise, the team makes videos when he presses Send to the team). Channel warm-up means HE uses the
+account by hand: you can give him a daily plan (what to search, which kind of channels to watch and follow, how long),
+never a bot or fake engagement.
+{('Conversation so far:' + chr(10) + convo) if convo else ''}
+Owner: {msg}
+{name}:"""
+    try:
+        import prompt_creator
+        res = await run(prompt_creator.gemini_generate, "gemini-3.8-flash",
+                        {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                         "generationConfig": {"temperature": 0.8, "maxOutputTokens": 2000}}, 90)
+        reply = "".join(p.get("text", "") for p in res["candidates"][0]["content"]["parts"] if not p.get("thought")).strip()
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "reply": f"({name} can't answer right now: {type(e).__name__}. Check the Gemini key.)"})
+    if re.search(r"(?i)\bniche\b", msg) and len(msg) < 200 and who in ("rina", "uppy"):
+        m = re.search(r"(?i)niche(?: ko| is|:)?\s*(?:ay|is)?\s*(.+)$", msg)
+        if m and len(m.group(1)) < 80:
+            await run(db.set_setting, "hq_niche", m.group(1).strip(" .!"))
+    return JSONResponse({"ok": True, "reply": reply[:4000]})
 
 
 async def hq_approve(request):
@@ -7871,6 +7937,7 @@ app = Starlette(
         Route("/hq/state", hq_state),
         Route("/hq/new", hq_new, methods=["POST"]),
         Route("/hq/approve", hq_approve, methods=["POST"]),
+        Route("/hq/chat", hq_chat, methods=["POST"]),
         Route("/hq/video/{jid}", hq_file),
         Route("/clipper-admin", clipper_admin_save, methods=["POST"]),
         Route("/a/{token}", activity_page),
