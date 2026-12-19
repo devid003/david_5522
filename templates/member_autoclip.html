@@ -96,7 +96,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
 .jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}
-.blog{margin-top:14px;border:1px solid #262d3d;border-radius:12px;background:#0a0d13;overflow:hidden}
+.blog{margin-top:12px;border:1px solid #262d3d;border-radius:12px;background:#0a0d13;overflow:hidden}
 .bloghead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #1c2230;background:#0f131c;font-size:13px}
 .bloghead .dot{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 8px #4ade80;animation:saDot 1.2s ease-in-out infinite}
 .blog.off .bloghead .dot{background:#64748b;box-shadow:none;animation:none}.blog.bad .bloghead .dot{background:#ef4b5f;box-shadow:0 0 8px #ef4b5f;animation:none}
@@ -203,7 +203,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     {% if mode == 'skill' %}
     <div class="opts">
       <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
-      <label>Length (seconds)<input id="maxs" type="number" min="15" max="90" step="1" value="60" inputmode="numeric" style="width:90px" title="15 to 90 seconds"></label>
+      <label>Length (seconds)<input id="maxs" type="number" min="15" max="90" step="1" value="60" inputmode="numeric" title="15 to 90 seconds" style="width:96px;display:block;background:#121826;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:8px 10px;font:inherit;margin-top:4px"></label>
       <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
@@ -234,13 +234,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
     <div class="msg" id="err"></div>
-    <div id="blog" class="blog" hidden>
-      <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
-      <div class="blogbody" id="blogbody"></div>
-    </div>
   </div>
 
   <div class="acgrid">
+    <div id="blogpark" hidden><div id="blog" class="blog" hidden>
+      <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
+      <div class="blogbody" id="blogbody"></div>
+    </div></div>
     <section><h2 class="sec">Your clip jobs</h2><div id="jobs"><div class="s">Loading…</div></div>
       <div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
         <div class="s" style="margin-bottom:10px">Every clip job from all members, live: who, which video, status and the clips made. Updates every 5 seconds.</div>
@@ -386,12 +386,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   }
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
-      if(!d.jobs||!d.jobs.length){ box.innerHTML='<div class="s">No clip jobs yet.</div>'; document.getElementById('blog').hidden=true; BLOG.id=null; return; }
+      if(!d.jobs||!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML='<div class="s">No clip jobs yet.</div>'; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
+      var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
-        var h='<div class="job"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'
+        var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'
           +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
           +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
           +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
@@ -404,6 +405,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         if(done){ h+='<div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
           return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div>'; }
         return h+'</div>'; }).join('');
+      setTimeout(placeLog,0);
       SAVED=[]; d.jobs.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       clearTimeout(timer); if(running) timer=setTimeout(load,5000);
     })(); }
@@ -433,10 +435,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 
   // Build log: the newest job (or the one tapped) streams its steps here, like a server log. No IPs.
   var BLOG={id:null,pinned:false,t:null};
+
+  function placeLog(){ var bl=document.getElementById('blog'); if(!bl||!BLOG.id) return;
+    var card=document.querySelector('.job[data-job="'+BLOG.id+'"]'); if(card){ card.appendChild(bl); bl.hidden=false; } }
   function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
   function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
     fetch('/watch/autoclip/log/'+BLOG.id,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
-      var box=document.getElementById('blog'), body=document.getElementById('blogbody'); box.hidden=false;
+      var box=document.getElementById('blog'), body=document.getElementById('blogbody'); placeLog();
       var atEnd=body.scrollHeight-body.scrollTop-body.clientHeight<30;
       body.innerHTML=(d.lines||[]).map(function(x){ var m=esc(x[2]).replace(/^==&gt;/,'<b>==&gt;</b>');
         return '<div class="bl '+x[1]+'"><span class="t">'+esc(x[0])+'</span><span class="l">'+esc(x[1])+'</span><span class="m">'+m+'</span></div>'; }).join('')||'<div class="bl"><span class="m">Waiting for the first step…</span></div>';
@@ -448,7 +453,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       if(run) BLOG.t=setTimeout(pullLog,3000); }).catch(function(){ BLOG.t=setTimeout(pullLog,6000); }); }
   document.getElementById('blogcopy').onclick=function(){ var t=[].map.call(document.querySelectorAll('#blogbody .bl'),function(r){return r.innerText.replace(/\n/g,' ');}).join('\n');
     navigator.clipboard.writeText(t); this.textContent='✓'; var b=this; setTimeout(function(){b.textContent='⧉';},1200); };
-  document.addEventListener('click',function(e){ var c=e.target.closest('.job'); if(!c||e.target.closest('button,a,video')) return; var b=c.querySelector('[data-id]'); if(b){ showLog(b.dataset.id,true); document.getElementById('blog').scrollIntoView({behavior:'smooth',block:'nearest'}); } });
+  document.addEventListener('click',function(e){ var c=e.target.closest('.job'); if(!c||e.target.closest('button,a,video')) return; var b=c.querySelector('[data-id]'); if(b){ showLog(b.dataset.id,true); placeLog(); } });
   // Time left: measured from how fast this job's progress actually moves, counted down every second.
   var ETA={};
   function etaNote(j){ var now=Date.now(), e=ETA[j.id];
