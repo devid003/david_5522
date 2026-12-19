@@ -83,6 +83,18 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="topright"><span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
+  {% if mode == 'skill' and cr %}
+  <div id="crbar" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #7785ff55;border-radius:14px;background:linear-gradient(90deg,#2a2f6b55,#1a1f3a55)">
+    <div style="font-size:22px">⚡</div>
+    <div style="flex:1;min-width:200px"><div style="font-weight:800;font-size:16px">{{ cr.left }} credits</div>
+      <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
+      {% if cr.reset_in %} · back to {{ cr.daily }} in <b id="crt" data-s="{{ cr.reset_in }}">…</b>{% endif %}</div>
+      <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%;background:#7785ff"></i></div></div>
+    <a class="btn" href="{{ cr.contact or '/gateway' }}" {% if cr.contact %}target="_blank" rel="noopener"{% endif %} style="text-decoration:none;white-space:nowrap">💬 Buy credits: message the owner</a>
+  </div>
+  <script>(function(){var e=document.getElementById('crt');if(!e)return;var l=+e.dataset.s;function f(){var h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;e.textContent=h+'h '+String(m).padStart(2,'0')+'m '+String(x).padStart(2,'0')+'s';}
+  f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();</script>
+  {% endif %}
   {% if mode == 'skill' %}<div class="eyebrow">Skill video</div>
   <h1>Your skill + your voice = finished video</h1>
   {% elif mode == 'edit' %}<div class="eyebrow">Auto edit</div>

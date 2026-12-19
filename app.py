@@ -55,6 +55,7 @@ import video_ai  # noqa: E402  (AI video studio, Agnes AI)
 import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
+import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
 
@@ -143,7 +144,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/member-accounts/credits", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -733,6 +734,7 @@ async def member_accounts_page(request):
     if not authed(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
+        "credits_cfg": await run(credits.cfg),
         "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
@@ -5898,6 +5900,31 @@ async def gateway_admin_protect(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
+async def member_credits_admin(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    if form.get("action") == "cfg":
+        await run(credits.save_cfg, parse_int(form.get("daily")) or 0, parse_int(form.get("cost")) or 30, str(form.get("contact", "")))
+        flash(request, "Credits settings saved.")
+        return redirect("/member-accounts#credits")
+    who = str(form.get("user", "")).strip().lstrip("@")
+    wu = await run(db.get_web_user, who)
+    if wu is None and who.isdigit():
+        wu = await run(db.get_web_user_by_discord, int(who))
+    if wu is None:
+        flash(request, f"No website account '{who}'. Use the website username or Discord ID.")
+        return redirect("/member-accounts#credits")
+    d = str(form.get("daily", "")).strip()
+    st = await run(credits.set_member, wu.username, "default" if d.lower() == "default" else (int(d) if d.isdigit() else None),
+                   parse_int(form.get("bonus")) or 0, form.get("reset") == "1")
+    if (parse_int(form.get("bonus")) or 0) > 0 and getattr(wu, "discord_user_id", 0):
+        await run(notice_add, wu.username, "⚡ Credits added", f"The owner added {parse_int(form.get('bonus'))} credits. You now have {st['left']}.")
+        _bg(bridge.dm, int(wu.discord_user_id), "⚡ Credits added", f"You got {parse_int(form.get('bonus'))} Skill video credits. You now have {st['left']}.")
+    flash(request, f"{wu.username}: {st['left']} credits now (daily {st['daily']}{' (own)' if st['own_daily'] else ''}, bonus {st['bonus']}).")
+    return redirect("/member-accounts#credits")
+
+
 async def member_signup_cooldown_reset(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -6929,6 +6956,17 @@ async def clipper_src(request):
     return _FR(path, media_type="application/octet-stream")
 
 
+def _refund_credits(j) -> None:
+    """A failed Skill video gives its credits back (once)."""
+    try:
+        o = json.loads(j.options or "{}")
+    except ValueError:
+        return
+    if o.get("credits") and db.get_setting(f"cr_ref:{j.id}", "") != "1":
+        db.set_setting(f"cr_ref:{j.id}", "1")
+        credits.refund(j.username)
+
+
 async def clipper_callback(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -6943,6 +6981,8 @@ async def clipper_callback(request):
                       message="Clip server started. Installing tools (1-3 min)…")
         return JSONResponse({"ok": True})
     await run(autoclipper.drop_src, jid)
+    if data.get("status") != "done":
+        await run(_refund_credits, j)
     if j.discord_id and j.discord_id.isdigit():
         base = _site_url(request)
         if data.get("status") == "done":
@@ -6973,6 +7013,7 @@ async def member_autoclip_page(request):
         "mode": "skill" if request.url.path.startswith("/watch/skill-video") else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
+        "cr": None if owner or not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -7057,10 +7098,21 @@ async def member_autoclip_start(request):
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
+    if opts.get("style") == "skillvideo" and uid not in OWNER_IDS:
+        okc, st = await run(credits.spend, user)
+        if not okc:
+            h = st["reset_in"] // 3600
+            m = (st["reset_in"] % 3600) // 60
+            return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."
+                                 + (f" Your daily credits come back in {h}h {m}m." if st["reset_in"] else "")
+                                 + " Message the owner to buy more credits."})
+        opts["credits"] = st["cost"]
     try:
         jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else ("script" if link == "script:" else "link"),
                         "" if has_file else link[:500], up.filename if has_file else "", opts)
     except Exception as e:  # noqa: BLE001
+        if opts.get("credits"):
+            await run(credits.refund, user)
         return JSONResponse({"ok": False, "message": f"The clip database isn't reachable ({type(e).__name__}). Try again later."})
     if has_file:
         written = 0
@@ -7077,10 +7129,14 @@ async def member_autoclip_start(request):
         if written > autoclipper.MAX_UPLOAD:
             await run(autoclipper.drop_src, jid)
             await run(autoclipper.set_status, jid, status="failed", message="That video is over 1 GB.")
+            if opts.get("credits"):
+                await run(credits.refund, user)
             return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 1 GB."})
     started, why = await run(autoclipper.start_worker, jid)
     if not started:
         await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
+        if opts.get("credits"):
+            await run(credits.refund, user)
         return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
     return JSONResponse({"ok": True, "job": jid})
@@ -7689,6 +7745,7 @@ app = Starlette(
         Route("/api-keys/prompt-creator", prompt_creator_admin, methods=["POST"]),
         Route("/member-accounts/prompt-cooldown", member_prompt_cooldown, methods=["POST"]),
         Route("/member-accounts/signup-cooldown", member_signup_cooldown_reset, methods=["POST"]),
+        Route("/member-accounts/credits", member_credits_admin, methods=["POST"]),
         Route("/prompts/edit", prompt_edit, methods=["POST"]),
         Route("/prompts/toggle", prompt_toggle, methods=["POST"]),
         Route("/prompts/delete", prompt_delete, methods=["POST"]),

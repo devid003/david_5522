@@ -15,6 +15,25 @@
 {% block content %}
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
+<section class="panel" id="credits"><div class="panel-body">
+  <b>⚡ Skill video credits</b>
+  <p class="muted small" style="margin:2px 0 8px">Every member gets the daily credits. Each video takes the cost. Their 24 hours start at their first video, then the daily credits come back. Bonus credits (what they buy from you) don't expire. Failed videos give the credits back.</p>
+  <form method="post" action="/member-accounts/credits" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg">
+    <label class="muted small">Daily credits (everyone)<br><input name="daily" type="number" min="0" value="{{ credits_cfg.daily }}" style="width:110px"></label>
+    <label class="muted small">Cost per video<br><input name="cost" type="number" min="1" value="{{ credits_cfg.cost }}" style="width:100px"></label>
+    <label class="muted small" style="flex:1;min-width:220px">"Buy credits" link (your Discord DM / FB page)<br><input name="contact" value="{{ credits_cfg.contact }}" placeholder="https://discord.com/users/YOUR_ID"></label>
+    <button class="btn sm">Save</button>
+  </form>
+  <form method="post" action="/member-accounts/credits" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="member">
+    <label class="muted small">Member (username or Discord ID)<br><input name="user" required placeholder="juan" style="width:180px"></label>
+    <label class="muted small">Their own daily credits<br><input name="daily" placeholder="blank = keep, default = reset" style="width:190px"></label>
+    <label class="muted small">Add bonus credits<br><input name="bonus" type="number" min="0" placeholder="e.g. 90" style="width:120px"></label>
+    <label class="muted small" style="display:flex;gap:5px;align-items:center"><input type="checkbox" name="reset" value="1"> Refill daily now</label>
+    <button class="btn sm primary">Update member</button>
+  </form>
+</div></section>
 <section class="panel" id="signup-cd"><div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
   <div style="flex:1;min-width:240px"><b>⏳ Sign-up cooldown</b><p class="muted small" style="margin:2px 0 0">People who typed a wrong inviter wait 24 hours before they can make an account. Waiting now: <b>{{ signup_cd }}</b> device/network{{ '' if signup_cd == 1 else 's' }}. Resetting does not lift any ban.</p></div>
   <form method="post" action="/member-accounts/signup-cooldown" onsubmit="return confirm('Reset every sign-up cooldown? They can make an account right away.')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">Reset sign-up cooldown</button></form>
