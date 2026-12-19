@@ -96,6 +96,20 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
 .jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}
+.skrow{display:flex;gap:18px;align-items:flex-start}.skmain{flex:1 1 0;min-width:0;max-width:760px}
+.skpanel{flex:0 0 300px;position:sticky;top:84px;max-height:calc(100vh - 110px);overflow:auto;border:1px solid #273149;background:#0f1422;border-radius:16px;padding:14px}
+.skhead{display:flex;align-items:center;gap:8px}.skhead .s{margin-left:auto}
+.skitem{border:1px solid #273149;border-radius:12px;padding:10px 11px;margin-bottom:8px;cursor:pointer;background:#121826;transition:border-color .15s,background .15s}
+.skitem:hover{border-color:#5865c9}.skitem.on{border-color:#7785ff;background:#1a2040;box-shadow:0 0 0 1px #7785ff55}
+.skitem .n{font-weight:700;font-size:14px;display:flex;gap:6px;align-items:center}.skitem .n span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skitem .n button{background:none;border:0;color:#8b95a8;cursor:pointer;font-size:13px;padding:2px 4px}.skitem .n button:hover{color:#fff}
+.skchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.skchips i{font-style:normal;font-size:11px;padding:2px 7px;border-radius:99px;background:#ffffff10;color:#c9d1e3}
+.skview{margin-top:10px;border-top:1px solid #273149;padding-top:10px}.skvhead{display:flex;align-items:center;gap:8px}.skvhead b{flex:1}
+.skvhead button{background:none;border:1px solid #ffffff22;color:#c9d1e3;border-radius:7px;cursor:pointer}
+.skview pre{white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#cfd6e4;background:#0a0d13;border:1px solid #1c2230;border-radius:10px;padding:10px;max-height:340px;overflow:auto;margin:8px 0 0}
+.skusing{margin:6px 0 8px;padding:9px 12px;border:1px solid #3ccf7a66;background:#3ccf7a12;border-radius:10px;font-size:14px}
+.skusing button{margin-left:8px;background:none;border:1px solid #ffffff33;color:#e8ecf6;border-radius:8px;padding:3px 9px;cursor:pointer}
+@media(max-width:1000px){.skrow{flex-direction:column}.skpanel{position:static;flex:none;width:100%;max-height:none}.skmain{max-width:none;width:100%}}
 .blog{margin-top:12px;border:1px solid #262d3d;border-radius:12px;background:#0a0d13;overflow:hidden}
 .bloghead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #1c2230;background:#0f131c;font-size:13px}
 .bloghead .dot{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 8px #4ade80;animation:saDot 1.2s ease-in-out infinite}
@@ -147,7 +161,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% endif %}
   {% if not ready %}<div class="fxcard" style="margin:20px 0">The auto clipper isn't set up yet. Please tell the owner.</div>{% endif %}
 
-  <div class="fxcard" style="max-width:760px">
+  <div class="skrow">
+  <div class="fxcard skmain">
     {% if mode == 'skill' %}
     <label class="s" style="font-weight:700">1. Animation style</label>
     <select id="anim" class="inp">
@@ -173,8 +188,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     </select>
     <div class="s" id="animinfo" hidden style="margin:6px 0 10px">Drawn fully in code, no image AI. Free.</div>
     <span id="skillopt" hidden></span>
-    <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
-    <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea>
+    <div id="skusing" class="skusing" hidden>✅ Using skill: <b id="skusingname"></b> <button type="button" id="skclear">Change</button></div>
+    <div id="sknew"><input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
+    <textarea id="skilltxt" class="inp" rows="3" maxlength="20000" placeholder="Or paste the skill / style prompt here (e.g. 2D stickman, white background, bold black outlines, funny faces...)"></textarea></div>
     <label class="s" style="font-weight:700;display:block;margin-top:12px">2. Topic and references</label>
     <textarea id="topic" class="inp" rows="3" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
     <label class="s" style="font-weight:700;display:block;margin-top:12px">3. Voice (max 1:30)</label>
@@ -232,6 +248,19 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="vbar" id="bar"><i id="barFill"></i></div>
     <div class="s" id="status" style="margin-top:8px"></div>
     <div class="msg" id="err"></div>
+  </div>
+  {% if mode == 'skill' %}
+  <aside class="skpanel" id="skpanel">
+    <div class="skhead"><b>📚 My skills</b><span class="s" id="skcount"></span></div>
+    <div class="s" style="margin:2px 0 10px">Upload once, pick it next time. The video follows everything in the skill.</div>
+    <div id="sklist"><div class="s">Loading…</div></div>
+    <div id="skview" class="skview" hidden>
+      <div class="skvhead"><b id="skvname"></b><button type="button" id="skvclose" title="Close">✕</button></div>
+      <div id="skvsecs" class="skchips"></div>
+      <pre id="skvtext"></pre>
+    </div>
+  </aside>
+  {% endif %}
   </div>
 
   <div class="acgrid">
@@ -297,7 +326,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
     {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
     if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
-    if(document.getElementById('anim').value==='ai'&&!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
+    if(document.getElementById('anim').value==='ai'&&!SKSEL&&!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
     var len=document.getElementById('len').value.split('-');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
@@ -309,7 +338,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
-    {% if mode == 'skill' %}var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf);
+    {% if mode == 'skill' %}if(SKSEL){ fd.append('skill_id',SKSEL.id); } else { var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
     fd.append('fps',document.getElementById('fps').value); var ms=Math.round(+document.getElementById('maxs').value||60); if(ms<15||ms>90){ err.textContent='Length must be 15 to 90 seconds.'; go.disabled=false; return; } fd.append('max_seconds',ms); fd.append('aspect',document.getElementById('aspect').value);
     fd.append('anim',document.getElementById('anim').value); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
@@ -321,7 +350,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){} go.disabled=false; bar.style.display='none';
       if(!d.ok){ st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
       if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
-      st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
+      if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.send(fd);
   };
@@ -431,6 +460,38 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       var cp=document.getElementById('crpill'); alert(d.message||'Done.'); if(d.ok&&a!=='delete'&&cp) location.reload(); else load(); })
       .catch(function(){ b.disabled=false; alert('Network error. Try again.'); }); });
 
+
+  {% if mode == 'skill' %}
+  // My skills: saved .skill files, pick one instead of uploading again.
+  window.SKSEL=null; var SKS=[];
+  function skUse(s){ SKSEL=s; document.getElementById('skusing').hidden=!s; document.getElementById('sknew').hidden=!!s;
+    if(s) document.getElementById('skusingname').textContent=s.name; try{ localStorage.setItem('sk_sel_{{ username }}', s?String(s.id):''); }catch(e){}
+    document.querySelectorAll('.skitem').forEach(function(x){ x.classList.toggle('on', !!s && +x.dataset.id===s.id); }); }
+  function skView(s){ var v=document.getElementById('skview'); v.hidden=false; document.getElementById('skvname').textContent=s.name;
+    document.getElementById('skvsecs').innerHTML=s.sections.map(function(x){return '<i>'+esc(x)+'</i>';}).join('');
+    document.getElementById('skvtext').textContent=s.text; }
+  function skDraw(){ var l=document.getElementById('sklist'); document.getElementById('skcount').textContent=SKS.length?SKS.length+' saved':'';
+    l.innerHTML=SKS.length?SKS.map(function(s){ return '<div class="skitem" data-id="'+s.id+'"><div class="n"><span>🧩 '+esc(s.name)+'</span>'
+      +'<button type="button" data-k="view" title="See what is inside">👁</button><button type="button" data-k="ren" title="Rename">✎</button><button type="button" data-k="del" title="Delete">✕</button></div>'
+      +'<div class="s" style="font-size:12px">'+esc(s.created)+' · '+Math.round(s.chars/100)/10+'k characters</div>'
+      +(s.sections.length?'<div class="skchips">'+s.sections.slice(0,5).map(function(x){return '<i>'+esc(x)+'</i>';}).join('')+'</div>':'')+'</div>'; }).join('')
+      :'<div class="s">No saved skills yet. Upload a .skill file or paste a style once — it is saved here for next time.</div>';
+    var keep=SKSEL&&SKS.find(function(x){return x.id===SKSEL.id;}); skUse(keep||null); }
+  function skLoad(after){ fetch('/watch/skills/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ SKS=d.skills||[];
+    if(after==='restore'){ var id=0; try{ id=+localStorage.getItem('sk_sel_{{ username }}')||0; }catch(e){} SKSEL=SKS.find(function(x){return x.id===id;})||null; }
+    skDraw(); }).catch(function(){ document.getElementById('sklist').innerHTML='<div class="s">Could not load your skills.</div>'; }); }
+  function skPost(what,data){ var fd=new FormData(); fd.append('csrf','{{ csrf }}'); for(var k in data) fd.append(k,data[k]);
+    return fetch('/watch/skills/'+what,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ SKS=d.skills||SKS; skDraw(); }); }
+  document.getElementById('sklist').addEventListener('click',function(e){ var it=e.target.closest('.skitem'); if(!it) return; var s=SKS.find(function(x){return x.id===+it.dataset.id;}); if(!s) return;
+    var k=(e.target.closest('button')||{}).dataset; k=k&&k.k;
+    if(k==='del'){ if(confirm('Delete "'+s.name+'" from your skills?')){ if(SKSEL&&SKSEL.id===s.id) skUse(null); skPost('delete',{id:s.id}); document.getElementById('skview').hidden=true; } return; }
+    if(k==='ren'){ var n=prompt('New name',s.name); if(n) skPost('rename',{id:s.id,name:n}); return; }
+    if(k==='view'){ skView(s); return; }
+    skUse(SKSEL&&SKSEL.id===s.id?null:s); if(SKSEL) skView(s); });
+  document.getElementById('skvclose').onclick=function(){ document.getElementById('skview').hidden=true; };
+  document.getElementById('skclear').onclick=function(){ skUse(null); };
+  skLoad('restore'); window.skReload=skLoad;
+  {% endif %}
   // Build log: the newest job (or the one tapped) streams its steps here, like a server log. No IPs.
   var BLOG={id:null,pinned:false,t:null};
 

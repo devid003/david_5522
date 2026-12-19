@@ -24,6 +24,7 @@ W, H = 1080, 1920
 ENGINES = ("stick-figure", "zach-d-films")
 QUICK = ("graph", "map-route", "kurzgesagt", "minimalistic-graphics", "dan-koe", "breakdown", "low-poly",
          "minecraft", "roblox", "sims", "ps2", "vox", "anthropic")
+SKILL_RULE = "MEMBER'S SKILL (MANDATORY - follow EVERY rule in it exactly: look, colours, characters, camera, pacing, text, do's and don'ts. Where it disagrees with anything below, the skill wins; only the technical rules (function names, timing, no DOM, no Math.random) stay):"
 THREE_D = {"breakdown", "low-poly", "minecraft", "roblox", "sims", "ps2", "vox", "map-route"}
 ENGINE_3D_MAX = 60
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anim_assets")
@@ -105,7 +106,7 @@ def plan_scenes(ask_gemini, opts, segs, total, allowed):
     docs = "\n\n".join(_skill_doc(n) for n in allowed)
     prompt = f"""You are a short-form video director. Turn this voice-over into animated scenes. Each scene is made
 by ONE animation skill from the list below, filled in with a JSON spec (only the fields that skill documents).
-{('The member uploaded this skill / style. Follow it where it fits: ' + opts.get('skill', '')[:6000]) if opts.get('skill') else ''}
+{(SKILL_RULE + chr(10) + opts.get('skill', '')[:12000]) if opts.get('skill') else ''}
 Topic and references from the member: {opts.get('topic', '')[:2000] or '(none)'}
 
 Rules:
@@ -282,7 +283,7 @@ Read the skill, the drawing library and the example shots.js, then write a NEW s
 SKILL:
 {skill[:9000]}
 
-Member's own style / skill notes (follow where they fit): {opts.get('skill', '')[:4000] or '(none)'}
+{(SKILL_RULE + chr(10) + opts.get('skill', '')[:12000]) if opts.get('skill') else 'Member skill: (none)'}
 Topic and references: {opts.get('topic', '')[:2000] or '(none)'}
 
 lib.js:
@@ -399,7 +400,7 @@ def _make_cast(opts, segs):
         out = CAST_ASK["f"](f"""Pick the recurring characters for an animated stick-figure story.
 Story: {story}
 Topic notes: {opts.get('topic', '')[:800]}
-Style notes: {opts.get('skill', '')[:1500]}
+{(SKILL_RULE + chr(10) + opts.get('skill', '')[:6000]) if opts.get('skill') else 'Style notes: (none)'}
 For each character (max 5): a short id (lowercase, no spaces), shirt colour: one of red, blue, yellow, green, navy,
 purple or a hex colour, and a hat: one of none, salakot, cap, hardhat, hair, longhair, hijab (use hair/longhair for
 people with no hat; salakot for a Filipino farmer; hardhat for engineers/workers), optional hatCol hex.
@@ -529,7 +530,7 @@ def zach_video(job, opts, segs, total, ask_text, update, work, fps):
 SKILL:
 {_read('skills', 'zach-d-films', 'SKILL.md')[:8000]}
 
-Member's style notes: {opts.get('skill', '')[:3000] or '(none)'}
+{(SKILL_RULE + chr(10) + opts.get('skill', '')[:12000]) if opts.get('skill') else 'Member skill: (none)'}
 Topic and references: {opts.get('topic', '')[:2000] or '(none)'}
 
 human.js:

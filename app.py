@@ -56,6 +56,7 @@ import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
+import memskills
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
@@ -7185,6 +7186,17 @@ async def member_autoclip_start(request):
             opts["kvoice"] = kv if kv in ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george") else "am_michael"
             if len(opts["script"].split()) < 5:
                 return JSONResponse({"ok": False, "message": "Write the script for the free AI voice (English)."})
+        sk_name = getattr(sk, "filename", "") if sk is not None else ""
+        sid = parse_int(form.get("skill_id")) or 0
+        if sid:                                            # picked from "My skills": no upload needed
+            row = await run(memskills.get, user, sid)
+            if row is None:
+                return JSONResponse({"ok": False, "message": "That saved skill is gone. Pick another one."})
+            skill_txt, opts["skill_name"] = row.text, row.name
+        elif len(skill_txt.strip()) >= 20:                 # new upload / paste: keep it in their library
+            nid = await run(memskills.save, user, skill_txt, sk_name or "")
+            row = await run(memskills.get, user, nid) if nid else None
+            opts["skill_name"] = row.name if row else ""
         if len(skill_txt.strip()) < 20 and opts["anim"] == "ai":
             return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
         opts["skill"] = skill_txt
@@ -7303,6 +7315,27 @@ async def member_autoclip_job_action(request):
         await run(autoclipper.delete_job, jid)
         return JSONResponse({"ok": True, "message": "Deleted."})
     return JSONResponse({"ok": False, "message": "Unknown action."}, status_code=400)
+
+
+async def member_skills_api(request):
+    """Member's saved skills: list / delete / rename (their own only)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "skills": []}, status_code=401)
+    user = request.session.get("member", "")
+    what = request.path_params.get("what", "list")
+    if request.method == "POST":
+        form = await request.form()
+        if str(form.get("csrf", "")) != request.session.get("csrf"):
+            return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+        sid = parse_int(form.get("id")) or 0
+        if what == "delete":
+            await run(memskills.delete, user, sid)
+        elif what == "rename":
+            await run(memskills.rename, user, sid, str(form.get("name", "")))
+        elif what == "save":
+            await run(memskills.save, user, str(form.get("text", "")), str(form.get("name", "")))
+    return JSONResponse({"ok": True, "skills": await run(memskills.listing, user)}, headers={"Cache-Control": "no-store"})
 
 
 async def member_autoclip_log(request):
@@ -8001,6 +8034,7 @@ app = Starlette(
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/log/{jid}", member_autoclip_log),
+        Route("/watch/skills/{what}", member_skills_api, methods=["GET", "POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),
