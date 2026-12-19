@@ -4710,7 +4710,10 @@ def notice_add(username: str, title: str, body: str, code: str = "") -> None:
 
 
 def member_notices(request) -> list:
-    user = request.session.get("member") if request is not None else None
+    try:
+        user = request.session.get("member")
+    except Exception:  # noqa: BLE001  (page rendered without a request)
+        return []
     if not user:
         return []
     try:

@@ -68,4 +68,5 @@ document.querySelectorAll('.play').forEach(b=>b.addEventListener('click',()=>{
 audio.addEventListener('ended',()=>{if(cur){cur.classList.remove('on');cur.textContent='▶';}});
 })();</script>
 {% include '_download_progress.html' %}
+{% include "_notices.html" %}
 </body></html>

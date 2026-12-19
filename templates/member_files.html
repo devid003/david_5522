@@ -57,4 +57,5 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <script>
 document.querySelectorAll('.cat').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.cat').forEach(x=>x.setAttribute('aria-pressed',x===b));const c=b.dataset.cat;document.querySelectorAll('.file').forEach(f=>f.hidden=!!c&&f.dataset.cat!==c);}));
 </script>{% include '_download_progress.html' %}
+{% include "_notices.html" %}
 </body></html>
