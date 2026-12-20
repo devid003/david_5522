@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import json
+import urllib.parse
 import urllib.request
 from html import escape as html_escape
 import secrets
@@ -324,6 +325,31 @@ class OwnerDevice(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+_PRIM: dict = {"at": 0.0, "v": ""}
+
+
+def _primary_site() -> str:
+    """The main website for members (the VPS). Render keeps only the owner panel."""
+    if not os.getenv("RENDER"):
+        return ""
+    if time.time() - _PRIM["at"] > 60:
+        _PRIM.update(at=time.time(), v=(db.get_setting("primary_site", "") or "").rstrip("/"))
+    return _PRIM["v"]
+
+
+class PrimarySiteRedirect(BaseHTTPMiddleware):
+    """On Render, members are sent to the main site, so uploads, videos and logins all live on one server."""
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if request.method in ("GET", "HEAD") and not request.scope.get("via_admin_path") \
+                and (path == "/" or _is_member_path(path)) and not path.startswith("/watch/owner-enter"):
+            prim = await run(_primary_site)
+            if prim and urllib.parse.urlsplit(prim).netloc != request.headers.get("host", ""):
+                q = request.url.query
+                return RedirectResponse(prim + path + ("?" + q if q else ""), status_code=302)
+        return await call_next(request)
+
+
 def _set_own_cookie(request, resp, tok: str) -> None:
     https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
     resp.set_cookie(_OWN_COOKIE, tok, max_age=60 * 60 * 24 * 400, httponly=True, secure=https,
@@ -488,8 +514,32 @@ async def owner_site(request):
     if not m:
         flash(request, "Add your Discord ID to OWNER_IDS first, then try again.")
         return redirect("/dashboard")
+    prim = await run(_primary_site)
+    if prim:                                   # hand over to the main site with a one-time pass (60 s)
+        t = secrets.token_urlsafe(32)
+        await run(db.set_setting, "own_hand:" + _own_hash(t), json.dumps({"m": m, "exp": time.time() + 60}))
+        return RedirectResponse(prim + "/watch/owner-enter?t=" + t, status_code=302)
     request.session["member"] = m
     return redirect("/watch/chat")
+
+
+async def owner_enter(request):
+    """One-time pass from the owner panel: log in the owner's own account here and remember this device."""
+    t = request.query_params.get("t", "")[:100]
+    key = "own_hand:" + _own_hash(t)
+    try:
+        d = json.loads(await run(db.get_setting, key, "") or "{}")
+    except ValueError:
+        d = {}
+    if t:
+        await run(db.set_setting, key, "")
+    if not d or float(d.get("exp", 0)) < time.time() or d.get("m") != await run(_owner_member):
+        return redirect("/members/login")
+    request.session["member"] = d["m"]
+    resp = redirect("/watch/chat")
+    if not await run(_own_known, request.cookies.get(_OWN_COOKIE, "")):
+        _set_own_cookie(request, resp, await run(_own_add, "Owner · " + _device_label(request)))
+    return resp
 
 
 async def owner_devices_forget(request):
@@ -1508,6 +1558,8 @@ async def _server_beat_loop():
     while True:
         try:
             await run(db.set_setting, "srv:" + SERVER_LABEL, json.dumps(_server_stats()))
+            if not os.getenv("RENDER") and gateway.PUBLIC_URL.startswith("https://"):
+                await run(db.set_setting, "primary_site", gateway.PUBLIC_URL)
             try:
                 lst = json.loads(await run(db.get_setting, "srv_list", "[]") or "[]")
             except ValueError:
@@ -8863,10 +8915,12 @@ app = Starlette(
         Route("/videos/member-delete", member_delete, methods=["POST"]),
         Route("/owner-devices/forget", owner_devices_forget, methods=["POST"]),
         Route("/owner/site", owner_site),
+        Route("/watch/owner-enter", owner_enter),
     ],
     # Session first (outermost) so the gates below can see who is logged in.
     middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
                 Middleware(OwnerDevice),              # the owner's remembered phone / PC log in by themselves
+                Middleware(PrimarySiteRedirect),      # Render: members go to the main site (VPS)
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
                 Middleware(DiscordBanWebsiteGate),
                 Middleware(GatewayBlackScreen),
