@@ -453,7 +453,21 @@ def race_drop(jid, who) -> list:
     return left
 
 
+VPS_STYLES_SKIP = ("megaeditzz",)   # the VPS only helps with the video tabs (Skill video, Long Form, Auto clip, Auto edit, Video AI, Clips)
+
+
+def _vps_helps(jid) -> bool:
+    try:
+        j = get(jid)
+        return json.loads(j.options or "{}").get("style", "") not in VPS_STYLES_SKIP
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def start_worker(jid) -> tuple[bool, str]:
+    if not LOCAL and not _vps_helps(jid):
+        _set_opt(jid, "race", False)
+        return _dispatch(jid)           # not one of the video tabs: GitHub only, the VPS stays free
     hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
     db.set_setting(f"cb_end:{jid}", "")                       # a retry is a fresh start
     if jid in _q("vps_cancel"):
