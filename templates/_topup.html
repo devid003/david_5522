@@ -1,0 +1,72 @@
+<!-- Top up credits: owner's QR codes, member sends a payment screenshot. Needs: topup, csrf -->
+<style>
+#tpbg{position:fixed;inset:0;z-index:200;background:#000b;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 12px}
+#tpbg.on{display:flex}
+#tpbox{width:100%;max-width:620px;background:#15121f;border:1px solid #3a2d5a;border-radius:18px;padding:18px;box-shadow:0 0 40px #7b2dff44;color:#f5f3ff}
+#tpbox h2{margin:0 0 4px;font-size:20px}
+.tpx{float:right;background:none;border:1px solid #ffffff33;color:#fff;border-radius:9px;cursor:pointer;padding:3px 10px}
+.tpm{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.tpm button{background:#1b1729;border:1px solid #3a2d5a;color:#e7e3ff;border-radius:10px;padding:7px 12px;font-weight:700;cursor:pointer}
+.tpm button.on{background:linear-gradient(90deg,#ff2d95,#7b2dff);border-color:transparent;color:#fff}
+.tpqr{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#0f0c18;border:1px solid #2a2140;border-radius:14px;padding:12px}
+.tpqr img{width:200px;height:200px;object-fit:contain;background:#fff;border-radius:12px}
+.tpf label{display:block;font-size:13px;color:#a59cc9;margin-top:10px}
+.tpf input,.tpf select,.tpf textarea{width:100%;margin-top:4px;background:#0f0c18;border:1px solid #3a2d5a;color:#f5f3ff;border-radius:10px;padding:9px 11px;font:inherit}
+.tpgo{margin-top:12px;background:linear-gradient(90deg,#ff2d95,#7b2dff);color:#fff;border:0;border-radius:12px;padding:11px 18px;font-weight:800;cursor:pointer}
+.tpmine{margin-top:14px;font-size:13px}.tpmine div{display:flex;gap:8px;padding:5px 0;border-top:1px solid #ffffff12}
+.tpbtn{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(90deg,#ff2d95,#7b2dff);color:#fff!important;border:0;border-radius:11px;padding:9px 14px;font-weight:800;cursor:pointer;text-decoration:none;white-space:nowrap}
+</style>
+<div id="tpbg" role="dialog" aria-modal="true" aria-labelledby="tptitle"><div id="tpbox">
+  <button type="button" class="tpx" id="tpclose" aria-label="Close">✕</button>
+  <h2 id="tptitle">💳 Top up credits</h2>
+  {% if topup.note %}<div style="white-space:pre-wrap;color:#ffd66b;font-weight:700;margin-top:4px">{{ topup.note }}</div>{% endif %}
+  {% if topup.methods %}
+  <div class="tpm" id="tpm">{% for m in topup.methods %}<button type="button" data-k="{{ m.key }}" class="{{ 'on' if loop.first }}">{{ m.label }}</button>{% endfor %}</div>
+  {% for m in topup.methods %}
+  <div class="tpqr" data-k="{{ m.key }}" {% if not loop.first %}hidden{% endif %}>
+    {% if m.qr %}<img src="{{ m.qr }}" alt="{{ m.label }} QR code">{% endif %}
+    <div><div style="font-size:18px;font-weight:800">{{ m.label }}</div>
+      {% if m.name %}<div>Name: <b>{{ m.name }}</b></div>{% endif %}
+      {% if m.number %}<div>{{ 'Link / email' if m.key == 'paypal' else 'Number' }}: <b>{{ m.number }}</b></div>{% endif %}
+      <div style="color:#a59cc9;font-size:13px;margin-top:6px">1. Scan and pay.<br>2. Take a screenshot of the receipt.<br>3. Send it below.</div></div>
+  </div>{% endfor %}
+  <form class="tpf" id="tpform">
+    <label>How you paid<select id="tpmethod">{% for m in topup.methods %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select></label>
+    <label>Amount you paid<input id="tpamount" maxlength="40" placeholder="₱100"></label>
+    <label>Reference no. (optional)<input id="tpref" maxlength="60"></label>
+    <label>Screenshot of the payment<input type="file" id="tpproof" accept="image/*"></label>
+    <div id="tpmsg" style="margin-top:8px;font-weight:700"></div>
+    <button class="tpgo" id="tpsend">Send to the owner</button>
+  </form>
+  {% else %}<p style="color:#a59cc9">The owner hasn't added payment methods yet. Message the owner to buy credits.</p>{% endif %}
+  <div class="tpmine" id="tpmine"></div>
+</div></div>
+<script>
+(function(){
+  var bg=document.getElementById('tpbg');
+  function mine(list){ var b=document.getElementById('tpmine'); if(!list||!list.length){ b.innerHTML=''; return; }
+    b.innerHTML='<b>Your top-ups</b>'+list.map(function(x){ var c=x.status==='approved'?'#3ccf7a':(x.status==='rejected'?'#ff8a8a':'#ffd66b');
+      return '<div><span>#'+x.id+'</span><span>'+x.method+' · '+(x.amount||'')+'</span><span style="margin-left:auto;color:'+c+'">'+x.status+(x.credits?' +'+x.credits:'')+'</span><span style="color:#7d74a3">'+x.at+'</span></div>'; }).join(''); }
+  window.openTopup=function(){ bg.classList.add('on'); fetch('/watch/topup/mine',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ mine(d.mine); }).catch(function(){}); };
+  document.querySelectorAll('[data-topup]').forEach(function(b){ b.addEventListener('click',function(e){ e.preventDefault(); openTopup(); }); });
+  document.getElementById('tpclose').onclick=function(){ bg.classList.remove('on'); };
+  bg.addEventListener('click',function(e){ if(e.target===bg) bg.classList.remove('on'); });
+  document.querySelectorAll('#tpm button').forEach(function(b){ b.onclick=function(){
+    document.querySelectorAll('#tpm button').forEach(function(x){ x.classList.toggle('on',x===b); });
+    document.querySelectorAll('.tpqr').forEach(function(q){ q.hidden=q.dataset.k!==b.dataset.k; });
+    var s=document.getElementById('tpmethod'); if(s) s.value=b.dataset.k; }; });
+  function shrink(file,cb){ var img=new Image(), u=URL.createObjectURL(file); img.onload=function(){ var s=Math.min(1,1280/Math.max(img.width,img.height)),
+      c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s); c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg',0.72)); }; img.onerror=function(){ cb(null); }; img.src=u; }
+  var f=document.getElementById('tpform'); if(!f) return;
+  f.onsubmit=function(e){ e.preventDefault(); var m=document.getElementById('tpmsg'), file=document.getElementById('tpproof').files[0], btn=document.getElementById('tpsend');
+    m.style.color='#ff8a8a'; if(!file){ m.textContent='Add the screenshot of your payment.'; return; }
+    btn.disabled=true; btn.textContent='Sending…';
+    shrink(file,function(data){ if(!data){ btn.disabled=false; btn.textContent='Send to the owner'; m.textContent='That file is not a picture.'; return; }
+      var fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('method',document.getElementById('tpmethod').value);
+      fd.append('amount',document.getElementById('tpamount').value); fd.append('ref',document.getElementById('tpref').value); fd.append('proof',data);
+      fetch('/watch/topup',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+        btn.disabled=false; btn.textContent='Send to the owner'; m.style.color=d.ok?'#3ccf7a':'#ff8a8a'; m.textContent=d.message||'';
+        if(d.ok){ f.reset(); mine(d.mine); } }).catch(function(){ btn.disabled=false; btn.textContent='Send to the owner'; m.textContent='Network error. Try again.'; }); }); };
+})();
+</script>

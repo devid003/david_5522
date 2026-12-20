@@ -58,6 +58,7 @@ import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
 import memskills
 import gdrive
+import topup
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
@@ -751,6 +752,8 @@ async def member_accounts_page(request):
         "credits_cfg": await run(credits.cfg),
         "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
         "gdmap": await run(lambda: {u.username: gdrive.status(u.username) for u in db.list_web_users()}),
+        "tp_cfg": await run(topup.cfg), "tp_pending": await run(topup.pending), "tp_recent": await run(topup.recent),
+        "tp_methods": topup.METHODS,
         "signup_cd": await run(gateway.active_cooldowns),
         "devices": await run(db.device_map),
         "one_device": (await run(db.get_setting, "member_one_device", "1")) != "0",
@@ -2304,7 +2307,7 @@ def _is_member_path(p: str) -> bool:
 
 
 _MNAV = [("/watch/chat", "💬 AI Chat"), ("/watch", "📚 Lessons"), ("/watch/prompts", "🧠 Prompts"),
-         ("/watch/skill-video", "🎬 Skill video"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/mega-editzz", "🌀 Mega Editzz"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
@@ -3769,12 +3772,16 @@ async def member_prompt_library(request):
 _TK_TRIES: dict = {}
 
 
+_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/mega-editzz"}
+_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Mega Editzz"}
+
+
 async def member_toolkey_redeem(request):
     if not member_authed(request):
         return redirect("/members/login")
     form = await request.form()
-    tool = "ac" if form.get("tool") == "ac" else "pg"
-    back = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
+    tool = str(form.get("tool")) if form.get("tool") in toolkeys.TOOLS else "pg"
+    back = _TOOL_PAGE[tool]
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         flash(request, "The page expired. Try again.")
         return redirect(back)
@@ -3795,7 +3802,7 @@ async def toolkeys_admin(request):
     if resp:
         return resp
     action = form.get("action", "")
-    tool = "ac" if form.get("tool") == "ac" else "pg"
+    tool = str(form.get("tool")) if form.get("tool") in toolkeys.TOOLS else "pg"
     label = toolkeys.TOOLS[tool]
     if action in ("send", "testdm"):
         site = gateway.PUBLIC_URL or _site_url(request)
@@ -3821,11 +3828,11 @@ async def toolkeys_admin(request):
         if rec is None or not fid:
             flash(request, "Type the member's Discord ID or website username to send this code.")
             return redirect(f"/codes?t={tool}#website-codes")
-        page = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
+        page = _TOOL_PAGE[tool]
         wu = await run(db.get_web_user_by_discord, int(fid))
         if wu is not None:
             await run(notice_add, wu.username, f"🔑 Your {label} access code",
-                      "The owner sent you an access code. Enter it on the " + ("Auto clip" if tool == "ac" else "Prompts") + " page.", key)
+                      "The owner sent you an access code. Enter it on the " + _TOOL_NAME[tool] + " page.", key)
         if not await run(bridge.ready):
             status = "bot offline"
             ok = False
@@ -3865,9 +3872,9 @@ async def toolkeys_admin(request):
             if _wu is not None:
                 await run(notice_add, _wu.username, f"🔑 Your {toolkeys.TOOLS[tool]} access code",
                           "The owner made an access code for you. Copy it and enter it on the "
-                          + ("Auto clip" if tool == "ac" else "Prompts") + " page. It only works for your account.", keys[0])
+                          + _TOOL_NAME[tool] + " page. It only works for your account.", keys[0])
         if fid and keys and await run(bridge.ready):
-            page = "/watch/autoclip" if tool == "ac" else "/watch/prompts"
+            page = _TOOL_PAGE[tool]
             ok, msg = await run(bridge.dm, int(fid), f"🔑 Your {toolkeys.TOOLS[tool]} access code",
                                 f"Here is your access code:\n```{keys[0]}```\nEnter it on the website: "
                                 f"{(gateway.PUBLIC_URL or _site_url(request))}{page}\n"
@@ -7104,17 +7111,20 @@ async def clipper_callback(request):
                       message="Clip server started. Installing tools (1-3 min)…")
         return JSONResponse({"ok": True})
     await run(autoclipper.drop_src, jid)
+    await run(autoclipper.drop_src, jid + "_ref")
     if data.get("status") != "done":
         await run(_refund_credits, j)
     try:
-        sv = json.loads(j.options or "{}").get("style") == "skillvideo"
+        stl = json.loads(j.options or "{}").get("style")
     except ValueError:
-        sv = False
+        stl = ""
+    sv = stl in ("skillvideo", "megaeditzz")
+    what = "Mega Editzz video" if stl == "megaeditzz" else "Skill video"
     base = _site_url(request)
-    page = f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip"
+    page = f"{base}/watch/mega-editzz" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
     done = data.get("status") == "done"
     if sv:
-        title = "🎬 Your Skill video is ready" if done else "⚠️ Skill video failed"
+        title = f"🎬 Your {what} is ready" if done else f"⚠️ {what} failed"
         body = ("Your video is done. Watch and download it here:" if done else
                 f"{(j.message or 'Something went wrong.')[:300]}\nYour credits were given back.") + f"\n{page}"
     else:
@@ -7295,6 +7305,124 @@ async def member_chat_api(request):
     return JSONResponse({"ok": False}, status_code=404)
 
 
+def _topup_cfg() -> dict:
+    c = topup.cfg()
+    return {"note": c["note"], "any": c["any"], "methods": [
+        {"key": k, "label": topup.METHODS[k], "name": m.get("name", ""), "number": m.get("number", ""), "qr": m.get("qr", "")}
+        for k, m in c["methods"].items() if m.get("qr") or m.get("number")]}
+
+
+async def member_topup_request(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    try:
+        form = await request.form(max_files=1, max_fields=10, max_part_size=3 * 1024 * 1024)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "That screenshot is too big. Try again."})
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    user = request.session.get("member", "")
+    proof = str(form.get("proof", ""))
+    if not proof.startswith("data:image/") or len(proof) > 2_500_000:
+        return JSONResponse({"ok": False, "message": "Add a screenshot of your payment."})
+    method = str(form.get("method", ""))
+    if method not in topup.METHODS:
+        return JSONResponse({"ok": False, "message": "Pick how you paid."})
+    rid = await run(topup.add, user, method, str(form.get("amount", "")), str(form.get("ref", "")), str(form.get("note", "")), proof)
+    if rid < 0:
+        return JSONResponse({"ok": False, "message": "You already have 3 top-ups waiting. Wait for the owner to check them."})
+    _bg(bridge.log_line, "codes", f"💳 Top-up request #{rid} from **{user}** · {topup.METHODS[method]} · {str(form.get('amount', ''))[:40]} · check Member accounts")
+    await run(notice_add, user, "💳 Top-up sent", "The owner will check your payment and add your credits. You'll get a pop-up when it's done.")
+    return JSONResponse({"ok": True, "message": "Sent! The owner will check it and add your credits.", "mine": await run(topup.mine, user)})
+
+
+async def member_topup_mine(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"mine": []}, status_code=401)
+    return JSONResponse({"mine": await run(topup.mine, request.session.get("member", ""))}, headers={"Cache-Control": "no-store"})
+
+
+async def topup_admin(request):
+    """Owner: payment methods (QR codes) and approve / reject members' top-ups."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    act = form.get("action", "")
+    if act == "cfg":
+        qr = None
+        up = form.get("qr")
+        if up is not None and hasattr(up, "file") and getattr(up, "filename", ""):
+            raw = await run(up.file.read, 1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                flash(request, "That QR image is too big (max 1 MB).")
+                return redirect("/member-accounts#topup")
+            mime = (getattr(up, "content_type", "") or "image/png")
+            if not mime.startswith("image/"):
+                flash(request, "The QR must be an image.")
+                return redirect("/member-accounts#topup")
+            import base64 as _b64
+            qr = f"data:{mime};base64," + _b64.b64encode(raw).decode()
+        await run(topup.save_cfg, str(form.get("note", "")), str(form.get("method", "")), str(form.get("name", "")),
+                  str(form.get("number", "")), qr, form.get("clear_qr") == "1")
+        flash(request, "Top-up settings saved.")
+    elif act in ("approve", "reject"):
+        add = parse_int(form.get("credits")) or 0
+        if act == "approve" and add <= 0:
+            flash(request, "Type how many credits to add.")
+            return redirect("/member-accounts#topup")
+        r = await run(topup.decide, parse_int(form.get("id")) or 0, act == "approve", add)
+        if r is None:
+            flash(request, "That top-up was already handled.")
+        elif act == "approve":
+            st = await run(credits.set_member, r.username, None, add)
+            await run(notice_add, r.username, "✅ Top-up approved", f"+{add} credits were added. You now have {st['left']} credits.")
+            wu = await run(db.get_web_user, r.username)
+            if wu and getattr(wu, "discord_user_id", 0):
+                _bg(bridge.dm, int(wu.discord_user_id), "✅ Top-up approved", f"+{add} credits were added to your Devinity account. You now have {st['left']} credits.")
+            flash(request, f"{r.username}: +{add} credits.")
+        else:
+            reason = str(form.get("reason", ""))[:200] or "The payment couldn't be confirmed."
+            await run(notice_add, r.username, "❌ Top-up not approved", reason + " Message the owner if you think this is wrong.")
+            flash(request, f"{r.username}: top-up rejected.")
+    return redirect("/member-accounts#topup")
+
+
+async def member_mega_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    rdy, why = await run(autoclipper.ready)
+    acct = await run(db.get_web_user, user)
+    owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    need_key = not owner and not await run(toolkeys.has_access, "me", user)
+    resp = templates.TemplateResponse(request=request, name="mega.html", context={
+        "username": user, "csrf": csrf_token(request), "ready": rdy, "need_key": need_key,
+        "cr": await run(credits.status, user), "drive": await run(gdrive.status, user),
+        "topup": await run(_topup_cfg),
+        "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_mega_chat(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    try:
+        hist = json.loads(str(form.get("hist", "[]")))[-24:]
+    except ValueError:
+        hist = []
+    hist = [{"role": "ai" if h.get("role") == "ai" else "user", "text": str(h.get("text", ""))[:4000]} for h in hist if isinstance(h, dict)]
+    reply, brief = await run_slow(chatbox.mega_chat, hist)
+    return JSONResponse({"ok": True, "reply": reply, "brief": brief})
+
+
 async def member_autoclip_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -7315,7 +7443,7 @@ async def member_autoclip_page(request):
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "cr": None if not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
-        "drive": await run(gdrive.status, user),
+        "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -7341,8 +7469,9 @@ async def member_autoclip_start(request):
     user = request.session.get("member", "")
     acct = await run(db.get_web_user, user)
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
-    if uid not in OWNER_IDS and not await run(toolkeys.has_access, "ac", user):
-        return JSONResponse({"ok": False, "message": "Auto clip needs an access code from the owner."})
+    is_mega = form.get("style") == "megaeditzz"
+    if uid not in OWNER_IDS and not await run(toolkeys.has_access, "me" if is_mega else "ac", user):
+        return JSONResponse({"ok": False, "message": ("Mega Editzz" if is_mega else "Auto clip") + " needs an access code from the owner."})
     if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
         return JSONResponse({"ok": False, "message": f"You made {autoclipper.DAILY} clip jobs today. Come back tomorrow."})
     def num(k, d, lo, hi):
@@ -7406,6 +7535,12 @@ async def member_autoclip_start(request):
         if len(skill_txt.strip()) < 20 and opts["anim"] == "ai":
             return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
         opts["skill"] = skill_txt
+    if is_mega:
+        opts = {"style": "megaeditzz", "brief": str(form.get("brief", ""))[:3000],
+                "variations": max(0, min(30, parse_int(form.get("variations")) or 0))}
+    ref = form.get("ref")
+    has_ref = is_mega and ref is not None and hasattr(ref, "file") and getattr(ref, "filename", "")
+    opts["has_ref"] = bool(has_ref)
     link = str(form.get("link", "")).strip()
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
@@ -7415,7 +7550,7 @@ async def member_autoclip_start(request):
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
-    if opts.get("style") == "skillvideo":
+    if opts.get("style") in ("skillvideo", "megaeditzz"):
         okc, st = await run(credits.spend, user)
         if not okc:
             h = st["reset_in"] // 3600
@@ -7449,6 +7584,16 @@ async def member_autoclip_start(request):
             if opts.get("credits"):
                 await run(credits.refund, user)
             return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 1 GB."})
+    if has_ref:
+        written = 0
+        with open(autoclipper.src_path(jid + "_ref"), "wb") as f:
+            ref.file.seek(0)
+            while written <= 300 * 1024 * 1024:
+                chunk = await run(ref.file.read, 8 * 1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                f.write(chunk)
     started, why = await run(autoclipper.start_worker, jid)
     if not started:
         await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
@@ -7458,7 +7603,10 @@ async def member_autoclip_start(request):
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
     def _startlog():
         L = autoclipper.log_line
-        L(jid, "==> Job created: " + ("Skill video" if opts.get("style") == "skillvideo" else "Auto clip"))
+        L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Mega Editzz"}.get(opts.get("style"), "Auto clip"))
+        if opts.get("style") == "megaeditzz":
+            L(jid, "==> Effects from: " + ("your reference video + notes" if opts.get("has_ref") else "your notes")
+              + f" · variations: {opts.get('variations') or 'auto'} · max 3 min")
         if opts.get("anim"):
             L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · max {opts.get('max_seconds', 90)} s")
         if opts.get("credits"):
@@ -7499,7 +7647,7 @@ async def member_autoclip_job_action(request):
             o = json.loads(j.options or "{}")
         except ValueError:
             o = {}
-        if o.get("style") == "skillvideo":
+        if o.get("credits"):
             okc, st = await run(credits.spend, user)
             if not okc:
                 return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
@@ -7722,7 +7870,7 @@ def _job_kind(j) -> str:
         st = json.loads(j.options or "{}").get("style", "normal")
     except ValueError:
         st = "normal"
-    return "skill" if st == "skillvideo" else ("edit" if st != "normal" else "clip")
+    return {"skillvideo": "skill", "megaeditzz": "mega"}.get(st) or ("edit" if st != "normal" else "clip")
 
 
 async def member_autoclip_feed(request):
@@ -8330,6 +8478,11 @@ app = Starlette(
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
+        Route("/watch/mega-editzz", member_mega_page),
+        Route("/watch/mega-editzz/chat", member_mega_chat, methods=["POST"]),
+        Route("/watch/topup", member_topup_request, methods=["POST"]),
+        Route("/watch/topup/mine", member_topup_mine),
+        Route("/member-accounts/topup", topup_admin, methods=["POST"]),
         Route("/watch/chat", member_chat_page),
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),
         Route("/watch/autoedit-pro", member_autoclip_page),

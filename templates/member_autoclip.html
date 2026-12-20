@@ -149,7 +149,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
       {% if cr.reset_in %} · back to {{ cr.daily }} in <b id="crt" data-s="{{ cr.reset_in }}">…</b>{% endif %}</div>
       <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i class="crfill" style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%"></i></div></div>
-    <a class="btn" href="{{ cr.contact or '/gateway' }}" {% if cr.contact %}target="_blank" rel="noopener"{% endif %} style="text-decoration:none;white-space:nowrap">💬 Buy credits: message the owner</a>
+    <a href="#" class="tpbtn" data-topup>💳 Top up credits</a>
   </div>
   <script>(function(){var e=document.getElementById('crt');if(!e)return;var l=+e.dataset.s;function f(){var h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;e.textContent=h+'h '+String(m).padStart(2,'0')+'m '+String(x).padStart(2,'0')+'s';}
   f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();</script>
@@ -609,6 +609,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 })();
 </script>
 {% include "_notices.html" %}
+{% if mode == 'skill' %}{% include "_topup.html" %}{% endif %}
 {% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
 </body>
 </html>

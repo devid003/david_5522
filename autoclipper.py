@@ -318,6 +318,9 @@ def _label(j) -> str:
         o = json.loads(j.options or "{}")
     except ValueError:
         o = {}
+    if o.get("style") == "megaeditzz":
+        t = " ".join(str(o.get("brief") or "").split())
+        return "Mega Editzz: " + (t[:55] + ("…" if len(t) > 55 else "")) if t else "Mega Editzz"
     if o.get("style") == "skillvideo":
         t = " ".join(str(o.get("topic") or o.get("script_text") or o.get("script") or "").split())
         return "Video: " + (t[:60] + ("…" if len(t) > 60 else "")) if t else "Skill video"
@@ -336,7 +339,7 @@ def as_dict(j) -> dict:
             "message": ("The clip server never started or couldn't log in to the website. Owner: check that CLIPPER_SECRET in "
                         "GitHub matches the one on Auto clipper settings." if j.status == "queued" else
                         "The clip server didn't answer. Try again.") if stuck else
-                       ("Your video is ready." if j.status == "done" and '"skillvideo"' in (j.options or "")
+                       ("Your video is ready." if j.status == "done" and ('"skillvideo"' in (j.options or "") or '"megaeditzz"' in (j.options or ""))
                         else (j.message or "")),
             "clips": clips, "source": _label(j), "created": j.created_at,
             "seconds": j.source_seconds or 0}

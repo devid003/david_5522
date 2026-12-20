@@ -35,6 +35,45 @@
     <button class="btn sm primary">Update member</button>
   </form>
 </div></section>
+<section class="panel" id="topup"><div class="panel-body">
+  <b>💳 Top-up credits</b> {% if tp_pending %}<span style="background:#ff2d95;color:#fff;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:800">{{ tp_pending|length }} waiting</span>{% endif %}
+  <p class="muted small" style="margin:2px 0 8px">Members pay you with these QR codes, send a screenshot, and you approve it here to add credits. The website never touches the money.</p>
+  {% if tp_pending %}
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-bottom:12px">
+  {% for r in tp_pending %}
+    <div style="border:1px solid var(--line);border-radius:12px;padding:10px">
+      <div><b>#{{ r.id }} · {{ r.username }}</b> <span class="muted small">{{ r.created_at.strftime('%b %d %I:%M %p') if r.created_at else '' }} UTC</span></div>
+      <div class="small">{{ tp_methods.get(r.method, r.method) }} · <b>{{ r.amount or '—' }}</b>{% if r.ref_no %} · ref {{ r.ref_no }}{% endif %}</div>
+      {% if r.note %}<div class="muted small">{{ r.note }}</div>{% endif %}
+      {% if r.proof %}<a href="{{ r.proof }}" target="_blank" rel="noopener"><img src="{{ r.proof }}" alt="Payment screenshot from {{ r.username }}" style="width:100%;max-height:260px;object-fit:contain;border-radius:8px;margin-top:6px;background:#000"></a>{% endif %}
+      <form method="post" action="/member-accounts/topup" class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+        <input name="credits" type="number" min="1" placeholder="credits" style="width:90px" aria-label="Credits to add">
+        <button class="btn sm primary" name="action" value="approve">✅ Approve</button>
+        <input name="reason" placeholder="reason (if rejecting)" style="flex:1;min-width:120px" aria-label="Reason">
+        <button class="btn sm" name="action" value="reject" onclick="return confirm('Reject this top-up?')">❌ Reject</button></form>
+    </div>
+  {% endfor %}</div>
+  {% else %}<p class="muted small">No top-ups waiting.</p>{% endif %}
+  <details style="margin-top:6px"><summary style="cursor:pointer"><b>Payment methods (QR codes)</b></summary>
+  <form method="post" action="/member-accounts/topup" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg"><input type="hidden" name="method" value="">
+    <label class="muted small" style="display:block">Prices / note shown to members<br><textarea name="note" rows="2" style="width:100%" placeholder="₱50 = 100 credits · ₱100 = 250 credits">{{ tp_cfg.note }}</textarea></label>
+    <button class="btn sm">Save note</button></form>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:10px">
+  {% for k, label in tp_methods.items() %}{% set m = tp_cfg.methods[k] %}
+    <form method="post" action="/member-accounts/topup" enctype="multipart/form-data" style="border:1px solid var(--line);border-radius:12px;padding:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg"><input type="hidden" name="method" value="{{ k }}"><input type="hidden" name="note" value="{{ tp_cfg.note }}">
+      <b>{{ label }}</b>
+      {% if m.qr %}<img src="{{ m.qr }}" alt="{{ label }} QR" style="display:block;width:140px;height:140px;object-fit:contain;background:#fff;border-radius:8px;margin:6px 0">{% endif %}
+      <label class="muted small" style="display:block">Account name<br><input name="name" value="{{ m.name }}" style="width:100%"></label>
+      <label class="muted small" style="display:block">{{ 'PayPal link / email' if k == 'paypal' else 'Number' }}<br><input name="number" value="{{ m.number }}" style="width:100%"></label>
+      <label class="muted small" style="display:block">QR image (max 1 MB)<br><input type="file" name="qr" accept="image/*"></label>
+      {% if m.qr %}<label class="muted small"><input type="checkbox" name="clear_qr" value="1"> remove QR</label>{% endif %}
+      <button class="btn sm primary" style="margin-top:6px">Save {{ label }}</button></form>
+  {% endfor %}</div></details>
+  {% if tp_recent %}<details style="margin-top:8px"><summary style="cursor:pointer">Recent ({{ tp_recent|length }})</summary>
+  <table style="width:100%;font-size:13px;margin-top:6px">{% for r in tp_recent %}<tr><td>#{{ r.id }}</td><td>{{ r.username }}</td><td>{{ tp_methods.get(r.method, r.method) }}</td><td>{{ r.amount }}</td>
+    <td style="color:{{ '#3ccf7a' if r.status == 'approved' else '#ff8a8a' }}">{{ r.status }}{% if r.credits %} +{{ r.credits }}{% endif %}</td><td class="muted">{{ r.decided_at.strftime('%b %d %I:%M %p') if r.decided_at else '' }}</td></tr>{% endfor %}</table></details>{% endif %}
+</div></section>
 <section class="panel" id="signup-cd"><div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
   <div style="flex:1;min-width:240px"><b>⏳ Sign-up cooldown</b><p class="muted small" style="margin:2px 0 0">People who typed a wrong inviter wait 24 hours before they can make an account. Waiting now: <b>{{ signup_cd }}</b> device/network{{ '' if signup_cd == 1 else 's' }}. Resetting does not lift any ban.</p></div>
   <form method="post" action="/member-accounts/signup-cooldown" onsubmit="return confirm('Reset every sign-up cooldown? They can make an account right away.')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">Reset sign-up cooldown</button></form>

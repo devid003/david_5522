@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a0a0f"><title>Mega Editzz · {{ public_name }}</title>
+<style>
+:root{--ink:#f5f3ff;--mut:#a59cc9;--line:#2a2140;--card:#15121f}
+*{box-sizing:border-box}body{margin:0;background:#0a0a0f;color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:18px 16px 60px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 14px}.hd h1{margin:0;font-size:26px}
+.hd .sp{flex:1}.pill{padding:5px 12px;border-radius:99px;border:1px solid #3a2d5a;font-weight:800;font-size:13px;color:#ffd66b;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.s{color:var(--mut);font-size:13.5px}.lbl{font-weight:800;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.num{width:24px;height:24px;border-radius:50%;background:linear-gradient(90deg,#ff2d95,#7b2dff);display:grid;place-items:center;font-size:12px;color:#fff;flex:none}
+.inp,select,textarea{width:100%;background:#0f0c18;border:1px solid #3a2d5a;color:var(--ink);border-radius:11px;padding:10px 12px;font:inherit}
+.drop{border:1.5px dashed #3a2d5a;border-radius:14px;padding:22px;text-align:center;cursor:pointer;background:#0f0c18}
+.drop:hover{border-color:#ff2d95}.drop.has{border-style:solid;border-color:#3ccf7a}
+.btnp{background:linear-gradient(90deg,#ff2d95,#7b2dff);color:#fff;border:0;border-radius:12px;padding:11px 18px;font-weight:800;cursor:pointer;font:inherit;font-weight:800}
+.btnp:disabled{opacity:.5}.btn2{background:#1b1729;border:1px solid #3a2d5a;color:var(--ink);border-radius:10px;padding:7px 12px;cursor:pointer;font:inherit;font-weight:600}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:820px){.grid2{grid-template-columns:1fr}}
+.chat{border:1px solid var(--line);border-radius:14px;background:#0c0a14;overflow:hidden}
+.msgs{max-height:300px;min-height:110px;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:86%;padding:9px 12px;border-radius:14px;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.m.ai{background:#1b1729;border:1px solid #3a2d5a;align-self:flex-start}.m.me{background:linear-gradient(90deg,#ff2d95,#7b2dff);align-self:flex-end}
+.m.wait{opacity:.7;font-style:italic}.cf{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
+.err{color:#ff8a8a;font-weight:700;margin-top:8px}.ok{color:#3ccf7a}
+.job{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.jh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.jh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st{font-size:12px;font-weight:800;padding:2px 9px;border-radius:99px}.st.run{background:#ff2d9522;color:#ff7ac0}.st.done{background:#3ccf7a22;color:#3ccf7a}.st.fail{background:#ef4b5f22;color:#ff8a8a}
+.ja button{width:28px;height:28px;border-radius:50%;background:none;border:1px solid #ffffff22;color:#ddd;cursor:pointer}.ja button:hover{border-color:#ff2d95}
+.chase{position:relative;height:30px;margin-top:8px}.trk{position:absolute;left:0;right:0;bottom:4px;height:8px;border-radius:9px;background:#ffffff14;overflow:hidden}
+.trk i{display:block;height:100%;background:linear-gradient(90deg,#ff2d95,#7b2dff);transition:width .8s}
+.run{position:absolute;bottom:8px;transition:left .8s;font-size:20px;transform:translateX(-100%);white-space:nowrap}
+.run span{display:inline-block;transform:scaleX(-1);animation:hop .35s ease-in-out infinite}.run .ct{margin-right:12px;animation-delay:.1s}
+@keyframes hop{50%{translate:0 -5px}}
+.log{margin-top:8px;max-height:220px;overflow:auto;background:#07060c;border:1px solid #1f1930;border-radius:10px;padding:6px 0;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace}
+.log div{padding:0 10px;white-space:pre-wrap}.log .t{color:#6b6390;margin-right:10px}.log .DONE{color:#3ccf7a}.log .ERROR{color:#ff7b7b}
+video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:8px}
+.dl{display:inline-flex;gap:6px;align-items:center;margin:8px 8px 0 0;padding:7px 12px;border-radius:10px;font-weight:700;font-size:13px;text-decoration:none}
+.dl.a{background:#1b1729;border:1px solid #3a2d5a;color:#fff}.dl.g{background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8}
+</style></head><body>
+<div class="wrap">
+  <div class="hd"><h1>🌀 Mega Editzz</h1><span class="sp"></span>
+    {% if drive.linked %}<span class="pill" style="color:#7ee2a8;border-color:#1e7a4a" title="{{ drive.email }}">Drive verified ✓</span>{% endif %}
+    <span class="pill" id="crpill">⚡ {{ cr.left }} credits</span>
+    <a href="#" class="tpbtn" data-topup>💳 Top up</a></div>
+  {% if pflash %}<div class="card" style="border-color:#7b2dff">{{ pflash }}</div>{% endif %}
+
+  <div class="card" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div style="font-size:22px">⚡</div><div style="flex:1;min-width:200px"><b>{{ cr.left }} credits</b>
+      <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}</div></div>
+    <a href="#" class="tpbtn" data-topup>💳 Top up credits</a>
+  </div>
+
+  {% if not drive.linked %}
+  <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+    <div style="width:70px;height:70px;border-radius:18px;background:#fff;display:grid;place-items:center;font-size:34px">📁</div>
+    <div style="flex:1;min-width:220px"><b style="font-size:18px">Link your Google Drive</b>
+      <div class="s">Needed before you can make a video. Finished videos are saved to a <b>Devinity</b> folder in your own Drive.
+      <b style="color:#ffb3d1">On Google's page, tick "Select all".</b></div></div>
+    {% if drive.ready %}<a class="btnp" style="text-decoration:none" href="/watch/drive/start?next=/watch/mega-editzz">Link Google Drive</a>
+    {% else %}<div class="s" style="color:#ffb3d1">Google Drive isn't set up on the website yet. Tell the owner.</div>{% endif %}
+  </div>
+  {% elif need_key %}
+  <div class="card" style="max-width:560px">
+    <b style="font-size:18px">🔑 Enter your Mega Editzz access code</b>
+    <p class="s">Mega Editzz needs its own access code from the owner. It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account.</p>
+    <form method="post" action="/watch/prompts/key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="me">
+      <input name="key" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="DAVID_5522-12345678" class="inp" style="font-weight:700">
+      <button class="btnp" style="margin-top:10px">Unlock Mega Editzz</button></form>
+  </div>
+  {% elif not ready %}<div class="card">The clip server isn't set up yet. Please tell the owner.</div>
+  {% else %}
+  <div class="grid2">
+    <div class="card">
+      <div class="lbl"><span class="num">1</span>Your clip (max 3 min)</div>
+      <div class="drop" id="drop1" onclick="document.getElementById('clip').click()"><div style="font-size:28px">🎬</div><b id="d1">Tap to choose your clip</b><div class="s">MP4, MOV, WEBM</div></div>
+      <input type="file" id="clip" accept="video/*" hidden>
+      <div class="lbl" style="margin-top:16px"><span class="num">2</span>Reference video (optional)</div>
+      <div class="drop" id="drop2" onclick="document.getElementById('ref').click()"><div style="font-size:28px">🎞</div><b id="d2">Send a video to copy its effects</b><div class="s">The AI watches it and copies every effect</div></div>
+      <input type="file" id="ref" accept="video/*" hidden>
+      <div class="lbl" style="margin-top:16px"><span class="num">4</span>Make it</div>
+      <label class="s">Variations<select id="vars"><option value="0">Auto (as many as fit in 3 min)</option>{% for n in [3,5,7,10,12,15,20] %}<option>{{ n }}</option>{% endfor %}</select></label>
+      <button class="btnp" id="go" style="margin-top:12px;width:100%">Make my Mega Editzz video (−{{ cr.cost }} ⚡)</button>
+      <div class="err" id="err"></div>
+    </div>
+    <div class="card">
+      <div class="lbl"><span class="num">3</span>Tell the AI what effects you want</div>
+      <div class="chat"><div class="msgs" id="msgs"></div>
+        <form class="cf" id="cf"><input class="inp" id="cin" autocomplete="off" placeholder="e.g. G Major 1-7, then low voice… (or: gawin mo na)"><button class="btnp" id="csend">Send</button></form></div>
+      <div class="s" style="margin-top:10px;font-weight:700">📝 Effects plan (you can edit it)</div>
+      <textarea id="brief" rows="6" maxlength="3000" placeholder="The AI writes the plan here after the chat. Or write it yourself."></textarea>
+    </div>
+  </div>
+  {% endif %}
+
+  <h2 style="font-size:18px;margin:22px 0 10px">Your Mega Editzz videos</h2>
+  <div id="jobs"><div class="s">Loading…</div></div>
+  <div class="s">Videos are kept here for 3 days and saved to your Google Drive.</div>
+</div>
+{% include "_topup.html" %}
+<script>
+(function(){
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  var CS='{{ csrf }}';
+  // files
+  ['clip','ref'].forEach(function(id,i){ var el=document.getElementById(id); if(!el) return; el.onchange=function(){ var f=el.files[0];
+    document.getElementById('d'+(i+1)).textContent=f?('✅ '+f.name):(i?'Send a video to copy its effects':'Tap to choose your clip');
+    document.getElementById('drop'+(i+1)).classList.toggle('has',!!f); }; });
+  // chat
+  var H=[], busy=false, msgs=document.getElementById('msgs');
+  function add(role,t,wait){ var d=document.createElement('div'); d.className='m '+(role==='me'?'me':'ai')+(wait?' wait':''); d.textContent=t; msgs.appendChild(d); msgs.scrollTop=msgs.scrollHeight; return d; }
+  function ask(t){ if(busy||!msgs) return; busy=true; if(t){ H.push({role:'user',text:t}); add('me',t); }
+    var w=add('ai','Thinking…',true), fd=new FormData(); fd.append('csrf',CS); fd.append('hist',JSON.stringify(H));
+    fetch('/watch/mega-editzz/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ busy=false; w.classList.remove('wait');
+      if(!d.ok){ w.textContent=d.message||'Error.'; return; } w.textContent=d.reply; H.push({role:'ai',text:d.reply+(d.brief?'\nBRIEF: '+d.brief:'')});
+      if(d.brief) document.getElementById('brief').value=d.brief; }).catch(function(){ busy=false; w.classList.remove('wait'); w.textContent='Network error. Try again.'; }); }
+  if(msgs){ document.getElementById('cf').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('cin'), t=i.value.trim(); if(!t) return; i.value=''; ask(t); }; ask(''); }
+  // make
+  var go=document.getElementById('go');
+  if(go) go.onclick=function(){ var err=document.getElementById('err'), clip=document.getElementById('clip').files[0], ref=document.getElementById('ref').files[0], br=document.getElementById('brief').value.trim();
+    err.textContent=''; if(!clip){ err.textContent='Choose your clip first.'; return; }
+    if(clip.size>500*1048576){ err.textContent='That clip is too big. Use a shorter one (max 3 min).'; return; }
+    if(!br&&!ref){ err.textContent='Tell the AI what effects you want (or send a reference video).'; return; }
+    go.disabled=true; go.textContent='Uploading… 0%';
+    var fd=new FormData(); fd.append('csrf',CS); fd.append('style','megaeditzz'); fd.append('brief',br); fd.append('variations',document.getElementById('vars').value);
+    fd.append('video',clip); if(ref) fd.append('ref',ref);
+    var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
+    x.upload.onprogress=function(e){ if(e.lengthComputable) go.textContent='Uploading… '+Math.round(e.loaded*100/e.total)+'%'; };
+    x.onload=function(){ go.disabled=false; go.textContent='Make my Mega Editzz video (−{{ cr.cost }} ⚡)'; var d={}; try{ d=JSON.parse(x.responseText); }catch(e){}
+      if(!d.ok){ err.textContent=d.message||'Something went wrong.'; return; }
+      if(d.credits_left!=null) document.getElementById('crpill').textContent='⚡ '+d.credits_left+' credits';
+      err.className='err ok'; err.textContent='✅ Started! ⚡ −'+(d.credits_cost||0)+' credits. Watch it below.'; load(); };
+    x.onerror=function(){ go.disabled=false; go.textContent='Make my Mega Editzz video (−{{ cr.cost }} ⚡)'; err.textContent='Upload failed. Try again.'; };
+    x.send(fd); };
+  // jobs
+  var LOGID=null, T=null;
+  function load(){ clearTimeout(T); fetch('/watch/autoclip/jobs?kind=mega',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(draw)
+    .catch(function(){}).then(function(){ T=setTimeout(load,5000); }); }
+  function draw(d){ var b=document.getElementById('jobs'), js=d.jobs||[]; if(!js.length){ b.innerHTML='<div class="s">No videos yet.</div>'; return; }
+    if(!LOGID||!js.some(function(j){return j.id===LOGID;})) LOGID=js[0].id;
+    b.innerHTML=js.map(function(j){ var done=j.status==='done', fail=j.status==='failed', run=!done&&!fail, p=Math.max(3,j.progress||0);
+      var h='<div class="job" data-id="'+j.id+'"><div class="jh"><b>🌀 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="st '+(done?'done':fail?'fail':'run')+'">'+(done?'DONE':fail?'FAILED':p+'%')+'</span>'
+        +'<span class="ja">'+(run?'<button data-a="stop" title="Stop">⏹</button>':'')+(fail?'<button data-a="retry" title="Retry">↻</button>':'')+'<button data-a="delete" title="Delete">✕</button></span></div>';
+      if(run) h+='<div class="chase"><div class="trk"><i style="width:'+p+'%"></i></div><div class="run" style="left:max(76px,'+p+'%)"><span class="ct">🐈</span><span>🐁</span></div></div><div class="s">'+esc(j.message)+'</div>';
+      if(fail) h+='<div class="s" style="color:#ff8a8a">'+esc(j.message)+'</div>';
+      if(done) (j.clips||[]).forEach(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+        h+='<video src="'+u+'" controls preload="none" playsinline></video><a class="dl a" href="'+u+'?dl=1" download>⬇ Download</a>'
+          +(c.drive||[]).map(function(f){ return '<a class="dl g" target="_blank" rel="noopener" href="'+esc(f.link)+'">📁 Open in Google Drive</a>'; }).join(''); });
+      if(j.id===LOGID) h+='<div class="log" id="log"></div>';
+      return h+'</div>'; }).join('');
+    pullLog(); }
+  function pullLog(){ var el=document.getElementById('log'); if(!el||!LOGID) return;
+    fetch('/watch/autoclip/log/'+LOGID,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      el.innerHTML=(d.lines||[]).map(function(x){ return '<div class="'+x[1]+'"><span class="t">'+esc(x[0])+'</span>'+esc(x[2])+'</div>'; }).join('')||'<div>Waiting for the first step…</div>';
+      el.scrollTop=el.scrollHeight; }).catch(function(){}); }
+  document.getElementById('jobs').addEventListener('click',function(e){ var bt=e.target.closest('.ja button'), card=e.target.closest('.job'); if(!card) return;
+    if(!bt){ if(!e.target.closest('video,a')){ LOGID=card.dataset.id; load(); } return; }
+    var a=bt.dataset.a, q={stop:'Stop this video? Your credits come back.',retry:'Start it again? It uses credits again.',delete:'Delete this video?'}[a]; if(!confirm(q)) return;
+    var fd=new FormData(); fd.append('csrf',CS); fetch('/watch/autoclip/job/'+card.dataset.id+'/'+a,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();})
+      .then(function(d){ alert(d.message||'Done.'); load(); }); });
+  load();
+})();
+</script>
+{% include "_notices.html" %}
+{% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
+</body></html>

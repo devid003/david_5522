@@ -200,3 +200,43 @@ def skill_chat(skill_text: str, hist: list) -> tuple:
         head, brief = reply.split("BRIEF:", 1)
         reply, brief = head.strip() or "Ready! Check the brief below.", brief.strip()[:3000]
     return reply, brief
+
+
+MEGA_CHAT = """You are the Mega Editzz assistant on the Devinity website. Mega Editzz videos are Klasky Csupo /
+"G Major" style YouTube effect edits: ONE short clip is played again and again, each time with a different mix of
+visual and sound effects, all in one video (max 3 minutes).
+
+Your job: ask the member, step by step, which effects they want, OR tell them they can attach a reference video
+(the website copies its effects). Talk in their language (Tagalog, Taglish or English). 1-2 short questions at a time.
+Offer choices like "A) ... B) ...". The effects you can use:
+VIDEO: hue/G Major colours, invert, grayscale, sepia, saturate, contrast, tint, channel swap, RGB split glitch, mirror,
+mirror top/bottom, flip, upside down, zoom, pixelate, blur, cartoon edges, posterize, vignette, speed up/slow down,
+reverse, shake.
+SOUND: higher/lower pitch, chipmunk, deep voice, echo, chorus, flanger, phaser, vibrato, tremolo, bass boost, treble,
+bit-crush distortion, muffled, phone voice, louder/quieter, mute.
+Ask: what the clip is, how many variations (or auto = as many as fit in 3 minutes), the effects or style per variation
+(e.g. "G Major 1-7", "Confusion", "Low voice", "Inverted"), any order they want. Never promise effects not in the list;
+say the closest one instead.
+When you have enough, reply with ONE short line saying it's ready, then a line that starts exactly with BRIEF: followed
+by the full plan in plain text (variation by variation if they gave one). If they say "go", "ok na", "gawin mo na",
+write the BRIEF right away."""
+
+
+def mega_chat(hist: list) -> tuple:
+    hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Help me plan my Mega Editzz video."}]
+    if hist[0]["role"] != "user":
+        hist = [{"role": "user", "text": "Hi! Help me plan my Mega Editzz video."}] + hist
+    reply = ""
+    for fn in (_gemini, _groq):
+        try:
+            reply, _m = fn(hist, MEGA_CHAT)
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if not reply:
+        return "Sorry, the AI is busy right now. Try again in a minute, or write what you want in the box below.", ""
+    brief = ""
+    if "BRIEF:" in reply:
+        head, brief = reply.split("BRIEF:", 1)
+        reply, brief = head.strip() or "Ready! Check the plan below.", brief.strip()[:3000]
+    return reply, brief

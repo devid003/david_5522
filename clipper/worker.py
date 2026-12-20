@@ -225,6 +225,11 @@ def ask_gemini(prompt):
     return _gemini(prompt, True)
 
 
+def ask_json_media(prompt, media=None):
+    """JSON answer; media = [(mime, base64)] the AI should watch/listen to"""
+    return _gemini(prompt, True, media)
+
+
 def ask_text(prompt, images=None):
     """plain text answer (code), long output allowed; images = jpg paths Gemini should look at"""
     return _gemini(prompt, False, images)
@@ -238,6 +243,9 @@ def _gemini(prompt, as_json, images=None):
     parts = [{"text": prompt}]
     for im in images or []:
         import base64
+        if isinstance(im, tuple):                      # (mime, base64 data), e.g. a small reference video
+            parts.append({"inline_data": {"mime_type": im[0], "data": im[1]}})
+            continue
         with open(im, "rb") as f:
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}})
     body = json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}).encode()
@@ -463,6 +471,30 @@ def run(job):
         if done is None:
             done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
         update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
+        return
+    if opts.get("style") == "megaeditzz":
+        import megaeditzz
+        update(job, status="downloading", progress=5, message="Getting your clip…")
+        src = download(job, kind, url)
+        ref = None
+        if opts.get("has_ref"):
+            update(job, status="downloading", progress=10, message="Getting your reference video…")
+            try:
+                req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}_ref",
+                                             headers={"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker"})
+                with urllib.request.urlopen(req, timeout=900) as r, open("ref.mp4", "wb") as f:
+                    while True:
+                        b = r.read(8 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                ref = os.path.abspath("ref.mp4")
+            except Exception as e:  # noqa: BLE001
+                print("reference download failed:", e)
+                update(job, status="downloading", progress=12, message="Couldn't get the reference video, using your notes only…")
+        done = megaeditzz.build(job, os.path.abspath(src), ref, opts, ask_json_media, update, os.path.abspath(OUT))
+        update(job, status="uploading", progress=97, message="Saving your video…", clips=done,
+               source_seconds=int(duration(src)), language="")
         return
     update(job, status="downloading", progress=5, message="Getting your video…")
     src = download(job, kind, url)
