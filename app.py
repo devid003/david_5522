@@ -480,6 +480,18 @@ def _own_forget_tok(tok: str) -> None:
     _own_save([d for d in _own_list(True) if d.get("h") != h])
 
 
+async def owner_site(request):
+    """Owner panel -> the owner's own member side (built-in account, no sign-up, no gateway)."""
+    if not authed(request):
+        return redirect("/login")
+    m = await run(_owner_member)
+    if not m:
+        flash(request, "Add your Discord ID to OWNER_IDS first, then try again.")
+        return redirect("/dashboard")
+    request.session["member"] = m
+    return redirect("/watch/chat")
+
+
 async def owner_devices_forget(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -8850,6 +8862,7 @@ app = Starlette(
         Route("/videos/one-device", one_device_toggle, methods=["POST"]),
         Route("/videos/member-delete", member_delete, methods=["POST"]),
         Route("/owner-devices/forget", owner_devices_forget, methods=["POST"]),
+        Route("/owner/site", owner_site),
     ],
     # Session first (outermost) so the gates below can see who is logged in.
     middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
