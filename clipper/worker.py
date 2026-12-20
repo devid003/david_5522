@@ -294,7 +294,7 @@ def _groq(prompt, as_json):
 def _gemini(prompt, as_json, images=None):
     """Gemini and Groq work at the same time on short questions: the first good answer wins.
     Long ones (the animation code) and ones with pictures stay on Gemini (Groq's free limits are small)."""
-    if images or len(prompt) > 24000 or not config().get("groq_key"):
+    if images or len(prompt) > 60000 or not config().get("groq_key"):
         return _gemini_only(prompt, as_json, images)
     import queue
     import threading
@@ -317,6 +317,9 @@ def _gemini(prompt, as_json, images=None):
     raise RuntimeError("; ".join(errs))
 
 
+_NO_THINK = set()
+
+
 def _gemini_only(prompt, as_json, images=None):
     key = config().get("gemini_key")
     if not key:
@@ -330,11 +333,16 @@ def _gemini_only(prompt, as_json, images=None):
             continue
         with open(im, "rb") as f:
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}})
-    body = json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}).encode()
     models = [config().get("model")] + MODELS
     last = None
     for m in [x for i, x in enumerate(models) if x and x not in models[:i]]:
-        for attempt in range(2):
+        for attempt in range(3):
+            # Speed: ask the model to think briefly (much faster answers). A model that doesn't know the setting
+            # answers 400 once; after that it's asked without it.
+            g = dict(gen)
+            if m not in _NO_THINK:
+                g["thinkingConfig"] = {"thinkingLevel": "low"}
+            body = json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": g}).encode()
             try:
                 req = urllib.request.Request(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", data=body,
@@ -349,6 +357,9 @@ def _gemini_only(prompt, as_json, images=None):
                 return json.loads(text[text.find("{"): text.rfind("}") + 1])
             except urllib.error.HTTPError as e:
                 last = e
+                if e.code == 400 and m not in _NO_THINK:
+                    _NO_THINK.add(m)                   # this model doesn't take the setting: ask again without it
+                    continue
                 if e.code in (500, 502, 503, 504, 429):
                     time.sleep(5 + attempt * 10)
                     continue

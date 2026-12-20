@@ -346,7 +346,7 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
         update(job, status="cutting", progress=40 + int(45 * done_n[0] / len(scenes)),
                message=f"Drawing scene {done_n[0]} of {len(scenes)}…")
         return i, k
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(4) as ex:
         res = list(ex.map(one, range(1, len(scenes))))
     good = [0] if first == "ai" else []
     for i, k in res:
