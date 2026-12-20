@@ -436,10 +436,16 @@ def start_worker(jid) -> tuple[bool, str]:
     return _dispatch(jid)
 
 
+def _files_site() -> str:
+    """The website that keeps the uploaded files (the main site / VPS), so GitHub always asks the right server."""
+    site = (db.get_setting("primary_site", "") or os.getenv("PUBLIC_URL", "") or os.getenv("RENDER_EXTERNAL_URL", "")).strip()
+    return site.rstrip("/") if site.startswith("https://") else ""
+
+
 def _dispatch(jid) -> tuple[bool, str]:
     try:
         _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches",
-            {"ref": "main", "inputs": {"job_id": jid}})
+            {"ref": "main", "inputs": {"job_id": jid, "site": _files_site()}})
         return True, ""
     except urllib.error.HTTPError as e:
         detail = e.read(300).decode("utf-8", "replace")
