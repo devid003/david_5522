@@ -299,6 +299,11 @@ def stick_video(job, opts, segs, total, ask_text, update, work, fps):
     with open(os.path.join(web, "warp.js"), "w") as f:
         f.write("window.WARP=null;")
     shutil.copy(os.path.join(ASSETS, "env2.js"), os.path.join(web, "env2.js"))
+    mj = os.path.join(web, "main.js")              # draw the people after the rest of each shot
+    mjs = open(mj, encoding="utf-8").read()
+    if "flushActors" not in mjs:
+        mjs = mjs.replace("s.draw(ctx, t - s.start, t);", "window.__ACTQ = []; s.draw(ctx, t - s.start, t); if (window.flushActors) flushActors(ctx);")
+        open(mj, "w", encoding="utf-8").write(mjs)
     idx = os.path.join(web, "index.html")
     html = open(idx, encoding="utf-8").read()
     if "env2.js" not in html:
@@ -491,7 +496,7 @@ def _review_stick(job, d, eng, total, ask_text, base, code, update):
             o = os.path.join(d, f"rv_{i}.jpg")
             _sh(["ffmpeg", "-v", "error", "-y", "-i", im, "-vf", "scale=540:-1", "-q:v", "4", o])
             small.append(o)
-        better = _timed(150, _code, lambda p: ask_text(p, small), base + f"""
+        better = _timed(240, _code, lambda p: ask_text(p, small), base + f"""
 
 Here is your current shots.js:
 {code[:60000]}

@@ -298,5 +298,15 @@ function actor(ctx, who, o) {
   const talking = pose === 'talk' || o.talking;
   const face = Object.assign({}, p.face || {}, (who && who.face) || {}, o.face || {});
   if (talking && !o.face) face.mouth = Math.sin(t * 18) > 0 ? 'open' : 'smile';
-  drawStick(ctx, Object.assign({}, who || {}, p, o, { face }));
+  const args = Object.assign({}, who || {}, p, o, { face });
+  // People are drawn LAST in each shot (after every background, ground and prop), at the place they were asked
+  // for, so a ground, road or table drawn later can never hide their body ("floating head" bug).
+  if (window.__ACTQ) { window.__ACTQ.push({ m: ctx.getTransform(), a: ctx.globalAlpha, args }); return; }
+  drawStick(ctx, args);
 }
+window.__ACTQ = [];
+window.flushActors = function (ctx) {
+  const q = window.__ACTQ; window.__ACTQ = [];
+  for (const it of q) { ctx.save(); ctx.setTransform(it.m); ctx.globalAlpha = it.a; drawStick(ctx, it.args); ctx.restore(); }
+  window.__ACTQ = q.length ? [] : window.__ACTQ;
+};
