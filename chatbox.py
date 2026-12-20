@@ -205,7 +205,9 @@ def skill_chat(skill_text: str, hist: list) -> tuple:
 
 SKILL_REVIEW = """You check a "skill" (instructions a member uploaded so an AI makes short videos in a certain style).
 Judge it for making GOOD short videos: is it clear, specific about look, voice, pacing and story, and complete?
-Reply ONLY with JSON: {"score": 1-10, "verdict": "GOOD"|"OKAY"|"WEAK", "summary": "one short line",
+First decide if it really IS a video skill (style/how-to instructions for making videos). Random text, a story,
+a song, code, a homework, a recipe, an empty template or spam is NOT a skill.
+Reply ONLY with JSON: {"is_skill": true|false, "score": 1-10, "verdict": "GOOD"|"OKAY"|"WEAK", "summary": "one short line",
 "good": ["up to 3 short strengths"], "bad": ["up to 3 short problems or missing things"]}.
 Write the short lines in simple Taglish. Skill:
 """
@@ -223,7 +225,7 @@ def skill_review(text: str) -> dict:
             vd = str(d.get("verdict", "")).upper()
             if vd not in ("GOOD", "OKAY", "WEAK"):
                 vd = "GOOD" if sc >= 8 else ("OKAY" if sc >= 5 else "WEAK")
-            return {"score": sc, "verdict": vd, "summary": str(d.get("summary", ""))[:200],
+            return {"is_skill": d.get("is_skill") is not False, "score": sc, "verdict": vd, "summary": str(d.get("summary", ""))[:200],
                     "good": [str(x)[:160] for x in (d.get("good") or [])][:3],
                     "bad": [str(x)[:160] for x in (d.get("bad") or [])][:3], "by": who}
         except Exception:  # noqa: BLE001

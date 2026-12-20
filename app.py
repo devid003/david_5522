@@ -8128,11 +8128,14 @@ async def member_skills_api(request):
                 txt, fname = got, str(form.get("url")).strip().rstrip("/").rsplit("/", 1)[-1]
             if len(txt.strip()) < 20:
                 return JSONResponse({"ok": False, "message": "That skill is empty. Upload a .skill / .md file or paste more text."})
-            nid = await run(memskills.save, user, txt, fname)
             try:
                 review = await asyncio.wait_for(run_slow(chatbox.skill_review, txt), 45)
             except Exception:  # noqa: BLE001
                 review = {}
+            if review and not review.get("is_skill", True):
+                return JSONResponse({"ok": False, "not_skill": True, "review": review,
+                                     "message": "Hindi ito skill. " + (review.get("summary") or "Upload a real video skill (.skill / SKILL.md).")})
+            nid = await run(memskills.save, user, txt, fname)
             return JSONResponse({"ok": True, "id": nid, "review": review, "skills": await run(memskills.listing, user)})
         elif what == "chat":
             row = await run(memskills.get, user, sid)

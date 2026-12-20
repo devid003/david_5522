@@ -606,8 +606,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     say('$ install skill'); say('> uploading…'); var tk=setTimeout(function(){ say('> AI is reading your skill…'); },1500);
     if(SKSRC==='file') fd.append('file',f); else if(SKSRC==='link') fd.append('url',u); else fd.append('text',t);
     fetch('/watch/skills/save',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
-      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
-      say('✓ saved'); var rv=d.review||{};
+      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ if(d.not_skill){ say('> checking if this is a skill… ✗ NOT A SKILL'); (d.review&&d.review.bad||[]).forEach(function(x){ say('  - '+x); }); } say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
+      var rv=d.review||{}; if(rv.verdict) say('> checking if this is a skill… ✓ YES, skill ito'); say('✓ saved');
       if(rv.verdict){ var em={GOOD:'😎 GWAPO',OKAY:'🙂 OKAY LANG',WEAK:'😬 PANGIT'}[rv.verdict]||rv.verdict;
         say(''); say('SCORE: '+rv.score+'/10  →  '+em); if(rv.summary) say(rv.summary);
         (rv.good||[]).forEach(function(x){ say('  + '+x); }); (rv.bad||[]).forEach(function(x){ say('  - '+x); });
