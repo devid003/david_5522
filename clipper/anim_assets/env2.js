@@ -1,3 +1,14 @@
+// ---------- speed: canvas blur / drop-shadow filters take ~7 s per frame without a GPU (200x slower), so they are
+// turned off here. Everything else draws the same. ----------
+(function () {
+  const P = CanvasRenderingContext2D.prototype, d = Object.getOwnPropertyDescriptor(P, 'filter');
+  if (!d || !d.set) return;
+  Object.defineProperty(P, 'filter', {
+    configurable: true, get() { return d.get.call(this); },
+    set(v) { d.set.call(this, String(v == null ? 'none' : v).replace(/(blur|drop-shadow)\([^)]*\)/g, '').trim() || 'none'); },
+  });
+})();
+
 // ---------- everyday sets and props (same look as env.js: ink outlines, flat colour + soft shade) ----------
 // All take (ctx, x, y, s) with (x, y) = bottom centre on the ground, s = scale (1 = about a person's height 330 px).
 // tint 0..1 darkens towards night / shadow.  Draw back to front: sky/room, far set, ground, props, people.

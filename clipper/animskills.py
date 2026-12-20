@@ -360,6 +360,7 @@ Write the complete new shots.js:
   (text size under 70), at most one per shot, never overlapping, never on top of a character. No pie charts or dense infographics.
 - Prefer the story world (houses, fields, roads, rooms) over flat single-colour backgrounds.
 - Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
+- Never use ctx.filter (no blur, no drop-shadow): it makes rendering 200x slower. Show depth with lighter, hazier colours instead.
 - Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
 Return ONLY the JavaScript code."""
     update(job, status="picking", progress=28, message="AI is casting the characters…")
@@ -384,7 +385,7 @@ Return ONLY the JavaScript code."""
     code = _review_stick(job, d, eng, total, ask_text, base, code, update)
     shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
-    n = 4
+    n = max(1, min(4, os.cpu_count() or 1))     # one renderer per CPU core
     update(job, status="cutting", progress=40, message=f"Rendering {shots} animated shots…")
     os.makedirs(os.path.join(d, "seg"), exist_ok=True)
     procs = []
