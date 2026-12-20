@@ -20,6 +20,8 @@ import urllib.request
 SITE = (os.environ.get("SITE_URL") or "https://david-05522.onrender.com").rstrip("/")
 SECRET = os.environ.get("CLIPPER_SECRET", "")
 OUT = "out"
+RACER = os.environ.get("GITHUB_RUN_ID") or os.environ.get("RACER", "vps")   # who is making the video (race mode)
+RACE = {"on": False}
 MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"]
 
 
@@ -48,7 +50,7 @@ def fetch(path, out):
 def config():
     if not CFG:
         CFG.update(site("/bridge/clipper/config?job=" + JOB["id"]))
-        for v in (CFG.get("neon_url"), CFG.get("gemini_key"), CFG.get("cf_token"), CFG.get("pollinations_key")):
+        for v in (CFG.get("neon_url"), CFG.get("gemini_key"), CFG.get("cf_token"), CFG.get("pollinations_key"), CFG.get("groq_key")):
             if v:
                 print(f"::add-mask::{v}")
     return CFG
@@ -93,9 +95,37 @@ def update(job, **f):
             _LOGCOL[0] = True
         if line:
             cols += ", log = RIGHT(COALESCE(log, '') || %s, 30000)"
-        cur.execute(f"UPDATE clip_jobs SET {cols} WHERE id = %s",
-                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + ([line] if line else []) + [job])
+        where, extra = "id = %s", []
+        if RACE["on"]:
+            where += " AND status NOT IN ('done', 'failed', 'uploading')"
+            if isinstance(f.get("progress"), int):
+                where += " AND COALESCE(progress, 0) <= %s"
+                extra = [f["progress"]]
+        cur.execute(f"UPDATE clip_jobs SET {cols} WHERE {where}",
+                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + ([line] if line else []) + [job] + extra)
     print("status:", {k: v for k, v in f.items() if k in ("status", "progress", "message")})
+
+
+def save_result(job, **f):
+    (claim if RACE["on"] else update)(job, **f)
+
+
+class LostRace(Exception):
+    """The other server finished this video first."""
+
+
+def claim(job, **f):
+    """Race mode: save the finished video's details only if nobody else did first (and mark it as ours)."""
+    f["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    f["run_id"] = RACER
+    cols = ", ".join(f"{k} = %s" for k in f)
+    with db() as c, c.cursor() as cur:
+        cur.execute(f"UPDATE clip_jobs SET {cols} WHERE id = %s AND status NOT IN ('uploading', 'done', 'failed')",
+                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + [job])
+        won = cur.rowcount == 1
+    if not won:
+        raise LostRace()
+    print("won the race:", RACER)
 
 
 def load(job):
@@ -235,7 +265,59 @@ def ask_text(prompt, images=None):
     return _gemini(prompt, False, images)
 
 
+def _groq(prompt, as_json):
+    key = config().get("groq_key")
+    if not key:
+        raise RuntimeError("no groq key")
+    last = None
+    for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.4,
+                "max_tokens": 8000 if as_json else 30000}
+        if as_json:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=json.dumps(body).encode(),
+                                         method="POST", headers={"Authorization": "Bearer " + key,
+                                                                 "Content-Type": "application/json", "User-Agent": "autoclip-worker"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                text = json.loads(r.read())["choices"][0]["message"]["content"]
+            if not as_json:
+                if len(text) < 200:
+                    raise RuntimeError("empty answer")
+                return text
+            return json.loads(text[text.find("{"): text.rfind("}") + 1])
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise RuntimeError(f"Groq failed: {last}")
+
+
 def _gemini(prompt, as_json, images=None):
+    """Gemini and Groq work at the same time on short questions: the first good answer wins.
+    Long ones (the animation code) and ones with pictures stay on Gemini (Groq's free limits are small)."""
+    if images or len(prompt) > 24000 or not config().get("groq_key"):
+        return _gemini_only(prompt, as_json, images)
+    import queue
+    import threading
+    q = queue.Queue()
+
+    def go(name, fn):
+        try:
+            q.put((name, fn(), None))
+        except Exception as e:  # noqa: BLE001
+            q.put((name, None, e))
+    threading.Thread(target=go, args=("gemini", lambda: _gemini_only(prompt, as_json)), daemon=True).start()
+    threading.Thread(target=go, args=("groq", lambda: _groq(prompt, as_json)), daemon=True).start()
+    errs = []
+    for _ in range(2):
+        name, res, err = q.get()
+        if err is None:
+            print(f"AI answer from {name}")
+            return res
+        errs.append(f"{name}: {err}")
+    raise RuntimeError("; ".join(errs))
+
+
+def _gemini_only(prompt, as_json, images=None):
     key = config().get("gemini_key")
     if not key:
         raise RuntimeError("no gemini key")
@@ -458,6 +540,7 @@ def pick_renderer(skill):
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
+    RACE["on"] = bool(opts.get("race"))
     if opts.get("style") == "skillvideo":
         import skillvideo
         import animskills
@@ -513,7 +596,7 @@ def run(job):
                     print("code animation failed too:", str(e)[-800:])
         if done is None:
             done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT, allow_cards=True)
-        update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
+        save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
         return
     if opts.get("style") == "megaeditzz":
         import megaeditzz
@@ -536,7 +619,7 @@ def run(job):
                 print("reference download failed:", e)
                 update(job, status="downloading", progress=12, message="Couldn't get the reference video, using your notes only…")
         done = megaeditzz.build(job, os.path.abspath(src), ref, opts, ask_json_media, update, os.path.abspath(OUT))
-        update(job, status="uploading", progress=97, message="Saving your video…", clips=done,
+        save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done,
                source_seconds=int(duration(src)), language="")
         return
     update(job, status="downloading", progress=5, message="Getting your video…")
@@ -579,8 +662,21 @@ def run(job):
                 c["file"], c["raw"] = c["versions"][0], ""
         c["dur"] = round(c["end"] - c["start"], 1)
         done.append(c)
-    update(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
+    save_result(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
            source_seconds=int(total), language=lang)
+
+
+def _race_on(job):
+    try:
+        return bool(load(job)[2].get("race"))
+    except BaseException:  # noqa: BLE001
+        return False
+
+
+def _owner(job):
+    with db() as c, c.cursor() as cur:
+        cur.execute("SELECT run_id, status FROM clip_jobs WHERE id = %s", [job])
+        return cur.fetchone() or ("", "")
 
 
 def main():
@@ -589,21 +685,45 @@ def main():
     if action == "run":
         try:
             run(job)
+        except LostRace:
+            print("the other server finished first; nothing to do")
+            sys.exit(0)
         except Exception as e:  # noqa: BLE001
             msg = str(e)[:400]
             print("FAILED:", msg)
             try:
-                update(job, status="failed", message=msg)
-                site("/bridge/clipper/callback", {"job": job, "status": "failed"})
+                if RACE["on"]:                 # the other server may still finish it
+                    site("/bridge/clipper/callback", {"job": job, "status": "racer_failed", "racer": RACER, "why": msg})
+                else:
+                    update(job, status="failed", message=msg)
+                    site("/bridge/clipper/callback", {"job": job, "status": "failed"})
             except Exception as e2:  # noqa: BLE001
                 print("couldn't report failure:", e2)
             sys.exit(1)
     elif action == "finish":
+        if _race_on(job):
+            run_id, st = _owner(job)
+            if run_id != RACER or st != "uploading":
+                print("not ours (the other server won), skipping finish")
+                return
+            with db() as c, c.cursor() as cur:
+                cur.execute("UPDATE clip_jobs SET status = 'done', progress = 100, message = %s, updated_at = %s "
+                            "WHERE id = %s AND run_id = %s AND status = 'uploading'",
+                            ["Your clips are ready.", time.strftime("%Y-%m-%d %H:%M:%S"), job, RACER])
+            site("/bridge/clipper/callback", {"job": job, "status": "done", "run_id": RACER})
+            return
         update(job, status="done", progress=100, message="Your clips are ready.",
                run_id=os.environ.get("GITHUB_RUN_ID", ""))
         site("/bridge/clipper/callback", {"job": job, "status": "done", "run_id": os.environ.get("GITHUB_RUN_ID", "")})
     elif action == "fail":
         try:
+            if _race_on(job):
+                run_id, st = _owner(job)
+                if st in ("done", "failed") or (st == "uploading" and run_id != RACER):
+                    return
+                site("/bridge/clipper/callback", {"job": job, "status": "racer_failed", "racer": RACER,
+                                                  "why": "the server stopped unexpectedly"})
+                return
             with db() as c, c.cursor() as cur:
                 cur.execute("SELECT status FROM clip_jobs WHERE id = %s", [job])
                 st = (cur.fetchone() or [""])[0]

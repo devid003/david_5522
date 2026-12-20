@@ -377,6 +377,15 @@ def worker_alive(secs: int = 60) -> bool:
         return False
 
 
+def _race_vps_missed(jid):
+    """The VPS didn't pick up its copy in time: GitHub alone makes it."""
+    q = _q("vps_queue")
+    if jid in q:
+        db.set_setting("vps_queue", json.dumps([x for x in q if x != jid]))
+        if not race_drop(jid, "vps"):
+            _dispatch(jid)
+
+
 def _fallback_to_github(jid):
     """Nobody took the job from the queue in time: make it on GitHub instead."""
     q = _q("vps_queue")
@@ -421,8 +430,50 @@ def _heavy(jid) -> bool:
     return o.get("style") == "megaeditzz" or (o.get("style") == "skillvideo" and o.get("anim", "ai") != "ai")
 
 
+def _set_opt(jid, key, val) -> None:
+    u = url_of(jid)
+    if not u:
+        return
+    with _session(u).begin() as s:
+        j = s.get(ClipJob, jid)
+        if j:
+            o = json.loads(j.options or "{}")
+            o[key] = val
+            j.options = json.dumps(o)
+
+
+def race_list(jid) -> list:
+    return _q(f"race:{jid}")
+
+
+def race_drop(jid, who) -> list:
+    """A racer stopped (failed / restarted). Returns who is still making the video."""
+    left = [x for x in race_list(jid) if x != who]
+    db.set_setting(f"race:{jid}", json.dumps(left))
+    return left
+
+
 def start_worker(jid) -> tuple[bool, str]:
     hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
+    db.set_setting(f"cb_end:{jid}", "")                       # a retry is a fresh start
+    if jid in _q("vps_cancel"):
+        db.set_setting("vps_cancel", json.dumps([x for x in _q("vps_cancel") if x != jid]))
+    if not LOCAL and not hf and worker_alive():
+        # Teamwork: the VPS and GitHub both make this video at the same time; the first one done wins,
+        # the other stops. If one fails, the other still finishes it.
+        _set_opt(jid, "race", True)
+        db.set_setting(f"race:{jid}", json.dumps(["vps", "gh"]))
+        q = [x for x in _q("vps_queue") if x != jid] + [jid]
+        db.set_setting("vps_queue", json.dumps(q[-200:]))
+        import threading
+        t = threading.Timer(150, _race_vps_missed, args=(jid,))
+        t.daemon = True
+        t.start()
+        ok, why = _dispatch(jid)
+        if not ok:
+            race_drop(jid, "gh")
+        return True, ""
+    _set_opt(jid, "race", False)
     if LOCAL or worker_alive() or hf:
         q = [x for x in _q("vps_queue") if x != jid] + [jid]
         db.set_setting("vps_queue", json.dumps(q[-200:]))

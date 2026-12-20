@@ -7333,6 +7333,7 @@ async def clipper_config(request):
     return JSONResponse({"neon_url": url, "gemini_key": await run(apikeys.get, "gemini"),
                          "cf_account": await run(apikeys.get, "cf_account"), "cf_token": await run(apikeys.get, "cf_token"),
                          "pollinations_key": await run(apikeys.get, "pollinations"),
+                         "groq_key": await run(apikeys.env, "GROQ_API_KEY"),
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
@@ -7372,6 +7373,13 @@ async def clipper_vps_requeue(request):
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed") or await run(autoclipper.vps_cancelled, jid):
         return JSONResponse({"ok": False})
+    if '"race": true' in (j.options or ""):
+        left = await run(autoclipper.race_drop, jid, "vps")
+        await run(autoclipper.log_line, jid, "VPS stopped its copy · GitHub keeps going", "INFO")
+        if not left:
+            await run(autoclipper.set_status, jid, status="failed", message="Both servers stopped. Try again.")
+            await run(_refund_credits, j)
+        return JSONResponse({"ok": True})
     slow = request.query_params.get("why") == "slow"
     await run(autoclipper.set_status, jid, status="queued", progress=3,
               message=("The VPS was too slow for this one, GitHub is making it now…" if slow
@@ -7444,6 +7452,28 @@ async def clipper_callback(request):
     j = await run(autoclipper.get, jid)
     if not j:
         return JSONResponse({"ok": False})
+    if data.get("status") == "racer_failed":
+        who = "vps" if str(data.get("racer", "")) == "vps" else "gh"
+        left = await run(autoclipper.race_drop, jid, who)
+        name = "VPS" if who == "vps" else "GitHub"
+        if left:
+            await run(autoclipper.log_line, jid, f"{name} hit a problem ({str(data.get('why', ''))[:120]}) · "
+                                                 f"{'GitHub' if who == 'vps' else 'VPS'} keeps going", "WARN")
+            return JSONResponse({"ok": True})
+        if j.status in ("done", "failed"):
+            return JSONResponse({"ok": True})
+        await run(autoclipper.set_status, jid, status="failed", message=str(data.get("why", "Something went wrong."))[:300])
+        j = await run(autoclipper.get, jid)
+        data = {"job": jid, "status": "failed"}
+    if data.get("status") in ("done", "failed"):
+        if await run(db.get_setting, f"cb_end:{jid}", "") == "1":
+            return JSONResponse({"ok": True})          # the other racer already finished it
+        await run(db.set_setting, f"cb_end:{jid}", "1")
+        if '"race": true' in (j.options or ""):
+            _bg(autoclipper.cancel_worker, jid)                  # stop the slower server
+            winner = "VPS" if str(data.get("run_id", "")) == "vps" else "GitHub"
+            if data.get("status") == "done":
+                await run(autoclipper.log_line, jid, f"==> Finished first by {winner} (the other server stopped)", "INFO")
     if data.get("status") == "starting":
         if j.status == "queued":
             await run(autoclipper.set_status, jid, status="starting", progress=3,

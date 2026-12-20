@@ -459,6 +459,28 @@ def _stills(d, eng, times):
     return sorted(glob.glob(os.path.join(d, "stills", "*.jpg")))
 
 
+def _timed(secs, fn, *a):
+    """Run fn but give up after secs (the slow answer is simply ignored)."""
+    import queue
+    import threading
+    q = queue.Queue()
+    threading.Thread(target=lambda: q.put(_try(fn, *a)), daemon=True).start()
+    try:
+        ok, val = q.get(timeout=secs)
+    except queue.Empty:
+        raise TimeoutError(f"took over {secs} s") from None
+    if not ok:
+        raise val
+    return val
+
+
+def _try(fn, *a):
+    try:
+        return True, fn(*a)
+    except Exception as e:  # noqa: BLE001
+        return False, e
+
+
 def _review_stick(job, d, eng, total, ask_text, base, code, update):
     """Gemini looks at frames of its own animation and improves it once (empty scenes, bad framing)."""
     try:
@@ -469,7 +491,7 @@ def _review_stick(job, d, eng, total, ask_text, base, code, update):
             o = os.path.join(d, f"rv_{i}.jpg")
             _sh(["ffmpeg", "-v", "error", "-y", "-i", im, "-vf", "scale=540:-1", "-q:v", "4", o])
             small.append(o)
-        better = _code(lambda p: ask_text(p, small), base + f"""
+        better = _timed(150, _code, lambda p: ask_text(p, small), base + f"""
 
 Here is your current shots.js:
 {code[:60000]}
