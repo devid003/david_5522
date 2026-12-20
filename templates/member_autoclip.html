@@ -333,15 +333,17 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
       <div class="blogbody" id="blogbody"></div>
     </div></div>
-    <section><h2 class="sec">Your clip jobs</h2>
+    <section><div class="tabs2" id="jtabs"><button type="button" class="t2 on" data-p="jobs">⏳ Ginagawa</button><button type="button" class="t2" data-p="saved">💾 Saved clips <span id="savedCount"></span></button></div>
+          <div id="savedpane" class="saved" hidden>
+      <input id="sq" class="inp" type="search" placeholder="Search titles, captions, hashtags…" style="margin:0 0 10px">
+      <div id="savedList"><div class="s">Your generated titles, captions and hashtags are saved here.</div></div></div>
+      <div id="jobspane">
       <div class="jobnav"><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
       <div id="jobs"><div class="s">Loading…</div></div>
-      <div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
+      </div><div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
         <div class="s" style="margin-bottom:10px">Every clip job from all members, live: who, which video, status and the clips made. Updates every 5 seconds.</div>
         <div class="logbox" id="logbox"><div class="s">No events yet.</div></div></div></section>
-    <aside class="saved"><h2 class="sec" style="margin-top:0">💾 Saved clips <span class="s" id="savedCount"></span></h2>
-      <input id="sq" class="inp" type="search" placeholder="Search titles, captions, hashtags…" style="margin:0 0 10px">
-      <div id="savedList"><div class="s">Your generated titles, captions and hashtags are saved here.</div></div></aside>
+
   </div>
 </main>
 <style>
@@ -360,9 +362,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 .jobnav .cnt{font-size:12.5px;opacity:.75}
 .jh{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.jh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{font-size:11.5px;font-weight:800;border-radius:99px;padding:3px 10px}.p-done{background:#3ccf7a22;color:#3ccf7a}.p-failed{background:#ef4b5f22;color:#ff8a8a}.p-run{background:#7785ff22;color:#aab3ff}
-.acgrid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;align-items:start;max-width:1320px}
+.acgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:22px;align-items:start;max-width:1320px}
 @media(max-width:980px){.acgrid{grid-template-columns:1fr}}
-.saved{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow-y:auto;border:1px solid #273149;background:#0f1422;border-radius:14px;padding:14px;scrollbar-width:none}
+.saved{max-height:640px;overflow-y:auto;border:1px solid #273149;background:#0f1422;border-radius:14px;padding:14px;scrollbar-width:none}
 .saved::-webkit-scrollbar{display:none}
 .sv{border-top:1px solid #1e2639;padding:10px 0}.sv:first-child{border-top:0}.sv b{font-size:13.5px}
 .tags{color:#8ea0ff;font-size:12.5px;margin-top:4px;word-break:break-word}
@@ -377,6 +379,11 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 .clip .ci{padding:8px 10px;font-size:13px}.clip .sc{color:#3ccf7a;font-weight:800}.clip a{display:inline-block;margin-top:6px;font-weight:700;color:#aab3ff}
 </style>
 <script>
+document.querySelectorAll('#jtabs .t2').forEach(function(b){ b.onclick=function(){ var sv=b.dataset.p==='saved';
+  document.querySelectorAll('#jtabs .t2').forEach(function(x){ x.classList.toggle('on',x===b); });
+  document.getElementById('savedpane').hidden=!sv; document.getElementById('jobspane').hidden=sv; }; });
+
+
 (function(){
   var mode='file', file=null, f=document.getElementById('vid'), go=document.getElementById('go'), drop=document.getElementById('drop');
   var bar=document.getElementById('bar'), fill=document.getElementById('barFill'), st=document.getElementById('status'), err=document.getElementById('err');
