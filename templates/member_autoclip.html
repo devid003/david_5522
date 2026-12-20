@@ -324,7 +324,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
       <div class="blogbody" id="blogbody"></div>
     </div></div>
-    <section><h2 class="sec">Your clip jobs</h2><div id="jobs"><div class="s">Loading…</div></div>
+    <section><h2 class="sec">Your clip jobs</h2>
+      <div class="jobnav"><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
+      <div id="jobs"><div class="s">Loading…</div></div>
       <div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
         <div class="s" style="margin-bottom:10px">Every clip job from all members, live: who, which video, status and the clips made. Updates every 5 seconds.</div>
         <div class="logbox" id="logbox"><div class="s">No events yet.</div></div></div></section>
@@ -340,6 +342,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .opts select{background:#0b101b;border:1px solid #273149;border-radius:9px;color:#f4f6fc;font:inherit;padding:8px 10px}
 .opts .chk{flex-direction:row;align-items:center;gap:7px;align-self:flex-end;padding-bottom:9px;color:#f4f6fc;font-size:14px}
 .job{border:1px solid #273149;background:#121725;border-radius:14px;padding:14px;margin-bottom:12px}
+/* jobs side by side: swipe left / right instead of a long page */
+#jobs{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:10px;scrollbar-width:thin;align-items:flex-start}
+#jobs::-webkit-scrollbar{display:block;height:7px}#jobs::-webkit-scrollbar-thumb{background:#ff2d9577;border-radius:9px}
+#jobs>.job{flex:0 0 min(420px,86vw);scroll-snap-align:start;margin-bottom:0;max-height:78vh;overflow-y:auto}
+#jobs>.s{flex:1}
+.jobnav{display:flex;align-items:center;gap:8px;margin:0 0 8px}.jobnav button{width:34px;height:34px;border-radius:50%;border:1px solid #3a4560;background:#161d2e;color:#fff;font-size:18px;cursor:pointer}
+.jobnav .cnt{font-size:12.5px;opacity:.75}
 .jh{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.jh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{font-size:11.5px;font-weight:800;border-radius:99px;padding:3px 10px}.p-done{background:#3ccf7a22;color:#3ccf7a}.p-failed{background:#ef4b5f22;color:#ff8a8a}.p-run{background:#7785ff22;color:#aab3ff}
 .acgrid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;align-items:start;max-width:1320px}
@@ -474,6 +483,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
       var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
+      var _sl=box.scrollLeft; setTimeout(function(){ box.scrollLeft=_sl; },0);
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
         var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'+(!done&&!failed?netPill():'')
@@ -659,6 +669,14 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
         m.textContent='Saved ✓ (…'+d.tail+'). Your next videos draw their pictures with your Monid key.'; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
     var rm=document.getElementById('monidrm'); if(rm) rm.onclick=function(){ send({remove:1}).then(function(){ location.reload(); }); };
+  })();
+
+  (function(){ var b=document.getElementById('jobs'); if(!b) return;
+    function step(d){ var c=b.querySelector('.job'); var w=c?c.getBoundingClientRect().width+12:340; b.scrollBy({left:d*w,behavior:'smooth'}); }
+    document.getElementById('jprev').onclick=function(){ step(-1); }; document.getElementById('jnext').onclick=function(){ step(1); };
+    function cnt(){ var n=b.querySelectorAll('.job').length; if(!n) return; var c=b.querySelector('.job'), w=c.getBoundingClientRect().width+12;
+      document.getElementById('jcnt').textContent=(Math.min(n,Math.round(b.scrollLeft/w)+1))+' / '+n+' · swipe left or right'; }
+    b.addEventListener('scroll',function(){ clearTimeout(b._t); b._t=setTimeout(cnt,80); }); setInterval(cnt,2000);
   })();
   function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
   function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
