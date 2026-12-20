@@ -22,6 +22,7 @@ CLIPS = os.environ.get("LOCAL_CLIPS_DIR", "/data/clips")
 WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
 KEEP_DAYS = 3
 JOB_LIMIT = 170 * 60
+HAND_OVER = int(os.environ.get("HAND_OVER_AFTER", "0") or 0)   # helper mode: not done by then -> GitHub takes over
 UPLOAD = os.environ.get("UPLOAD_RESULTS", "") == "1"     # Hugging Face: no shared disk with the website
 PORT = int(os.environ.get("PORT", "0") or 0)              # Hugging Face needs a web page to stay "running"
 
@@ -113,11 +114,22 @@ def _run_job(jid):
                 stopped = True
         except Exception:  # noqa: BLE001
             pass
-        if stopped or time.time() - t0 > JOB_LIMIT:
+        slow = HAND_OVER and time.time() - t0 > HAND_OVER
+        if stopped or slow or time.time() - t0 > JOB_LIMIT:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except OSError:
                 pass
+            if slow and not stopped:
+                p.wait()
+                try:
+                    ask(f"/bridge/clipper/vps-requeue?job={jid}&why=slow")
+                    print(f"[{jid}] taking too long here, handed to GitHub", flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[{jid}] hand over failed: {e}", flush=True)
+                    worker("fail", jid, cwd=d, timeout=120)
+                shutil.rmtree(d, ignore_errors=True)
+                return
             break
     p.wait()
     if not stopped and p.returncode == 0:

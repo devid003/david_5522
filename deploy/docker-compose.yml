@@ -22,6 +22,7 @@ services:
       CLIPPER_SECRET: ${CLIPPER_SECRET}
       LOCAL_CLIPS_DIR: /data/clips
       WORKERS: ${WORKERS:-2}
+      HAND_OVER_AFTER: ${HAND_OVER_AFTER:-1200}   # helper mode: a video not done in 20 min goes to GitHub
       YT_COOKIES: ${YT_COOKIES:-}
     volumes:
       - clips:/data/clips

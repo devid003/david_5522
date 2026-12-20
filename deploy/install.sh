@@ -38,6 +38,7 @@ if grep -q '^VIDEO_WORKER=help' .env; then
   export COMPOSE_PROFILES=video
 elif grep -q '^VIDEO_WORKER=1' .env; then
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=local/' .env || echo CLIPPER_RUNNER=local >> .env
+  grep -q '^HAND_OVER_AFTER=' .env || echo HAND_OVER_AFTER=0 >> .env      # all videos here: no GitHub to hand over to
   export COMPOSE_PROFILES=video
 else
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env

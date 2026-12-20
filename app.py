@@ -7372,9 +7372,12 @@ async def clipper_vps_requeue(request):
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed") or await run(autoclipper.vps_cancelled, jid):
         return JSONResponse({"ok": False})
+    slow = request.query_params.get("why") == "slow"
     await run(autoclipper.set_status, jid, status="queued", progress=3,
-              message="The video helper restarted, continuing on GitHub…")
-    await run(autoclipper.log_line, jid, "==> Video helper restarted: continuing on GitHub", "WARN")
+              message=("The VPS was too slow for this one, GitHub is making it now…" if slow
+                       else "The video helper restarted, continuing on GitHub…"))
+    await run(autoclipper.log_line, jid, "==> " + ("VPS took too long: GitHub is making it now (starts again)" if slow
+                                                  else "Video helper restarted: continuing on GitHub"), "WARN")
     ok, why = await run(autoclipper._dispatch, jid)
     if not ok:
         await run(autoclipper.set_status, jid, status="failed", message=why)

@@ -423,8 +423,6 @@ def _heavy(jid) -> bool:
 
 def start_worker(jid) -> tuple[bool, str]:
     hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
-    if not LOCAL and _heavy(jid):
-        return _dispatch(jid)            # GitHub is much faster for animation than a 1-core helper
     if LOCAL or worker_alive() or hf:
         q = [x for x in _q("vps_queue") if x != jid] + [jid]
         db.set_setting("vps_queue", json.dumps(q[-200:]))
