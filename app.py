@@ -7066,6 +7066,27 @@ async def clipper_vps_next(request):
     return JSONResponse({"job": await run(autoclipper.vps_next)}, headers={"Cache-Control": "no-store"})
 
 
+async def clipper_upload(request):
+    """A Hugging Face / remote worker sends a finished video here (kept until it's saved to the member's Drive)."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    jid = os.path.basename(request.path_params["jid"])[:32]
+    name = os.path.basename(request.path_params["name"])[:80]
+    if not name.endswith(".mp4") or not jid:
+        return JSONResponse({"error": "bad name"}, status_code=400)
+    d = os.path.join(autoclipper.LOCAL_CLIPS, jid)
+    os.makedirs(d, exist_ok=True)
+    total = 0
+    with open(os.path.join(d, name + ".part"), "wb") as f:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > 1100 * 1024 * 1024:
+                return JSONResponse({"error": "too big"}, status_code=413)
+            f.write(chunk)
+    os.replace(os.path.join(d, name + ".part"), os.path.join(d, name))
+    return JSONResponse({"ok": True, "bytes": total})
+
+
 async def clipper_vps_cancelled(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -8522,6 +8543,7 @@ app = Starlette(
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/vps-next", clipper_vps_next),
         Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
+        Route("/bridge/clipper/upload/{jid}/{name}", clipper_upload, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
         Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),

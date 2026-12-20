@@ -22,6 +22,23 @@ CLIPS = os.environ.get("LOCAL_CLIPS_DIR", "/data/clips")
 WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
 KEEP_DAYS = 3
 JOB_LIMIT = 170 * 60
+UPLOAD = os.environ.get("UPLOAD_RESULTS", "") == "1"     # Hugging Face: no shared disk with the website
+PORT = int(os.environ.get("PORT", "0") or 0)              # Hugging Face needs a web page to stay "running"
+
+
+def serve_health():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"Devinity video worker is running")
+
+        def log_message(self, *a):
+            pass
+    HTTPServer(("0.0.0.0", PORT), H).serve_forever()
 
 
 def ask(path):
@@ -63,11 +80,27 @@ def run_job(jid):
     p.wait()
     if not stopped and p.returncode == 0:
         out = os.path.join(d, "out")
-        dest = os.path.join(CLIPS, jid)
-        os.makedirs(dest, exist_ok=True)
-        for f in os.listdir(out) if os.path.isdir(out) else []:
-            if f.endswith(".mp4"):
+        files = [f for f in (os.listdir(out) if os.path.isdir(out) else []) if f.endswith(".mp4")]
+        ok = True
+        if UPLOAD:                        # remote worker (Hugging Face): send the videos to the website
+            for f in files:
+                try:
+                    with open(os.path.join(out, f), "rb") as fh:
+                        req = urllib.request.Request(f"{SITE}/bridge/clipper/upload/{jid}/{f}", data=fh.read(), method="POST",
+                                                     headers={"Authorization": "Bearer " + SECRET, "Content-Type": "video/mp4"})
+                        urllib.request.urlopen(req, timeout=900).read()
+                except Exception as e:  # noqa: BLE001
+                    print(f"[{jid}] upload of {f} failed: {e}", flush=True)
+                    ok = False
+        else:
+            dest = os.path.join(CLIPS, jid)
+            os.makedirs(dest, exist_ok=True)
+            for f in files:
                 shutil.move(os.path.join(out, f), os.path.join(dest, f))
+        if not ok:
+            worker("fail", jid, cwd=d, timeout=120)
+            shutil.rmtree(d, ignore_errors=True)
+            return
         worker("finish", jid, cwd=d, timeout=120)
         print(f"[{jid}] done", flush=True)
     elif not stopped:
@@ -89,6 +122,8 @@ def cleanup():
 def main():
     os.makedirs(WORK, exist_ok=True)
     os.makedirs(CLIPS, exist_ok=True)
+    if PORT:
+        threading.Thread(target=serve_health, daemon=True).start()
     print(f"VPS clip worker: {WORKERS} at a time, site {SITE}", flush=True)
     try:                                   # get the animation tools ready once, before the first job
         sys.path.insert(0, HERE)

@@ -78,7 +78,8 @@ def _setup(kokoro=False):
         _sh(["npm", "install", "--silent", "--no-save", "--no-audit", "--no-fund", "gsap@3.12.5"], cwd=KIT, timeout=600)
         os.makedirs(os.path.dirname(gsap), exist_ok=True)
         shutil.copy(os.path.join(KIT, "node_modules", "gsap", "dist", "gsap.min.js"), gsap)
-    _sh(["npx", "--yes", "playwright", "install", "--with-deps", "chromium"], cwd=KIT, timeout=1200)
+    # --with-deps needs root (GitHub, VPS). On Hugging Face the system libraries are already in the image.
+    _sh(["npx", "--yes", "playwright", "install"] + (["--with-deps"] if os.geteuid() == 0 else []) + ["chromium"], cwd=KIT, timeout=1200)
     chrome = _sh(["node", "-e", "console.log(require('playwright').chromium.executablePath())"], cwd=KIT).strip()
     os.environ["CHROME"] = os.environ["HYPERFRAMES_BROWSER_PATH"] = chrome
     os.environ["NODE_PATH"] = os.path.join(KIT, "node_modules")

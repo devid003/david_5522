@@ -29,7 +29,7 @@ SRC_DIR = "/tmp/clipsrc"
 CACHE_DIR = "/tmp/clipcache"
 # VPS mode: the clip worker runs next to the website (docker compose), not on GitHub.
 LOCAL = os.getenv("CLIPPER_RUNNER", "").strip().lower() in ("local", "vps")
-LOCAL_CLIPS = os.getenv("LOCAL_CLIPS_DIR", "/data/clips")
+LOCAL_CLIPS = os.getenv("LOCAL_CLIPS_DIR", "/data/clips" if LOCAL else "/tmp/workerclips")
 DAILY = 3
 MAX_UPLOAD = 1024 * 1024 * 1024
 WORKFLOW = "autoclip.yml"
@@ -367,8 +367,27 @@ def _q(key) -> list:
         return []
 
 
+def worker_alive(secs: int = 60) -> bool:
+    """A VPS / Hugging Face worker asked for jobs in the last minute."""
+    try:
+        return time.time() - float(db.get_setting("worker_seen", "0") or 0) < secs
+    except ValueError:
+        return False
+
+
+def _fallback_to_github(jid):
+    """Nobody took the job from the queue in time: make it on GitHub instead."""
+    q = _q("vps_queue")
+    if jid not in q:
+        return                                  # a worker took it
+    db.set_setting("vps_queue", json.dumps([x for x in q if x != jid]))
+    log.info("worker didn't take %s, using GitHub", jid)
+    _dispatch(jid)
+
+
 def vps_next() -> str:
     """The VPS worker asks for the next job (first in, first out)."""
+    db.set_setting("worker_seen", str(time.time()))
     q = _q("vps_queue")
     if not q:
         return ""
@@ -381,11 +400,31 @@ def vps_cancelled(jid) -> bool:
     return jid in _q("vps_cancel")
 
 
+def _wake_hf():
+    url = os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", "")
+    if url:
+        try:
+            urllib.request.urlopen(url.rstrip("/") + "/", timeout=15).read(100)
+        except Exception:  # noqa: BLE001  (waking up takes a while; that's fine)
+            pass
+
+
 def start_worker(jid) -> tuple[bool, str]:
-    if LOCAL:
+    hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
+    if LOCAL or worker_alive() or hf:
         q = [x for x in _q("vps_queue") if x != jid] + [jid]
         db.set_setting("vps_queue", json.dumps(q[-200:]))
+        if not LOCAL:                    # helper worker (Hugging Face): GitHub takes over if it doesn't pick it up
+            import threading
+            threading.Thread(target=_wake_hf, daemon=True).start()
+            t = threading.Timer(150 if worker_alive() else 120, _fallback_to_github, args=(jid,))
+            t.daemon = True
+            t.start()
         return True, ""
+    return _dispatch(jid)
+
+
+def _dispatch(jid) -> tuple[bool, str]:
     try:
         _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches",
             {"ref": "main", "inputs": {"job_id": jid}})
@@ -401,10 +440,10 @@ def start_worker(jid) -> tuple[bool, str]:
 
 
 def cancel_worker(jid) -> bool:
-    """Stop the GitHub run that is making this job (found by its run name 'autoclip <job>')."""
+    """Stop the job wherever it runs: the queue / VPS / Hugging Face worker, and the GitHub run."""
+    db.set_setting("vps_queue", json.dumps([x for x in _q("vps_queue") if x != jid]))
+    db.set_setting("vps_cancel", json.dumps((_q("vps_cancel") + [jid])[-100:]))
     if LOCAL:
-        db.set_setting("vps_queue", json.dumps([x for x in _q("vps_queue") if x != jid]))
-        db.set_setting("vps_cancel", json.dumps((_q("vps_cancel") + [jid])[-100:]))
         return True
     hit = False
     for st in ("in_progress", "queued", "waiting", "pending"):
@@ -449,11 +488,11 @@ def test_github() -> tuple[bool, str]:
 
 def clip_file(jid, name) -> bytes | None:
     """One clip from the job's GitHub artifact (the zip is cached on disk for a while)."""
+    p = os.path.join(LOCAL_CLIPS, os.path.basename(jid), os.path.basename(name))
+    if os.path.exists(p):                     # made by a VPS / Hugging Face worker
+        with open(p, "rb") as f:
+            return f.read()
     if LOCAL:
-        p = os.path.join(LOCAL_CLIPS, os.path.basename(jid), os.path.basename(name))
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                return f.read()
         return None
     os.makedirs(CACHE_DIR, exist_ok=True)
     path = os.path.join(CACHE_DIR, jid + ".zip")
