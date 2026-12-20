@@ -495,13 +495,12 @@ def vps_free_for(jid) -> tuple:
     heavy videos, busy times and a full VPS go to GitHub. When the VPS cools down it helps again."""
     if not _vps_helps(jid):
         return False, "not a VPS video tab"
-    if _heavy(jid):
-        return False, "heavy video → GitHub"
     if _vps_busy():
         return False, "VPS busy with another member's video → GitHub"
     mb = _vps_mem_mb()
-    if mb >= VPS_MEM_LIMIT_MB:
-        return False, f"VPS RAM {mb} MB ≥ {VPS_MEM_LIMIT_MB} MB → GitHub"
+    lim = VPS_MEM_LIMIT_MB - (200 if _heavy(jid) else 0)   # heavy videos: the VPS helps too, but only with more room free
+    if mb >= lim:
+        return False, f"VPS RAM {mb} MB ≥ {lim} MB → GitHub"
     return True, ""
 
 
