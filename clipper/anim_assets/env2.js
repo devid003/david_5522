@@ -247,9 +247,71 @@ drawStick = function (ctx, o) {
   if (o.legs && (!o.legs.L || !o.legs.R)) delete o.legs;
   if (!o.s || o.s < 120) o.s = Math.max(120, o.s || 400);
   const hat = o.hat || 'none';
-  _drawStick0(ctx, Object.assign({}, o, { hat: ['bandana', 'sailor', 'captain'].includes(hat) ? hat : 'none' }));
+  const o2 = Object.assign({}, o, { hat: ['bandana', 'sailor', 'captain'].includes(hat) ? hat : 'none' });
+  if (o.sil) _drawStick0(ctx, o2); else drawPerson(ctx, o2);
   if (SKIN_HATS.includes(hat) && !o.sil) drawExtraHat(ctx, o, hat);
 };
+
+// ---------- fuller people: real arms and legs (sleeves, skin, trousers, shoes), a neck, breathing ----------
+// Same skeleton and proportions as drawStick, so every pose, prop and hat still lines up.
+function _limb(ctx, pts, w, col) {
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]);
+  ctx.lineWidth = w + .024; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.lineWidth = w; ctx.strokeStyle = col; ctx.stroke();
+}
+function drawPerson(ctx, o) {
+  const s = o.s || 400, flip = o.flip || 1, lw = .017;
+  const cols = o.cols || PAL.blue, skin = o.skin || HEAD, pants = o.pants || '#3c4a68', shoe = o.shoes || '#3a2620';
+  const t = o.t || 0, breathe = o.still ? 0 : Math.sin(t * 2.4) * .006;
+  ctx.save(); ctx.translate(o.x, o.y);
+  if (o.alpha != null) ctx.globalAlpha = o.alpha;
+  if (o.shadow !== false) { ctx.save(); ctx.scale(s, s); ellipse(ctx, 0, 0, .21 * (o.shadowScale || 1), .036 * (o.shadowScale || 1)); ctx.fillStyle = 'rgba(40,20,30,.22)'; ctx.fill(); ctx.restore(); }
+  ctx.scale(s * flip, s * (o.squash || 1)); ctx.rotate(o.lean || 0); ctx.translate(0, (o.bob || 0) + breathe);
+  const legs = o.legs || { L: [.12, -.05], R: [.12, -.05] }, arms = o.arms || { L: [.35, -.15], R: [.35, -.15] };
+  const hipY = -.3, shY = -.535;
+  for (const [k, side] of [['L', -1], ['R', 1]]) {             // trousers + shoes
+    const [a1, a2] = legs[k];
+    const p = limbPts(side * .055, hipY, side, a1, a2, .155, .155);
+    _limb(ctx, [p[0], p[1], p[2]], .062, pants);
+    ellipse(ctx, p[2][0] + side * .03, p[2][1] + .006, .055, .028, 0); fillStroke(ctx, shoe, lw);
+  }
+  const tw = .27, tTop = -.62, tBot = -.25;                      // shirt
+  const torso = () => { ctx.beginPath(); ctx.roundRect(-tw / 2, tTop, tw, tBot - tTop, [.1, .1, .07, .07]); };
+  torso(); ctx.fillStyle = cols[0]; ctx.fill();
+  if (cols[1] !== cols[0]) { ctx.save(); torso(); ctx.clip(); ctx.fillStyle = cols[1]; for (let i = 0; i < 6; i++) ctx.fillRect(-tw, tTop + .035 + i * .07, tw * 2, .035); ctx.restore(); }
+  if (o.belt !== false) { ctx.save(); torso(); ctx.clip(); ctx.fillStyle = '#4a2c1c'; ctx.fillRect(-tw, -.32, tw * 2, .03); ctx.restore(); }
+  shadeShape(ctx, torso, 1, .18, .38, [-tw / 2, tTop, tw, tBot - tTop]);
+  torso(); fillStroke(ctx, null, lw);
+  rrect(ctx, -.035, tTop - .07, .07, .08, .02); fillStroke(ctx, skin, lw);   // neck
+  for (const [k, side] of [['L', -1], ['R', 1]]) {             // sleeve + forearm + hand
+    const al = o.armLen || 1; let a1, a2;
+    if (arms[k].ik) [a1, a2] = ik(side, side * .1, shY, arms[k].ik[0], arms[k].ik[1], .14 * al, .13 * al, arms[k].bend || 1);
+    else [a1, a2] = arms[k];
+    const p = limbPts(side * .11, shY, side, a1, a2, .14 * al, .13 * al);
+    if (o.propBehind) o.propBehind(ctx, k, p[2], p[3], side);
+    _limb(ctx, [p[1], p[2]], .042, skin);
+    _limb(ctx, [p[0], p[1]], .06, cols[0]);
+    if (o.prop) o.prop(ctx, k, p[2], p[3], side);
+    circle(ctx, p[2][0], p[2][1], .036); fillStroke(ctx, skin, lw);
+  }
+  // head, hat and face come from the original drawer (body hidden: we only want its head)
+  const hr = .19, hx = 0, hy = -.765;
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(o.headTilt || 0); ctx.translate(-hx, -hy);
+  circle(ctx, hx, hy, hr); ctx.fillStyle = HEAD; ctx.fill();
+  ctx.save(); circle(ctx, hx, hy, hr); ctx.clip(); ctx.beginPath(); ctx.arc(hx, hy, hr + .01, 0, TAU); ctx.arc(hx - .045, hy - .04, hr, 0, TAU, true); ctx.fillStyle = HEAD_SH; ctx.fill(); ctx.restore();
+  ellipse(ctx, hx - .105, hy + .06, .035, .02); ellipse(ctx, hx + .105, hy + .06, .035, .02); ctx.fillStyle = 'rgba(240,120,120,.28)'; ctx.fill();
+  const hat = o.hat || 'none';
+  if (hat === 'bandana') drawBandana(ctx, hx, hy, hr, o.hatCol || '#d8312b', o.dotCol || '#fff', lw);
+  else if (hat === 'sailor') drawSailorHat(ctx, hx, hy, hr, lw);
+  else if (hat === 'captain') drawCaptainHat(ctx, hx, hy, hr, lw);
+  circle(ctx, hx, hy, hr); fillStroke(ctx, null, lw);
+  const f = Object.assign({}, o.face || {});
+  if (f.blink == null && !o.still) { const ph = (t + (o.x || 0) * .001) % 3.4; f.blink = ph < .12 ? 1 : 0; }   // natural blinking
+  drawFace(ctx, hx, hy, hr, f, o, null);
+  ctx.restore();
+  ctx.restore();
+}
 function drawExtraHat(ctx, o, hat) {
   const s = o.s || 400, flip = o.flip || 1, hx = 0, hy = -.765, hr = .19;
   ctx.save(); ctx.translate(o.x, o.y); if (o.alpha != null) ctx.globalAlpha = o.alpha;
@@ -310,3 +372,42 @@ window.flushActors = function (ctx) {
   for (const it of q) { ctx.save(); ctx.setTransform(it.m); ctx.globalAlpha = it.a; drawStick(ctx, it.args); ctx.restore(); }
   window.__ACTQ = q.length ? [] : window.__ACTQ;
 };
+
+// ---------- ready-made full scenes: one call gives a complete, rich background ----------
+// scene(ctx, kind, t, {night, tint, seed}) draws sky/walls + far set + ground + props for:
+// street, city, room, kitchen, classroom, store, farm, park, beach, office, night (any kind + {night:true}).
+// Returns the ground (floor) y, where people stand. Draw people and story props AFTER it.
+function scene(ctx, kind, t = 0, o = {}) {
+  const night = !!o.night || kind === 'night', tint = o.tint || (night ? .35 : 0), G = 1320;
+  const sky = () => { drawSky(ctx, night ? '#152048' : '#3ea6ee', night ? '#3b3a78' : '#c9ecfb', -400, G);
+    if (night) drawMoonStars(ctx, 820, 260, 70, t); else { drawSun(ctx, 860, 260, 80, t, .8);
+      drawCloud(ctx, 200 + (t * 12) % 300, 260, 1.1, 2, .95); drawCloud(ctx, 760 - (t * 8) % 200, 420, .8, 5, .9); } };
+  const room = (wall, floor, win = 780) => { drawRoom(ctx, G, { wall, floor, windowX: win, night, tint }); };
+  switch (kind) {
+    case 'city': case 'street': case 'night':
+      sky(); drawCity(ctx, G - 40, { night, tint, seed: o.seed || 3 }); drawGround(ctx, G - 40, 'road', t, tint);
+      drawTree(ctx, 90, G - 40, .9, 'round', t, tint); drawSign(ctx, 860, G - 40, o.sign || 'TINDAHAN', '#f2b52a');
+      return G + 40;
+    case 'farm': case 'field': case 'province':
+      sky(); drawMountains(ctx, G - 220, tint); drawHills(ctx, G - 120, ['#9fd97f', '#7cc95a'], tint); drawGround(ctx, G - 60, 'grass', t, tint);
+      drawHouse(ctx, 830, G - 60, .9, { tint }); drawTree(ctx, 160, G - 60, 1.1, 'round', t, tint); drawTree(ctx, 330, G - 70, .8, 'round', t, tint);
+      return G;
+    case 'park':
+      sky(); drawHills(ctx, G - 100, ['#b6e39a', '#8fd06c'], tint); drawGround(ctx, G - 40, 'grass', t, tint);
+      drawTree(ctx, 120, G - 40, 1.2, 'round', t, tint); drawTree(ctx, 960, G - 40, 1.0, 'round', t, tint);
+      return G + 20;
+    case 'beach':
+      sky(); ctx.fillStyle = mix('#2bb5d8', '#120a0c', tint); ctx.fillRect(-2000, G - 300, 5080, 240); drawGround(ctx, G - 60, 'sand', t, tint);
+      drawTree(ctx, 140, G - 60, 1.2, 'palm', t, tint); return G;
+    case 'kitchen':
+      room('#f6e7cf', 'tile', 820); drawTable(ctx, 760, G, 420, 230, '#b9773e', tint); return G + 40;
+    case 'classroom': case 'school':
+      room('#e9f1e0', 'floor', 860); drawBoard(ctx, 380, G - 560, 560, 320, o.lines || [], {}); drawTable(ctx, 820, G, 360, 200, '#c58a4e', tint); return G + 40;
+    case 'store': case 'sari-sari':
+      room('#fbe3b8', 'floor', 2000); drawTable(ctx, 540, G, 760, 260, '#b9773e', tint); drawSign(ctx, 540, G - 700, o.sign || 'SARI-SARI STORE', '#e0392f'); return G + 40;
+    case 'office':
+      room('#e3e8f0', 'tile', 820); drawTable(ctx, 760, G, 440, 230, '#8a6a4a', tint); drawLaptop(ctx, 760, G - 230, 1, '#6ec3f2'); return G + 40;
+    case 'room': case 'house': case 'bedroom': default:
+      room('#f3e3c8', 'floor', 780); if (kind === 'bedroom') drawBed(ctx, 300, G, 1); return G + 40;
+  }
+}

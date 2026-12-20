@@ -303,6 +303,12 @@ def stick_video(job, opts, segs, total, ask_text, update, work, fps):
     mjs = open(mj, encoding="utf-8").read()
     if "flushActors" not in mjs:
         mjs = mjs.replace("s.draw(ctx, t - s.start, t);", "window.__ACTQ = []; s.draw(ctx, t - s.start, t); if (window.flushActors) flushActors(ctx);")
+        # never a black/empty frame: a soft sky is always underneath; and a gentle camera push-in on every shot
+        mjs = mjs.replace("ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);\n  ctx.save();",
+                          "{ const g0 = ctx.createLinearGradient(0, 0, 0, H); g0.addColorStop(0, '#7cc4f0'); g0.addColorStop(1, '#f3e3c8'); "
+                          "ctx.fillStyle = g0; ctx.fillRect(0, 0, W, H); }\n  "
+                          "window.__Z = 1 + .045 * Math.min(1, Math.max(0, (t - s.start) / Math.max(.5, s.end - s.start)));\n  ctx.save();", 1)
+        mjs = mjs.replace("out.drawImage(src, x, 0);", "{ const Z = window.__Z || 1; out.drawImage(src, x - W * (Z - 1) / 2, -H * (Z - 1) / 2, W * Z, H * Z); }", 1)
         open(mj, "w", encoding="utf-8").write(mjs)
     idx = os.path.join(web, "index.html")
     html = open(idx, encoding="utf-8").read()
@@ -366,6 +372,11 @@ Write the complete new shots.js:
 - Prefer the story world (houses, fields, roads, rooms) over flat single-colour backgrounds.
 - Everything must be a function of time only: no Math.random (use rng(seed)), no state between frames.
 - Never use ctx.filter (no blur, no drop-shadow): it makes rendering 200x slower. Show depth with lighter, hazier colours instead.
+- START EVERY SHOT with a full ready-made set from env2.js: `const G = scene(ctx, '<kind>', t, {{night}});` after applyCam
+  (kinds: street, city, room, kitchen, classroom, store, farm, park, beach, office, bedroom). It returns the ground y:
+  put people's feet near G. Then add the story's own props on top. Never leave large plain single-colour areas.
+- People are drawn automatically AFTER everything else in the shot (they can't be hidden by the ground), with real
+  arms, legs, clothes, breathing and blinking. Keep them big (s 380-520) and fully on screen, feet between 1200 and 1500.
 - Do not draw captions (main.js does). No DOM access. Plain JavaScript only.
 Return ONLY the JavaScript code."""
     update(job, status="picking", progress=28, message="AI is casting the characters…")
