@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Devinity VPS installer (Ubuntu/Debian). Run as root:
+#   curl -fsSL https://raw.githubusercontent.com/devid003/david_5522/main/deploy/install.sh | bash
+set -euo pipefail
+DIR=/opt/devinity
+echo "==> Installing Docker and git"
+apt-get update -qq && apt-get install -y -qq git curl ca-certificates cron > /dev/null
+command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+if ! swapon --show | grep -q .; then                     # a little swap so big videos don't run out of memory
+  echo "==> Adding 4 GB swap"
+  fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q /swapfile /etc/fstab || echo "/swapfile none swap sw 0 0" >> /etc/fstab
+fi
+if command -v ufw >/dev/null; then ufw allow 22/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+echo "==> Getting the code"
+if [ -d "$DIR/.git" ]; then git -C "$DIR" fetch -q && git -C "$DIR" reset -q --hard origin/main
+else git clone -q https://github.com/devid003/david_5522 "$DIR"; fi
+cd "$DIR/deploy"
+if [ ! -f .env ]; then
+  cp env.example .env && chmod 600 .env
+  echo
+  echo "!!  Now fill in $DIR/deploy/.env  (nano $DIR/deploy/.env)"
+  echo "!!  Copy the values from Render -> Environment, set DOMAIN and PUBLIC_URL, then run this installer again."
+  exit 0
+fi
+grep -q '^DOMAIN=devinity.example.com' .env && { echo "Set DOMAIN in .env first (nano $DIR/deploy/.env)"; exit 1; }
+echo "==> Starting (first build takes a few minutes)"
+docker compose up -d --build
+echo "==> Auto-update every 5 minutes (when new code is pushed)"
+cat > /usr/local/bin/devinity-update <<'UP'
+#!/usr/bin/env bash
+cd /opt/devinity || exit 0
+git fetch -q origin main || exit 0
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && exit 0
+git reset -q --hard origin/main && cd deploy && docker compose up -d --build >> /var/log/devinity-update.log 2>&1
+UP
+chmod +x /usr/local/bin/devinity-update
+( crontab -l 2>/dev/null | grep -v devinity-update; echo "*/5 * * * * /usr/local/bin/devinity-update" ) | crontab -
+docker image prune -f >/dev/null || true
+echo
+echo "✅ Done. Open https://$(grep '^DOMAIN=' .env | cut -d= -f2)  (HTTPS may take a minute the first time)"
+echo "   Logs:  cd $DIR/deploy && docker compose logs -f web worker"

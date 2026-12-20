@@ -1,0 +1,38 @@
+# Devinity on your own VPS: website + video worker + automatic HTTPS.
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CLIPPER_RUNNER: local
+      LOCAL_CLIPS_DIR: /data/clips
+    volumes:
+      - clips:/data/clips
+  worker:
+    build: { context: .., dockerfile: deploy/Dockerfile.worker }
+    restart: unless-stopped
+    environment:
+      SITE_URL: http://web:8000
+      CLIPPER_SECRET: ${CLIPPER_SECRET}
+      LOCAL_CLIPS_DIR: /data/clips
+      WORKERS: ${WORKERS:-2}
+      YT_COOKIES: ${YT_COOKIES:-}
+    volumes:
+      - clips:/data/clips
+      - kit:/root/cas
+      - caches:/root/.cache
+      - npm:/root/.npm
+    depends_on: [web]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
+volumes: { clips: {}, kit: {}, caches: {}, npm: {}, caddy_data: {}, caddy_config: {} }

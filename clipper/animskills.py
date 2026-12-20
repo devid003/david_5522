@@ -59,6 +59,14 @@ def _dur(path):
 
 # ---------------------------------------------------------------- setup (once per run, cached by Actions)
 def setup(kokoro=False):
+    import fcntl
+    os.makedirs(os.path.dirname(ROOT) or "/", exist_ok=True)
+    with open(ROOT + ".lock", "w") as lk:            # two jobs at once on a VPS: set up one at a time
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        _setup(kokoro)
+
+
+def _setup(kokoro=False):
     if not os.path.isdir(os.path.join(ROOT, ".git")):
         shutil.rmtree(ROOT, ignore_errors=True)
         _sh(["git", "clone", "-q", REPO, ROOT], timeout=600)

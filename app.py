@@ -7059,6 +7059,19 @@ async def clipper_config(request):
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
+async def clipper_vps_next(request):
+    """VPS worker: next job to make (empty when none)."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return JSONResponse({"job": await run(autoclipper.vps_next)}, headers={"Cache-Control": "no-store"})
+
+
+async def clipper_vps_cancelled(request):
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return JSONResponse({"stop": await run(autoclipper.vps_cancelled, request.query_params.get("job", "")[:32])})
+
+
 async def clipper_sfx_list(request):
     """The SFX library for the clip worker: [{id, category, title}] (meme sounds and background music)."""
     if not await run(_clip_ok, request):
@@ -8507,6 +8520,8 @@ app = Starlette(
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),
+        Route("/bridge/clipper/vps-next", clipper_vps_next),
+        Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
         Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),

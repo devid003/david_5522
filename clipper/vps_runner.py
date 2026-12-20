@@ -1,0 +1,122 @@
+"""VPS clip worker: does the same job as the GitHub Action, but on your own server, with no queue.
+
+It asks the website for the next job, runs `worker.py run <job>` in its own folder, copies the finished videos to
+LOCAL_CLIPS_DIR (shared with the website), then reports done / failed. Stop requests from the website kill the job.
+Finished videos older than KEEP_DAYS are deleted.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SITE = (os.environ.get("SITE_URL") or "http://web:8000").rstrip("/")
+SECRET = os.environ.get("CLIPPER_SECRET", "")
+WORK = os.environ.get("WORK_DIR", "/work")
+CLIPS = os.environ.get("LOCAL_CLIPS_DIR", "/data/clips")
+WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
+KEEP_DAYS = 3
+JOB_LIMIT = 170 * 60
+
+
+def ask(path):
+    req = urllib.request.Request(SITE + path, headers={"Authorization": "Bearer " + SECRET, "User-Agent": "vps-worker"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def worker(*args, cwd=None, timeout=None):
+    return subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), *args], cwd=cwd, timeout=timeout)
+
+
+def run_job(jid):
+    d = os.path.join(WORK, jid)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    print(f"[{jid}] start", flush=True)
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            SITE + "/bridge/clipper/callback", data=json.dumps({"job": jid, "status": "starting"}).encode(), method="POST",
+            headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json"}), timeout=20)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{jid}] starting callback failed: {e}", flush=True)
+    p = subprocess.Popen([sys.executable, os.path.join(HERE, "worker.py"), "run", jid], cwd=d, start_new_session=True)
+    t0, stopped = time.time(), False
+    while p.poll() is None:
+        time.sleep(8)
+        try:
+            if ask(f"/bridge/clipper/vps-cancelled?job={jid}").get("stop"):
+                stopped = True
+        except Exception:  # noqa: BLE001
+            pass
+        if stopped or time.time() - t0 > JOB_LIMIT:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            break
+    p.wait()
+    if not stopped and p.returncode == 0:
+        out = os.path.join(d, "out")
+        dest = os.path.join(CLIPS, jid)
+        os.makedirs(dest, exist_ok=True)
+        for f in os.listdir(out) if os.path.isdir(out) else []:
+            if f.endswith(".mp4"):
+                shutil.move(os.path.join(out, f), os.path.join(dest, f))
+        worker("finish", jid, cwd=d, timeout=120)
+        print(f"[{jid}] done", flush=True)
+    elif not stopped:
+        worker("fail", jid, cwd=d, timeout=120)
+        print(f"[{jid}] failed", flush=True)
+    else:
+        print(f"[{jid}] stopped by the member", flush=True)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def cleanup():
+    cut = time.time() - KEEP_DAYS * 86400
+    for name in os.listdir(CLIPS) if os.path.isdir(CLIPS) else []:
+        p = os.path.join(CLIPS, name)
+        if os.path.isdir(p) and os.path.getmtime(p) < cut:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    os.makedirs(CLIPS, exist_ok=True)
+    print(f"VPS clip worker: {WORKERS} at a time, site {SITE}", flush=True)
+    try:                                   # get the animation tools ready once, before the first job
+        sys.path.insert(0, HERE)
+        import animskills
+        animskills.setup(kokoro=True)
+        print("animation tools ready", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print("animation tools setup later:", str(e)[-300:], flush=True)
+    busy, last_clean = [], 0
+    while True:
+        busy = [t for t in busy if t.is_alive()]
+        if time.time() - last_clean > 3600:
+            cleanup()
+            last_clean = time.time()
+        if len(busy) < WORKERS:
+            try:
+                jid = ask("/bridge/clipper/vps-next").get("job", "")
+            except Exception as e:  # noqa: BLE001
+                print("website not reachable:", e, flush=True)
+                jid = ""
+                time.sleep(10)
+            if jid:
+                t = threading.Thread(target=run_job, args=(jid,), daemon=True)
+                t.start()
+                busy.append(t)
+                continue
+        time.sleep(3)
+
+
+if __name__ == "__main__":
+    main()

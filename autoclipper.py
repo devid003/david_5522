@@ -27,6 +27,9 @@ log = logging.getLogger("clipper")
 Base = declarative_base()
 SRC_DIR = "/tmp/clipsrc"
 CACHE_DIR = "/tmp/clipcache"
+# VPS mode: the clip worker runs next to the website (docker compose), not on GitHub.
+LOCAL = os.getenv("CLIPPER_RUNNER", "").strip().lower() in ("local", "vps")
+LOCAL_CLIPS = os.getenv("LOCAL_CLIPS_DIR", "/data/clips")
 DAILY = 3
 MAX_UPLOAD = 1024 * 1024 * 1024
 WORKFLOW = "autoclip.yml"
@@ -82,7 +85,7 @@ def secret() -> str:
 def ready() -> tuple[bool, str]:
     if not neon_url():
         return False, "No clip database (add one on the Databases page)"
-    if not gh_token():
+    if not LOCAL and not gh_token():
         return False, "GitHub token not set"
     if not apikeys.get("gemini"):
         return False, "Gemini key not set"
@@ -357,7 +360,32 @@ def _gh(method, path, body=None, raw=False, timeout=60):
     return data if raw else (json.loads(data) if data else {})
 
 
+def _q(key) -> list:
+    try:
+        return json.loads(db.get_setting(key, "[]") or "[]")
+    except ValueError:
+        return []
+
+
+def vps_next() -> str:
+    """The VPS worker asks for the next job (first in, first out)."""
+    q = _q("vps_queue")
+    if not q:
+        return ""
+    jid = q.pop(0)
+    db.set_setting("vps_queue", json.dumps(q))
+    return jid
+
+
+def vps_cancelled(jid) -> bool:
+    return jid in _q("vps_cancel")
+
+
 def start_worker(jid) -> tuple[bool, str]:
+    if LOCAL:
+        q = [x for x in _q("vps_queue") if x != jid] + [jid]
+        db.set_setting("vps_queue", json.dumps(q[-200:]))
+        return True, ""
     try:
         _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches",
             {"ref": "main", "inputs": {"job_id": jid}})
@@ -374,6 +402,10 @@ def start_worker(jid) -> tuple[bool, str]:
 
 def cancel_worker(jid) -> bool:
     """Stop the GitHub run that is making this job (found by its run name 'autoclip <job>')."""
+    if LOCAL:
+        db.set_setting("vps_queue", json.dumps([x for x in _q("vps_queue") if x != jid]))
+        db.set_setting("vps_cancel", json.dumps((_q("vps_cancel") + [jid])[-100:]))
+        return True
     hit = False
     for st in ("in_progress", "queued", "waiting", "pending"):
         try:
@@ -417,6 +449,12 @@ def test_github() -> tuple[bool, str]:
 
 def clip_file(jid, name) -> bytes | None:
     """One clip from the job's GitHub artifact (the zip is cached on disk for a while)."""
+    if LOCAL:
+        p = os.path.join(LOCAL_CLIPS, os.path.basename(jid), os.path.basename(name))
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                return f.read()
+        return None
     os.makedirs(CACHE_DIR, exist_ok=True)
     path = os.path.join(CACHE_DIR, jid + ".zip")
     if not os.path.exists(path):
