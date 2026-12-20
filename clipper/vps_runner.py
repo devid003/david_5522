@@ -51,7 +51,49 @@ def worker(*args, cwd=None, timeout=None):
     return subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), *args], cwd=cwd, timeout=timeout)
 
 
+RUNNING = os.path.join(CLIPS, "_running.json")
+_RUN_LOCK = threading.Lock()
+
+
+def _running(add=None, drop=None) -> list:
+    """Jobs this helper is making right now, kept on disk so a restart can hand them to GitHub."""
+    with _RUN_LOCK:
+        try:
+            cur = json.load(open(RUNNING))
+        except Exception:  # noqa: BLE001
+            cur = []
+        if add and add not in cur:
+            cur.append(add)
+        if drop:
+            cur = [x for x in cur if x != drop]
+        if add or drop:
+            try:
+                json.dump(cur, open(RUNNING, "w"))
+            except OSError:
+                pass
+        return cur
+
+
+def hand_over(reason):
+    """Give every unfinished job to GitHub (the helper is stopping or just restarted)."""
+    for jid in _running():
+        try:
+            ask(f"/bridge/clipper/vps-requeue?job={jid}")
+            print(f"[{jid}] handed to GitHub ({reason})", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[{jid}] hand over failed: {e}", flush=True)
+        _running(drop=jid)
+
+
 def run_job(jid):
+    _running(add=jid)
+    try:
+        _run_job(jid)
+    finally:
+        _running(drop=jid)
+
+
+def _run_job(jid):
     d = os.path.join(WORK, jid)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d, exist_ok=True)
@@ -132,6 +174,17 @@ def main():
         print("animation tools ready", flush=True)
     except Exception as e:  # noqa: BLE001
         print("animation tools setup later:", str(e)[-300:], flush=True)
+    for _ in range(30):                      # after a restart: jobs that were cut off go to GitHub
+        try:
+            hand_over("restarted")
+            break
+        except Exception:  # noqa: BLE001
+            time.sleep(10)
+
+    def _stop(*_a):                          # docker stop / update: hand the running jobs over, then exit
+        hand_over("stopping")
+        os._exit(0)
+    signal.signal(signal.SIGTERM, _stop)
     busy, last_clean = [], 0
     while True:
         busy = [t for t in busy if t.is_alive()]

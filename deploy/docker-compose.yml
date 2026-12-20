@@ -16,6 +16,7 @@ services:
     restart: unless-stopped
     mem_limit: ${WORKER_MEM:-1300m}   # the video maker can never use up the website's memory
     cpu_shares: 256                    # the website always gets the CPU first
+    stop_grace_period: 40s             # time to hand a running video to GitHub before an update
     environment:
       SITE_URL: http://web:8000
       CLIPPER_SECRET: ${CLIPPER_SECRET}

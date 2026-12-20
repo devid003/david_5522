@@ -7364,6 +7364,24 @@ async def clipper_upload(request):
     return JSONResponse({"ok": True, "bytes": total})
 
 
+async def clipper_vps_requeue(request):
+    """The VPS helper stopped (update / restart) in the middle of a job: GitHub makes it instead."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    jid = request.query_params.get("job", "")[:32]
+    j = await run(autoclipper.get, jid)
+    if j is None or j.status in ("done", "failed") or await run(autoclipper.vps_cancelled, jid):
+        return JSONResponse({"ok": False})
+    await run(autoclipper.set_status, jid, status="queued", progress=3,
+              message="The video helper restarted, continuing on GitHub…")
+    await run(autoclipper.log_line, jid, "==> Video helper restarted: continuing on GitHub", "WARN")
+    ok, why = await run(autoclipper._dispatch, jid)
+    if not ok:
+        await run(autoclipper.set_status, jid, status="failed", message=why)
+        await run(_refund_credits, j)
+    return JSONResponse({"ok": ok})
+
+
 async def clipper_vps_cancelled(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -8859,6 +8877,7 @@ app = Starlette(
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/vps-next", clipper_vps_next),
+        Route("/bridge/clipper/vps-requeue", clipper_vps_requeue),
         Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
         Route("/bridge/clipper/upload/{jid}/{name}", clipper_upload, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
