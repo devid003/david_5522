@@ -525,10 +525,10 @@ def pick_renderer(skill):
         return "mix"
     try:
         ans = ask_gemini("A member's video skill (their style rules) is below. Which ONE renderer makes videos that look the "
-                         "way this skill describes? Prefer a code renderer whenever it is close: flat 2D / cartoon / simple "
-                         "characters / stories -> stick-figure; flat vector, science or space -> kurzgesagt; line art -> "
-                         "minimalistic-graphics. Choose \"ai\" ONLY for realistic, anime, painted or comic looks that no "
-                         "code renderer can draw.\nRenderers:\n" + "\n".join(f"- {k}: {v}" for k, v in RENDERERS.items())
+                         "way this skill describes? The owner wants the most beautiful result: choose \"ai\" (AI pictures drawn "
+                         "by Gemini in the skill's own art style) for any illustrated, cartoon, 2D, 3D, anime, painted or "
+                         "story look. Choose a code renderer ONLY when the skill clearly asks for it by name (stick figures, "
+                         "charts/graphs, maps, Minecraft, Roblox, low-poly...).\nRenderers:\n" + "\n".join(f"- {k}: {v}" for k, v in RENDERERS.items())
                          + '\nAnswer JSON: {"renderer": "<key>", "why": "short"}\n\nSKILL:\n' + skill[:8000])
         r = str(ans.get("renderer", "")).strip()
         return r if r in RENDERERS else "ai"

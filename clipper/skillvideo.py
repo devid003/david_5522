@@ -185,11 +185,13 @@ def _card(text, w, h, out, seed):
          f"x=(w-text_w)/2:y=(h-text_h)/2:line_spacing=14", out])
 
 
-def image(cfg, prompt, w, h, out, seed, ref=None, card_text=""):
+def image(cfg, prompt, w, h, out, seed, ref=None, card_text="", cards=True):
     """Gemini (keeps characters the same using the first picture), then Cloudflare, then Pollinations,
     then a plain card, so a scene is never missing."""
     if _gemini(cfg, prompt, w, h, out, ref) or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"
+    if not cards:
+        return "none"
     _card(card_text, w, h, out, seed)          # never print the picture prompt on screen
     return "card"
 
@@ -220,17 +222,56 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
     fps = 60 if str(opts.get("fps")) == "60" else 30
     scenes, look = plan(ask_gemini, opts.get("skill", ""), opts.get("topic", ""), segs, total, max(4, int(total / 3.5)))
     made = {"ai": 0, "card": 0}
+    imgs = [f"scene_{i:03d}.png" for i in range(len(scenes))]
+
+    def draw(i, ref):
+        p = scenes[i]["prompt"] + (", " + look if look else "") + ", no text, no letters, no words"
+        return image(cfg, p, w, h, imgs[i], 1000 + i, ref, scenes[i].get("text", ""), cards=False)
+
+    # 1) the first picture alone: it fixes the characters and the look for all the others
+    update(job, status="cutting", progress=40, message=f"Drawing scene 1 of {len(scenes)}…")
+    first = draw(0, None)
+    if first != "ai" and not allow_cards:
+        raise PicturesDown("AI picture services are busy")
+    made[first if first == "ai" else "card"] += 1
+    ref = imgs[0] if first == "ai" else None
+    # 2) the rest three at a time (much faster), each copying the first picture's characters and style
+    from concurrent.futures import ThreadPoolExecutor
+    done_n = [1]
+    def one(i):
+        k = draw(i, ref)
+        done_n[0] += 1
+        update(job, status="cutting", progress=40 + int(45 * done_n[0] / len(scenes)),
+               message=f"Drawing scene {done_n[0]} of {len(scenes)}…")
+        return i, k
+    with ThreadPoolExecutor(3) as ex:
+        res = list(ex.map(one, range(1, len(scenes))))
+    good = [0] if first == "ai" else []
+    for i, k in res:
+        if k == "ai":
+            good.append(i)
+    for i, k in sorted(res):
+        if k == "ai":
+            made["ai"] += 1
+        elif good:                                   # a missing picture: reuse the nearest good one (new camera move)
+            src = min(good, key=lambda g: abs(g - i))
+            import shutil
+            shutil.copy(imgs[src], imgs[i])
+            scenes[i]["motion"] = ["zoom_out", "pan_left", "pan_right", "zoom_in"][i % 4]
+            made["ai"] += 1
+        else:
+            _card(scenes[i].get("text", ""), w, h, imgs[i], 1000 + i)
+            made["card"] += 1
+    if first != "ai":
+        if good:
+            import shutil
+            shutil.copy(imgs[good[0]], imgs[0])
+        else:
+            _card(scenes[0].get("text", ""), w, h, imgs[0], 1000)
     parts = []
     for i, sc in enumerate(scenes):
-        update(job, status="cutting", progress=40 + int(45 * i / len(scenes)), message=f"Drawing scene {i + 1} of {len(scenes)}…")
-        img = f"scene_{i:03d}.png"
-        ref = "scene_000.png" if i > 0 and os.path.exists("scene_000.png") else None
-        kind = image(cfg, (sc["prompt"] + (", " + look if look else "")), w, h, img, 1000 + i, ref, sc.get("text", ""))
-        made[kind] += 1
-        if kind == "card" and not allow_cards and made["ai"] == 0:
-            raise PicturesDown("AI picture services are busy")
         part = f"part_{i:03d}.mp4"
-        scene_clip(img, sc, w, h, fps, part)
+        scene_clip(imgs[i], sc, w, h, fps, part)
         parts.append(part)
     update(job, status="cutting", progress=88, message="Putting it together with your voice…")
     with open("parts.txt", "w") as f:
