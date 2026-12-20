@@ -95,7 +95,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @keyframes crFlow{to{background-position:-200% 0}}
 @keyframes crGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 /* cat chasing a mouse along the job progress bar */
-.jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}
+.jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}.job .jh b{cursor:pointer}.jact .jtog{font-size:14px}
 .gdok{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8;font-weight:700;font-size:12.5px;white-space:nowrap}
 .gdgate{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:10px 0 18px;max-width:900px}
 .gdlogo{width:84px;height:84px;border-radius:20px;background:#fff;display:grid;place-items:center;flex:none}
@@ -158,9 +158,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   </div>
   <script>(function(){var e=document.getElementById('crt');if(!e)return;var l=+e.dataset.s;function f(){var h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;e.textContent=h+'h '+String(m).padStart(2,'0')+'m '+String(x).padStart(2,'0')+'s';}
   f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();
-document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.closest('.jtog'); if(!b) return;
-  window.JOPEN=window.JOPEN||{}; var id=b.dataset.tog, body=b.nextElementSibling, op=body.hidden; body.hidden=!op; JOPEN[id]=op;
-  b.textContent=(op?'▲ Hide':'▼ Show video')+b.textContent.slice(b.textContent.indexOf(' ·')); });
+document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.closest('.jtog, .job .jh b'); if(!t) return;
+  var card=t.closest('.job'), body=card&&card.querySelector('.jbody'); if(!body) return;
+  window.JOPEN=window.JOPEN||{}; var op=body.hidden; body.hidden=!op; JOPEN[card.dataset.job]=op;
+  var tg=card.querySelector('.jtog'); if(tg) tg.textContent=op?'▴':'▾'; });
 </script>
   {% endif %}
   {% if mode == 'skill' %}
@@ -280,9 +281,9 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
     </div>
-    <div id="monidbox" class="fxcard" style="margin:10px 0;padding:10px 14px" hidden>
-      <div id="monidon" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"{% if not monid_tail %} hidden{% endif %}><span>✅ <b>Monid linked</b> <span class="s" id="monidtail">{% if monid_tail %}(…{{ monid_tail }}){% endif %}</span></span>
-        <button type="button" class="btn" id="monidrm" style="margin-left:auto">Unlink</button></div>
+    <div id="monidbox" class="fxcard" style="margin:8px 0;padding:6px 12px" hidden>
+      <div id="monidon" style="display:flex;align-items:center;gap:8px;font-size:13px"{% if not monid_tail %} hidden{% endif %}>✅ <b>Monid linked</b> <span class="s" id="monidtail">{% if monid_tail %}…{{ monid_tail }}{% endif %}</span>
+        <a href="#" id="monidrm" style="margin-left:auto;color:#ff9b9b;font-size:12px;text-decoration:none">Unlink</a></div>
       <div id="monidoff"{% if monid_tail %} hidden{% endif %}>
       <div class="s" style="margin-bottom:6px">Paste your own <b>Monid</b> API key (starts with <code>monid_</code>). Saved encrypted, only for your videos' pictures (ChatGPT images). Get one at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a>.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="monidkey" class="inp" type="password" autocomplete="off" placeholder="monid_live_…" style="flex:1;min-width:200px">
@@ -497,6 +498,7 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
         var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'+(!done&&!failed?netPill():'')
           +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
           +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
+          +(done?'<button type="button" class="jtog" data-tog="'+j.id+'" title="Show / hide video">'+((window.JOPEN&&JOPEN[j.id])?'▴':'▾')+'</button>':'')
           +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
 
         if(!done){ var pg=failed?100:Math.max(3,j.progress);
@@ -504,7 +506,7 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
           h+='<div class="s" style="margin-top:6px">'+esc(j.message)+(failed?'':' <b class="eta" data-id="'+j.id+'"></b>')+'</div>';
           if(!failed) etaNote(j); }
-        if(done){ var op=!!(window.JOPEN&&JOPEN[j.id]); h+='<button type="button" class="btn jtog" data-tog="'+j.id+'" style="margin-top:8px;width:100%">'+(op?'▲ Hide':'▼ Show video')+' · '+j.clips.length+' clip'+(j.clips.length>1?'s':'')+'</button><div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+        if(done){ var op=!!(window.JOPEN&&JOPEN[j.id]); h+='<div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
           return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+((c.drive||[]).length?'<div>'+c.drive.map(function(f){return '<a class="gdlink" target="_blank" rel="noopener" href="'+esc(f.link)+'"><svg width=\"18\" height=\"16\" viewBox=\"0 0 87.3 78\" aria-hidden=\"true\"><path d=\"m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z\" fill=\"#0066da\"/><path d=\"m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z\" fill=\"#00ac47\"/><path d=\"m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z\" fill=\"#ea4335\"/><path d=\"m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z\" fill=\"#00832d\"/><path d=\"m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z\" fill=\"#2684fc\"/><path d=\"m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z\" fill=\"#ffba00\"/></svg> Open in Google Drive</a>';}).join('')+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div></div>'; }
         return h+'</div>'; }).join('');
       setTimeout(placeLog,0);
@@ -528,7 +530,7 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
   feed(); setInterval(feed,5000);
 
 
-  document.addEventListener('click',function(e){ var b=e.target.closest('.jact button'); if(!b) return;
+  document.addEventListener('click',function(e){ var b=e.target.closest('.jact button'); if(!b||!b.dataset.act) return;
     var a=b.dataset.act, q={stop:'Stop this video? Your credits come back.',retry:'Start this video again from the beginning? It uses credits again.',delete:'Delete this video for good?'}[a];
     if(!confirm(q)) return; b.disabled=true; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
     fetch('/watch/autoclip/job/'+b.dataset.id+'/'+a,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
@@ -684,9 +686,9 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
       return fetch('/watch/monid-key',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}); }
     document.getElementById('monidsave').onclick=function(){ var k=document.getElementById('monidkey').value.trim(), m=document.getElementById('monidmsg');
       send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
-        m.textContent=''; document.getElementById('monidtail').textContent='(…'+d.tail+')';
+        m.textContent=''; document.getElementById('monidtail').textContent='…'+d.tail;
         document.getElementById('monidon').hidden=false; document.getElementById('monidoff').hidden=true; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
-    document.getElementById('monidrm').onclick=function(){ send({remove:1}).then(function(){ has=false;
+    document.getElementById('monidrm').onclick=function(ev){ ev.preventDefault(); send({remove:1}).then(function(){ has=false;
         document.getElementById('monidon').hidden=true; document.getElementById('monidoff').hidden=false; }); };
   })();
 
