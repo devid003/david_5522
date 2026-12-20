@@ -411,8 +411,20 @@ def _wake_hf():
             pass
 
 
+def _heavy(jid) -> bool:
+    """Animated Skill videos and Long Form need a strong machine: a small helper VPS leaves them to GitHub."""
+    try:
+        j = get(jid)
+        o = json.loads((j.options if j else "") or "{}")
+    except Exception:  # noqa: BLE001
+        return False
+    return o.get("style") == "megaeditzz" or (o.get("style") == "skillvideo" and o.get("anim", "ai") != "ai")
+
+
 def start_worker(jid) -> tuple[bool, str]:
     hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
+    if not LOCAL and _heavy(jid):
+        return _dispatch(jid)            # GitHub is much faster for animation than a 1-core helper
     if LOCAL or worker_alive() or hf:
         q = [x for x in _q("vps_queue") if x != jid] + [jid]
         db.set_setting("vps_queue", json.dumps(q[-200:]))
