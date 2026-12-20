@@ -5,11 +5,12 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      CLIPPER_RUNNER: local
+      CLIPPER_RUNNER: ${CLIPPER_RUNNER:-local}
       LOCAL_CLIPS_DIR: /data/clips
     volumes:
       - clips:/data/clips
   worker:
+    profiles: ["video"]          # started only when VIDEO_WORKER=1 (needs 4 GB+ RAM)
     build: { context: .., dockerfile: deploy/Dockerfile.worker }
     restart: unless-stopped
     environment:

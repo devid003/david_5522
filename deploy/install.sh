@@ -31,6 +31,12 @@ if [ ! -f .env ]; then
 fi
 grep -q '^DOMAIN=devinity.example.com' .env && { echo "Set DOMAIN in .env first (nano $DIR/deploy/.env)"; exit 1; }
 echo "==> Starting (first build takes a few minutes)"
+if grep -q '^VIDEO_WORKER=1' .env; then
+  grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=local/' .env || echo CLIPPER_RUNNER=local >> .env
+  export COMPOSE_PROFILES=video
+else
+  grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env
+fi
 docker compose up -d --build
 echo "==> Auto-update every 5 minutes (when new code is pushed)"
 cat > /usr/local/bin/devinity-update <<'UP'
@@ -38,7 +44,9 @@ cat > /usr/local/bin/devinity-update <<'UP'
 cd /opt/devinity || exit 0
 git fetch -q origin main || exit 0
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && exit 0
-git reset -q --hard origin/main && cd deploy && docker compose up -d --build >> /var/log/devinity-update.log 2>&1
+git reset -q --hard origin/main && cd deploy
+grep -q '^VIDEO_WORKER=1' .env && export COMPOSE_PROFILES=video
+docker compose up -d --build >> /var/log/devinity-update.log 2>&1
 UP
 chmod +x /usr/local/bin/devinity-update
 ( crontab -l 2>/dev/null | grep -v devinity-update; echo "*/5 * * * * /usr/local/bin/devinity-update" ) | crontab -
