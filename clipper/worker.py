@@ -584,6 +584,7 @@ def run(job):
         if opts.get("pic_provider") == "monid":  # the member pays for pictures with their own Monid key
             anim = opts["anim"] = "ai"
             update(job, status="picking", progress=31, message="Drawing the pictures with your Monid key…")
+        opts["_models3d"] = config().get("models3d") or []   # the owner's own 3D models (Tencent HY)
         if anim == "skill":                     # Dedicated: the skill decides the look
             anim = pick_renderer(opts.get("skill", ""))
             opts["anim"] = anim

@@ -24,6 +24,10 @@ KEYS = {
                      "where": "enter.pollinations.ai → Keys (use a secret key, sk_...)", "hint": "sk_..."},
     "gemini": {"label": "Google Gemini (prompt creator)", "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
                "where": "aistudio.google.com → Get API key (free)", "hint": "AIza..."},
+    "hy_id": {"label": "Tencent Cloud SecretId (Tencent HY 3D)", "env": ["TENCENT_SECRET_ID"],
+              "where": "tencentcloud.com → Console → Access Management (CAM) → API Keys → Create Key", "hint": "IKID..."},
+    "hy_key": {"label": "Tencent Cloud SecretKey (Tencent HY 3D)", "env": ["TENCENT_SECRET_KEY"],
+               "where": "same place as the SecretId (shown once when you create the key)", "hint": ""},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
               "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }

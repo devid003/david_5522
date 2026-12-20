@@ -59,6 +59,7 @@ import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
 import memskills
 import gdrive
+import hy3d
 import topup
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
@@ -4983,6 +4984,61 @@ async def video_studio_settings(request):
     return redirect("/api-keys#video")
 
 
+async def hy3d_page(request):
+    """Owner: make 3D models with Tencent HY for the 3D video styles."""
+    if not authed(request):
+        return redirect("/login")
+    prim = await run(_primary_site)
+    if prim:                       # Render keeps no files: the library lives on the main site's saved disk
+        return templates.TemplateResponse(request=request, name="hy3d.html", context={
+            "csrf": csrf_token(request), "elsewhere": prim + ("/" + ADMIN_PATH if ADMIN_PATH else "") + "/hy3d",
+            "models": [], "ready": False, "flash": None})
+    if request.method == "POST":
+        form, resp = await guarded_post(request)
+        if resp:
+            return resp
+        try:
+            if form.get("action") == "delete":
+                await run(hy3d.delete, str(form.get("name", "")))
+                flash(request, "Model deleted.")
+            else:
+                await run(hy3d.submit, str(form.get("name", "")), str(form.get("prompt", "")).strip(), bool(form.get("lowpoly")))
+                flash(request, "Making your 3D model… it takes a few minutes. This page updates by itself.")
+        except Exception as e:  # noqa: BLE001
+            flash(request, str(e)[:300])
+        return redirect("/hy3d")
+    try:
+        await run_slow(hy3d.refresh)
+    except Exception as e:  # noqa: BLE001
+        log.warning("hy3d refresh: %s", e)
+    return templates.TemplateResponse(request=request, name="hy3d.html", context={
+        "csrf": csrf_token(request), "models": await run(hy3d.library), "ready": await run(hy3d.ready),
+        "flash": request.session.pop("flash", None), "elsewhere": ""})
+
+
+async def hy3d_file(request):
+    if not authed(request):
+        return redirect("/login")
+    name = request.path_params["name"]
+    base, ext = os.path.splitext(name)
+    p = hy3d.path(base, ext if ext in (".glb", ".png") else ".glb")
+    if not p:
+        return PlainTextResponse("not found", status_code=404)
+    from starlette.responses import FileResponse as _FR
+    return _FR(p, filename=os.path.basename(p))
+
+
+async def clipper_model3d(request):
+    """Clip worker: download one finished 3D model (GLB) from the library."""
+    if not await run(_clip_ok, request):
+        return Response("unauthorized", status_code=401)
+    p = hy3d.path(request.path_params["name"])
+    if not p:
+        return Response("gone", status_code=404)
+    from starlette.responses import FileResponse as _FR
+    return _FR(p, media_type="model/gltf-binary")
+
+
 async def api_keys_page(request):
     if not authed(request):
         return redirect("/login")
@@ -7369,6 +7425,7 @@ async def clipper_config(request):
                          "pollinations_key": await run(apikeys.get, "pollinations"),
                          "groq_key": await run(apikeys.env, "GROQ_API_KEY"),
                          "monid_key": await run(_job_monid_key, jid),
+                         "models3d": [{"name": m["name"], "about": m.get("prompt", "")} for m in await run(hy3d.ready_models)],
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
@@ -8872,6 +8929,8 @@ app = Starlette(
         Route("/prompts/access-keys", toolkeys_admin, methods=["POST"]),
         Route("/member-accounts/toggle", member_account_toggle, methods=["POST"]),
         Route("/api-keys", api_keys_page, methods=["GET", "POST"]),
+        Route("/hy3d", hy3d_page, methods=["GET", "POST"]),
+        Route("/hy3d/file/{name}", hy3d_file),
         Route("/api-keys/video", video_studio_settings, methods=["POST"]),
         Route("/api-keys/images", image_studio_settings, methods=["POST"]),
         Route("/api-keys/genlog", genlog_settings, methods=["POST"]),
@@ -8959,6 +9018,7 @@ app = Starlette(
         Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
         Route("/bridge/clipper/upload/{jid}/{name}", clipper_upload, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
+        Route("/bridge/clipper/model3d/{name}", clipper_model3d),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
         Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),

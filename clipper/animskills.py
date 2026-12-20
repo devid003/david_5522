@@ -575,6 +575,44 @@ catch(e){errs.push(String(e.message||e));}console.log(JSON.stringify(errs));awai
         return str(e)[-800:]
 
 
+def _custom_models(d, models):
+    """The owner's own 3D models (made with Tencent HY): download them and let the AI place them."""
+    import urllib.request
+    site, secret = (os.environ.get("SITE_URL") or "").rstrip("/"), os.environ.get("CLIPPER_SECRET", "")
+    got = []
+    os.makedirs(os.path.join(d, "models"), exist_ok=True)
+    for m in models[:12]:
+        name = re.sub(r"[^a-z0-9_]", "", str(m.get("name", "")))[:30]
+        if not name or not site:
+            continue
+        try:
+            req = urllib.request.Request(f"{site}/bridge/clipper/model3d/{name}",
+                                         headers={"Authorization": "Bearer " + secret, "User-Agent": "autoclip-worker"})
+            with urllib.request.urlopen(req, timeout=120) as r, open(os.path.join(d, "models", name + ".glb"), "wb") as f:
+                f.write(r.read())
+            got.append((name, str(m.get("about", ""))[:160]))
+        except Exception as e:  # noqa: BLE001
+            print("3D model download failed:", name, str(e)[:150])
+    names = json.dumps([n for n, _ in got])
+    with open(os.path.join(d, "src", "models.js"), "w", encoding="utf-8") as f:
+        f.write("import * as THREE from 'three';\nimport { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';\n"
+                "const L = new GLTFLoader(), M = {};\n"
+                f"for (const n of {names}) {{ try {{ const g = await L.loadAsync('./models/' + n + '.glb'); const o = g.scene;\n"
+                "  const b = new THREE.Box3().setFromObject(o), s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());\n"
+                "  const k = 1 / Math.max(s.x, s.y, s.z, 1e-6); o.position.set(-c.x * k, -b.min.y * k, -c.z * k); o.scale.setScalar(k);\n"
+                "  o.traverse(x => { if (x.isMesh) { x.castShadow = true; x.receiveShadow = true; } });\n"
+                "  const w = new THREE.Group(); w.add(o); M[n] = w; } catch (e) { console.warn('model', n, e.message); } }\n"
+                "// model(name) -> a new copy, about 1 unit big, standing on y = 0 (scale it: obj.scale.setScalar(2))\n"
+                "export function model(name) { return M[name] ? M[name].clone(true) : new THREE.Group(); }\n"
+                "export const MODEL_NAMES = Object.keys(M);\n")
+    if not got:
+        return ""
+    return ("CUSTOM 3D MODELS made by the owner (use them when the story fits; they look much better than simple meshes):\n"
+            + "\n".join(f"- '{n}': {a}" for n, a in got)
+            + "\nUse: `import { model } from './models.js';` then `const j = model('NAME'); j.scale.setScalar(2.5); "
+              "j.position.set(x, 0, z); scene.add(j);` (each model is about 1 unit big and stands on y = 0).\n")
+
+
 def zach_video(job, opts, segs, total, ask_text, update, work, fps):
     if total > ENGINE_3D_MAX + 1:
         raise RuntimeError(f"3D cartoon works with voice-overs up to {ENGINE_3D_MAX} s on the free server")
@@ -594,6 +632,7 @@ def zach_video(job, opts, segs, total, ask_text, update, work, fps):
         caps = []
     lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
     src = lambda n: _read("skills", "zach-d-films", "engine", "src", n)  # noqa: E731
+    custom = _custom_models(d, opts.get("_models3d") or [])
     base = f"""You write src/shots.js for a three.js 3D cartoon explainer (Zack D. Films style), 9:16.
 SKILL:
 {_read('skills', 'zach-d-films', 'SKILL.md')[:8000]}
@@ -622,6 +661,7 @@ EXAMPLE shots.js (armour vs bullet, for style and API use only):
 VOICE-OVER with timings - {total:.2f} s:
 {lines}
 
+{custom}
 Write the complete new src/shots.js with the same imports and exports as the example:
 - `export const DURATION = {total:.2f};`
 - `export const CAPTIONS = __CAPTIONS__;` exactly like that (it is filled in for you)
