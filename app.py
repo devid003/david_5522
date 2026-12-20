@@ -7388,7 +7388,10 @@ async def clipper_vps_requeue(request):
 async def clipper_vps_cancelled(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    return JSONResponse({"stop": await run(autoclipper.vps_cancelled, request.query_params.get("job", "")[:32])})
+    jid = request.query_params.get("job", "")[:32]
+    j = await run(autoclipper.get, jid)
+    return JSONResponse({"stop": await run(autoclipper.vps_cancelled, jid),
+                         "progress": int(getattr(j, "progress", 0) or 0) if j else 0})
 
 
 async def clipper_sfx_list(request):

@@ -106,15 +106,19 @@ def _run_job(jid):
     except Exception as e:  # noqa: BLE001
         print(f"[{jid}] starting callback failed: {e}", flush=True)
     p = subprocess.Popen([sys.executable, os.path.join(HERE, "worker.py"), "run", jid], cwd=d, start_new_session=True)
-    t0, stopped = time.time(), False
+    t0, stopped, prog = time.time(), False, 0
     while p.poll() is None:
         time.sleep(8)
         try:
-            if ask(f"/bridge/clipper/vps-cancelled?job={jid}").get("stop"):
-                stopped = True
+            st = ask(f"/bridge/clipper/vps-cancelled?job={jid}")
+            stopped = stopped or bool(st.get("stop"))
+            prog = int(st.get("progress") or prog)
         except Exception:  # noqa: BLE001
             pass
-        slow = HAND_OVER and time.time() - t0 > HAND_OVER
+        # Hand over only while the video is still early (before rendering, under 40 %). A video that is already
+        # rendering or adding the voice finishes here: starting again on GitHub would take longer.
+        el = time.time() - t0
+        slow = HAND_OVER and ((el > HAND_OVER and prog < 40) or el > HAND_OVER * 3)
         if stopped or slow or time.time() - t0 > JOB_LIMIT:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
