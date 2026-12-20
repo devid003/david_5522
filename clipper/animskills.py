@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import glob
 from concurrent.futures import ThreadPoolExecutor
 
@@ -427,15 +428,7 @@ Return ONLY the JavaScript code."""
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
     n = max(1, min(4, _cpus(), int(_mem_mb() // 900)))   # one renderer per core, ~900 MB RAM each
     update(job, status="cutting", progress=40, message=f"Rendering {shots} animated shots…")
-    os.makedirs(os.path.join(d, "seg"), exist_ok=True)
-    procs = []
-    for w in range(n):
-        ids = ",".join(str(i) for i in range(w, shots, n))
-        if ids:
-            procs.append(subprocess.Popen(["node", os.path.join(eng, "tools", "render.js"), "segments", ids], cwd=d,
-                                          stdout=open(os.path.join(d, "seg", f"log{w}.txt"), "w"), stderr=subprocess.STDOUT))
-    for p in procs:
-        p.wait()
+    _render_shots(job, d, eng, shots, n, update)
     segs_mp4 = sorted(glob.glob(os.path.join(d, "seg", "shot_??.mp4")))
     if len(segs_mp4) != shots:
         raise RuntimeError("some shots failed to render: " + open(os.path.join(d, "seg", "log0.txt")).read()[-400:])
@@ -451,6 +444,116 @@ Return ONLY the JavaScript code."""
     except Exception as e:  # noqa: BLE001
         print("sound mix failed, voice only:", str(e)[-400:])
     return silent, {}, f"stick-figure animation · {shots} shots" + (" · music + sound effects" if audio else ""), True, audio
+
+
+SPLIT = {"site": "", "secret": "", "on": False}   # set by worker.py on the main GitHub server
+HELPERS = 3                                         # extra GitHub servers for one video
+
+
+def _site_req(path, data=None, method=None, timeout=120):
+    import urllib.request
+    req = urllib.request.Request(SPLIT["site"] + path, data=data, method=method or ("POST" if data is not None else "GET"),
+                                 headers={"User-Agent": "autoclip-worker"})
+    req.add_unredirected_header("Authorization", "Bearer " + SPLIT["secret"])
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _render_ids(d, eng, ids, n):
+    """Render the given shot numbers here with n Chrome windows."""
+    os.makedirs(os.path.join(d, "seg"), exist_ok=True)
+    procs = []
+    for w in range(n):
+        mine = ",".join(str(i) for i in ids[w::n])
+        if mine:
+            procs.append(subprocess.Popen(["node", os.path.join(eng, "tools", "render.js"), "segments", mine], cwd=d,
+                                          stdout=open(os.path.join(d, "seg", f"log{w}.txt"), "a"), stderr=subprocess.STDOUT))
+    for p in procs:
+        p.wait()
+
+
+def _shot_file(d, i):
+    return os.path.join(d, "seg", f"shot_{i:02d}.mp4")
+
+
+def _render_shots(job, d, eng, shots, n, update):
+    """All shots of the video. On GitHub, a long video is split: HELPERS other GitHub servers render some shots
+    at the same time and send them back; anything that doesn't come back in time is rendered here."""
+    ids = list(range(shots))
+    parts = HELPERS + 1
+    if not (SPLIT["on"] and SPLIT["site"] and shots >= 6):
+        _render_ids(d, eng, ids, n)
+        return
+    import json as _j
+    import tarfile
+    jid = job if isinstance(job, str) else str(getattr(job, "id", job))
+    try:
+        tgz = os.path.join(os.path.dirname(d), "bundle.tgz")
+        with tarfile.open(tgz, "w:gz") as t:
+            t.add(d, arcname="reel", filter=lambda ti: None if "/seg" in ti.name else ti)
+        _site_req(f"/bridge/clipper/part/{jid}/bundle.tgz", open(tgz, "rb").read(), timeout=300)
+        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": HELPERS}).encode(), timeout=60) or b"{}")
+        if not got.get("started"):
+            raise RuntimeError("no helpers")
+        print(f"split rendering: {got.get('started')} helper servers")
+        update(job, status="cutting", progress=42, message=f"Rendering {shots} shots on {got.get('started') + 1} servers at once…")
+    except Exception as e:  # noqa: BLE001
+        print("split rendering off:", str(e)[:200])
+        _render_ids(d, eng, ids, n)
+        return
+    _render_ids(d, eng, ids[0::parts], n)            # my share
+    want = [i for i in ids if not os.path.exists(_shot_file(d, i))]
+    t0 = time.time()
+    while want and time.time() - t0 < 420:         # wait for the helpers' shots (they start ~2 min later)
+        for i in list(want):
+            try:
+                data = _site_req(f"/bridge/clipper/part/{jid}/shot_{i:02d}.mp4", timeout=120)
+                with open(_shot_file(d, i), "wb") as f:
+                    f.write(data)
+                want.remove(i)
+            except Exception:  # noqa: BLE001  (not there yet)
+                pass
+        if want:
+            update(job, status="cutting", progress=40 + int(45 * (shots - len(want)) / shots),
+                   message=f"Rendering on several servers… {shots - len(want)} of {shots} shots done")
+            time.sleep(8)
+    if want:
+        print("helpers missed shots", want, "- rendering them here")
+        _render_ids(d, eng, want, n)
+
+
+def help_part(jid, part):
+    """A helper GitHub server: get the scene bundle, render its share of the shots, send them back."""
+    import tarfile
+    k, of = (int(x) for x in part.split("/"))
+    setup()
+    work = os.path.abspath("anim_work")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    tgz = os.path.join(work, "bundle.tgz")
+    for _ in range(90):
+        try:
+            open(tgz, "wb").write(_site_req(f"/bridge/clipper/part/{jid}/bundle.tgz", timeout=300))
+            break
+        except Exception:  # noqa: BLE001
+            time.sleep(10)
+    else:
+        print("no bundle")
+        return
+    with tarfile.open(tgz) as t:
+        t.extractall(work)
+    d = os.path.join(work, "reel")
+    eng = os.path.join(ROOT, "skills", "stick-figure", "engine")
+    shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
+                     "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(d, "web", "shots.js")]).strip())
+    mine = list(range(shots))[k::of]
+    n = max(1, min(4, _cpus(), int(_mem_mb() // 900)))
+    print(f"helper {k}/{of}: shots {mine}")
+    _render_ids(d, eng, mine, n)
+    for i in mine:
+        f = _shot_file(d, i)
+        if os.path.exists(f):
+            _site_req(f"/bridge/clipper/part/{jid}/shot_{i:02d}.mp4", open(f, "rb").read(), timeout=300)
 
 
 def ask_gemini_json(ask_text):

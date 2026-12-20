@@ -704,6 +704,14 @@ def _owner(job):
 def main():
     action, job = sys.argv[1], sys.argv[2]
     JOB["id"] = job
+    if action == "part":                   # a helper GitHub server for split rendering
+        import animskills
+        animskills.SPLIT.update(site=SITE, secret=SECRET)
+        animskills.help_part(job, sys.argv[3])
+        return
+    if os.environ.get("GITHUB_RUN_ID"):    # the main GitHub server may split a long animation over helper servers
+        import animskills
+        animskills.SPLIT.update(site=SITE, secret=SECRET, on=True)
     if action == "run":
         try:
             run(job)

@@ -549,10 +549,12 @@ def _files_site() -> str:
     return site.rstrip("/") if site.startswith("https://") else ""
 
 
-def _dispatch(jid) -> tuple[bool, str]:
+def _dispatch(jid, part: str = "") -> tuple[bool, str]:
     try:
-        _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches",
-            {"ref": "main", "inputs": {"job_id": jid, "site": _files_site()}})
+        inputs = {"job_id": jid, "site": _files_site()}
+        if part:
+            inputs["part"] = part               # a helper that renders some of the shots of the same video
+        _gh("POST", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/dispatches", {"ref": "main", "inputs": inputs})
         return True, ""
     except urllib.error.HTTPError as e:
         detail = e.read(300).decode("utf-8", "replace")

@@ -7458,6 +7458,53 @@ async def clipper_sfx_file(request):
     return _FR(p, media_type=sfx.media_type(s.filename)) if p.is_file() else Response("missing", status_code=404)
 
 
+_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(tgz|mp4)$")
+
+
+async def clipper_part(request):
+    """Split rendering: the main GitHub server leaves the scene bundle here, helper servers send back their shots."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    jid = os.path.basename(request.path_params["jid"])[:32]
+    name = os.path.basename(request.path_params["name"])
+    if not jid or not _PART_RE.match(name):
+        return JSONResponse({"error": "bad name"}, status_code=400)
+    d = os.path.join(autoclipper.LOCAL_CLIPS, jid, "_parts")
+    path = os.path.join(d, name)
+    if request.method == "GET":
+        if not os.path.exists(path):
+            return Response("not yet", status_code=404)
+        from starlette.responses import FileResponse as _FR
+        return _FR(path, media_type="application/octet-stream")
+    os.makedirs(d, exist_ok=True)
+    total = 0
+    with open(path + ".part", "wb") as f:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > 400 * 1024 * 1024:
+                return JSONResponse({"error": "too big"}, status_code=413)
+            f.write(chunk)
+    os.replace(path + ".part", path)
+    return JSONResponse({"ok": True, "bytes": total})
+
+
+async def clipper_helpers(request):
+    """The main GitHub server asks for N extra GitHub servers to render part of the same video."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    data = await request.json()
+    jid = str(data.get("job", ""))[:32]
+    n = max(1, min(4, int(data.get("n", 0) or 0)))
+    j = await run(autoclipper.get, jid)
+    if j is None or j.status in ("done", "failed"):
+        return JSONResponse({"ok": False, "started": 0})
+    started = 0
+    for k in range(1, n + 1):
+        ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n + 1}")
+        started += 1 if ok else 0
+    return JSONResponse({"ok": started > 0, "started": started})
+
+
 async def clipper_src(request):
     if not await run(_clip_ok, request):
         return Response("unauthorized", status_code=401)
@@ -8966,6 +9013,8 @@ app = Starlette(
         Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
         Route("/bridge/clipper/upload/{jid}/{name}", clipper_upload, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
+        Route("/bridge/clipper/part/{jid}/{name}", clipper_part, methods=["GET", "POST"]),
+        Route("/bridge/clipper/helpers", clipper_helpers, methods=["POST"]),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
         Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),

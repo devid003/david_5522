@@ -1,6 +1,6 @@
 # Free auto clipper. The website starts this for one job; nothing runs when nobody is clipping.
 name: autoclip
-run-name: autoclip ${{ inputs.job_id }}
+run-name: autoclip ${{ inputs.job_id }} ${{ inputs.part }}
 on:
   workflow_dispatch:
     inputs:
@@ -11,10 +11,14 @@ on:
         description: "Website address that made the job (where its files are)"
         required: false
         default: ""
+      part:
+        description: "Helper part k/n (split rendering); empty = the main server"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
-  group: autoclip-${{ inputs.job_id }}
+  group: autoclip-${{ inputs.job_id }}-${{ inputs.part }}
 jobs:
   clip:
     runs-on: ubuntu-latest
@@ -25,6 +29,7 @@ jobs:
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
     steps:
       - name: Tell the website the server started
+        if: inputs.part == ''
         run: |
           curl -s -m 20 -X POST "${SITE_URL:-https://david-05522.onrender.com}/bridge/clipper/callback" \
             -H "Authorization: Bearer $CLIPPER_SECRET" -H "Content-Type: application/json" \
@@ -66,9 +71,15 @@ jobs:
           path: ~/.cache/huggingface
           key: whisper-small-v1
       - name: Make clips
+        if: inputs.part == ''
         timeout-minutes: 150
         run: python clipper/worker.py run "${{ inputs.job_id }}"
+      - name: Help render (split)
+        if: inputs.part != ''
+        timeout-minutes: 60
+        run: python clipper/worker.py part "${{ inputs.job_id }}" "${{ inputs.part }}" || true
       - name: Save clips
+        if: inputs.part == ''
         uses: actions/upload-artifact@v4
         with:
           name: clips-${{ inputs.job_id }}
@@ -76,7 +87,8 @@ jobs:
           retention-days: 3
           compression-level: 0
       - name: Done
+        if: inputs.part == ''
         run: python clipper/worker.py finish "${{ inputs.job_id }}"
       - name: Report failure
-        if: failure() || cancelled()
+        if: inputs.part == '' && (failure() || cancelled())
         run: python clipper/worker.py fail "${{ inputs.job_id }}"
