@@ -401,9 +401,11 @@ def vps_next() -> str:
     db.set_setting("worker_seen", str(time.time()))
     q = _q("vps_queue")
     if not q:
+        db.set_setting("vps_busy", "")        # it asks only when it's free
         return ""
     jid = q.pop(0)
     db.set_setting("vps_queue", json.dumps(q))
+    db.set_setting("vps_busy", json.dumps({"jid": jid, "at": time.time()}))
     return jid
 
 
@@ -464,8 +466,49 @@ def _vps_helps(jid) -> bool:
         return True
 
 
+VPS_MEM_LIMIT_MB = int(os.getenv("VPS_MEM_LIMIT_MB", "1024"))
+
+
+def _vps_busy() -> bool:
+    try:
+        b = json.loads(db.get_setting("vps_busy", "") or "{}")
+        return bool(b.get("jid")) and time.time() - float(b.get("at", 0)) < 1800
+    except (ValueError, TypeError):
+        return False
+
+
+def _vps_mem_mb() -> int:
+    """RAM the VPS is using now (from its heartbeat)."""
+    try:
+        for n in json.loads(db.get_setting("srv_list", "[]") or "[]"):
+            if str(n).startswith("VPS"):
+                st = json.loads(db.get_setting("srv:" + n, "") or "{}")
+                if time.time() - float(st.get("at", 0)) < 180:
+                    return int(st.get("ram", 0) * st.get("ram_mb", 0) / 100)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def vps_free_for(jid) -> tuple:
+    """Share the work: the VPS takes a light video only when it's free and its RAM is under the limit;
+    heavy videos, busy times and a full VPS go to GitHub. When the VPS cools down it helps again."""
+    if not _vps_helps(jid):
+        return False, "not a VPS video tab"
+    if _heavy(jid):
+        return False, "heavy video → GitHub"
+    if _vps_busy():
+        return False, "VPS busy with another member's video → GitHub"
+    mb = _vps_mem_mb()
+    if mb >= VPS_MEM_LIMIT_MB:
+        return False, f"VPS RAM {mb} MB ≥ {VPS_MEM_LIMIT_MB} MB → GitHub"
+    return True, ""
+
+
 def start_worker(jid) -> tuple[bool, str]:
-    if not LOCAL and not _vps_helps(jid):
+    ok_vps, why_not = (True, "") if LOCAL else vps_free_for(jid)
+    if not LOCAL and not ok_vps:
+        log.info("job %s: %s", jid, why_not)
         _set_opt(jid, "race", False)
         return _dispatch(jid)           # not one of the video tabs: GitHub only, the VPS stays free
     hf = bool(os.getenv("HF_WORKER_URL", "").strip() or db.get_setting("hf_worker_url", ""))
