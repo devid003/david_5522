@@ -1,3 +1,4 @@
+import re
 """Members' AI chat (like ChatGPT / Claude), on free providers.
 
 Gemini (free tier, the key the site already uses) answers first; if it is busy or out of quota, Groq (free tier,
@@ -200,6 +201,34 @@ def skill_chat(skill_text: str, hist: list) -> tuple:
         head, brief = reply.split("BRIEF:", 1)
         reply, brief = head.strip() or "Ready! Check the brief below.", brief.strip()[:3000]
     return reply, brief
+
+
+SKILL_REVIEW = """You check a "skill" (instructions a member uploaded so an AI makes short videos in a certain style).
+Judge it for making GOOD short videos: is it clear, specific about look, voice, pacing and story, and complete?
+Reply ONLY with JSON: {"score": 1-10, "verdict": "GOOD"|"OKAY"|"WEAK", "summary": "one short line",
+"good": ["up to 3 short strengths"], "bad": ["up to 3 short problems or missing things"]}.
+Write the short lines in simple Taglish. Skill:
+"""
+
+
+def skill_review(text: str) -> dict:
+    """Quick AI check of an uploaded skill: score, verdict and short good/bad lines."""
+    hist = [{"role": "user", "text": (text or "")[:15000]}]
+    for fn in (_gemini, _groq):
+        try:
+            raw, who = fn(hist, SKILL_REVIEW)
+            m = re.search(r"\{.*\}", raw, re.S)
+            d = json.loads(m.group(0)) if m else {}
+            sc = max(1, min(10, int(d.get("score", 5))))
+            vd = str(d.get("verdict", "")).upper()
+            if vd not in ("GOOD", "OKAY", "WEAK"):
+                vd = "GOOD" if sc >= 8 else ("OKAY" if sc >= 5 else "WEAK")
+            return {"score": sc, "verdict": vd, "summary": str(d.get("summary", ""))[:200],
+                    "good": [str(x)[:160] for x in (d.get("good") or [])][:3],
+                    "bad": [str(x)[:160] for x in (d.get("bad") or [])][:3], "by": who}
+        except Exception:  # noqa: BLE001
+            continue
+    return {}
 
 
 MEGA_CHAT = """You are the Mega Editzz assistant on the Devinity website. Mega Editzz videos are Klasky Csupo /

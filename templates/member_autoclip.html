@@ -230,7 +230,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div id="sknew"><div class="tabs2" id="sksrc"><button type="button" class="t2 on" data-s="file">📁 File</button><button type="button" class="t2" data-s="link">🔗 Link</button><button type="button" class="t2" data-s="paste">✍️ Paste</button></div>
     <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
     <input type="url" id="skilllink" class="inp" hidden placeholder="GitHub or Google Drive link">
-    <textarea id="skilltxt" hidden class="inp" rows="5" maxlength="20000" placeholder="Paste your skill here"></textarea><button type="button" class="btnp" id="skuse" style="margin-top:8px">Use this skill →</button><div class="msg" id="skerr"></div></div>
+    <textarea id="skilltxt" hidden class="inp" rows="5" maxlength="20000" placeholder="Paste your skill here"></textarea><button type="button" class="btnp" id="skuse" style="margin-top:8px">Use this skill →</button><div class="msg" id="skerr"></div>
+    <pre id="skcon" hidden style="margin-top:8px;background:#05070c;color:#9fe8a6;border:1px solid #1d2a3a;border-radius:10px;padding:10px 12px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;max-height:260px;overflow:auto"></pre></div>
     </div>
     <div id="sk2" hidden>
     <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
@@ -275,10 +276,13 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
     </div>
-    <div id="monidbox" class="fxcard" style="margin:10px 0;padding:12px 14px" hidden>
-      <div class="s" style="margin-bottom:6px">Paste your own <b>Monid</b> API key (starts with <code>monid_</code>). It's saved encrypted, only used for your videos' pictures, and you pay Monid for what you use. Pictures are made with ChatGPT images (OpenAI) only. Get a key at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a>.</div>
+    <div id="monidbox" class="fxcard" style="margin:10px 0;padding:10px 14px" hidden>
+      <div id="monidon" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"{% if not monid_tail %} hidden{% endif %}><span>✅ <b>Monid linked</b> <span class="s" id="monidtail">{% if monid_tail %}(…{{ monid_tail }}){% endif %}</span></span>
+        <button type="button" class="btn" id="monidrm" style="margin-left:auto">Unlink</button></div>
+      <div id="monidoff"{% if monid_tail %} hidden{% endif %}>
+      <div class="s" style="margin-bottom:6px">Paste your own <b>Monid</b> API key (starts with <code>monid_</code>). Saved encrypted, only for your videos' pictures (ChatGPT images). Get one at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a>.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="monidkey" class="inp" type="password" autocomplete="off" placeholder="monid_live_…" style="flex:1;min-width:200px">
-        <button type="button" class="btnp" id="monidsave">Save key</button>{% if monid_tail %}<button type="button" class="btn" id="monidrm">Remove</button>{% endif %}</div>
+        <button type="button" class="btnp" id="monidsave">Link</button></div></div>
       <div class="s" id="monidmsg" style="margin-top:6px"></div>
     </div>
     <textarea id="notes" hidden></textarea>
@@ -596,13 +600,22 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     if(SKSRC==='file'&&!f){ e.textContent='Choose a file.'; return; }
     if(SKSRC==='link'&&!/^https:\/\/\S+$/.test(u)){ e.textContent='Paste an https link.'; return; }
     if(SKSRC==='paste'&&t.length<20){ e.textContent='Paste more of your skill.'; return; }
-    var b=this; b.disabled=true; b.textContent='Saving…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    var b=this; b.disabled=true; b.textContent='Checking…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    var con=document.getElementById('skcon'), cl=[]; con.hidden=false; con.style.color='#9fe8a6';
+    function say(t){ cl.push(t); con.textContent=cl.join('\n'); con.scrollTop=1e9; }
+    say('$ install skill'); say('> uploading…'); var tk=setTimeout(function(){ say('> AI is reading your skill…'); },1500);
     if(SKSRC==='file') fd.append('file',f); else if(SKSRC==='link') fd.append('url',u); else fd.append('text',t);
     fetch('/watch/skills/save',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
-      b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ e.textContent=d.message||'Could not save the skill.'; return; }
+      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
+      say('✓ saved'); var rv=d.review||{};
+      if(rv.verdict){ var em={GOOD:'😎 GWAPO',OKAY:'🙂 OKAY LANG',WEAK:'😬 PANGIT'}[rv.verdict]||rv.verdict;
+        say(''); say('SCORE: '+rv.score+'/10  →  '+em); if(rv.summary) say(rv.summary);
+        (rv.good||[]).forEach(function(x){ say('  + '+x); }); (rv.bad||[]).forEach(function(x){ say('  - '+x); });
+        con.style.color=rv.verdict==='GOOD'?'#9fe8a6':(rv.verdict==='OKAY'?'#ffd479':'#ff9b9b'); }
+      else say('(AI check skipped — busy. Skill still works.)');
       SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value=''; document.getElementById('skilllink').value='';
       var s=SKS.find(function(x){return x.id===d.id;}); skDraw(); if(s){ skUse(s); } })
-    .catch(function(){ b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };
+    .catch(function(){ clearTimeout(tk); say('✗ network error'); b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };
   {% endif %}
 
   {% if mode == 'skill' %}
@@ -667,8 +680,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       return fetch('/watch/monid-key',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}); }
     document.getElementById('monidsave').onclick=function(){ var k=document.getElementById('monidkey').value.trim(), m=document.getElementById('monidmsg');
       send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
-        m.textContent='Saved ✓ (…'+d.tail+'). Your next videos draw their pictures with your Monid key.'; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
-    var rm=document.getElementById('monidrm'); if(rm) rm.onclick=function(){ send({remove:1}).then(function(){ location.reload(); }); };
+        m.textContent=''; document.getElementById('monidtail').textContent='(…'+d.tail+')';
+        document.getElementById('monidon').hidden=false; document.getElementById('monidoff').hidden=true; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
+    document.getElementById('monidrm').onclick=function(){ send({remove:1}).then(function(){ has=false;
+        document.getElementById('monidon').hidden=true; document.getElementById('monidoff').hidden=false; }); };
   })();
 
   (function(){ var b=document.getElementById('jobs'); if(!b) return;
