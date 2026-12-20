@@ -185,7 +185,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <button class="btnp" style="margin-top:10px">Unlock</button></form>
   </div>
   {% endif %}
-  {% if not ready and not need_key %}<div class="fxcard" style="margin:20px 0">Video making isn't set up yet. Please tell the owner.</div>{% endif %}
+  {% if not ready and not need_key %}<div class="fxcard" style="margin:20px 0">Video making isn't set up yet. Please tell the owner.{% if left == '∞' and why %}<div class="s" style="margin-top:6px;color:#ffb3d1">Owner only — reason: {{ why }}</div>{% endif %}</div>{% endif %}
 
   <div class="skrow"{% if not drive.linked or need_key or not ready %} hidden{% endif %}>
   <div class="fxcard skmain">
