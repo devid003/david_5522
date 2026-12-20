@@ -211,7 +211,7 @@ def _walk(x):
 
 
 def _monid_endpoint(key):
-    """Find the member's text-to-image endpoint on Monid once (OpenAI GPT Image first)."""
+    """Find OpenAI's (ChatGPT) text-to-image endpoint on Monid once. Nothing else is used."""
     if _MONID["tried"]:
         return _MONID["ep"]
     _MONID["tried"] = True
@@ -221,8 +221,10 @@ def _monid_endpoint(key):
         for it in _walk_items(res):
             prov, ep = str(it.get("provider", "")), str(it.get("endpoint", ""))
             txt = (prov + " " + ep + " " + str(it.get("name", "")) + " " + str(it.get("description", ""))).lower()
-            if prov and ep and "image" in txt and not any(b in txt for b in ("edit", "upscale", "remove", "video", "variation")):
-                cands.append((0 if "openai" in txt else 1, prov, ep))
+            # ChatGPT (OpenAI GPT Image) only: no other image tool on Monid
+            if prov and ep and "openai" in prov.lower() and "image" in txt \
+                    and not any(b in txt for b in ("edit", "upscale", "remove", "video", "variation")):
+                cands.append((0, prov, ep))
         cands.sort()
         _MONID["ep"] = (cands[0][1], cands[0][2]) if cands else None
         print("monid image endpoint:", _MONID["ep"])
@@ -243,7 +245,7 @@ def _walk_items(x):
 
 
 def _monid(cfg, prompt, w, h, out):
-    """Member's own Monid key: draws the picture with OpenAI GPT Image (or another image tool) through Monid."""
+    """Member's own Monid key: draws the picture with ChatGPT images (OpenAI GPT Image) through Monid only."""
     key = cfg.get("monid_key")
     if not key:
         return False
