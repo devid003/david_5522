@@ -113,7 +113,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .skm.me{background:#5865f2;color:#fff;align-self:flex-end;border-top-right-radius:4px}
 .skm.wait{opacity:.7;font-style:italic}
 .skform{display:flex;gap:8px;padding:10px;border-top:1px solid #1c2230}.skform .inp{margin:0;flex:1}.skform .btnp{margin:0;padding:0 16px}
-.skrow{display:flex;gap:18px;align-items:flex-start}.skrow[hidden],[hidden]{display:none!important}.skmain{flex:1 1 0;min-width:0;max-width:760px}
+.p-net{background:#0f2a3a!important;color:#8fd8ff!important;border:1px solid #3ab0ff55;margin-left:6px;white-space:nowrap}.p-net.weak{background:#3a2410!important;color:#ffc27a!important;border-color:#ffa53a66}.skrow{display:flex;gap:18px;align-items:flex-start}.skrow[hidden],[hidden]{display:none!important}.skmain{flex:1 1 0;min-width:0;max-width:760px}
 .skpanel{flex:0 0 300px;position:sticky;top:84px;max-height:calc(100vh - 110px);overflow:auto;border:1px solid #273149;background:#0f1422;border-radius:16px;padding:14px}
 .skhead{display:flex;align-items:center;gap:8px}.skhead .s{margin-left:auto}
 .skitem{border:1px solid #273149;border-radius:12px;padding:10px 11px;margin-bottom:8px;cursor:pointer;background:#121826;transition:border-color .15s,background .15s}
@@ -469,7 +469,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
       box.innerHTML=d.jobs.map(function(j){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
-        var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'
+        var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'+(!done&&!failed?netPill():'')
           +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
           +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
           +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
@@ -612,6 +612,27 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 
   function placeLog(){ var bl=document.getElementById('blog'); if(!bl||!BLOG.id) return;
     var card=document.querySelector('.job[data-job="'+BLOG.id+'"]'); if(card){ card.appendChild(bl); bl.hidden=false; } }
+
+  // ---- member's own internet speed (shown next to a running job) ----
+  var NET=null;
+  function netPill(){
+    if(!NET) return '<span class="pill p-net" title="Checking your internet…">📶 …</span>';
+    var weak=NET.down<3||NET.up<1;
+    return '<span class="pill p-net'+(weak?' weak':'')+'" title="'+(weak?'Your internet is slow: uploads/downloads take longer':'Your internet is fine: the wait is the server making the video')+'">📶 ⬇ '+NET.down+' ⬆ '+NET.up+' Mbps'+(weak?' · slow wifi':'')+'</span>';
+  }
+  function speedTest(){
+    var t0=performance.now();
+    fetch('/watch/speedtest?r='+Math.random(),{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.arrayBuffer();}).then(function(b){
+      var down=(b.byteLength*8/((performance.now()-t0)/1000)/1e6);
+      var data=new Uint8Array(1024*1024); var t1=performance.now();
+      return fetch('/watch/speedtest',{method:'POST',body:data,credentials:'same-origin',cache:'no-store'}).then(function(){
+        var up=(data.byteLength*8/((performance.now()-t1)/1000)/1e6);
+        NET={down:down.toFixed(1),up:up.toFixed(1)};
+        [].forEach.call(document.querySelectorAll('.p-net'),function(e){ e.outerHTML=netPill(); });
+      });
+    }).catch(function(){});
+  }
+  speedTest(); setInterval(function(){ if(document.querySelector('.p-run')) speedTest(); },180000);
   function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
   function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
     fetch('/watch/autoclip/log/'+BLOG.id,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){

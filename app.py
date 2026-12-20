@@ -7460,6 +7460,26 @@ async def clipper_callback(request):
     await run(_result)
     if done and (await run(gdrive.status, j.username))["linked"]:
         _bg(_save_to_drive, jid)
+    try:                                                        # video log channel in the Discord server
+        acct = await run(db.get_web_user, j.username)
+        uid = int(getattr(acct, "discord_user_id", 0) or 0)
+        who = f"**{j.username}**" + (f" (<@{uid}>)" if uid else "")
+        kind = "Long Form" if stl == "megaeditzz" else ("Skill video" if sv else ("Auto edit" if stl not in ("", "normal", None) else "Auto clip"))
+        took = ""
+        try:
+            t0 = dt.datetime.strptime(str(j.created_at)[:19], "%Y-%m-%d %H:%M:%S")
+            took = f" · took {max(1, int((dt.datetime.utcnow() - t0).total_seconds() // 60))} min"
+        except Exception:  # noqa: BLE001
+            pass
+        topic = (j.filename or j.source_url or "")[:70]
+        if done:
+            n = len(autoclipper.as_dict(j)["clips"])
+            _bg(bridge.log_line, "videos", f"✅ {who} · {kind} done · {n} video{'s' if n != 1 else ''}{took}\n🎬 {topic}", 0x3CCF7A)
+        else:
+            _bg(bridge.log_line, "videos", f"❌ {who} · {kind} failed{took}\n🎬 {topic}\n⚠️ {(j.message or 'error')[:300]}"
+                + ("\n💳 credits given back" if sv else ""), 0xEF4B5F)
+    except Exception as e:  # noqa: BLE001
+        log.warning("video log post failed: %s", e)
     await run(notice_add, j.username, title, body, "", "job:" + jid)   # pop-up on the website too
     if j.discord_id and j.discord_id.isdigit():
         _bg(bridge.dm, int(j.discord_id), title, body)
@@ -8128,6 +8148,24 @@ async def member_autoclip_log(request):
     return JSONResponse({"lines": [[dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M:%S %p"), lv, tx] for t, lv, tx in lines],
                          "status": d["status"], "progress": d["progress"], "source": d["source"]},
                         headers={"Cache-Control": "no-store"})
+
+
+_SPEED_BLOB = os.urandom(2 * 1024 * 1024)
+
+
+async def member_speedtest(request):
+    """Tiny speed test for the member's own internet: GET downloads 2 MB, POST uploads up to 2 MB."""
+    if not member_authed(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    if request.method == "POST":
+        n = 0
+        async for chunk in request.stream():
+            n += len(chunk)
+            if n > 3 * 1024 * 1024:
+                break
+        return JSONResponse({"ok": True, "bytes": n}, headers={"Cache-Control": "no-store"})
+    return Response(_SPEED_BLOB, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store", "Content-Encoding": "identity"})
 
 
 async def member_autoclip_jobs(request):
@@ -8811,6 +8849,7 @@ app = Starlette(
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/log/{jid}", member_autoclip_log),
+        Route("/watch/speedtest", member_speedtest, methods=["GET", "POST"]),
         Route("/watch/drive/start", member_drive_start),
         Route("/privacy", privacy_page),
         Route("/terms", terms_page),

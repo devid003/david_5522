@@ -35,6 +35,7 @@ CH_KEYS = {                           # log channels
     "tickets": "bot_ch_tickets",      # category ID for ticket channels
     "feedback": "bot_ch_feedback",
     "codes": "bot_ch_codes",
+    "videos": "bot_ch_videos",        # every member video: done / failed, with the reason
     "status": "bot_ch_status",        # the bot posts (and keeps updating) the status + Create account panel here
     "verify": "bot_ch_verify",        # the bot posts the one-click Verify button here
 }
