@@ -2307,7 +2307,7 @@ def _is_member_path(p: str) -> bool:
 
 
 _MNAV = [("/watch/chat", "💬 AI Chat"), ("/watch", "📚 Lessons"), ("/watch/prompts", "🧠 Prompts"),
-         ("/watch/skill-video", "🎬 Skill video"), ("/watch/mega-editzz", "🌀 Mega Editzz"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
@@ -3772,8 +3772,8 @@ async def member_prompt_library(request):
 _TK_TRIES: dict = {}
 
 
-_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/mega-editzz"}
-_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Mega Editzz"}
+_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form"}
+_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form"}
 
 
 async def member_toolkey_redeem(request):
@@ -7119,9 +7119,9 @@ async def clipper_callback(request):
     except ValueError:
         stl = ""
     sv = stl in ("skillvideo", "megaeditzz")
-    what = "Mega Editzz video" if stl == "megaeditzz" else "Skill video"
+    what = "Long Form video" if stl == "megaeditzz" else "Skill video"
     base = _site_url(request)
-    page = f"{base}/watch/mega-editzz" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
+    page = f"{base}/watch/long-form" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
     done = data.get("status") == "done"
     if sv:
         title = f"🎬 Your {what} is ready" if done else f"⚠️ {what} failed"
@@ -7471,7 +7471,7 @@ async def member_autoclip_start(request):
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
     is_mega = form.get("style") == "megaeditzz"
     if uid not in OWNER_IDS and not await run(toolkeys.has_access, "me" if is_mega else "ac", user):
-        return JSONResponse({"ok": False, "message": ("Mega Editzz" if is_mega else "Auto clip") + " needs an access code from the owner."})
+        return JSONResponse({"ok": False, "message": ("Long Form" if is_mega else "Auto clip") + " needs an access code from the owner."})
     if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
         return JSONResponse({"ok": False, "message": f"You made {autoclipper.DAILY} clip jobs today. Come back tomorrow."})
     def num(k, d, lo, hi):
@@ -7603,7 +7603,7 @@ async def member_autoclip_start(request):
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
     def _startlog():
         L = autoclipper.log_line
-        L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Mega Editzz"}.get(opts.get("style"), "Auto clip"))
+        L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Long Form"}.get(opts.get("style"), "Auto clip"))
         if opts.get("style") == "megaeditzz":
             L(jid, "==> Effects from: " + ("your reference video + notes" if opts.get("has_ref") else "your notes")
               + f" · variations: {opts.get('variations') or 'auto'} · max 3 min")
@@ -8478,8 +8478,9 @@ app = Starlette(
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
-        Route("/watch/mega-editzz", member_mega_page),
-        Route("/watch/mega-editzz/chat", member_mega_chat, methods=["POST"]),
+        Route("/watch/long-form", member_mega_page),
+        Route("/watch/mega-editzz", lambda r: RedirectResponse("/watch/long-form", status_code=301)),
+        Route("/watch/long-form/chat", member_mega_chat, methods=["POST"]),
         Route("/watch/topup", member_topup_request, methods=["POST"]),
         Route("/watch/topup/mine", member_topup_mine),
         Route("/member-accounts/topup", topup_admin, methods=["POST"]),

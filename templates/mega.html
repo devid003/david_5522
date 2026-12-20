@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0a0a0f"><title>Mega Editzz · {{ public_name }}</title>
+<meta name="theme-color" content="#0a0a0f"><title>Long Form · {{ public_name }}</title>
 <style>
 :root{--ink:#f5f3ff;--mut:#a59cc9;--line:#2a2140;--card:#15121f}
 *{box-sizing:border-box}body{margin:0;background:#0a0a0f;color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
@@ -38,7 +38,7 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
 .dl.a{background:#1b1729;border:1px solid #3a2d5a;color:#fff}.dl.g{background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8}
 </style></head><body>
 <div class="wrap">
-  <div class="hd"><h1>🌀 Mega Editzz</h1><span class="sp"></span>
+  <div class="hd"><h1>🎞 Long Form</h1><span class="sp"></span>
     {% if drive.linked %}<span class="pill" style="color:#7ee2a8;border-color:#1e7a4a" title="{{ drive.email }}">Drive verified ✓</span>{% endif %}
     <span class="pill" id="crpill">⚡ {{ cr.left }} credits</span>
     <a href="#" class="tpbtn" data-topup>💳 Top up</a></div>
@@ -56,16 +56,16 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
     <div style="flex:1;min-width:220px"><b style="font-size:18px">Link your Google Drive</b>
       <div class="s">Needed before you can make a video. Finished videos are saved to a <b>Devinity</b> folder in your own Drive.
       <b style="color:#ffb3d1">On Google's page, tick "Select all".</b></div></div>
-    {% if drive.ready %}<a class="btnp" style="text-decoration:none" href="/watch/drive/start?next=/watch/mega-editzz">Link Google Drive</a>
+    {% if drive.ready %}<a class="btnp" style="text-decoration:none" href="/watch/drive/start?next=/watch/long-form">Link Google Drive</a>
     {% else %}<div class="s" style="color:#ffb3d1">Google Drive isn't set up on the website yet. Tell the owner.</div>{% endif %}
   </div>
   {% elif need_key %}
   <div class="card" style="max-width:560px">
-    <b style="font-size:18px">🔑 Enter your Mega Editzz access code</b>
-    <p class="s">Mega Editzz needs its own access code from the owner. It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account.</p>
+    <b style="font-size:18px">🔑 Enter your Long Form access code</b>
+    <p class="s">Long Form needs its own access code from the owner. It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account.</p>
     <form method="post" action="/watch/prompts/key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="me">
       <input name="key" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="DAVID_5522-12345678" class="inp" style="font-weight:700">
-      <button class="btnp" style="margin-top:10px">Unlock Mega Editzz</button></form>
+      <button class="btnp" style="margin-top:10px">Unlock Long Form</button></form>
   </div>
   {% elif not ready %}<div class="card">The clip server isn't set up yet. Please tell the owner.</div>
   {% else %}
@@ -79,7 +79,7 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
       <input type="file" id="ref" accept="video/*" hidden>
       <div class="lbl" style="margin-top:16px"><span class="num">4</span>Make it</div>
       <label class="s">Variations<select id="vars"><option value="0">Auto (as many as fit in 3 min)</option>{% for n in [3,5,7,10,12,15,20] %}<option>{{ n }}</option>{% endfor %}</select></label>
-      <button class="btnp" id="go" style="margin-top:12px;width:100%">Make my Mega Editzz video (−{{ cr.cost }} ⚡)</button>
+      <button class="btnp" id="go" style="margin-top:12px;width:100%">Make my Long Form video (−{{ cr.cost }} ⚡)</button>
       <div class="err" id="err"></div>
     </div>
     <div class="card">
@@ -92,7 +92,7 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
   </div>
   {% endif %}
 
-  <h2 style="font-size:18px;margin:22px 0 10px">Your Mega Editzz videos</h2>
+  <h2 style="font-size:18px;margin:22px 0 10px">Your Long Form videos</h2>
   <div id="jobs"><div class="s">Loading…</div></div>
   <div class="s">Videos are kept here for 3 days and saved to your Google Drive.</div>
 </div>
@@ -110,7 +110,7 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
   function add(role,t,wait){ var d=document.createElement('div'); d.className='m '+(role==='me'?'me':'ai')+(wait?' wait':''); d.textContent=t; msgs.appendChild(d); msgs.scrollTop=msgs.scrollHeight; return d; }
   function ask(t){ if(busy||!msgs) return; busy=true; if(t){ H.push({role:'user',text:t}); add('me',t); }
     var w=add('ai','Thinking…',true), fd=new FormData(); fd.append('csrf',CS); fd.append('hist',JSON.stringify(H));
-    fetch('/watch/mega-editzz/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ busy=false; w.classList.remove('wait');
+    fetch('/watch/long-form/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ busy=false; w.classList.remove('wait');
       if(!d.ok){ w.textContent=d.message||'Error.'; return; } w.textContent=d.reply; H.push({role:'ai',text:d.reply+(d.brief?'\nBRIEF: '+d.brief:'')});
       if(d.brief) document.getElementById('brief').value=d.brief; }).catch(function(){ busy=false; w.classList.remove('wait'); w.textContent='Network error. Try again.'; }); }
   if(msgs){ document.getElementById('cf').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('cin'), t=i.value.trim(); if(!t) return; i.value=''; ask(t); }; ask(''); }
@@ -125,11 +125,11 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
     fd.append('video',clip); if(ref) fd.append('ref',ref);
     var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
     x.upload.onprogress=function(e){ if(e.lengthComputable) go.textContent='Uploading… '+Math.round(e.loaded*100/e.total)+'%'; };
-    x.onload=function(){ go.disabled=false; go.textContent='Make my Mega Editzz video (−{{ cr.cost }} ⚡)'; var d={}; try{ d=JSON.parse(x.responseText); }catch(e){}
+    x.onload=function(){ go.disabled=false; go.textContent='Make my Long Form video (−{{ cr.cost }} ⚡)'; var d={}; try{ d=JSON.parse(x.responseText); }catch(e){}
       if(!d.ok){ err.textContent=d.message||'Something went wrong.'; return; }
       if(d.credits_left!=null) document.getElementById('crpill').textContent='⚡ '+d.credits_left+' credits';
       err.className='err ok'; err.textContent='✅ Started! ⚡ −'+(d.credits_cost||0)+' credits. Watch it below.'; load(); };
-    x.onerror=function(){ go.disabled=false; go.textContent='Make my Mega Editzz video (−{{ cr.cost }} ⚡)'; err.textContent='Upload failed. Try again.'; };
+    x.onerror=function(){ go.disabled=false; go.textContent='Make my Long Form video (−{{ cr.cost }} ⚡)'; err.textContent='Upload failed. Try again.'; };
     x.send(fd); };
   // jobs
   var LOGID=null, T=null;
@@ -138,7 +138,7 @@ video{width:100%;max-height:420px;border-radius:12px;background:#000;margin-top:
   function draw(d){ var b=document.getElementById('jobs'), js=d.jobs||[]; if(!js.length){ b.innerHTML='<div class="s">No videos yet.</div>'; return; }
     if(!LOGID||!js.some(function(j){return j.id===LOGID;})) LOGID=js[0].id;
     b.innerHTML=js.map(function(j){ var done=j.status==='done', fail=j.status==='failed', run=!done&&!fail, p=Math.max(3,j.progress||0);
-      var h='<div class="job" data-id="'+j.id+'"><div class="jh"><b>🌀 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="st '+(done?'done':fail?'fail':'run')+'">'+(done?'DONE':fail?'FAILED':p+'%')+'</span>'
+      var h='<div class="job" data-id="'+j.id+'"><div class="jh"><b>🎞 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="st '+(done?'done':fail?'fail':'run')+'">'+(done?'DONE':fail?'FAILED':p+'%')+'</span>'
         +'<span class="ja">'+(run?'<button data-a="stop" title="Stop">⏹</button>':'')+(fail?'<button data-a="retry" title="Retry">↻</button>':'')+'<button data-a="delete" title="Delete">✕</button></span></div>';
       if(run) h+='<div class="chase"><div class="trk"><i style="width:'+p+'%"></i></div><div class="run" style="left:max(76px,'+p+'%)"><span class="ct">🐈</span><span>🐁</span></div></div><div class="s">'+esc(j.message)+'</div>';
       if(fail) h+='<div class="s" style="color:#ff8a8a">'+esc(j.message)+'</div>';

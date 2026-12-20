@@ -223,9 +223,9 @@ write the BRIEF right away."""
 
 
 def mega_chat(hist: list) -> tuple:
-    hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Help me plan my Mega Editzz video."}]
+    hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Help me plan my Long Form effects video."}]
     if hist[0]["role"] != "user":
-        hist = [{"role": "user", "text": "Hi! Help me plan my Mega Editzz video."}] + hist
+        hist = [{"role": "user", "text": "Hi! Help me plan my Long Form effects video."}] + hist
     reply = ""
     for fn in (_gemini, _groq):
         try:

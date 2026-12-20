@@ -39,7 +39,7 @@ def history(limit=300):
         return list(s.scalars(select(RedeemLog).order_by(RedeemLog.id.desc()).limit(limit)))
 
 PREFIX = "DAVID_5522-"
-TOOLS = {"pg": "Prompt generation", "ac": "Auto clip", "me": "Mega Editzz"}
+TOOLS = {"pg": "Prompt generation", "ac": "Auto clip", "me": "Long Form"}
 
 
 def _keys(tool: str) -> dict:

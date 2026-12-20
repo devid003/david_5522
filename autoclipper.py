@@ -320,7 +320,7 @@ def _label(j) -> str:
         o = {}
     if o.get("style") == "megaeditzz":
         t = " ".join(str(o.get("brief") or "").split())
-        return "Mega Editzz: " + (t[:55] + ("…" if len(t) > 55 else "")) if t else "Mega Editzz"
+        return "Long Form: " + (t[:55] + ("…" if len(t) > 55 else "")) if t else "Long Form"
     if o.get("style") == "skillvideo":
         t = " ".join(str(o.get("topic") or o.get("script_text") or o.get("script") or "").split())
         return "Video: " + (t[:60] + ("…" if len(t) > 60 else "")) if t else "Skill video"
