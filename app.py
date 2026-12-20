@@ -8000,7 +8000,7 @@ async def member_autoclip_start(request):
             L(jid, "==> Effects from: " + ("your reference video + notes" if opts.get("has_ref") else "your notes")
               + f" · variations: {opts.get('variations') or 'auto'} · max 3 min")
         if opts.get("anim"):
-            L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · max {opts.get('max_seconds', 90)} s")
+            L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · length: auto (follows the voice, max 1:30)")
         if opts.get("credits"):
             L(jid, f"==> Credits: -{opts['credits']} · {credits.status(user, opts.get('credits_pool', 'sv'))['left']} left")
         L(jid, "==> Waking up the clip server…")
