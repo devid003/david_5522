@@ -31,6 +31,30 @@ ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anim_assets")
 KOKORO_VOICES = ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george")
 
 
+def _cpus():
+    try:
+        q, p = open("/sys/fs/cgroup/cpu.max").read().split()
+        if q != "max":
+            return max(1, int(int(q) / int(p)))
+    except Exception:  # noqa: BLE001
+        pass
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+
+
+def _mem_mb():
+    """RAM this container may use (its limit, not the whole machine's), so Chrome isn't killed for memory."""
+    try:
+        v = open("/sys/fs/cgroup/memory.max").read().strip()
+        if v != "max":
+            return int(v) / 1048576
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        return int(open("/proc/meminfo").read().split()[1]) / 1024
+    except Exception:  # noqa: BLE001
+        return 4096
+
+
 def _sh(cmd, cwd=None, timeout=1800, env=None):
     """Run a command; on timeout kill it AND everything it started (browsers, node), so nothing hangs."""
     import signal
@@ -401,7 +425,7 @@ Return ONLY the JavaScript code."""
     code = _review_stick(job, d, eng, total, ask_text, base, code, update)
     shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
-    n = max(1, min(4, os.cpu_count() or 1))     # one renderer per CPU core
+    n = max(1, min(4, _cpus(), int(_mem_mb() // 900)))   # one renderer per core, ~900 MB RAM each
     update(job, status="cutting", progress=40, message=f"Rendering {shots} animated shots…")
     os.makedirs(os.path.join(d, "seg"), exist_ok=True)
     procs = []
