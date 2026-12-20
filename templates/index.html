@@ -30,7 +30,7 @@
 
 <section class="panel" id="owndev" style="padding:16px;margin-bottom:14px;scroll-margin-top:20px">
   <h2 style="margin:0 0 4px;font-size:16px">🔐 My devices (owner)</h2>
-  <p style="margin:0 0 10px;font-size:13px;opacity:.75">These devices stay logged in as you — owner panel{% if owner_member %} and your member account <b>{{ owner_member }}</b>{% endif %}. Log in with "Remember this device" ticked to add one. Lost a phone? Forget it here.</p>
+  <p style="margin:0 0 10px;font-size:13px;opacity:.75">These devices stay logged in as you — owner panel{% if owner_member %} and your member account <b>{{ owner_member }}</b> (<a href="/watch/chat" target="_blank">open member side</a>){% endif %}. Log in with "Remember this device" ticked to add one. Lost a phone? Forget it here.</p>
   {% if own_devs %}
   <div style="display:grid;gap:6px">
   {% for d in own_devs %}

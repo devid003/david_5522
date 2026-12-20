@@ -298,8 +298,15 @@ def _owner_member_find() -> str:
         for u in db.list_web_users(100000):
             if u.discord_user_id and int(u.discord_user_id) in OWNER_IDS:
                 return u.username
-    except Exception:  # noqa: BLE001
-        pass
+        # None yet: make the owner's own member account (no sign-up, no gateway, no password to remember).
+        if OWNER_IDS:
+            for name in ("owner", "devinity-owner", "owner-" + secrets.token_hex(2)):
+                if db.create_web_user(name, _hash_pw(secrets.token_urlsafe(24)), int(sorted(OWNER_IDS)[0]), "Owner"):
+                    db.set_setting("owner_member", name)
+                    log.info("made the owner's member account: %s", name)
+                    return name
+    except Exception as e:  # noqa: BLE001
+        log.warning("owner member account: %s", e)
     return ""
 
 
