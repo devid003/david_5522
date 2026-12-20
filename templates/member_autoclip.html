@@ -101,6 +101,11 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .gdlogo{width:84px;height:84px;border-radius:20px;background:#fff;display:grid;place-items:center;flex:none}
 .gdbtn{display:inline-flex!important;align-items:center;gap:8px;text-decoration:none;padding:12px 18px!important}
 .gdlink{display:inline-flex;align-items:center;gap:6px;margin:6px 6px 0 0;padding:6px 11px;border-radius:9px;background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8!important;font-weight:700;font-size:13px;text-decoration:none}
+.vmode{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}
+.vmode button{text-align:left;background:#0f0c18;border:1px solid #3a2d5a;border-radius:14px;padding:11px 13px;color:#f5f3ff;cursor:pointer;font:inherit}
+.vmode button b{display:block;font-size:14.5px}.vmode button span{display:block;font-size:12.5px;color:#a59cc9;margin-top:2px}
+.vmode button.on{border-color:#ff2d95;background:linear-gradient(135deg,#ff2d9522,#7b2dff22);box-shadow:0 0 18px #ff2d9533}
+.vmode.sm button{padding:8px 11px}
 .skchat{border:1px solid #273149;border-radius:14px;background:#0c1019;overflow:hidden}
 .skmsgs{max-height:340px;min-height:90px;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
 .skm{max-width:86%;padding:9px 12px;border-radius:14px;font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
@@ -185,7 +190,17 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="skrow"{% if not drive.linked %} hidden{% endif %}>
   <div class="fxcard skmain">
     {% if mode == 'skill' %}
-    <label class="s" style="font-weight:700">1. Animation style</label>
+    <label class="s" style="font-weight:700">1. How should the video look?</label>
+    <div class="vmode" id="vmode">
+      <button type="button" class="on" data-v="dedicated"><b>📚 Dedicated</b><span>The look comes 100% from your skill</span></button>
+      <button type="button" data-v="integrated"><b>🧩 Integrated</b><span>Pick one of the website's animation styles</span></button>
+    </div>
+    <div id="intbox" hidden>
+      <div class="vmode sm" id="skmode" style="margin-top:8px">
+        <button type="button" class="on" data-k="with"><b>🧩 + My skill</b><span>Style + your skill's rules</span></button>
+        <button type="button" data-k="without"><b>⚡ No skill</b><span>Just the style and your topic</span></button>
+      </div>
+    <label class="s" style="font-weight:700;display:block;margin-top:10px">Animation style</label>
     <select id="anim" class="inp">
       <option value="mix">🎨 Auto mix - AI picks the best animation for each scene (recommended)</option>
       <option value="stick-figure">🧍 Stick-figure explainer - cartoon world, whip cuts, word captions</option>
@@ -207,6 +222,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       </optgroup>
       <option value="ai">🖼️ AI pictures (the old way: one AI image per scene)</option>
     </select>
+    </div>
+    <div id="skillarea">
     <div class="s" id="animinfo" hidden style="margin:6px 0 10px">Drawn fully in code, no image AI. Free.</div>
     <span id="skillopt" hidden></span>
     <div id="skusing" class="skusing" hidden>✅ Using skill: <b id="skusingname"></b> <button type="button" id="skclear">Change</button></div>
@@ -214,8 +231,9 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <input type="file" id="skillf" accept=".skill,.zip,.md,.txt" class="inp">
     <input type="url" id="skilllink" class="inp" hidden placeholder="GitHub or Google Drive link">
     <textarea id="skilltxt" hidden class="inp" rows="5" maxlength="20000" placeholder="Paste your skill here"></textarea><button type="button" class="btnp" id="skuse" style="margin-top:8px">Use this skill →</button><div class="msg" id="skerr"></div></div>
+    </div>
     <div id="sk2" hidden>
-    <label class="s" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
+    <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
       <form class="skform" id="skform"><input id="skin" class="inp" autocomplete="off" placeholder="Answer here… (or type: gawin mo na)"><button class="btnp" id="sksend">Send</button></form></div>
     <div class="s" style="margin-top:6px"><a href="#" id="skskip">Skip, I'll write the topic myself</a></div>
@@ -357,7 +375,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
     {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
     if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
-    if(document.getElementById('anim').value==='ai'&&!SKSEL&&!document.getElementById('skillf').files[0] && document.getElementById('skilltxt').value.trim().length<20){ err.textContent='Add your .skill file or write the style.'; return; }{% endif %}
+    if(!svNoSkill()&&!SKSEL){ err.textContent='Pick or add your skill first (step 1).'; return; }
+    if(svNoSkill()&&svAnim()==='ai'){ err.textContent='AI pictures needs a skill. Pick another style or use + My skill.'; return; }{% endif %}
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
     var len=document.getElementById('len').value.split('-');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
@@ -369,10 +388,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
-    {% if mode == 'skill' %}if(SKSEL){ fd.append('skill_id',SKSEL.id); } else { var skf=document.getElementById('skillf').files[0]; if(skf) fd.append('skill',skf); }
+    {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
     fd.append('fps',document.getElementById('fps').value); var ms=Math.round(+document.getElementById('maxs').value||60); if(ms<15||ms>90){ err.textContent='Length must be 15 to 90 seconds.'; go.disabled=false; return; } fd.append('max_seconds',ms); fd.append('aspect',document.getElementById('aspect').value);
-    fd.append('anim',document.getElementById('anim').value); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
+    fd.append('anim',svAnim()); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
     if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }
     if(VOICE==='site'||VOICE==='eleven') fd.append('script_text',document.getElementById('script').value);{% endif %}
     go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
@@ -565,6 +584,28 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value=''; document.getElementById('skilllink').value='';
       var s=SKS.find(function(x){return x.id===d.id;}); skDraw(); if(s){ skUse(s); } })
     .catch(function(){ b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };
+  {% endif %}
+
+  {% if mode == 'skill' %}
+  // Dedicated = the skill decides the look (needs a skill). Integrated = pick a website style, with or without a skill.
+  var VMODE='dedicated', SKMODE='with';
+  function vApply(){ var ded=VMODE==='dedicated', noskill=!ded&&SKMODE==='without';
+    document.querySelectorAll('#vmode button').forEach(function(b){ b.classList.toggle('on',b.dataset.v===VMODE); });
+    document.querySelectorAll('#skmode button').forEach(function(b){ b.classList.toggle('on',b.dataset.k===SKMODE); });
+    document.getElementById('intbox').hidden=ded; document.getElementById('skillarea').hidden=noskill;
+    document.getElementById('sk2title').textContent=noskill?'2. Topic of your video':'2. Talk to your skill';
+    document.getElementById('brieftok').hidden=noskill;
+    if(noskill){ document.getElementById('sk2').hidden=false; document.querySelector('#sk2 .skchat').hidden=true;
+      document.getElementById('skskip').parentNode.hidden=true; document.getElementById('briefbox').hidden=false; document.getElementById('sk3').hidden=false; }
+    else { document.querySelector('#sk2 .skchat').hidden=false; document.getElementById('skskip').parentNode.hidden=false;
+      if(!window.SKSEL){ document.getElementById('sk2').hidden=true; document.getElementById('sk3').hidden=true; } }
+    try{ localStorage.setItem('sv_vmode_{{ username }}',VMODE+'|'+SKMODE); }catch(e){} }
+  document.querySelectorAll('#vmode button').forEach(function(b){ b.onclick=function(){ VMODE=b.dataset.v; vApply(); }; });
+  document.querySelectorAll('#skmode button').forEach(function(b){ b.onclick=function(){ SKMODE=b.dataset.k; vApply(); }; });
+  try{ var vm=(localStorage.getItem('sv_vmode_{{ username }}')||'').split('|'); if(vm[0]) VMODE=vm[0]; if(vm[1]) SKMODE=vm[1]; }catch(e){}
+  setTimeout(vApply,0);
+  window.svAnim=function(){ return VMODE==='dedicated'?'skill':document.getElementById('anim').value; };
+  window.svNoSkill=function(){ return VMODE==='integrated'&&SKMODE==='without'; };
   {% endif %}
   // Build log: the newest job (or the one tapped) streams its steps here, like a server log. No IPs.
   var BLOG={id:null,pinned:false,t:null};

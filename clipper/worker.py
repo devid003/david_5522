@@ -428,6 +428,31 @@ def styles_reel_ass():
     return styles.reel_ass
 
 
+RENDERERS = {"ai": "AI pictures drawn in the skill's own art style (any look: anime, realistic, painted, comic, etc.)",
+             "stick-figure": "2D stick figures / simple cartoon people in a drawn world",
+             "zach-d-films": "3D cartoon 'what if' scenes", "kurzgesagt": "flat vector space / science style",
+             "minimalistic-graphics": "minimal black-and-white line art", "dan-koe": "line-art tree / self-improvement",
+             "graph": "charts and numbers", "map-route": "3D maps and routes", "breakdown": "3D exploded product with labels",
+             "vox": "paper map / news explainer", "low-poly": "low-poly PS1 3D", "minecraft": "Minecraft blocks",
+             "roblox": "Roblox", "sims": "The Sims", "ps2": "PS2 game look", "mix": "a mix of styles per scene"}
+
+
+def pick_renderer(skill):
+    """Dedicated mode: choose the renderer that makes the skill's look. Unknown look -> AI pictures in that style."""
+    if len((skill or "").strip()) < 20:
+        return "mix"
+    try:
+        ans = ask_gemini("A member's video skill (their style rules) is below. Which ONE renderer makes videos that look the "
+                         "way this skill describes? If the skill describes an art style that none of the code renderers "
+                         "matches, choose \"ai\".\nRenderers:\n" + "\n".join(f"- {k}: {v}" for k, v in RENDERERS.items())
+                         + '\nAnswer JSON: {"renderer": "<key>", "why": "short"}\n\nSKILL:\n' + skill[:8000])
+        r = str(ans.get("renderer", "")).strip()
+        return r if r in RENDERERS else "ai"
+    except Exception as e:  # noqa: BLE001
+        print("renderer pick failed:", e)
+        return "ai"
+
+
 def run(job):
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
@@ -460,6 +485,10 @@ def run(job):
                 print("caption alignment skipped:", e)
         update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
         os.makedirs(OUT, exist_ok=True)
+        if anim == "skill":                     # Dedicated: the skill decides the look
+            anim = pick_renderer(opts.get("skill", ""))
+            opts["anim"] = anim
+            update(job, status="picking", progress=31, message=f"Your skill's look → {RENDERERS.get(anim, anim)}…")
         done = None
         if anim != "ai":
             try:

@@ -7516,7 +7516,7 @@ async def member_autoclip_start(request):
         if form.get("script_text"):
             opts["script_text"] = str(form.get("script_text"))[:3000]
         anim = str(form.get("anim", "ai"))
-        opts["anim"] = anim if anim in ("ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
+        opts["anim"] = anim if anim in ("skill", "ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
                                         "sims", "ps2", "vox", "anthropic") else "ai"
         opts["voice"] = "kokoro" if form.get("voice") == "kokoro" else "upload"
@@ -7537,8 +7537,8 @@ async def member_autoclip_start(request):
             nid = await run(memskills.save, user, skill_txt, sk_name or "")
             row = await run(memskills.get, user, nid) if nid else None
             opts["skill_name"] = row.name if row else ""
-        if len(skill_txt.strip()) < 20 and opts["anim"] == "ai":
-            return JSONResponse({"ok": False, "message": "Add your .skill file or write the style prompt."})
+        if len(skill_txt.strip()) < 20 and opts["anim"] in ("ai", "skill"):
+            return JSONResponse({"ok": False, "message": "Pick or add your skill first."})
         opts["skill"] = skill_txt
     if is_mega:
         opts = {"style": "megaeditzz", "brief": str(form.get("brief", ""))[:3000],
