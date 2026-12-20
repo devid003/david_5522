@@ -1331,9 +1331,74 @@ def _overview_members() -> list:
     return out
 
 
+# ---- server heartbeat: each server (Render, VPS) writes its own health into the shared DB ----
+SERVER_LABEL = "Render (admin)" if os.getenv("RENDER") else ("VPS · " + (os.getenv("DOMAIN") or "server"))
+
+
+def _server_stats() -> dict:
+    import shutil as _sh
+    mem = {}
+    try:
+        for ln in open("/proc/meminfo"):
+            k, v = ln.split(":", 1)
+            mem[k] = int(v.split()[0])
+    except Exception:  # noqa: BLE001
+        pass
+    tot = mem.get("MemTotal", 0)
+    ram = round(100 * (tot - mem.get("MemAvailable", tot)) / tot) if tot else 0
+    try:
+        cpu = round(100 * os.getloadavg()[0] / (os.cpu_count() or 1))
+    except OSError:
+        cpu = 0
+    try:
+        du = _sh.disk_usage("/")
+        disk = round(100 * du.used / du.total)
+    except OSError:
+        disk = 0
+    return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024}
+
+
+async def _server_beat_loop():
+    while True:
+        try:
+            await run(db.set_setting, "srv:" + SERVER_LABEL, json.dumps(_server_stats()))
+            try:
+                lst = json.loads(await run(db.get_setting, "srv_list", "[]") or "[]")
+            except ValueError:
+                lst = []
+            if SERVER_LABEL not in lst:
+                await run(db.set_setting, "srv_list", json.dumps((lst + [SERVER_LABEL])[-6:]))
+        except Exception as e:  # noqa: BLE001
+            log.warning("server heartbeat failed: %s", e)
+        await asyncio.sleep(60)
+
+
+def _servers_health() -> list:
+    """OKAY / FINE / WARNING / DOWN for every server that sent a heartbeat."""
+    out = []
+    try:
+        names = json.loads(db.get_setting("srv_list", "[]") or "[]")
+    except ValueError:
+        names = []
+    for key in ["srv:" + n for n in sorted(set(names) | {SERVER_LABEL})]:
+        try:
+            d = json.loads(db.get_setting(key, "{}") or "{}")
+        except ValueError:
+            d = {}
+        name = "Server · " + key[4:]
+        age = time.time() - float(d.get("at") or 0)
+        if not d or age > 300:
+            out.append((name, "down", "No heartbeat for " + (f"{int(age // 60)} min" if d else "ever") + " — server may be off"))
+            continue
+        peak = max(d.get("ram", 0), d.get("cpu", 0), d.get("disk", 0))
+        st = "down" if peak >= 98 else "warn" if peak >= 85 else "fine" if peak >= 60 else "ok"
+        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
+    return out
+
+
 def _overview_health() -> list:
     """Status of each member feature: ok / warn / down, with a short reason."""
-    out = []
+    out = _servers_health()
     niches = db.list_niches(True)
     empty = [n.label for n in niches if not db.list_prompts(n.key, True)]
     if not niches or len(empty) == len(niches):
@@ -8322,9 +8387,10 @@ async def lifespan(app):
     clipfinder_task = asyncio.create_task(clipfinder.monitor())
     ytch_task = asyncio.create_task(ytchannels.weekly_refresh())
     ping_task = asyncio.create_task(_bot_ping_loop())
+    beat_task = asyncio.create_task(_server_beat_loop())
     log.info("Startup: website ready (no Discord bot).")
     yield
-    for t in (clipfinder_task, ytch_task, ping_task):
+    for t in (clipfinder_task, ytch_task, ping_task, beat_task):
         t.cancel()
 
 
