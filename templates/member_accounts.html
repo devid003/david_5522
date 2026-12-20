@@ -3,14 +3,16 @@
 {% block head %}<style>
 .acct table{table-layout:auto;width:100%}
 .acct td,.acct th{vertical-align:top;padding:10px 8px}
-.acct td.acts{white-space:normal;text-align:left;min-width:190px}
-.acct td.acts form{display:inline-block;margin:0 4px 4px 0}
-.acct td.acts .btn{margin:0}
+.acct td.acts{white-space:normal;text-align:left;min-width:150px;width:150px}
+.acct td.acts form{display:block;margin:0 0 5px}
+.acct td.acts .btn{margin:0;width:100%;min-height:0!important;padding:6px 8px!important;font-size:11.5px!important;line-height:1.2;white-space:nowrap;border-radius:9px!important}
+.acct td.acts .btn.danger,.acct td.acts form[action*="remove"] .btn,.acct td.acts form[action*="delete"] .btn{background:#3a1424!important;color:#ff8fae!important;border:1px solid #ff4d7a66!important}
 .acct .dev b{white-space:nowrap}
 .acct details.cd summary{cursor:pointer;white-space:nowrap}
 .acct details.cd[open]{min-width:220px}
 @media (max-width:900px){.acct thead,.acct tr.hdr{display:none}.acct tr{display:block;border-bottom:1px solid var(--line);padding:6px 0}.acct td{display:block;border:0;padding:4px 8px}.acct td.acts{min-width:0}}
 *{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
+.scroll.acct{scrollbar-width:thin;-ms-overflow-style:auto}.scroll.acct::-webkit-scrollbar{display:block;height:8px}.scroll.acct::-webkit-scrollbar-thumb{background:#ff2d9577;border-radius:9px}
 </style>{% endblock %}
 {% block content %}
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
