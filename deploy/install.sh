@@ -12,6 +12,12 @@ if ! swapon --show | grep -q .; then                     # a little swap so big 
   grep -q /swapfile /etc/fstab || echo "/swapfile none swap sw 0 0" >> /etc/fstab
 fi
 if command -v ufw >/dev/null; then ufw allow 22/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+# Oracle Cloud's Ubuntu blocks every port but SSH with iptables: open 80 and 443 and keep it after reboot
+if command -v iptables >/dev/null && iptables -S INPUT 2>/dev/null | grep -q "reject-with icmp-host-prohibited"; then
+  echo "==> Opening ports 80 and 443 (Oracle Cloud firewall)"
+  for p in 443 80; do iptables -C INPUT -p tcp --dport $p -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 6 -p tcp --dport $p -m state --state NEW -j ACCEPT; done
+  command -v netfilter-persistent >/dev/null && netfilter-persistent save >/dev/null 2>&1 || true
+fi
 echo "==> Getting the code"
 if [ -d "$DIR/.git" ]; then git -C "$DIR" fetch -q && git -C "$DIR" reset -q --hard origin/main
 else git clone -q https://github.com/devid003/david_5522 "$DIR"; fi
