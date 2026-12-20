@@ -13,6 +13,9 @@
         <label class="field">Password
           <input type="password" name="password" autofocus required autocomplete="current-password">
         </label>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13.5px;cursor:pointer">
+          <input type="checkbox" name="remember" value="1" checked style="width:auto;margin:0"> Remember this device (owner only — no more login here)
+        </label>
         <button class="btn primary" style="width:100%;justify-content:center;margin-top:14px">Log in</button>
         {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
       </form>

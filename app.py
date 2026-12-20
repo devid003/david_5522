@@ -232,6 +232,97 @@ def authed(request) -> bool:
     return request.session.get("auth") is True
 
 
+# ---- owner devices: the owner's own phone / PC stay logged in (admin + member side) ----
+_OWN_COOKIE = "own_dev"
+_OWN_CACHE: dict = {"at": 0.0, "list": []}
+
+
+def _own_list(fresh: bool = False) -> list:
+    if fresh or time.time() - _OWN_CACHE["at"] > 30:
+        try:
+            _OWN_CACHE["list"] = json.loads(db.get_setting("owner_devs", "[]") or "[]")
+        except ValueError:
+            _OWN_CACHE["list"] = []
+        _OWN_CACHE["at"] = time.time()
+    return _OWN_CACHE["list"]
+
+
+def _own_save(lst: list) -> None:
+    db.set_setting("owner_devs", json.dumps(lst[-10:]))
+    _OWN_CACHE.update(at=time.time(), list=lst[-10:])
+
+
+def _own_hash(tok: str) -> str:
+    import hashlib
+    return hashlib.sha256(("own:" + tok).encode()).hexdigest()
+
+
+def _own_known(tok: str) -> bool:
+    if not (30 <= len(tok or "") <= 100):
+        return False
+    h = _own_hash(tok)
+    return any(hmac.compare_digest(h, d.get("h", "")) for d in _own_list())
+
+
+def _own_add(label: str) -> str:
+    tok = secrets.token_urlsafe(40)
+    lst = [d for d in _own_list(True)]
+    lst.append({"h": _own_hash(tok), "label": label[:80], "at": int(time.time())})
+    _own_save(lst)
+    return tok
+
+
+def _own_forget(h: str = "") -> None:
+    _own_save([d for d in _own_list(True) if h and d.get("h") != h])
+
+
+_OWNM: dict = {"at": 0.0, "v": ""}
+
+
+def _owner_member() -> str:
+    if time.time() - _OWNM["at"] < 60:
+        return _OWNM["v"]
+    _OWNM.update(at=time.time(), v=_owner_member_find())
+    return _OWNM["v"]
+
+
+def _owner_member_find() -> str:
+    """The owner's own website (member) account: set by hand, or the one linked to an owner Discord ID."""
+    name = db.get_setting("owner_member", "")
+    if name:
+        return name
+    try:
+        for r in gateway.list_requests(None, 100000):
+            if r.discord_user_id and int(r.discord_user_id) in OWNER_IDS:
+                return r.username
+        for u in db.list_web_users(100000):
+            if u.discord_user_id and int(u.discord_user_id) in OWNER_IDS:
+                return u.username
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+class OwnerDevice(BaseHTTPMiddleware):
+    """A remembered owner device is logged in automatically on the owner panel and on the member pages."""
+    async def dispatch(self, request, call_next):
+        tok = request.cookies.get(_OWN_COOKIE, "")
+        if tok and (not request.session.get("auth") or not request.session.get("member")) \
+                and await run(_own_known, tok):
+            request.session["auth"] = True
+            if not request.session.get("member"):
+                m = await run(_owner_member)
+                if m:
+                    request.session["member"] = m
+        return await call_next(request)
+
+
+def _set_own_cookie(request, resp, tok: str) -> None:
+    https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+    resp.set_cookie(_OWN_COOKIE, tok, max_age=60 * 60 * 24 * 400, httponly=True, secure=https,
+                    samesite="lax", path="/")
+
+
 def csrf_token(request) -> str:
     if "csrf" not in request.session:
         request.session["csrf"] = secrets.token_urlsafe(16)
@@ -352,7 +443,10 @@ async def login(request):
             request.session.clear()
             request.session["auth"] = True
             csrf_token(request)
-            return redirect("/dashboard")
+            resp = redirect("/dashboard")
+            if form.get("remember") and not await run(_own_known, request.cookies.get(_OWN_COOKIE, "")):
+                _set_own_cookie(request, resp, await run(_own_add, _device_label(request)))
+            return resp
         else:
             FAILS.append(now)
             error, status = "Wrong password.", 401
@@ -365,8 +459,35 @@ async def logout(request):
     form, resp = await guarded_post(request)
     if resp:
         return resp
+    tok = request.cookies.get(_OWN_COOKIE, "")
+    if tok:
+        await run(_own_forget_tok, tok)
     request.session.clear()
-    return redirect("/login")
+    r = redirect("/login")
+    r.delete_cookie(_OWN_COOKIE, path="/")
+    return r
+
+
+def _own_forget_tok(tok: str) -> None:
+    h = _own_hash(tok)
+    _own_save([d for d in _own_list(True) if d.get("h") != h])
+
+
+async def owner_devices_forget(request):
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    h = str(form.get("h", ""))
+    if h == "all":
+        await run(_own_save, [])
+    else:
+        await run(_own_forget_tok_hash, h)
+    flash(request, "Device forgotten. It must log in again.")
+    return redirect("/dashboard#owndev")
+
+
+def _own_forget_tok_hash(h: str) -> None:
+    _own_save([d for d in _own_list(True) if d.get("h") != h])
 
 
 # ---------- pages ----------
@@ -1288,6 +1409,12 @@ async def index(request):
     ctx["charts"] = await run(_overview_charts, gw)
     ctx["all_members"] = await run(_overview_members)
     ctx["health"] = await run(_overview_health)
+    import datetime as _dt
+    ctx["own_devs"] = [{"h": d.get("h", ""), "label": d.get("label", "Device"),
+                        "at": _dt.datetime.fromtimestamp(d.get("at", 0)).strftime("%Y-%m-%d %H:%M"),
+                        "me": d.get("h") == _own_hash(request.cookies.get(_OWN_COOKIE, "") or "x")}
+                       for d in await run(_own_list, True)]
+    ctx["owner_member"] = await run(_owner_member)
     return templates.TemplateResponse(request=request, name="index.html", context=ctx)
 
 
@@ -3684,6 +3811,8 @@ async def _device_gate(request, username: str, mode: str) -> tuple:
     import hashlib
     if (await run(db.get_setting, "member_one_device", "1")) == "0":
         return "off", None
+    if username and username == await run(_owner_member):
+        return "off", None                     # the owner uses many devices
     u = await run(db.get_web_user, username)
     if u is None:
         return "ok", None
@@ -8713,9 +8842,11 @@ app = Starlette(
         Route("/videos/member-device-reset-all", member_device_reset_all, methods=["POST"]),
         Route("/videos/one-device", one_device_toggle, methods=["POST"]),
         Route("/videos/member-delete", member_delete, methods=["POST"]),
+        Route("/owner-devices/forget", owner_devices_forget, methods=["POST"]),
     ],
     # Session first (outermost) so the gates below can see who is logged in.
     middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
+                Middleware(OwnerDevice),              # the owner's remembered phone / PC log in by themselves
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
                 Middleware(DiscordBanWebsiteGate),
                 Middleware(GatewayBlackScreen),
