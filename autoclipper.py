@@ -25,7 +25,9 @@ import db
 
 log = logging.getLogger("clipper")
 Base = declarative_base()
-SRC_DIR = "/tmp/clipsrc"
+# Uploaded sources (videos, voice-overs) wait here until the worker takes them. On the VPS this is on the
+# saved disk, so a website restart or update in the middle of a job never loses them.
+SRC_DIR = os.getenv("CLIP_SRC_DIR") or ("/data/clips/_src" if os.path.isdir("/data/clips") else "/tmp/clipsrc")
 CACHE_DIR = "/tmp/clipcache"
 # VPS mode: the clip worker runs next to the website (docker compose), not on GitHub.
 LOCAL = os.getenv("CLIPPER_RUNNER", "").strip().lower() in ("local", "vps")

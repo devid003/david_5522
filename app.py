@@ -5067,7 +5067,7 @@ async def prompt_cooldown_save(request):
 templates.env.globals["now_ts"] = time.time
 
 # ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
-def notice_add(username: str, title: str, body: str, code: str = "") -> None:
+def notice_add(username: str, title: str, body: str, code: str = "", about: str = "") -> None:
     if not username:
         return
     key = f"notice:{username}"
@@ -5075,7 +5075,10 @@ def notice_add(username: str, title: str, body: str, code: str = "") -> None:
         items = json.loads(db.get_setting(key, "[]") or "[]")
     except ValueError:
         items = []
-    items.append({"id": secrets.token_hex(4), "t": title[:120], "b": body[:600], "c": code[:60], "at": int(time.time())})
+    # One pop-up per job (a retry or a second report replaces it), and never the same message twice.
+    items = [x for x in items if not (about and x.get("about") == about) and not (x.get("t") == title[:120] and x.get("b") == body[:600])]
+    items.append({"id": secrets.token_hex(4), "t": title[:120], "b": body[:600], "c": code[:60], "at": int(time.time()),
+                  "about": about[:40]})
     db.set_setting(key, json.dumps(items[-10:]))
 
 
@@ -5103,8 +5106,8 @@ async def member_notice_dismiss(request):
         data = await request.json()
     except Exception:  # noqa: BLE001
         data = {}
-    nid = str(data.get("id", ""))
-    items = [x for x in member_notices(request) if x.get("id") != nid]
+    ids = {str(x) for x in (data.get("ids") or [])[:20]} | {str(data.get("id", ""))}
+    items = [x for x in member_notices(request) if x.get("id") not in ids]
     await run(db.set_setting, f"notice:{user}", json.dumps(items))
     return JSONResponse({"ok": True})
 
@@ -7457,7 +7460,7 @@ async def clipper_callback(request):
     await run(_result)
     if done and (await run(gdrive.status, j.username))["linked"]:
         _bg(_save_to_drive, jid)
-    await run(notice_add, j.username, title, body)            # pop-up on the website too
+    await run(notice_add, j.username, title, body, "", "job:" + jid)   # pop-up on the website too
     if j.discord_id and j.discord_id.isdigit():
         _bg(bridge.dm, int(j.discord_id), title, body)
     return JSONResponse({"ok": True})
