@@ -1396,8 +1396,13 @@ def web_user_exists_for_discord(discord_user_id: int) -> bool:
 
 
 def list_web_users(limit: int = 500) -> list:
+    """Member accounts. The owner's own built-in account is never listed (it isn't a member)."""
+    hide = get_setting("owner_member", "")
     with Session() as s:
-        return list(s.scalars(select(WebUser).order_by(WebUser.created_at.desc()).limit(limit)))
+        q = select(WebUser).order_by(WebUser.created_at.desc())
+        if hide:
+            q = q.where(WebUser.username != hide)
+        return list(s.scalars(q.limit(limit)))
 
 
 def delete_web_user(uid: int) -> None:
