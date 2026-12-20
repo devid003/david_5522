@@ -123,8 +123,16 @@ def _api(method: str, url: str, token: str, body=None, headers=None, timeout=60)
             data = json.dumps(body).encode()
             h.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, method=method, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.headers, r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.headers, r.read()
+    except urllib.error.HTTPError as e:                # say WHY Google refused (e.g. Drive API not enabled)
+        body = e.read(2000).decode("utf-8", "replace")
+        try:
+            why = json.loads(body)["error"]["message"]
+        except Exception:  # noqa: BLE001
+            why = body[:300]
+        raise RuntimeError(f"Google Drive {e.code}: {why}") from None
 
 
 def _folder(user: str, token: str) -> str:

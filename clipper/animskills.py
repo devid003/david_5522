@@ -197,9 +197,13 @@ def render_quick(sc, i, work, fps):
     builder = os.path.join(ROOT, "skills", name, "build.py")
     out = os.path.join(work, f"part_{i:03d}.mp4")
     # A scene that hangs must not hold the whole video: 2D scenes get 7 min, 3D 15 min, the retry less.
-    limit = 600 if name in THREE_D else 360
-    for n, spec in enumerate((sc["spec"], {})):        # the AI's spec, then the skill's own defaults
+    limit = 480 if name in THREE_D else 300
+    tries = [(name, sc["spec"]), (name, {})]
+    if name in THREE_D:                                # a 3D scene that won't finish: draw that one scene flat instead
+        tries.append(("kurzgesagt", {}))
+    for n, (name, spec) in enumerate(tries):            # the AI's spec, then the skill's own defaults, then 2D
         spec = {k: v for k, v in spec.items() if k not in ("out", "template", "hold")}
+        builder = os.path.join(ROOT, "skills", name, "build.py")
         p = os.path.join(d, f"s.{name}.json")
         with open(p, "w", encoding="utf-8") as f:
             json.dump(spec, f, ensure_ascii=False)
@@ -216,7 +220,8 @@ def render_quick(sc, i, work, fps):
 
 def quick_video(job, opts, segs, total, ask_gemini, update, work, fps):
     style = opts.get("anim", "mix")
-    allowed = list(QUICK) if style == "mix" else [style]
+    # Auto mix never picks the heavy 3D game looks: on the free server one 3D scene takes 10+ minutes.
+    allowed = [q for q in QUICK if q not in THREE_D] if style == "mix" else [style]
     update(job, status="picking", progress=30, message="Planning the animated scenes…")
     scenes, meta = plan_scenes(ask_gemini, opts, segs, total, allowed)
     parts = [None] * len(scenes)
@@ -651,7 +656,8 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
     ASK_JSON["f"] = ask_gemini
     CAST_ASK["f"] = ask_gemini
     _sh(["ffmpeg", "-v", "error", "-y", "-i", audio, "-ac", "1", "-ar", "44100", os.path.join(work, "voice_in.wav")])
-    tries = [style] + (["mix"] if style in ENGINES else [])
+    # If the chosen look fails: the 2D scene mix, then the stick-figure engine (no image service needed).
+    tries = list(dict.fromkeys([style, "mix", "stick-figure"]))
     last = None
     for s in tries:
         try:
