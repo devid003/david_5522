@@ -749,8 +749,9 @@ async def member_accounts_page(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
         "chat_daily": await run(chatbox.daily_limit),
-        "credits_cfg": await run(credits.cfg),
+        "credits_cfg": await run(credits.cfg), "credits_cfg_lf": await run(credits.cfg, "lf"),
         "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
+        "crmap_lf": await run(lambda: {u.username: credits.status(u.username, "lf") for u in db.list_web_users()}),
         "gdmap": await run(lambda: {u.username: gdrive.status(u.username) for u in db.list_web_users()}),
         "tp_cfg": await run(topup.cfg), "tp_pending": await run(topup.pending), "tp_recent": await run(topup.recent),
         "tp_methods": topup.METHODS,
@@ -6033,10 +6034,11 @@ async def member_credits_admin(request):
     if resp:
         return resp
     if form.get("action") == "cfg":
-        await run(credits.save_cfg, parse_int(form.get("daily")) or 0, parse_int(form.get("cost")) or 30, str(form.get("contact", "")))
+        pool = "lf" if form.get("pool") == "lf" else "sv"
+        await run(credits.save_cfg, parse_int(form.get("daily")) or 0, parse_int(form.get("cost")) or 30, str(form.get("contact", "")), pool)
         if form.get("chat_daily") is not None and str(form.get("chat_daily")).strip().isdigit():
             await run(db.set_setting, "chat_daily", str(min(10000, int(form.get("chat_daily")))))
-        flash(request, "Credits settings saved.")
+        flash(request, f"{credits.POOLS[pool]} credits settings saved.")
         return redirect("/member-accounts#credits")
     who = str(form.get("user", "")).strip().lstrip("@")
     wu = await run(db.get_web_user, who)
@@ -6046,12 +6048,14 @@ async def member_credits_admin(request):
         flash(request, f"No website account '{who}'. Use the website username or Discord ID.")
         return redirect("/member-accounts#credits")
     d = str(form.get("daily", "")).strip()
+    pool = "lf" if form.get("pool") == "lf" else "sv"
+    pn = credits.POOLS[pool]
     st = await run(credits.set_member, wu.username, "default" if d.lower() == "default" else (int(d) if d.isdigit() else None),
-                   parse_int(form.get("bonus")) or 0, form.get("reset") == "1")
+                   parse_int(form.get("bonus")) or 0, form.get("reset") == "1", pool)
     if (parse_int(form.get("bonus")) or 0) > 0 and getattr(wu, "discord_user_id", 0):
-        await run(notice_add, wu.username, "⚡ Credits added", f"The owner added {parse_int(form.get('bonus'))} credits. You now have {st['left']}.")
-        _bg(bridge.dm, int(wu.discord_user_id), "⚡ Credits added", f"You got {parse_int(form.get('bonus'))} Skill video credits. You now have {st['left']}.")
-    flash(request, f"{wu.username}: {st['left']} credits now (daily {st['daily']}{' (own)' if st['own_daily'] else ''}, bonus {st['bonus']}).")
+        await run(notice_add, wu.username, f"⚡ {pn} credits added", f"The owner added {parse_int(form.get('bonus'))} {pn} credits. You now have {st['left']}.")
+        _bg(bridge.dm, int(wu.discord_user_id), f"⚡ {pn} credits added", f"You got {parse_int(form.get('bonus'))} {pn} credits. You now have {st['left']}.")
+    flash(request, f"{wu.username}: {st['left']} {pn} credits now (daily {st['daily']}{' (own)' if st['own_daily'] else ''}, bonus {st['bonus']}).")
     return redirect("/member-accounts#credits")
 
 
@@ -7094,7 +7098,7 @@ def _refund_credits(j) -> None:
         return
     if o.get("credits") and db.get_setting(f"cr_ref:{j.id}", "") != "1":
         db.set_setting(f"cr_ref:{j.id}", "1")
-        credits.refund(j.username)
+        credits.refund(j.username, o.get("credits_pool", "sv"))
 
 
 async def clipper_callback(request):
@@ -7376,11 +7380,12 @@ async def topup_admin(request):
         if r is None:
             flash(request, "That top-up was already handled.")
         elif act == "approve":
-            st = await run(credits.set_member, r.username, None, add)
-            await run(notice_add, r.username, "✅ Top-up approved", f"+{add} credits were added. You now have {st['left']} credits.")
+            pool = "lf" if form.get("pool") == "lf" else "sv"
+            st = await run(credits.set_member, r.username, None, add, False, pool)
+            await run(notice_add, r.username, "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added. You now have {st['left']}.")
             wu = await run(db.get_web_user, r.username)
             if wu and getattr(wu, "discord_user_id", 0):
-                _bg(bridge.dm, int(wu.discord_user_id), "✅ Top-up approved", f"+{add} credits were added to your Devinity account. You now have {st['left']} credits.")
+                _bg(bridge.dm, int(wu.discord_user_id), "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added to your Devinity account. You now have {st['left']}.")
             flash(request, f"{r.username}: +{add} credits.")
         else:
             reason = str(form.get("reason", ""))[:200] or "The payment couldn't be confirmed."
@@ -7400,7 +7405,7 @@ async def member_mega_page(request):
     need_key = not owner and not await run(toolkeys.has_access, "me", user)
     resp = templates.TemplateResponse(request=request, name="mega.html", context={
         "username": user, "csrf": csrf_token(request), "ready": rdy, "need_key": need_key,
-        "cr": await run(credits.status, user), "drive": await run(gdrive.status, user),
+        "cr": await run(credits.status, user, "lf"), "drive": await run(gdrive.status, user),
         "topup": await run(_topup_cfg),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
@@ -7550,8 +7555,9 @@ async def member_autoclip_start(request):
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
+    cpool = "lf" if opts.get("style") == "megaeditzz" else "sv"
     if opts.get("style") in ("skillvideo", "megaeditzz"):
-        okc, st = await run(credits.spend, user)
+        okc, st = await run(credits.spend, user, cpool)
         if not okc:
             h = st["reset_in"] // 3600
             m = (st["reset_in"] % 3600) // 60
@@ -7559,12 +7565,13 @@ async def member_autoclip_start(request):
                                  + (f" Your daily credits come back in {h}h {m}m." if st["reset_in"] else "")
                                  + " Message the owner to buy more credits."})
         opts["credits"] = st["cost"]
+        opts["credits_pool"] = cpool
     try:
         jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else ("script" if link == "script:" else "link"),
                         "" if has_file else link[:500], up.filename if has_file else "", opts)
     except Exception as e:  # noqa: BLE001
         if opts.get("credits"):
-            await run(credits.refund, user)
+            await run(credits.refund, user, opts.get("credits_pool", "sv"))
         return JSONResponse({"ok": False, "message": f"The clip database isn't reachable ({type(e).__name__}). Try again later."})
     if has_file:
         written = 0
@@ -7582,7 +7589,7 @@ async def member_autoclip_start(request):
             await run(autoclipper.drop_src, jid)
             await run(autoclipper.set_status, jid, status="failed", message="That video is over 1 GB.")
             if opts.get("credits"):
-                await run(credits.refund, user)
+                await run(credits.refund, user, opts.get("credits_pool", "sv"))
             return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 1 GB."})
     if has_ref:
         written = 0
@@ -7598,7 +7605,7 @@ async def member_autoclip_start(request):
     if not started:
         await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
         if opts.get("credits"):
-            await run(credits.refund, user)
+            await run(credits.refund, user, opts.get("credits_pool", "sv"))
         return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
     await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
     def _startlog():
@@ -7610,10 +7617,10 @@ async def member_autoclip_start(request):
         if opts.get("anim"):
             L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · max {opts.get('max_seconds', 90)} s")
         if opts.get("credits"):
-            L(jid, f"==> Credits: -{opts['credits']} · {credits.status(user)['left']} left")
+            L(jid, f"==> Credits: -{opts['credits']} · {credits.status(user, opts.get('credits_pool', 'sv'))['left']} left")
         L(jid, "==> Waking up the clip server…")
     await run(_startlog)
-    left = (await run(credits.status, user))["left"] if opts.get("credits") else None
+    left = (await run(credits.status, user, opts.get("credits_pool", "sv")))["left"] if opts.get("credits") else None
     return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits")})
 
 
@@ -7648,7 +7655,7 @@ async def member_autoclip_job_action(request):
         except ValueError:
             o = {}
         if o.get("credits"):
-            okc, st = await run(credits.spend, user)
+            okc, st = await run(credits.spend, user, o.get("credits_pool", "sv"))
             if not okc:
                 return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
             await run(db.set_setting, f"cr_ref:{jid}", "")          # a failed retry gives credits back again
