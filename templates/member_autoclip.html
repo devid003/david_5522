@@ -270,9 +270,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
+      <label>Pictures<select id="picprov"><option value="website">Website (free)</option><option value="monid"{% if monid_tail %} selected{% endif %}>My Monid key{% if monid_tail %} (…{{ monid_tail }}){% endif %}</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option></select></label>
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
+    </div>
+    <div id="monidbox" class="fxcard" style="margin:10px 0;padding:12px 14px" hidden>
+      <div class="s" style="margin-bottom:6px">Paste your own <b>Monid</b> API key (starts with <code>monid_</code>). It's saved encrypted, only used for your videos' pictures, and you pay Monid for what you use. Get one at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a>.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="monidkey" class="inp" type="password" autocomplete="off" placeholder="monid_live_…" style="flex:1;min-width:200px">
+        <button type="button" class="btnp" id="monidsave">Save key</button>{% if monid_tail %}<button type="button" class="btn" id="monidrm">Remove</button>{% endif %}</div>
+      <div class="s" id="monidmsg" style="margin-top:6px"></div>
     </div>
     <textarea id="notes" hidden></textarea>
     {% else %}
@@ -390,7 +397,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
-    fd.append('fps',document.getElementById('fps').value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);
+    fd.append('fps',document.getElementById('fps').value); var pp=document.getElementById('picprov'); if(pp) fd.append('pic_provider',pp.value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);
     fd.append('anim',svAnim()); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
     if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }
     if(VOICE==='site'||VOICE==='eleven') fd.append('script_text',document.getElementById('script').value);{% endif %}
@@ -641,6 +648,18 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       a.preload='metadata'; a.onloadedmetadata=function(){ var d=a.duration; URL.revokeObjectURL(a.src); if(!isFinite(d)) return;
         var s=Math.min(90,Math.round(d)); o.textContent='Auto · '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+(d>90?' (cut to 1:30)':''); };
       a.src=URL.createObjectURL(x); }); })();
+
+  (function(){ var pp=document.getElementById('picprov'), box=document.getElementById('monidbox'); if(!pp||!box) return;
+    var has={{ 'true' if monid_tail else 'false' }};
+    function sync(){ box.hidden = pp.value!=='monid'; }
+    pp.addEventListener('change',sync); sync();
+    function send(extra){ var fd=new FormData(); fd.append('csrf','{{ csrf }}'); for(var k in extra) fd.append(k,extra[k]);
+      return fetch('/watch/monid-key',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}); }
+    document.getElementById('monidsave').onclick=function(){ var k=document.getElementById('monidkey').value.trim(), m=document.getElementById('monidmsg');
+      send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
+        m.textContent='Saved ✓ (…'+d.tail+'). Your next videos draw their pictures with your Monid key.'; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
+    var rm=document.getElementById('monidrm'); if(rm) rm.onclick=function(){ send({remove:1}).then(function(){ location.reload(); }); };
+  })();
   function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
   function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
     fetch('/watch/autoclip/log/'+BLOG.id,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){

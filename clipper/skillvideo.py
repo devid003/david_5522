@@ -10,7 +10,9 @@ import base64
 import json
 import os
 import random
+import re
 import subprocess
+import time
 import urllib.parse
 import urllib.error
 import urllib.request
@@ -185,10 +187,108 @@ def _card(text, w, h, out, seed):
          f"x=(w-text_w)/2:y=(h-text_h)/2:line_spacing=14", out])
 
 
+_MONID = {"ep": None, "tried": False}
+
+
+def _monid_call(key, path, body, timeout=120):
+    req = urllib.request.Request("https://api.monid.ai" + path, data=json.dumps(body).encode() if body is not None else None,
+                                 method="POST" if body is not None else "GET",
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                          "User-Agent": "devinity-worker"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def _walk(x):
+    if isinstance(x, dict):
+        for v in x.values():
+            yield from _walk(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _walk(v)
+    else:
+        yield x
+
+
+def _monid_endpoint(key):
+    """Find the member's text-to-image endpoint on Monid once (OpenAI GPT Image first)."""
+    if _MONID["tried"]:
+        return _MONID["ep"]
+    _MONID["tried"] = True
+    try:
+        res = _monid_call(key, "/v1/discover", {"query": "openai gpt image generate image from text prompt"})
+        cands = []
+        for it in _walk_items(res):
+            prov, ep = str(it.get("provider", "")), str(it.get("endpoint", ""))
+            txt = (prov + " " + ep + " " + str(it.get("name", "")) + " " + str(it.get("description", ""))).lower()
+            if prov and ep and "image" in txt and not any(b in txt for b in ("edit", "upscale", "remove", "video", "variation")):
+                cands.append((0 if "openai" in txt else 1, prov, ep))
+        cands.sort()
+        _MONID["ep"] = (cands[0][1], cands[0][2]) if cands else None
+        print("monid image endpoint:", _MONID["ep"])
+    except Exception as e:  # noqa: BLE001
+        print("monid discover:", str(e)[:200])
+    return _MONID["ep"]
+
+
+def _walk_items(x):
+    if isinstance(x, dict):
+        if "provider" in x and "endpoint" in x:
+            yield x
+        for v in x.values():
+            yield from _walk_items(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _walk_items(v)
+
+
+def _monid(cfg, prompt, w, h, out):
+    """Member's own Monid key: draws the picture with OpenAI GPT Image (or another image tool) through Monid."""
+    key = cfg.get("monid_key")
+    if not key:
+        return False
+    ep = _monid_endpoint(key)
+    if not ep:
+        return False
+    size = "1024x1536" if h > w else ("1536x1024" if w > h else "1024x1024")
+    try:
+        res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1],
+                                           "input": {"prompt": prompt[:3800], "size": size, "n": 1}}, timeout=240)
+        for _ in range(60):                               # async tools: wait for the result
+            if str(res.get("status", "")).upper() in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
+                break
+            time.sleep(4)
+            res = _monid_call(key, f"/v1/runs/{res.get('runId')}", None)
+        if str(res.get("status", "")).upper() != "COMPLETED":
+            print("monid image:", res.get("status"), str(res.get("providerResponse") or res.get("reason") or "")[:200])
+            return False
+        for v in _walk(res.get("output")):
+            if not isinstance(v, str):
+                continue
+            if v.startswith("http") and any(e in v.lower() for e in (".png", ".jpg", ".jpeg", ".webp", "image")):
+                with urllib.request.urlopen(urllib.request.Request(v, headers={"User-Agent": "devinity-worker"}), timeout=120) as r, \
+                        open(out, "wb") as f:
+                    f.write(r.read())
+                return True
+            if len(v) > 2000 and re.fullmatch(r"[A-Za-z0-9+/=\s]+", v[:4000]):
+                with open(out, "wb") as f:
+                    f.write(base64.b64decode(v))
+                return True
+            if v.startswith("data:image"):
+                with open(out, "wb") as f:
+                    f.write(base64.b64decode(v.split(",", 1)[1]))
+                return True
+        print("monid image: no picture in the answer")
+    except Exception as e:  # noqa: BLE001
+        print("monid image:", str(e)[:200])
+    return False
+
+
 def image(cfg, prompt, w, h, out, seed, ref=None, card_text="", cards=True):
     """Gemini (keeps characters the same using the first picture), then Cloudflare, then Pollinations,
     then a plain card, so a scene is never missing."""
-    if _gemini(cfg, prompt, w, h, out, ref) or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
+    if (cfg.get("monid_key") and _monid(cfg, prompt, w, h, out)) or _gemini(cfg, prompt, w, h, out, ref) \
+            or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"
     if not cards:
         return "none"

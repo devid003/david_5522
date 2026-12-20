@@ -50,7 +50,7 @@ def fetch(path, out):
 def config():
     if not CFG:
         CFG.update(site("/bridge/clipper/config?job=" + JOB["id"]))
-        for v in (CFG.get("neon_url"), CFG.get("gemini_key"), CFG.get("cf_token"), CFG.get("pollinations_key"), CFG.get("groq_key")):
+        for v in (CFG.get("neon_url"), CFG.get("gemini_key"), CFG.get("cf_token"), CFG.get("pollinations_key"), CFG.get("groq_key"), CFG.get("monid_key")):
             if v:
                 print(f"::add-mask::{v}")
     return CFG
@@ -570,6 +570,9 @@ def run(job):
                 print("caption alignment skipped:", e)
         update(job, status="picking", progress=30, message="Planning the scenes from your skill…")
         os.makedirs(OUT, exist_ok=True)
+        if opts.get("pic_provider") == "monid":  # the member pays for pictures with their own Monid key
+            anim = opts["anim"] = "ai"
+            update(job, status="picking", progress=31, message="Drawing the pictures with your Monid key…")
         if anim == "skill":                     # Dedicated: the skill decides the look
             anim = pick_renderer(opts.get("skill", ""))
             opts["anim"] = anim

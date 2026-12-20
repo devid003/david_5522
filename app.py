@@ -7325,6 +7325,40 @@ def _clip_ok(request) -> bool:
     return hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + autoclipper.secret())
 
 
+def _monid_get(user: str) -> str:
+    return apikeys._dec(db.get_setting(f"monid:{user}", "") or "") if user else ""
+
+
+def _job_monid_key(jid: str) -> str:
+    """The member's own Monid key, only when that job asked to draw its pictures with it."""
+    try:
+        j = autoclipper.get(jid) if jid else None
+        if j and '"pic_provider": "monid"' in (j.options or ""):
+            return _monid_get(j.username)
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+async def member_monid_key(request):
+    """Member saves / removes their own Monid key (stored encrypted, never shown again)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False}, status_code=401)
+    user = request.session.get("member", "")
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    key = str(form.get("key", "")).strip()
+    if form.get("remove"):
+        await run(db.set_setting, f"monid:{user}", "")
+        return JSONResponse({"ok": True, "has": False})
+    if not key.startswith("monid_") or len(key) < 20 or len(key) > 300:
+        return JSONResponse({"ok": False, "message": "That doesn't look like a Monid key (it starts with monid_)."})
+    await run(db.set_setting, f"monid:{user}", apikeys._enc(key))
+    return JSONResponse({"ok": True, "has": True, "tail": key[-4:]})
+
+
 async def clipper_config(request):
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -7334,6 +7368,7 @@ async def clipper_config(request):
                          "cf_account": await run(apikeys.get, "cf_account"), "cf_token": await run(apikeys.get, "cf_token"),
                          "pollinations_key": await run(apikeys.get, "pollinations"),
                          "groq_key": await run(apikeys.env, "GROQ_API_KEY"),
+                         "monid_key": await run(_job_monid_key, jid),
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
 
@@ -7834,6 +7869,7 @@ async def member_autoclip_page(request):
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "cr": None if not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
+        "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -7904,6 +7940,7 @@ async def member_autoclip_start(request):
         opts["anim"] = anim if anim in ("skill", "ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
                                         "sims", "ps2", "vox", "anthropic") else "ai"
+        opts["pic_provider"] = "monid" if form.get("pic_provider") == "monid" and await run(_monid_get, user) else "website"
         opts["voice"] = "kokoro" if form.get("voice") == "kokoro" else "upload"
         if opts["voice"] == "kokoro":
             opts["script"] = str(form.get("script", ""))[:2500]
@@ -8908,6 +8945,7 @@ app = Starlette(
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),
         Route("/watch/autoclip/log/{jid}", member_autoclip_log),
         Route("/watch/speedtest", member_speedtest, methods=["GET", "POST"]),
+        Route("/watch/monid-key", member_monid_key, methods=["POST"]),
         Route("/watch/drive/start", member_drive_start),
         Route("/privacy", privacy_page),
         Route("/terms", terms_page),
