@@ -3,6 +3,7 @@ services:
   web:
     build: { context: .., dockerfile: deploy/Dockerfile.web }
     restart: unless-stopped
+    cpu_shares: 2048
     env_file: .env
     environment:
       CLIPPER_RUNNER: ${CLIPPER_RUNNER:-local}
@@ -10,9 +11,11 @@ services:
     volumes:
       - clips:/data/clips
   worker:
-    profiles: ["video"]          # started only when VIDEO_WORKER=1 (needs 4 GB+ RAM)
+    profiles: ["video"]          # started when VIDEO_WORKER=1 or help
     build: { context: .., dockerfile: deploy/Dockerfile.worker }
     restart: unless-stopped
+    mem_limit: ${WORKER_MEM:-1300m}   # the video maker can never use up the website's memory
+    cpu_shares: 256                    # the website always gets the CPU first
     environment:
       SITE_URL: http://web:8000
       CLIPPER_SECRET: ${CLIPPER_SECRET}

@@ -1431,6 +1431,15 @@ def _overview_health() -> list:
         out.append(("Discord bot", "warn" if ms > 1500 else "ok", f"Online · {ms} ms"))
     else:
         out.append(("Discord bot", "down", "Offline · " + (BOT_STATUS.get("error") or "no answer")[:220]))
+    try:
+        seen = time.time() - float(db.get_setting("worker_seen", "0") or 0)
+    except ValueError:
+        seen = 1e9
+    if seen < 1e8:
+        out.append(("Video helper (VPS)", "ok" if seen < 90 else "fine" if seen < 3600 else "warn",
+                    "Free — takes the next video" if seen < 90 else
+                    "Busy making a video — GitHub takes the others" if seen < 3600 else
+                    f"Not seen for {int(seen // 3600)} h — GitHub makes all videos"))
     crdy, cwhy = autoclipper.ready()
     if not crdy:
         out.append(("Auto clipper", "down", cwhy))

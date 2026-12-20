@@ -31,7 +31,12 @@ if [ ! -f .env ]; then
 fi
 grep -q '^DOMAIN=devinity.example.com' .env && { echo "Set DOMAIN in .env first (nano $DIR/deploy/.env)"; exit 1; }
 echo "==> Starting (first build takes a few minutes)"
-if grep -q '^VIDEO_WORKER=1' .env; then
+if grep -q '^VIDEO_WORKER=help' .env; then
+  # Teamwork: this VPS makes one video at a time; when it's busy or off, GitHub makes the rest.
+  grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env
+  grep -q '^WORKERS=' .env && sed -i 's/^WORKERS=.*/WORKERS=1/' .env || echo WORKERS=1 >> .env
+  export COMPOSE_PROFILES=video
+elif grep -q '^VIDEO_WORKER=1' .env; then
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=local/' .env || echo CLIPPER_RUNNER=local >> .env
   export COMPOSE_PROFILES=video
 else
@@ -45,7 +50,7 @@ cd /opt/devinity || exit 0
 git fetch -q origin main || exit 0
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && exit 0
 git reset -q --hard origin/main && cd deploy
-grep -q '^VIDEO_WORKER=1' .env && export COMPOSE_PROFILES=video
+grep -qE '^VIDEO_WORKER=(1|help)' .env && export COMPOSE_PROFILES=video
 docker compose up -d --build >> /var/log/devinity-update.log 2>&1
 UP
 chmod +x /usr/local/bin/devinity-update
