@@ -443,8 +443,10 @@ def pick_renderer(skill):
         return "mix"
     try:
         ans = ask_gemini("A member's video skill (their style rules) is below. Which ONE renderer makes videos that look the "
-                         "way this skill describes? If the skill describes an art style that none of the code renderers "
-                         "matches, choose \"ai\".\nRenderers:\n" + "\n".join(f"- {k}: {v}" for k, v in RENDERERS.items())
+                         "way this skill describes? Prefer a code renderer whenever it is close: flat 2D / cartoon / simple "
+                         "characters / stories -> stick-figure; flat vector, science or space -> kurzgesagt; line art -> "
+                         "minimalistic-graphics. Choose \"ai\" ONLY for realistic, anime, painted or comic looks that no "
+                         "code renderer can draw.\nRenderers:\n" + "\n".join(f"- {k}: {v}" for k, v in RENDERERS.items())
                          + '\nAnswer JSON: {"renderer": "<key>", "why": "short"}\n\nSKILL:\n' + skill[:8000])
         r = str(ans.get("renderer", "")).strip()
         return r if r in RENDERERS else "ai"
@@ -497,8 +499,20 @@ def run(job):
             except Exception as e:  # noqa: BLE001
                 print("code animation failed, using AI pictures:", str(e)[-800:])
                 update(job, status="picking", progress=35, message="Animation failed, drawing AI pictures instead…")
+        if done is None and anim == "ai":
+            try:
+                done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
+            except skillvideo.PicturesDown:
+                print("AI pictures unavailable, animating in code instead")
+                update(job, status="picking", progress=35, message="AI pictures are busy, animating your video instead…")
+                opts["anim"] = "stick-figure"
+                try:
+                    done = animskills.build(job, os.path.abspath(src), opts, segs, total, ask_gemini, ask_text, update,
+                                            os.path.abspath(OUT), styles_reel_ass())
+                except Exception as e:  # noqa: BLE001
+                    print("code animation failed too:", str(e)[-800:])
         if done is None:
-            done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
+            done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT, allow_cards=True)
         update(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
         return
     if opts.get("style") == "megaeditzz":
