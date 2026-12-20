@@ -113,7 +113,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .skm.me{background:#5865f2;color:#fff;align-self:flex-end;border-top-right-radius:4px}
 .skm.wait{opacity:.7;font-style:italic}
 .skform{display:flex;gap:8px;padding:10px;border-top:1px solid #1c2230}.skform .inp{margin:0;flex:1}.skform .btnp{margin:0;padding:0 16px}
-.skrow{display:flex;gap:18px;align-items:flex-start}.skmain{flex:1 1 0;min-width:0;max-width:760px}
+.skrow{display:flex;gap:18px;align-items:flex-start}.skrow[hidden],[hidden]{display:none!important}.skmain{flex:1 1 0;min-width:0;max-width:760px}
 .skpanel{flex:0 0 300px;position:sticky;top:84px;max-height:calc(100vh - 110px);overflow:auto;border:1px solid #273149;background:#0f1422;border-radius:16px;padding:14px}
 .skhead{display:flex;align-items:center;gap:8px}.skhead .s{margin-left:auto}
 .skitem{border:1px solid #273149;border-radius:12px;padding:10px 11px;margin-bottom:8px;cursor:pointer;background:#121826;transition:border-color .15s,background .15s}
@@ -179,10 +179,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   {% if need_key %}
   <div class="fxcard" style="margin:20px 0;max-width:560px">
     <h2 style="margin:0 0 6px;font-size:20px">🔑 Enter your {{ 'Skill video' if mode == 'skill' else 'Auto edit' if mode == 'edit' else 'Auto clip' }} access code</h2>
-    <p class="s" style="margin:0 0 12px">Auto clip needs its own access code from the owner (different from the prompts code). It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account. A code from someone else will not work.</p>
+    <p class="s" style="margin:0 0 12px">This tool needs its own access code from the owner (different from the prompts code). It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account. A code from someone else will not work.</p>
     <form method="post" action="/watch/prompts/key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="ac">
       <input name="key" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="DAVID_5522-12345678" class="inp" style="font-weight:700;letter-spacing:.04em">
-      <button class="btnp" style="margin-top:10px">Unlock Auto clip</button></form>
+      <button class="btnp" style="margin-top:10px">Unlock</button></form>
   </div>
   {% endif %}
   {% if not ready and not need_key %}<div class="fxcard" style="margin:20px 0">Video making isn't set up yet. Please tell the owner.</div>{% endif %}
