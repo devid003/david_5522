@@ -608,8 +608,16 @@ def run(job):
                                             os.path.abspath(OUT), styles_reel_ass())
                 except Exception as e:  # noqa: BLE001
                     print("code animation failed too:", str(e)[-800:])
-        if done is None:
-            done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT, allow_cards=True)
+        if done is None and opts.get("anim") != "stick-figure":
+            update(job, status="picking", progress=36, message="Trying a simpler animation…")
+            opts["anim"] = "stick-figure"
+            try:
+                done = animskills.build(job, os.path.abspath(src), opts, segs, total, ask_gemini, ask_text, update,
+                                        os.path.abspath(OUT), styles_reel_ass())
+            except Exception as e:  # noqa: BLE001
+                print("stick-figure failed:", str(e)[-800:])
+        if done is None:   # never plain colour cards with words: fail cleanly so the member gets credits back
+            raise RuntimeError("The pictures and the animation could not be made right now. Your credits are back; try again in a few minutes.")
         save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
         return
     if opts.get("style") == "megaeditzz":

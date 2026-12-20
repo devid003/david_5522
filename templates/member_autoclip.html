@@ -275,7 +275,7 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
       <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
-      <label>Pictures<select id="picprov"><option value="website">Website (free)</option><option value="monid"{% if monid_tail %} selected{% endif %}>My Monid key{% if monid_tail %} (…{{ monid_tail }}){% endif %}</option></select></label>
+      <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option><option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option></select></label>
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
@@ -647,7 +647,7 @@ document.addEventListener('click',function(e){ var b=e.target.closest&&e.target.
   var BLOG={id:null,pinned:false,t:null};
 
   function placeLog(){ var bl=document.getElementById('blog'); if(!bl||!BLOG.id) return;
-    var card=document.querySelector('.job[data-job="'+BLOG.id+'"]'); if(card){ card.appendChild(bl); bl.hidden=false; } }
+    var card=document.querySelector('.job[data-job="'+BLOG.id+'"]'); if(card){ (card.querySelector('.jbody')||card).appendChild(bl); bl.hidden=false; } }
 
   // ---- member's own internet speed (shown next to a running job) ----
   var NET=null;
