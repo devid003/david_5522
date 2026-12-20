@@ -8066,7 +8066,11 @@ async def member_skills_api(request):
             except ValueError:
                 hist = []
             hist = [{"role": "ai" if h.get("role") == "ai" else "user", "text": str(h.get("text", ""))[:4000]} for h in hist if isinstance(h, dict)]
-            reply, brief = await run_slow(chatbox.skill_chat, row.text, hist)
+            try:
+                reply, brief = await run_slow(chatbox.skill_chat, row.text, hist)
+            except Exception as e:  # noqa: BLE001
+                log.warning("skill chat failed: %s", e)
+                return JSONResponse({"ok": False, "message": "The AI is busy right now. Wait a few seconds and send again."})
             return JSONResponse({"ok": True, "reply": reply, "brief": brief})
     return JSONResponse({"ok": True, "skills": await run(memskills.listing, user)}, headers={"Cache-Control": "no-store"})
 

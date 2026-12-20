@@ -553,14 +553,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   function skAsk(text){ if(SKBUSY||!SKSEL) return; SKBUSY=true; document.getElementById('sksend').disabled=true;
     if(text){ SKH.push({role:'user',text:text}); skMsg('me',text); }
     var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH));
-    fetch('/watch/skills/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+    (function go(tries){ fetch('/watch/skills/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
+      if(r.status>=500||r.status===429) throw new Error('busy'); return r.json(); }).then(function(d){
       SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait');
       if(!d.ok){ w.textContent=d.message||'Something went wrong.'; return; }
       w.textContent=d.reply; SKH.push({role:'ai',text:d.reply+(d.brief?'\nBRIEF: '+d.brief:'')});
       if(d.brief){ document.getElementById('topic').value=d.brief; document.getElementById('briefbox').hidden=false;
         document.getElementById('briefbox').scrollIntoView({behavior:'smooth',block:'nearest'}); }
       document.getElementById('skin').focus(); })
-    .catch(function(){ SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait'); w.textContent='Network error. Try again.'; }); }
+    .catch(function(){ if(tries<4){ w.textContent='Reconnecting… ('+(tries+1)+')'; setTimeout(function(){ go(tries+1); },4000); return; }
+      SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait'); w.textContent='The website is busy right now. Wait a minute, then send again.'; }); })(0); }
   function skStart(){ SKH=[]; document.getElementById('skmsgs').innerHTML=''; document.getElementById('briefbox').hidden=true; document.getElementById('topic').value='';
     skStep(2); skAsk(''); }
   document.getElementById('skform').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('skin'), t=i.value.trim(); if(!t) return; i.value=''; skAsk(t); };
