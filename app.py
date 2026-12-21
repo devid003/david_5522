@@ -7807,7 +7807,7 @@ async def clipper_callback(request):
     await run(_result)
     if done and (await run(gdrive.status, j.username))["linked"]:
         _bg(_save_to_drive, jid)
-    elif done and filehub.bucket_ready() and apikeys.env("FILES_S3_PUBLIC_URL"):
+    elif done and all(apikeys.env(k) for k in ("R2_BUCKET", "R2_ENDPOINT", "R2_KEY_ID", "R2_SECRET", "R2_PUBLIC_URL")):
         _bg(_save_to_r2, jid)
     try:                                                        # video log channel in the Discord server
         acct = await run(db.get_web_user, j.username)
@@ -7880,11 +7880,20 @@ def _save_to_r2(jid: str) -> None:
         return
     try:
         clips = json.loads(j.clips or "[]")
-        base = apikeys.env("FILES_S3_PUBLIC_URL").rstrip("/")
+        base = apikeys.env("R2_PUBLIC_URL").rstrip("/")
         if "://" not in base:
             base = "https://" + base
+        bucket = apikeys.env("R2_BUCKET").strip("/")
+        ep = apikeys.env("R2_ENDPOINT").rstrip("/")
+        if "://" not in ep:
+            ep = "https://" + ep
+        ep = re.sub(r"(https?://[^/]+)/.*$", r"\1", ep)          # drop a /bucket at the end
         tok = secrets.token_urlsafe(12)
-        c3 = filehub._s3()
+        import boto3
+        from botocore.config import Config
+        c3 = boto3.client("s3", endpoint_url=ep, aws_access_key_id=apikeys.env("R2_KEY_ID"),
+                          aws_secret_access_key=apikeys.env("R2_SECRET"), region_name="auto",
+                          config=Config(signature_version="s3v4", retries={"max_attempts": 3}))
         done = 0
         for c in clips:
             c["r2"] = {}
@@ -7893,7 +7902,7 @@ def _save_to_r2(jid: str) -> None:
                 if not data:
                     continue
                 key = f"videos/{jid}-{tok}/{name}"
-                c3.put_object(Bucket=filehub.S3_BUCKET, Key=key, Body=data, ContentType="video/mp4")
+                c3.put_object(Bucket=bucket, Key=key, Body=data, ContentType="video/mp4")
                 c["r2"][name] = f"{base}/{key}"
                 done += 1
         if done:
