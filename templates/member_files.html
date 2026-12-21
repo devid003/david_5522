@@ -72,7 +72,7 @@ document.querySelectorAll('.cat').forEach(b=>b.addEventListener('click',()=>{doc
         +'<div class="dl" style="display:flex;gap:6px;flex-wrap:wrap"><a class="back" href="'+u+'" target="_blank" rel="noopener">Watch</a>'
         +(dr?'<a class="back" href="'+esc(dr.link)+'" target="_blank" rel="noopener">Drive</a>':'')+'<a class="back" href="'+u+'?dl=1">Download</a></div></article>'; }).join('')
       :'<p class="lead" style="margin:0">No finished videos yet. Videos you make in Skill video, Long Form, Auto clip and the other tools show up here.</p>';
-  }).catch(function(){ document.getElementById('myvids').innerHTML='<p class="lead" style="margin:0">Couldn't load your videos. Refresh the page.</p>'; });
+  }).catch(function(){ document.getElementById('myvids').innerHTML='<p class="lead" style="margin:0">Could not load your videos. Refresh the page.</p>'; });
 })();
 </script>
 </body></html>

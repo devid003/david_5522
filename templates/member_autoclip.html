@@ -495,7 +495,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
       var _sig=JSON.stringify(d.jobs.map(function(j){ return [j.id,j.status,j.progress,j.message,(j.clips||[]).length]; }));
-      if(_sig===window.JSIG && box.children.length){ return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
+      if(_sig===window.JSIG && box.children.length){ clearTimeout(timer); if(d.jobs.some(function(x){ return x.status!=='done'&&x.status!=='failed'; })) timer=setTimeout(load,5000); return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
       box.style.minHeight=box.offsetHeight+'px'; setTimeout(function(){ box.style.minHeight=''; },400);
       var _cs={}; box.querySelectorAll('.job').forEach(function(c){ _cs[c.dataset.job]=c.scrollTop; });
       setTimeout(function(){ box.querySelectorAll('.job').forEach(function(c){ if(_cs[c.dataset.job]) c.scrollTop=_cs[c.dataset.job]; }); },0);
