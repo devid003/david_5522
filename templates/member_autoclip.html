@@ -422,14 +422,14 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
     if(!can) return;
-    {% if anim_page %}if(AIS.indexOf('deepseek')>=0){ window.AIPICK='deepseek'; return doGo(); }{% endif %}
-    if(AIS.length<2){ window.AIPICK='auto'; return doGo(); }
+    if(!AIS.length){ window.AIPICK='auto'; return doGo(); }
     var last=''; try{ last=localStorage.getItem('aipick')||''; }catch(e){}
+    {% if anim_page %}if(AIS.indexOf('deepseek')>=0) last='deepseek';{% endif %}
     var L={auto:['⚡ All at once','Fastest: they race, first good answer wins'],gemini:['✨ Gemini','Google, best for long scripts'],
            groq:['🚀 Groq','Very fast on short tasks'],deepseek:['🐋 DeepSeek','Smart and cheap, via TokenHarbor']};
     var o=document.createElement('div'); o.className='aipk';
     o.innerHTML='<div class="aibox"><div class="ait">Which AI writes your video?</div><div class="ais">Script, prompts and picking the best moments.</div>'
-      +['auto'].concat(AIS).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
+      +(AIS.length>1?['auto']:[]).concat(AIS).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
       +'<button type="button" class="aicancel">Cancel</button></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');
