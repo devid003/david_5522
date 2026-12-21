@@ -1600,10 +1600,20 @@ def _servers_health() -> list:
 
 def _gh_slots() -> int:
     """How many GitHub servers can run at once: 20 on GitHub Free, 40 on Pro (setting gh_slots)."""
-    try:
-        return max(1, min(60, int(db.get_setting("gh_slots", "20") or 20)))
-    except ValueError:
-        return 20
+    v = db.get_setting("gh_slots", "") or ""
+    if v.isdigit():                                   # set by hand
+        return max(1, min(60, int(v)))
+    if time.time() - _GHPLAN["at"] > 3600:            # otherwise follow the GitHub plan (Pro = 40)
+        _GHPLAN["at"] = time.time()
+        try:
+            plan = str((autoclipper._gh("GET", "/user").get("plan") or {}).get("name", "")).lower()
+            _GHPLAN["n"] = 60 if plan == "team" else 40 if plan == "pro" else 20
+        except Exception:  # noqa: BLE001
+            pass
+    return _GHPLAN["n"]
+
+
+_GHPLAN = {"at": 0.0, "n": 20}
 
 
 def _gh_beats() -> dict:
