@@ -809,6 +809,19 @@ Return ONLY the JavaScript code."""
     return silent, {}, "3D cartoon animation", True, None
 
 
+def blocky_video(job, opts, segs, total, ask_json, update, work, fps):
+    """Animation tab: blocky 3D story (the AI directs the shots, the blocky engine films them)."""
+    import blockyvid
+    update(job, status="picking", progress=32, message="The AI is directing the 3D scenes…")
+    story = blockyvid.plan(ask_json, segs, total, opts)
+    update(job, status="cutting", progress=40, message=f"Filming {len(story['shots'])} 3D shots in 1080p 60 fps…")
+    procs = max(1, min(4, _cpus(), int(_mem_mb() // 700)))
+    silent = blockyvid.render(story, work, fps, lambda a, n: update(
+        job, status="cutting", progress=40 + int(45 * a / max(1, n)), message=f"Filming the 3D scenes… {int(100 * a / max(1, n))}%"),
+        procs=procs)
+    return silent, {}, f"blocky 3D story · {len(story['shots'])} shots", True, None
+
+
 def _check_zach(d, total):
     js = """import {chromium} from 'playwright';import http from 'node:http';import fs from 'node:fs';import path from 'node:path';
 const R=process.cwd();const s=http.createServer((q,r)=>{const p=path.join(R,decodeURIComponent(q.url.split('?')[0]));
@@ -847,6 +860,8 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
         try:
             if s == "stick-figure":
                 silent, meta, desc, own_caps, mixed = stick_video(job, opts, segs, total, ask_text, update, work, fps)
+            elif s == "blocky":
+                silent, meta, desc, own_caps, mixed = blocky_video(job, opts, segs, total, ask_gemini, update, work, fps)
             elif s == "zach-d-films":
                 silent, meta, desc, own_caps, mixed = zach_video(job, opts, segs, total, ask_text, update, work, fps)
             else:

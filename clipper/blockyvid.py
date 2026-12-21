@@ -1,0 +1,127 @@
+"""Blocky 3D story videos (Animation tab): the AI turns the voice-over into a shot list (sets, characters,
+faces, actions, camera, mood, caption) and the blocky engine (blocky/blocky.js, three.js in headless Chrome)
+films it frame by frame at 1080p 60 fps. Several Chrome pages film parts at the same time."""
+import json
+import os
+import subprocess
+import threading
+import time
+
+HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blocky")
+SETS = ["living_room", "bedroom", "kitchen", "house_outside", "street_night", "graveyard_night", "classroom", "park", "hospital"]
+MOODS = ["warm", "happy", "sad", "fear", "night", "mystery"]
+CAMS = ["close", "extreme_close", "medium", "low", "high", "top", "wide", "over"]
+ACTS = ["idle", "walk", "run", "talk", "wave", "point", "hug", "scared", "cry", "sit", "lie", "fall", "jump",
+        "look_around", "angry", "dance"]
+FACES = ["neutral", "happy", "smile", "sad", "scared", "angry", "evil", "dead", "dizzy", "sleep", "shock"]
+HAIR = ["short", "spiky", "long", "bald", "cap"]
+
+PROMPT = """You direct a short vertical 3D story video made of blocky characters (Roblox-story style, original
+characters only - never real brands, logos or real people). Below is the voice-over with timings. Cut it into shots of
+1.2-3 seconds that follow the words exactly (a new shot on every new idea, like viral story shorts), covering 0 to {total:.1f} s
+with no gaps.
+
+{rules}
+Return ONLY JSON:
+{{"cast": {{"<id>": {{"skin": "#hex", "shirt": "#hex", "pants": "#hex", "hair": one of {hair}, "hairColor": "#hex",
+             "beard": true|false, "kid": true|false}}}},
+ "shots": [{{"start": s, "end": s, "set": one of {sets}, "mood": one of {moods},
+   "cam": {{"type": one of {cams}, "target": "<cast id>"}},
+   "chars": [{{"id": "<cast id>", "pos": [x, z], "from": [x, z], "to": [x, z], "action": one of {acts},
+              "face": one of {faces}, "on_bed": true|false}}],
+   "caption": {{"text": "2-4 words being said now, lowercase", "key": "the 1-2 strongest words, shown big", "color": "#39ff6a|#ff2b2b|#ffd23a|#b56bff|#ffffff"}}}}]}}
+Rules: 1-3 characters per shot, positions x -4..4, z -1..3 (use from/to only with walk or run). Mostly close and medium
+shots, a low or extreme_close for drama, top for someone lying down. Faces and mood must match the feeling (fear = red,
+night scenes for funerals and secrets). Keep the same look for each character in every shot. Keyword colours: green good,
+red danger, yellow surprise, purple love or mystery.
+
+VOICE-OVER:
+{lines}"""
+
+
+def plan(ask_json, segs, total, opts):
+    lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in segs)[:40000]
+    rules = ("MEMBER'S NOTES (follow them): " + str(opts.get("brief") or opts.get("topic") or "")[:3000]) if (opts.get("brief") or opts.get("topic")) else ""
+    d = ask_json(PROMPT.format(total=total, rules=rules, hair=HAIR, sets=SETS, moods=MOODS, cams=CAMS, acts=ACTS,
+                               faces=FACES, lines=lines))
+    cast = {str(k)[:20]: v for k, v in (d.get("cast") or {}).items() if isinstance(v, dict)} or {"a": {}}
+    shots, t = [], 0.0
+    for sh in sorted(d.get("shots") or [], key=lambda x: float(x.get("start", 0) or 0)):
+        try:
+            a, b = float(sh.get("start", t)), float(sh.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        b = min(total, max(b, a + 0.6))
+        if b <= t + 0.2:
+            continue
+        chars = []
+        for c in (sh.get("chars") or [])[:3]:
+            if str(c.get("id")) not in cast:
+                continue
+            chars.append({"id": str(c["id"]), "pos": c.get("pos") or [0, 0.5], "from": c.get("from"), "to": c.get("to"),
+                          "action": c.get("action") if c.get("action") in ACTS else "idle",
+                          "face": c.get("face") if c.get("face") in FACES else "neutral", "on_bed": bool(c.get("on_bed"))})
+            if not chars[-1]["from"]:
+                chars[-1].pop("from")
+                chars[-1].pop("to")
+        if not chars:
+            chars = [{"id": next(iter(cast)), "pos": [0, 0.5], "action": "talk", "face": "neutral"}]
+        cam = sh.get("cam") or {}
+        shots.append({"dur": round(b - t, 3), "set": sh.get("set") if sh.get("set") in SETS else "living_room",
+                      "mood": sh.get("mood") if sh.get("mood") in MOODS else "warm",
+                      "cam": {"type": cam.get("type") if cam.get("type") in CAMS else "medium",
+                              "target": cam.get("target") if cam.get("target") in [c["id"] for c in chars] else chars[0]["id"]},
+                      "chars": chars, "caption": sh.get("caption") or {}})
+        t = b
+    if not shots:
+        raise RuntimeError("the AI gave no shots")
+    if t < total - 0.05:
+        shots[-1]["dur"] = round(shots[-1]["dur"] + total - t, 3)
+    for v in cast.values():
+        v["hair"] = v.get("hair") if v.get("hair") in HAIR else "short"
+    return {"cast": cast, "shots": shots}
+
+
+def render(story, work, fps, update_msg, procs=1):
+    """Film the story with several Chrome windows at once (each one a part), then join the parts."""
+    total = sum(s["dur"] for s in story["shots"])
+    n = int(round(total * fps))
+    procs = max(1, min(procs, 6, n // 60 or 1))
+    sf = os.path.join(work, "blocky_story.json")
+    with open(sf, "w") as f:
+        json.dump(story, f)
+    cuts = [round(n * i / procs) for i in range(procs + 1)]
+    parts = [os.path.join(work, f"blk_{i:02d}.mp4") for i in range(procs)]
+    ps = [subprocess.Popen(["node", "film.mjs", sf, str(cuts[i]), str(cuts[i + 1]), str(fps), parts[i]], cwd=HERE,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(procs)]
+    prog = [0] * procs
+    last = 0.0
+
+    def reader(i):
+        for line in ps[i].stdout:
+            if line.startswith("frame"):
+                try:
+                    prog[i] = int(line.split()[1]) - cuts[i]
+                except ValueError:
+                    pass
+            else:
+                print("blocky:", line.strip()[:300])
+    ths = [threading.Thread(target=reader, args=(i,), daemon=True) for i in range(procs)]
+    for t in ths:
+        t.start()
+    while any(p.poll() is None for p in ps):
+        time.sleep(2)
+        if time.time() - last > 8:
+            last = time.time()
+            update_msg(sum(prog), n)
+    for t in ths:
+        t.join(timeout=5)
+    bad = [i for i, p in enumerate(ps) if p.returncode != 0 or not os.path.exists(parts[i])]
+    if bad:
+        raise RuntimeError(f"blocky film part(s) {bad} failed")
+    lst = os.path.join(work, "blk_list.txt")
+    with open(lst, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in parts)
+    silent = os.path.join(work, "blocky_silent.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent], check=True)
+    return silent

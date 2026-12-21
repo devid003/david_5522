@@ -8208,7 +8208,7 @@ async def member_autoclip_start(request):
         anim = str(form.get("anim", "ai"))
         opts["anim"] = anim if anim in ("skill", "ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
-                                        "sims", "ps2", "vox", "anthropic") else "ai"
+                                        "sims", "ps2", "vox", "anthropic", "blocky") else "ai"
         opts["pic_provider"] = "monid" if form.get("pic_provider") == "monid" and await run(_monid_get, user) else "website"
         opts["voice"] = "kokoro" if form.get("voice") == "kokoro" else "upload"
         if opts["voice"] == "kokoro":

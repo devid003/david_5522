@@ -237,6 +237,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         <option value="vox">📰 Vox - paper map explainer</option>
         <option value="low-poly">🐕 Low-poly PS1 style</option>
         <option value="minecraft">⛏️ Minecraft blocks</option>
+        <option value="blocky">🧱 Blocky 3D story (Roblox-story style, new)</option>
         <option value="roblox">🟥 Roblox</option>
         <option value="sims">💎 The Sims</option>
         <option value="ps2">🚓 PS2 game</option>
@@ -292,7 +293,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     <div class="opts">
       <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
       <label>Length<span id="autolen" style="display:block;background:#121826;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:8px 10px;margin-top:4px;white-space:nowrap" title="The video is as long as your voice-over (max 1:30)">Auto · follows the voice</span></label>
-      <label>FPS<select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+      <label hidden>FPS<select id="fps"><option value="60">60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
       <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option><option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
@@ -399,7 +400,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   window.JOPEN=window.JOPEN||{}; var op=body.hidden; body.hidden=!op; JOPEN[card.dataset.job]=op;
   var tg=card.querySelector('.jtog'); if(tg) tg.textContent=op?'▴':'▾'; });
 
-{% if anim_page %}document.addEventListener('DOMContentLoaded',function(){ var a=document.getElementById('anim'); if(a){ a.value='roblox'; a.dispatchEvent(new Event('change')); } });{% endif %}
+{% if anim_page %}document.addEventListener('DOMContentLoaded',function(){ var a=document.getElementById('anim'); if(a){ a.value='blocky'; a.dispatchEvent(new Event('change')); } });{% endif %}
 
 
 
