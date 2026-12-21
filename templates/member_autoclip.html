@@ -176,13 +176,12 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   </div>
   <script>(function(){var e=document.getElementById('crt');if(!e)return;var l=+e.dataset.s;function f(){var h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;e.textContent=h+'h '+String(m).padStart(2,'0')+'m '+String(x).padStart(2,'0')+'s';}
   f();setInterval(function(){l--;if(l<=0){location.reload();return;}f();},1000);})();
-document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.closest('.jtog, .job .jh b'); if(!t) return;
-  var card=t.closest('.job'), body=card&&card.querySelector('.jbody'); if(!body) return;
-  window.JOPEN=window.JOPEN||{}; var op=body.hidden; body.hidden=!op; JOPEN[card.dataset.job]=op;
-  var tg=card.querySelector('.jtog'); if(tg) tg.textContent=op?'▴':'▾'; });
 </script>
   {% endif %}
-  {% if mode == 'skill' %}
+  {% if anim_page %}<div class="eyebrow">Animation creation</div>
+  <h1>Your story as a 3D cartoon</h1>
+  <p class="lead" style="max-width:760px;opacity:.8">Roblox-style blocky characters, scenes and camera moves, made from your voice-over. DeepSeek writes the animation code. 1080p, 60 fps.</p>
+  {% elif mode == 'skill' %}
   {% elif mode == 'edit' %}
   {% else %}<div class="eyebrow">Auto clip</div>
   <h1>Long video in, viral clips out</h1>{% endif %}
@@ -395,6 +394,14 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 .clip .ci{padding:8px 10px;font-size:13px}.clip .sc{color:#3ccf7a;font-weight:800}.clip a{display:inline-block;margin-top:6px;font-weight:700;color:#aab3ff}
 </style>
 <script>
+document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.closest('.jtog, .job .jh b'); if(!t) return;
+  var card=t.closest('.job'), body=card&&card.querySelector('.jbody'); if(!body) return;
+  window.JOPEN=window.JOPEN||{}; var op=body.hidden; body.hidden=!op; JOPEN[card.dataset.job]=op;
+  var tg=card.querySelector('.jtog'); if(tg) tg.textContent=op?'▴':'▾'; });
+
+{% if anim_page %}document.addEventListener('DOMContentLoaded',function(){ var a=document.getElementById('anim'); if(a){ a.value='roblox'; a.dispatchEvent(new Event('change')); } });{% endif %}
+
+
 
 (function(){
   var mode='file', file=null, f=document.getElementById('vid'), go=document.getElementById('go'), drop=document.getElementById('drop');
@@ -415,6 +422,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
     if(!can) return;
+    {% if anim_page %}if(AIS.indexOf('deepseek')>=0){ window.AIPICK='deepseek'; return doGo(); }{% endif %}
     if(AIS.length<2){ window.AIPICK='auto'; return doGo(); }
     var last=''; try{ last=localStorage.getItem('aipick')||''; }catch(e){}
     var L={auto:['⚡ All at once','Fastest: they race, first good answer wins'],gemini:['✨ Gemini','Google, best for long scripts'],
@@ -704,10 +712,11 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       document.getElementById('skskip').parentNode.hidden=true; document.getElementById('briefbox').hidden=false; document.getElementById('sk3').hidden=false; }
     else { document.querySelector('#sk2 .skchat').hidden=false; document.getElementById('skskip').parentNode.hidden=false;
       if(!window.SKSEL){ document.getElementById('sk2').hidden=true; document.getElementById('sk3').hidden=true; } }
-    try{ localStorage.setItem('sv_vmode_{{ username }}',VMODE+'|'+SKMODE); }catch(e){} }
+    {% if not anim_page %}try{ localStorage.setItem('sv_vmode_{{ username }}',VMODE+'|'+SKMODE); }catch(e){}{% endif %} }
   document.querySelectorAll('#vmode button').forEach(function(b){ b.onclick=function(){ VMODE=b.dataset.v; vApply(); }; });
   document.querySelectorAll('#skmode button').forEach(function(b){ b.onclick=function(){ SKMODE=b.dataset.k; vApply(); }; });
   try{ var vm=(localStorage.getItem('sv_vmode_{{ username }}')||'').split('|'); if(vm[0]) VMODE=vm[0]; if(vm[1]) SKMODE=vm[1]; }catch(e){}
+  {% if anim_page %}VMODE='integrated'; SKMODE='without';   // Animation page: the website's 3D look, just a topic{% endif %}
   setTimeout(vApply,0);
   window.svAnim=function(){ return VMODE==='dedicated'?'skill':document.getElementById('anim').value; };
   window.svNoSkill=function(){ return VMODE==='integrated'&&SKMODE==='without'; };

@@ -2745,7 +2745,7 @@ def _is_member_path(p: str) -> bool:
 
 
 _MNAV = [("/watch", "📚 Lessons"), ("/watch/chat", "💬 AI Chat"), ("/watch/prompts", "🧠 Prompts"),
-         ("/watch/skill-video", "🎬 Skill video"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
@@ -8129,10 +8129,11 @@ async def member_autoclip_page(request):
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     need_key = not owner and not await run(toolkeys.has_access, "ac", user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
-        "mode": "skill" if request.url.path.startswith("/watch/skill-video") else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
+        "anim_page": request.url.path.startswith("/watch/animation"),
+        "mode": "skill" if request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
-        "cr": None if not request.url.path.startswith("/watch/skill-video") else await run(credits.status, user),
+        "cr": None if not request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else await run(credits.status, user),
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
         "ai_have": [k for k, v in (("gemini", await run(apikeys.get, "gemini")), ("groq", await run(apikeys.env, "GROQ_API_KEY")),
@@ -9222,6 +9223,7 @@ app = Starlette(
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),
         Route("/watch/autoedit-pro", member_autoclip_page),
         Route("/watch/skill-video", member_autoclip_page),
+        Route("/watch/animation", member_autoclip_page),
         Route("/watch/autoclip/start", member_autoclip_start, methods=["POST"]),
         Route("/watch/autoclip/jobs", member_autoclip_jobs),
         Route("/watch/autoclip/job/{jid}/{what}", member_autoclip_job_action, methods=["POST"]),

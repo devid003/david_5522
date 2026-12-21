@@ -98,6 +98,8 @@ body.mnav-open #mnav a.mt:nth-of-type(15){transition-delay:0.45s}
 body.mnav-open #mnavbtn{left:220px}
 #mnavshade{position:fixed;inset:0;z-index:94;background:#0008;opacity:0;pointer-events:none;transition:opacity .3s}
 body.mnav-open #mnavshade{opacity:1;pointer-events:auto}
+/* one menu button only: the side menu replaces the page's own ☰ */
+body.has-mnav .views-toggle{display:none!important}
 /* one Log out only (the one in the side menu) */
 body.has-mnav a[href="/members/logout"]:not(.mout){display:none!important}
 /* the page's own header is no longer at the very top: let it scroll normally */
