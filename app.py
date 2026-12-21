@@ -7523,7 +7523,7 @@ async def clipper_sfx_file(request):
     return _FR(p, media_type=sfx.media_type(s.filename)) if p.is_file() else Response("missing", status_code=404)
 
 
-_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(tgz|mp4)$")
+_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(tgz|mp4|json)$")
 
 
 async def clipper_part(request):
@@ -7559,14 +7559,15 @@ async def clipper_helpers(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     data = await request.json()
     jid = str(data.get("job", ""))[:32]
-    n = max(1, min(4, int(data.get("n", 0) or 0)))
+    n = max(1, min(8, int(data.get("n", 0) or 0)))
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed"):
         return JSONResponse({"ok": False, "started": 0})
     # GitHub runs 20 servers at once for free. Many members at once: fewer (or no) helpers per video,
     # so every member's video gets its own server first.
     busy = await run(autoclipper.active_count)
-    n = min(n, 3 if busy <= 3 else 2 if busy <= 6 else 1 if busy <= 10 else 0)
+    # one member alone: pour the servers into their video; more members: share them
+    n = min(n, 7 if busy <= 1 else 4 if busy <= 3 else 2 if busy <= 6 else 1 if busy <= 10 else 0)
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
     started = 0

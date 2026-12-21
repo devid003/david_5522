@@ -83,7 +83,13 @@ def _logline(f) -> str:
     return line + "\n"
 
 
+QUIET = {"on": False}     # helper servers never touch the job's progress
+
+
 def update(job, **f):
+    if QUIET["on"]:
+        print("helper:", f.get("message", ""))
+        return
     f["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     line = _logline(f)
     cols = ", ".join(f"{k} = %s" for k in f)
@@ -584,6 +590,31 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     return name, raw
 
 
+def edit_clip(job, src, c, i, segs, opts, sw, sh_):
+    """One clip: plain cut, or the chosen style in 1-5 versions."""
+    style = opts.get("style", "normal")
+    versions = max(1, min(5, int(opts.get("versions") or 1)))
+    c = dict(c)
+    if style == "normal":
+        c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
+    else:
+        import styles
+        c["versions"] = []
+        for v in range(1, versions + 1):
+            name = f"clip_{i:02d}_v{v}.mp4"
+            try:
+                styles.render(src, c, segs, opts, sw, sh_, os.path.join(OUT, name), v, seed=hash((job, i, v)) & 0xFFFFFFF)
+                c["versions"].append(name)
+            except Exception as e:  # noqa: BLE001
+                print(f"version {v} of clip {i} failed:", str(e)[-400:])
+        if not c["versions"]:
+            c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)   # styled edit failed: plain clip instead
+        else:
+            c["file"], c["raw"] = c["versions"][0], ""
+    c["dur"] = round(c["end"] - c["start"], 1)
+    return c
+
+
 def styles_reel_ass():
     import styles
     return styles.reel_ass
@@ -736,31 +767,53 @@ def run(job):
     nd = [0]
 
     def edit(i, c):
-        if style == "normal":
-            c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
-        else:
-            c["versions"] = []
-            for v in range(1, versions + 1):
-                name = f"clip_{i:02d}_v{v}.mp4"
-                try:
-                    styles.render(src, c, segs, opts, sw, sh_, os.path.join(OUT, name), v, seed=hash((job, i, v)) & 0xFFFFFFF)
-                    c["versions"].append(name)
-                except Exception as e:  # noqa: BLE001
-                    print(f"version {v} of clip {i} failed:", str(e)[-400:])
-            if not c["versions"]:
-                c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)   # styled edit failed: plain clip instead
-            else:
-                c["file"], c["raw"] = c["versions"][0], ""
-        c["dur"] = round(c["end"] - c["start"], 1)
+        c = edit_clip(job, src, c, i, segs, opts, sw, sh_)
         nd[0] += 1
         update(job, status="cutting", progress=60 + int(35 * nd[0] / len(clips)),
                message=f"Edited {nd[0]} of {len(clips)} clips" + (f" ({versions} versions each)" if style != "normal" else "") + "…")
-        return c
-    update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips at the same time…")
+        return i, c
+    items = list(enumerate(clips, 1))
+    parts = 1
+    if os.environ.get("GITHUB_RUN_ID") and len(clips) >= 4:     # few members busy: more GitHub servers on this video
+        try:
+            part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_}).encode())
+            got = site("/bridge/clipper/helpers", {"job": job, "n": min(7, len(clips) // 2)})
+            parts = 1 + int(got.get("started") or 0)
+        except Exception as e:  # noqa: BLE001
+            print("clip split off:", str(e)[:200])
+    update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips" +
+           (f" on {parts} servers at once…" if parts > 1 else " at the same time…"))
     from concurrent.futures import ThreadPoolExecutor
     par = max(1, min(3, (os.cpu_count() or 1) // 2 + (1 if os.environ.get("GITHUB_RUN_ID") else 0)))
     with ThreadPoolExecutor(par) as ex:
-        done = list(ex.map(lambda ic: edit(*ic), enumerate(clips, 1)))
+        res = dict(ex.map(lambda ic: edit(*ic), [x for x in items if (x[0] - 1) % parts == 0]))
+    t0 = time.time()
+    want = [x for x in items if x[0] not in res]
+    while want and time.time() - t0 < 600:          # the helpers' clips
+        for i, c in list(want):
+            got = part_get(job, f"res_{i:02d}.json")
+            if got is None:
+                continue
+            c2 = json.loads(got)
+            try:
+                for fn in _clip_files(c2):
+                    data = part_get(job, fn)
+                    if data is None:
+                        raise RuntimeError("missing " + fn)
+                    open(os.path.join(OUT, fn), "wb").write(data)
+                res[i] = c2
+                nd[0] += 1
+                want.remove((i, c))
+                update(job, status="cutting", progress=60 + int(35 * nd[0] / len(clips)),
+                       message=f"Edited {nd[0]} of {len(clips)} clips on {parts} servers…")
+            except Exception as e:  # noqa: BLE001
+                print("helper clip fetch:", e)
+        if want:
+            time.sleep(6)
+    if want:                                          # anything the helpers didn't send: do it here
+        with ThreadPoolExecutor(par) as ex:
+            res.update(dict(ex.map(lambda ic: edit(*ic), want)))
+    done = [res[i] for i, _ in items]
     save_result(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
            source_seconds=int(total), language=lang)
 
@@ -818,6 +871,57 @@ def tail_lines(n=12):
     return out[-n:]
 
 
+def part_put(job, name, data: bytes):
+    req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", data=data, method="POST",
+                                 headers={"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker"})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        r.read()
+
+
+def part_get(job, name):
+    """A file another server left for this job, or None if it isn't there (yet)."""
+    req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", headers={"User-Agent": "autoclip-worker"})
+    req.add_unredirected_header("Authorization", "Bearer " + SECRET)
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+def _clip_files(c):
+    return [x for x in [c.get("file"), c.get("raw")] + list(c.get("versions") or []) if x]
+
+
+def help_clips(job, part, plan):
+    """A helper GitHub server for Auto clip / Long Form / Auto edit: edit its share of the clips, send them back."""
+    k, of = (int(x) for x in part.split("/"))
+    QUIET["on"] = True
+    kind, url, opts = load(job)
+    os.makedirs(OUT, exist_ok=True)
+    src = download(job, kind, url)
+    clips, segs, sw, sh_ = plan["clips"], plan["segs"], plan["sw"], plan["sh"]
+    style = opts.get("style", "normal")
+    if style != "normal":
+        import styles
+        styles.library(site, fetch)
+    res = {}
+    for i, c in enumerate(clips, 1):
+        if (i - 1) % of != k:
+            continue
+        try:
+            c = edit_clip(job, src, c, i, segs, opts, sw, sh_)
+            for fn in _clip_files(c):
+                part_put(job, fn, open(os.path.join(OUT, fn), "rb").read())
+            res[str(i)] = c
+            part_put(job, f"res_{i:02d}.json", json.dumps(c).encode())
+        except Exception as e:  # noqa: BLE001
+            print(f"helper clip {i} failed:", str(e)[-300:])
+    print(f"helper {part}: {len(res)} clips sent")
+
+
 def _beat_loop(part=""):
     """Tell the website how this GitHub server is doing (RAM, CPU, disk) every 20 s, for the Overview."""
     import shutil as _shu
@@ -859,10 +963,19 @@ def main():
             pass
         sys.stdout, sys.stderr = _Tee(sys.stdout), _Tee(sys.stderr)
     JOB["id"] = job
-    if action == "part":                   # a helper GitHub server for split rendering
+    if action == "part":                   # a helper GitHub server: clips or animation shots of the same video
         import animskills
         animskills.SPLIT.update(site=SITE, secret=SECRET)
-        animskills.help_part(job, sys.argv[3])
+        for _ in range(90):
+            plan = part_get(job, "plan.json")
+            if plan:
+                help_clips(job, sys.argv[3], json.loads(plan))
+                return
+            if part_get(job, "bundle.tgz") is not None:
+                animskills.help_part(job, sys.argv[3])
+                return
+            time.sleep(10)
+        print("nothing to help with")
         return
     if os.environ.get("GITHUB_RUN_ID"):    # the main GitHub server may split a long animation over helper servers
         import animskills
