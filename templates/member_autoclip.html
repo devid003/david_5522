@@ -504,7 +504,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       body:JSON.stringify({text:txt,provider:VOICE==='eleven'?'elevenlabs':'edge',voice:VOICE==='eleven'?document.getElementById('evoice').value:document.getElementById('vsite').value,rate:'0%'})})
     .then(function(r){ var ct=r.headers.get('content-type')||''; if(!r.ok||ct.indexOf('audio')<0) return r.json().catch(function(){return {};}).then(function(d){ throw new Error(d.message||'The voice could not be made. Try again.'); });
       return r.blob(); })
-    .then(function(b){ file=new File([b],'voice.mp3',{type:b.type||'audio/mpeg'}); go.disabled=false; go.onclick(); file=null; })
+    .then(function(b){ file=new File([b],'voice.mp3',{type:b.type||'audio/mpeg'}); go.disabled=false; doGo(); file=null; })
     .catch(function(e){ go.disabled=false; st.textContent=''; err.textContent=e.message; }); }
   {% endif %}
   function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
