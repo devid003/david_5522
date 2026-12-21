@@ -161,7 +161,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/strict", "/videos/resource/add", "/videos/resource/edit",
                      "/videos/resource/toggle", "/videos/resource/delete",
                      "/videos/member-device-reset", "/videos/member-device-reset-all", "/videos/member-set-password",
-                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/member-accounts/credits", "/videos/imagine",
+                     "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/vyro-test", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/member-accounts/credits", "/videos/imagine",
                      "/videos/chat"
         }
         is_admin = request.session.get("auth") is True
@@ -1597,6 +1597,32 @@ async def _vyro_loop():
         await asyncio.sleep(1200)
 
 
+async def vyro_test(request):
+    """Owner check: can the server read Vyro, and does the alert reach the owner's own account (pop-up + DM)?"""
+    if not authed(request):
+        return redirect("/login")
+    try:
+        camps = await run(_vyro_campaigns)
+    except Exception as e:  # noqa: BLE001
+        return HTMLResponse(f"<p style='font:16px sans-serif;padding:30px'>❌ Could not read vyro.com from this server: {html_escape(str(e)[:200])}</p>")
+    owner = await run(_owner_member)
+    sent = ""
+    if camps and owner:
+        cid, title, link = camps[0]
+        await run(notice_add, owner, "🎬 New Vyro campaign (test)", title, "", "vyrotest", link)
+        acct = await run(db.get_web_user, owner)
+        uid = int(getattr(acct, "discord_user_id", 0) or 0) or int(sorted(OWNER_IDS)[0] if OWNER_IDS else 0)
+        if uid:
+            ok, msg = await run(bridge.dm, uid, "🎬 New Vyro campaign (test)", f"• {title}\n{link}")
+            sent = "DM sent ✅" if ok else f"DM failed: {html_escape(str(msg)[:120])}"
+    seen = len(json.loads(await run(db.get_setting, "vyro_seen", "") or "[]") or [])
+    rows = "".join(f"<li>{html_escape(t)}</li>" for _, t, _ in camps[:15])
+    where = "this server (Render: the VPS does the checking)" if os.getenv("RENDER") else "the VPS"
+    return HTMLResponse(f"<div style='font:15px/1.6 sans-serif;padding:30px;max-width:760px'><h2>Vyro check from {where}</h2>"
+                        f"<p>✅ Read {len(camps)} campaigns. Remembered so far: {seen}. Test pop-up put on your member account"
+                        f"{' · ' + sent if sent else ''}. Open the member site to see it.</p><ol>{rows}</ol></div>")
+
+
 async def _vyro_announce(new: list) -> None:
     users = [u for u in await run(db.list_web_users, 1000) if u.active]
     for cid, title, link in new[:5]:
@@ -2724,7 +2750,7 @@ _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
 def _mnav_html(path: str) -> str:
     best = max((p for p, _ in _MNAV if path == p or path.startswith(p + "/")), key=len, default="")
     tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}</a>' for p, t in _MNAV)
-    return (f'<button id="mnavbtn" type="button" aria-label="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
+    return (f'<button id="mnavbtn" type="button" aria-label="Menu" title="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
             f'<div id="mnavshade" onclick="document.body.classList.remove(\'mnav-open\')"></div>'
             f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch" title="Devinity">D</a>{tabs}'
             f'<span class="msp"></span><a class="mout" href="/members/logout">Log out</a></nav>')
@@ -9304,6 +9330,7 @@ app = Starlette(
         Route("/videos/one-device", one_device_toggle, methods=["POST"]),
         Route("/videos/member-delete", member_delete, methods=["POST"]),
         Route("/owner-devices/forget", owner_devices_forget, methods=["POST"]),
+        Route("/vyro-test", vyro_test),
         Route("/owner/site", owner_site),
         Route("/watch/owner-enter", owner_enter),
     ],

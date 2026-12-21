@@ -15,7 +15,7 @@
 {% endif %}
 
 <section class="panel" id="status" style="padding:16px;margin-bottom:14px;scroll-margin-top:20px">
-  <h2 style="margin:0 0 10px;font-size:16px">Status</h2>
+  <h2 style="margin:0 0 10px;font-size:16px;display:flex;align-items:center;gap:10px">Status <a href="/vyro-test" target="_blank" style="margin-left:auto;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid #ff2d9566;color:#ff7ab8;text-decoration:none">🎬 Test Vyro alert</a></h2>
   <div id="stgrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
   {% for name, st, why in health %}
     {% set full = name.startswith('DB · ') and 'Full' in why %}{% set col = {'ok':'#3ccf7a','fine':'#4aa8f5','warn':'#f5b54a','down':'#ef4b5f'}[st] %}

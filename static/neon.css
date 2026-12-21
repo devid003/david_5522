@@ -61,28 +61,45 @@ table tr{border-color:#ffffff10!important}
 .nav a.on{box-shadow:0 0 16px #ff2d9544!important}
 .brand{font-weight:900!important;letter-spacing:.04em}
 
-/* member side menu (added on member pages) */
-#mnav{position:fixed;left:0;top:0;bottom:0;width:210px;z-index:90;display:flex;flex-direction:column;gap:3px;padding:14px 10px;overflow-y:auto;
-  background:#0a0a0ff2;backdrop-filter:blur(14px);border-right:1px solid var(--nx-line);scrollbar-width:thin}
+/* member side menu (added on member pages): hidden until the tab is pressed, slides in */
+#mnav{position:fixed;left:0;top:0;bottom:0;width:220px;z-index:95;display:flex;flex-direction:column;gap:3px;padding:14px 10px;overflow-y:auto;
+  background:#0a0a0ff7;backdrop-filter:blur(14px);border-right:1px solid var(--nx-line);scrollbar-width:thin;
+  transform:translateX(-105%);transition:transform .32s cubic-bezier(.2,.9,.3,1.05),box-shadow .3s}
+body.mnav-open #mnav{transform:none;box-shadow:12px 0 40px #000a}
+#mnav a.mt{opacity:0;transform:translateX(-12px);transition:opacity .25s,transform .25s}
+body.mnav-open #mnav a.mt{opacity:1;transform:none}
+body.mnav-open #mnav a.mt:nth-of-type(1){transition-delay:0.03s}
+body.mnav-open #mnav a.mt:nth-of-type(2){transition-delay:0.06s}
+body.mnav-open #mnav a.mt:nth-of-type(3){transition-delay:0.09s}
+body.mnav-open #mnav a.mt:nth-of-type(4){transition-delay:0.12s}
+body.mnav-open #mnav a.mt:nth-of-type(5){transition-delay:0.15s}
+body.mnav-open #mnav a.mt:nth-of-type(6){transition-delay:0.18s}
+body.mnav-open #mnav a.mt:nth-of-type(7){transition-delay:0.21s}
+body.mnav-open #mnav a.mt:nth-of-type(8){transition-delay:0.24s}
+body.mnav-open #mnav a.mt:nth-of-type(9){transition-delay:0.27s}
+body.mnav-open #mnav a.mt:nth-of-type(10){transition-delay:0.30s}
+body.mnav-open #mnav a.mt:nth-of-type(11){transition-delay:0.33s}
+body.mnav-open #mnav a.mt:nth-of-type(12){transition-delay:0.36s}
+body.mnav-open #mnav a.mt:nth-of-type(13){transition-delay:0.39s}
+body.mnav-open #mnav a.mt:nth-of-type(14){transition-delay:0.42s}
+body.mnav-open #mnav a.mt:nth-of-type(15){transition-delay:0.45s}
 #mnav .mlogo{width:34px;height:34px;border-radius:10px;background:var(--nx-grad);display:grid;place-items:center;color:#fff;font:900 15px Inter,sans-serif;flex:none;
   box-shadow:0 0 14px #ff2d9566;margin:0 0 10px 6px;text-decoration:none}
-#mnav a.mt{flex:none;padding:8px 12px;border-radius:10px;color:var(--nx-mut);font:600 13.5px Inter,sans-serif;text-decoration:none;border:1px solid transparent;white-space:nowrap}
+#mnav a.mt{flex:none;padding:8px 12px;border-radius:10px;color:#c9cde0;font:600 13.5px Inter,sans-serif;text-decoration:none;border:1px solid transparent;white-space:nowrap}
 #mnav a.mt:hover{color:#fff;border-color:var(--nx-line2)}
 #mnav a.mt.on{color:#fff;background:var(--nx-grad);box-shadow:0 0 16px #ff2d9555}
 #mnav .msp{flex:1;min-height:12px}
-#mnav a.mout{flex:none;color:var(--nx-mut);font:600 13px Inter,sans-serif;text-decoration:none;padding:8px 12px;border-radius:10px;border:1px solid var(--nx-line);text-align:center}
+#mnav a.mout{flex:none;color:#c9cde0;font:600 13px Inter,sans-serif;text-decoration:none;padding:8px 12px;border-radius:10px;border:1px solid var(--nx-line);text-align:center}
 #mnav a.mout:hover{color:#fff;border-color:var(--nx-pink)}
-body.has-mnav{padding-left:210px}
-#mnavbtn,#mnavshade{display:none}
-@media (max-width:900px){
-  body.has-mnav{padding-left:0}
-  #mnav{transform:translateX(-105%);transition:transform .2s;width:230px}
-  body.mnav-open #mnav{transform:none}
-  #mnavbtn{display:grid;place-items:center;position:fixed;left:10px;top:10px;z-index:91;width:38px;height:38px;border-radius:10px;
-    background:#0a0a0fe6;border:1px solid var(--nx-line);color:#fff;font-size:18px;cursor:pointer}
-  body.mnav-open #mnavshade{display:block;position:fixed;inset:0;z-index:89;background:#0008}
-  body.has-mnav header.top,body.has-mnav header.bar{padding-left:58px!important}
-}
+#mnavbtn{position:fixed;left:0;top:50%;z-index:96;width:26px;height:64px;margin-top:-32px;border:1px solid var(--nx-line);border-left:0;
+  border-radius:0 12px 12px 0;background:linear-gradient(180deg,#ff2d95,#7c5cff);color:#fff;font-size:15px;cursor:pointer;display:grid;place-items:center;
+  box-shadow:0 0 18px #ff2d9566;transition:left .32s cubic-bezier(.2,.9,.3,1.05)}
+#mnavbtn:hover{width:30px}
+body.mnav-open #mnavbtn{left:220px}
+#mnavshade{position:fixed;inset:0;z-index:94;background:#0008;opacity:0;pointer-events:none;transition:opacity .3s}
+body.mnav-open #mnavshade{opacity:1;pointer-events:auto}
+/* one Log out only (the one in the side menu) */
+body.has-mnav a[href="/members/logout"]:not(.mout){display:none!important}
 /* the page's own header is no longer at the very top: let it scroll normally */
 body.has-mnav header.top,body.has-mnav header.bar{position:relative!important;top:auto!important}
 /* the main button of the login / reset / sign-up forms */
