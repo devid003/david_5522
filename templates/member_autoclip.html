@@ -334,7 +334,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
       <div class="blogbody" id="blogbody"></div>
     </div></div>
-    <section id="jobsec" hidden><h2 class="sec">In progress</h2><div id="jobspane">
+    <section id="jobsec" hidden><h2 class="sec">Your videos</h2><div id="jobspane">
       <div class="jobnav" id="jobnav" hidden><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
       <div id="jobs"><div class="s">Loading…</div></div>
       </div><div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
@@ -489,8 +489,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
       var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
-      d.jobs=ALLJ.filter(function(j){ return j.status!=='done'; });
-      document.getElementById('jobsec').hidden=!d.jobs.length; document.getElementById('jobnav').hidden=d.jobs.length<2;   // finished videos live in 💾 Saved clips
+      d.jobs=ALLJ.slice(0,30);
+      document.getElementById('jobsec').hidden=!d.jobs.length; document.getElementById('jobnav').hidden=d.jobs.length<2;
       if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML=''; document.getElementById('jobsec').hidden=true; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
@@ -501,12 +501,12 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       setTimeout(function(){ box.querySelectorAll('.job').forEach(function(c){ if(_cs[c.dataset.job]) c.scrollTop=_cs[c.dataset.job]; }); },0);
       var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
       var _sl=box.scrollLeft; setTimeout(function(){ box.scrollLeft=_sl; },0);
-      box.innerHTML=d.jobs.map(function(j){
+      box.innerHTML=d.jobs.map(function(j,ji){
         var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
         var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'+(!done&&!failed?netPill():'')
           +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
           +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
-          +(done?'<button type="button" class="jtog" data-tog="'+j.id+'" title="Show / hide video">'+((window.JOPEN&&JOPEN[j.id])?'▴':'▾')+'</button>':'')
+          +(done?'<button type="button" class="jtog" data-tog="'+j.id+'" title="Show / hide video">'+(((window.JOPEN&&j.id in JOPEN)?JOPEN[j.id]:ji===0)?'▴':'▾')+'</button>':'')
           +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
 
         if(!done){ var pg=failed?100:Math.max(3,j.progress);
@@ -514,7 +514,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
           h+='<div class="s" style="margin-top:6px">'+esc(j.message)+(failed?'':' <b class="eta" data-id="'+j.id+'"></b>')+'</div>';
           if(!failed) etaNote(j); }
-        if(done){ var op=!!(window.JOPEN&&JOPEN[j.id]); h+='<div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+        if(done){ var op=(window.JOPEN&&j.id in JOPEN)?JOPEN[j.id]:ji===0; h+='<div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
           return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+((c.drive||[]).length?'<div>'+c.drive.map(function(f){return '<a class="gdlink" target="_blank" rel="noopener" href="'+esc(f.link)+'"><svg width=\"18\" height=\"16\" viewBox=\"0 0 87.3 78\" aria-hidden=\"true\"><path d=\"m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z\" fill=\"#0066da\"/><path d=\"m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z\" fill=\"#00ac47\"/><path d=\"m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z\" fill=\"#ea4335\"/><path d=\"m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z\" fill=\"#00832d\"/><path d=\"m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z\" fill=\"#2684fc\"/><path d=\"m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z\" fill=\"#ffba00\"/></svg> Open in Google Drive</a>';}).join('')+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div></div>'; }
         return h+'</div>'; }).join('');
       setTimeout(placeLog,0);
