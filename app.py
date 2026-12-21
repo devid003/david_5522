@@ -7807,6 +7807,8 @@ async def clipper_callback(request):
     await run(_result)
     if done and (await run(gdrive.status, j.username))["linked"]:
         _bg(_save_to_drive, jid)
+    elif done and filehub.bucket_ready() and apikeys.env("FILES_S3_PUBLIC_URL"):
+        _bg(_save_to_r2, jid)
     try:                                                        # video log channel in the Discord server
         acct = await run(db.get_web_user, j.username)
         uid = int(getattr(acct, "discord_user_id", 0) or 0)
@@ -7868,6 +7870,41 @@ async def member_drive_callback(request):
     else:
         await run(notice_add, user, "⚠️ Google Drive not linked", msg)
     return redirect(nxt)
+
+
+def _save_to_r2(jid: str) -> None:
+    """Members without Google Drive: the finished video goes to the R2 bucket, so the VPS disk stays free.
+    The link has a random part, so nobody can guess another member's video."""
+    j = autoclipper.get(jid)
+    if j is None:
+        return
+    try:
+        clips = json.loads(j.clips or "[]")
+        base = apikeys.env("FILES_S3_PUBLIC_URL").rstrip("/")
+        if "://" not in base:
+            base = "https://" + base
+        tok = secrets.token_urlsafe(12)
+        c3 = filehub._s3()
+        done = 0
+        for c in clips:
+            c["r2"] = {}
+            for name in dict.fromkeys(x for x in [c.get("file")] + list(c.get("versions") or []) + [c.get("raw")] if x):
+                data = autoclipper.clip_file(jid, name)
+                if not data:
+                    continue
+                key = f"videos/{jid}-{tok}/{name}"
+                c3.put_object(Bucket=filehub.S3_BUCKET, Key=key, Body=data, ContentType="video/mp4")
+                c["r2"][name] = f"{base}/{key}"
+                done += 1
+        if done:
+            autoclipper.set_status(jid, clips=json.dumps(clips))
+            shutil.rmtree(os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(jid)), ignore_errors=True)
+            try:
+                os.remove(os.path.join(autoclipper.CACHE_DIR, jid + ".zip"))
+            except OSError:
+                pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("r2 save %s failed: %s", jid, str(e)[:200])
 
 
 def _save_to_drive(jid: str) -> None:
@@ -8583,6 +8620,12 @@ async def member_autoclip_clip(request):
     j = await run(autoclipper.get, jid)
     if not j or j.username != request.session.get("member", "") or j.status != "done":
         return Response("Not found", status_code=404)
+    try:                                           # kept in the R2 bucket: send the member there
+        r2 = next((c.get("r2", {}).get(name) for c in json.loads(j.clips or "[]") if (c.get("r2") or {}).get(name)), "")
+    except ValueError:
+        r2 = ""
+    if r2:
+        return RedirectResponse(r2, status_code=302)
     try:
         data = await run(autoclipper.clip_file, jid, name)
     except Exception as e:  # noqa: BLE001

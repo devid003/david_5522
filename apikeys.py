@@ -53,6 +53,7 @@ ENV_KEYS = [
     ("FILES_S3_KEY_ID", "Storage key ID", "File uploader storage", True),
     ("FILES_S3_SECRET", "Storage secret key", "File uploader storage", True),
     ("FILES_S3_REGION", "Storage region", "File uploader storage", False),
+    ("FILES_S3_PUBLIC_URL", "Storage public URL (R2 pub-....r2.dev)", "Finished videos for members without Google Drive", False),
 ]
 _ENV_NAMES = {n for n, *_ in ENV_KEYS}
 
