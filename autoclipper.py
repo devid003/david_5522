@@ -419,6 +419,12 @@ def vps_next() -> str:
     return jid
 
 
+def vps_push(item) -> None:
+    """Put a helper part at the front of the VPS line (it's short work for a video already running)."""
+    q = [x for x in _q("vps_queue") if x != item]
+    db.set_setting("vps_queue", json.dumps([item] + q))
+
+
 def vps_cancelled(jid) -> bool:
     return jid in _q("vps_cancel")
 

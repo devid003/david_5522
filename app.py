@@ -7570,8 +7570,12 @@ async def clipper_helpers(request):
     n = min(n, 7 if busy <= 1 else 4 if busy <= 3 else 2 if busy <= 6 else 1 if busy <= 10 else 0)
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
-    started = 0
-    for k in range(1, n + 1):
+    started, k0 = 0, 1
+    vok, _w = await run(autoclipper.vps_free_for, jid)
+    if vok and await run(autoclipper.worker_alive):        # the VPS helps too, as one of the helpers
+        await run(autoclipper.vps_push, f"{jid}#1/{n + 1}")
+        started, k0 = 1, 2
+    for k in range(k0, n + 1):
         ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n + 1}")
         started += 1 if ok else 0
     return JSONResponse({"ok": started > 0, "started": started})

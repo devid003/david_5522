@@ -87,7 +87,23 @@ def hand_over(reason):
         _running(drop=jid)
 
 
+def run_part(item):
+    """Help another server with the same video (some clips or animation shots), like a GitHub helper."""
+    jid, part = item.split("#", 1)
+    d = os.path.join(WORK, f"{jid}_p{part.replace('/', '-')}")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    print(f"[{jid}] helping with part {part}", flush=True)
+    try:
+        subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), "part", jid, part], cwd=d, timeout=3600)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{jid}] part {part} failed: {e}", flush=True)
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def run_job(jid):
+    if "#" in jid:
+        return run_part(jid)
     _running(add=jid)
     try:
         _run_job(jid)
