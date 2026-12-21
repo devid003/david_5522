@@ -593,9 +593,10 @@ def cut(src, clip, i, segs, opts, sw, sh_):
         vf, w, h = "crop=ih*9/16:ih,scale=1080:1920", 1080, 1920
     elif vertical:
         vf, w, h = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2", 1080, 1920
-    else:
-        w, h = (sw - sw % 2), (sh_ - sh_ % 2)
-        vf = f"scale={w}:{h}"
+    else:                                        # original shape, but always 1080p
+        w, h = (1920, 1080) if sw >= sh_ else (1080, 1920)
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    vf += ",fps=60"                              # every clip is locked to 60 fps
     track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", False)
 
     def enc(filters, out):
@@ -603,12 +604,12 @@ def cut(src, clip, i, segs, opts, sw, sh_):
             try:
                 import reframe
                 extra = filters.split("scale=1080:1920", 1)[1].lstrip(",") if "scale=1080:1920" in filters else ""
-                reframe.render(src, a, b, 1080, 1920, extra, os.path.join(OUT, out))
+                reframe.render(src, a, b, 1080, 1920, extra, os.path.join(OUT, out), fps_out=60)
                 return
             except Exception as e:  # noqa: BLE001
                 print("reframe failed, using center crop:", str(e)[-300:])
         sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", "veryfast",
-           "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, out))
+           "-crf", "20", "-r", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, out))
     name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:

@@ -333,7 +333,7 @@ class PicturesDown(RuntimeError):
 
 def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_cards=False):
     w, h = SIZES.get(opts.get("aspect", "9:16"), SIZES["9:16"])
-    fps = 60 if str(opts.get("fps")) == "60" else 30
+    fps = 60                                  # always 1080p at 60 fps
     scenes, look = plan(ask_gemini, opts.get("skill", ""), opts.get("topic", ""), segs, total, max(4, int(total / 3.5)))
     made = {"ai": 0, "card": 0}
     imgs = [f"scene_{i:03d}.png" for i in range(len(scenes))]

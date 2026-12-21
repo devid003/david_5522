@@ -91,6 +91,22 @@ def setup(kokoro=False):
         _setup(kokoro)
 
 
+def _fps60():
+    """Draw the code animation at a real 60 frames a second (the kit draws 30), so motion is smooth."""
+    eng = os.path.join(ROOT, "skills", "stick-figure", "engine")
+    for rel, pairs in (("template/web/lib.js", [("FPS = 30;", "FPS = 60;")]),
+                       ("tools/render.js", [("t * 30)", "t * 60)"), ("[0] * 30)", "[0] * 60)"), ("[1] * 30)", "[1] * 60)"),
+                                            ("'-framerate', '30'", "'-framerate', '60'"), ("'-r', '30'", "'-r', '60'")])):
+        f = os.path.join(eng, rel)
+        try:
+            t = open(f, encoding="utf-8").read()
+            for a, b in pairs:
+                t = t.replace(a, b)
+            open(f, "w", encoding="utf-8").write(t)
+        except OSError as e:
+            print("fps60:", e)
+
+
 def _setup(kokoro=False):
     if not os.path.isdir(os.path.join(ROOT, ".git")):
         shutil.rmtree(ROOT, ignore_errors=True)
@@ -98,6 +114,7 @@ def _setup(kokoro=False):
     _sh(["git", "-C", ROOT, "checkout", "-q", COMMIT])
     if not os.path.isdir(os.path.join(KIT, "node_modules", "playwright")):
         _sh(["npm", "install", "--silent", "--no-audit", "--no-fund"], cwd=KIT, timeout=900)
+    _fps60()
     gsap = os.path.join(KIT, "vendor", "gsap.min.js")
     if not os.path.exists(gsap):
         _sh(["npm", "install", "--silent", "--no-save", "--no-audit", "--no-fund", "gsap@3.12.5"], cwd=KIT, timeout=600)
@@ -342,7 +359,7 @@ def stick_video(job, opts, segs, total, ask_text, update, work, fps):
         open(idx, "w", encoding="utf-8").write(html)
     lines = "\n".join(f"[{s['s']:.2f}-{s['e']:.2f}] {s['t']}" for s in segs)[:20000]
     skill = _read("skills", "stick-figure", "SKILL.md")
-    base = f"""You write web/shots.js for a code-animated stick-figure explainer reel (1080x1920 canvas, 30 fps).
+    base = f"""You write web/shots.js for a code-animated stick-figure explainer reel (1080x1920 canvas, 60 fps).
 Read the skill, the drawing library and the example shots.js, then write a NEW shots.js for the member's voice-over.
 
 SKILL:
@@ -814,7 +831,7 @@ console.log(JSON.stringify(errs));await b.close();s.close();""".replace("%TOTAL%
 # ---------------------------------------------------------------- the whole video
 def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, reel_ass):
     style = opts.get("anim", "mix")
-    fps = 60 if str(opts.get("fps")) == "60" else 30
+    fps = 60                                  # always 1080p at 60 fps
     work = os.path.abspath("anim_work")
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
