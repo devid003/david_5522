@@ -1609,8 +1609,14 @@ def _gh_beats() -> dict:
 def _github_health() -> list:
     """One card per GitHub server that is working right now (free plan: up to 20 at once)."""
     beats = sorted(_gh_beats().values(), key=lambda v: v.get("start", 0))
-    out = [("Server · GitHub", "ok" if len(beats) < 16 else "warn",
-            f"{len(beats)} of 20 servers working" + ("" if beats else ". Idle, they start when a member makes a video."))]
+    try:
+        qn, qage = autoclipper.gh_queued()
+    except Exception:  # noqa: BLE001
+        qn, qage = 0, 0
+    wait = f" · {qn} waiting for GitHub to start (longest {int(qage // 60)} min)" if qn else ""
+    st0 = "warn" if (len(beats) >= 16 or qage > 300) else "ok"
+    out = [("Server · GitHub", st0, f"{len(beats)} of 20 servers working" + wait +
+            ("" if beats or qn else ". Idle, they start when a member makes a video."))]
     for i, v in enumerate(beats, 1):
         peak = max(v.get("ram", 0), v.get("disk", 0))
         cpu = min(100, v.get("cpu", 0))
