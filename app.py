@@ -8044,7 +8044,7 @@ async def member_autoclip_start(request):
     opts = {"count": num("count", 5, 1, 15), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
-            "reframe": form.get("reframe", "1") == "1",
+            "reframe": form.get("reframe", "0") == "1",
             "caption_preset": str(form.get("caption_preset", "highlight")) if form.get("caption_preset") in ("highlight", "bold", "clean", "simple") else "highlight",
             "notes": str(form.get("notes", ""))[:800],
             "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",

@@ -596,7 +596,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     else:
         w, h = (sw - sw % 2), (sh_ - sh_ % 2)
         vf = f"scale={w}:{h}"
-    track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", True)
+    track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", False)
 
     def enc(filters, out):
         if track_face:                       # AI reframe: the 9:16 window follows the speaker's face
