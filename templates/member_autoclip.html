@@ -57,6 +57,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 
 .aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .25s}
 .aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff;animation:ddpop .45s cubic-bezier(.2,1.5,.4,1)}
+.airec{font-style:normal;font-size:11px;font-weight:800;background:linear-gradient(90deg,#ffd23a,#ff8a3a);color:#1a1020;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:middle}
 .ait{font-size:19px;font-weight:900}.ais{opacity:.7;font-size:13px;margin:4px 0 14px}
 .aiopt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin-bottom:8px;padding:12px 14px;border-radius:12px;
   border:1px solid #ffffff22;background:#ffffff08;color:#fff;cursor:pointer;text-align:left;transition:transform .15s,border-color .15s}
@@ -425,12 +426,14 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     if(!can) return;
     if(!AIS.length){ window.AIPICK='auto'; return doGo(); }
     var last=''; try{ last=localStorage.getItem('aipick')||''; }catch(e){}
-    {% if anim_page %}if(AIS.indexOf('deepseek')>=0) last='deepseek';{% endif %}
+    var REC=AIS.indexOf('sandbase')>=0?'sandbase':({% if anim_page %}AIS.indexOf('deepseek')>=0?'deepseek':{% endif %}'');
+    if(!last||AIS.indexOf(last)<0&&last!=='auto') last=REC;
     var L={auto:['⚡ All at once','Fastest: they race, first good answer wins'],gemini:['✨ Gemini','Google, best for long scripts'],
-           groq:['🚀 Groq','Very fast on short tasks'],deepseek:['🐋 DeepSeek','Smart and cheap, via TokenHarbor']};
+           groq:['🚀 Groq','Very fast on short tasks'],deepseek:['🐋 DeepSeek','Smart and cheap, via TokenHarbor'],sandbase:['🐳 DeepSeek Free','Free DeepSeek V4.1 Flash via SandBase, smart and fast']};
+    var ORD=REC?[REC].concat(AIS.filter(function(k){return k!==REC;})):AIS;
     var o=document.createElement('div'); o.className='aipk';
     o.innerHTML='<div class="aibox"><div class="ait">Which AI writes your video?</div><div class="ais">Script, prompts and picking the best moments.</div>'
-      +(AIS.length>1?['auto']:[]).concat(AIS).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
+      +ORD.concat(AIS.length>1?['auto']:[]).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+(k===REC?' <i class="airec">⭐ Recommended</i>':'')+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
       +'<button type="button" class="aicancel">Cancel</button></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');

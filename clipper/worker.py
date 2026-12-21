@@ -399,6 +399,26 @@ def _deepseek(prompt, as_json):
     return text
 
 
+def _sandbase(prompt, as_json):
+    """Free DeepSeek V4.1 Flash on SandBase (OpenAI-compatible; 20 a minute, 200 a day)."""
+    key = config().get("sb_key")
+    if not key:
+        raise RuntimeError("no SandBase key")
+    body = {"model": "deepseek/deepseek-v4.1-flash:free", "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.4, "max_tokens": 8000 if as_json else 30000}
+    if as_json:
+        body["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request("https://api.sandbase.ai/v1/chat/completions", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "autoclip-worker"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        text = json.loads(r.read())["choices"][0]["message"]["content"]
+    if as_json:
+        return json.loads(text[text.find("{"): text.rfind("}") + 1])
+    if len(text) < 200:
+        raise RuntimeError("empty answer")
+    return text
+
+
 AI_PICK = {"v": "auto"}      # the member's choice for this video: auto | gemini | groq | deepseek
 
 
@@ -407,9 +427,9 @@ def _gemini(prompt, as_json, images=None):
     Auto: Gemini, Groq and DeepSeek work at the same time on short questions and the first good answer wins.
     Long ones (the animation code) and ones with pictures stay on Gemini."""
     fns = {"gemini": lambda: _gemini_only(prompt, as_json), "groq": lambda: _groq(prompt, as_json),
-           "deepseek": lambda: _deepseek(prompt, as_json)}
+           "deepseek": lambda: _deepseek(prompt, as_json), "sandbase": lambda: _sandbase(prompt, as_json)}
     have = {"gemini": bool(config().get("gemini_key")), "groq": bool(config().get("groq_key")),
-            "deepseek": bool(config().get("th_key"))}
+            "deepseek": bool(config().get("th_key")), "sandbase": bool(config().get("sb_key"))}
     pick = AI_PICK["v"]
     if images:
         return _gemini_only(prompt, as_json, images)
@@ -421,9 +441,9 @@ def _gemini(prompt, as_json, images=None):
         except Exception as e:  # noqa: BLE001
             print(f"{pick} failed, using the others:", str(e)[:200])
     if len(prompt) > 60000:
-        use = [n for n in ("gemini", "deepseek") if have[n]]
+        use = [n for n in ("gemini", "deepseek", "sandbase") if have[n]]
     else:
-        use = [n for n in ("gemini", "groq", "deepseek") if have[n]]
+        use = [n for n in ("gemini", "groq", "deepseek", "sandbase") if have[n]]
     if len(use) <= 1:
         return _gemini_only(prompt, as_json, images) if not use or use[0] == "gemini" else fns[use[0]]()
     import queue

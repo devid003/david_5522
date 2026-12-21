@@ -26,6 +26,8 @@ KEYS = {
                "where": "aistudio.google.com → Get API key (free)", "hint": "AIza..."},
     "tokenharbor": {"label": "TokenHarbor (DeepSeek for scripts)", "env": ["TOKENHARBOR_API_KEY"],
                     "where": "tokenharbor.ai → Dashboard → API keys", "hint": "thk_live_..."},
+    "sandbase": {"label": "SandBase (free DeepSeek, 200 a day)", "env": ["SANDBASE_API_KEY"],
+                 "where": "sandbase.ai → Console → API keys", "hint": "sk-..."},
     "tokenharbor_model": {"label": "TokenHarbor model ID (empty = DeepSeek)", "env": ["TOKENHARBOR_MODEL"],
                           "where": "tokenharbor.ai/models (e.g. deepseek-v4-flash)", "hint": "deepseek-v4-flash", "plain": True},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
@@ -207,6 +209,20 @@ def test(name: str) -> str:
             return {401: "Rejected: the key is wrong or was deleted."}.get(e.code, f"Agnes answered with error {e.code}.")
         except Exception as e:
             return f"Couldn't reach Agnes AI: {type(e).__name__}."
+    if name == "sandbase":
+        key = get("sandbase")
+        body = json.dumps({"model": "deepseek/deepseek-v4.1-flash:free", "messages": [{"role": "user", "content": "Say OK"}], "max_tokens": 5}).encode()
+        req = urllib.request.Request("https://api.sandbase.ai/v1/chat/completions", data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 devinity"})
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                json.loads(r.read() or b"{}")
+            return "Works: free DeepSeek V4.1 Flash answered (limit 20 a minute, 200 a day)."
+        except urllib.error.HTTPError as e:
+            return {401: "Rejected: the key is wrong or was deleted.", 429: "The key works, but today's free limit is used up.",
+                    402: "The key works, but the account needs credits."}.get(e.code, f"SandBase error {e.code}.")
+        except Exception as e:
+            return f"Couldn't reach SandBase: {type(e).__name__}."
     if name in ("tokenharbor", "tokenharbor_model"):
         key = get("tokenharbor")
         if not key:

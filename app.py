@@ -7557,6 +7557,7 @@ async def clipper_config(request):
                          "pollinations_key": await run(apikeys.get, "pollinations"),
                          "groq_key": await run(apikeys.env, "GROQ_API_KEY"),
                          "th_key": await run(apikeys.get, "tokenharbor"), "th_model": await run(apikeys.get, "tokenharbor_model"),
+                         "sb_key": await run(apikeys.get, "sandbase"),
                          "monid_key": await run(_job_monid_key, jid),
                          "model": await run(db.get_setting, "pc_model", "")}, headers={"Cache-Control": "no-store"})
 
@@ -8137,7 +8138,8 @@ async def member_autoclip_page(request):
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
         "ai_have": [k for k, v in (("gemini", await run(apikeys.get, "gemini")), ("groq", await run(apikeys.env, "GROQ_API_KEY")),
-                                   ("deepseek", await run(apikeys.get, "tokenharbor"))) if v],
+                                   ("deepseek", await run(apikeys.get, "tokenharbor")),
+                                   ("sandbase", await run(apikeys.get, "sandbase"))) if v],
         "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -8177,7 +8179,7 @@ async def member_autoclip_start(request):
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
             "reframe": form.get("reframe", "0") == "1",
-            "ai": form.get("ai", "auto") if form.get("ai", "auto") in ("auto", "gemini", "groq", "deepseek") else "auto",
+            "ai": form.get("ai", "auto") if form.get("ai", "auto") in ("auto", "gemini", "groq", "deepseek", "sandbase") else "auto",
             "caption_preset": str(form.get("caption_preset", "highlight")) if form.get("caption_preset") in ("highlight", "bold", "clean", "simple") else "highlight",
             "notes": str(form.get("notes", ""))[:800],
             "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",
