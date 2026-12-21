@@ -1,11 +1,12 @@
 {% set _ns = member_notices(request) %}{% if _ns %}
 <div id="mnotices" style="position:fixed;inset:0;z-index:9999;background:#000a;display:grid;place-items:center;padding:16px;transition:opacity .35s">
-{% set _codes = _ns|selectattr('c')|list %}{% set _plain = _ns|rejectattr('c')|list %}{% for n in (_codes + _plain[-1:]) %}<div class="mnote" data-id="{{ n.id }}" data-code="{{ 1 if n.c else 0 }}" hidden style="width:min(440px,100%);background:#151d32;border:1px solid #5865F2;border-radius:16px;padding:22px;color:#edf2ff;font:15px/1.5 system-ui,sans-serif;box-shadow:0 20px 60px #000;position:relative;overflow:hidden">
+{% set _codes = _ns|selectattr('c')|list + _ns|rejectattr('c')|selectattr('l')|list %}{% set _plain = _ns|rejectattr('c')|rejectattr('l')|list %}{% for n in (_codes + _plain[-1:]) %}<div class="mnote" data-id="{{ n.id }}" data-code="{{ 1 if (n.c or n.l) else 0 }}" hidden style="width:min(440px,100%);background:#151d32;border:1px solid #5865F2;border-radius:16px;padding:22px;color:#edf2ff;font:15px/1.5 system-ui,sans-serif;box-shadow:0 20px 60px #000;position:relative;overflow:hidden">
   <div style="font-size:19px;font-weight:800;margin-bottom:6px">{{ n.t }}</div>
   <div style="opacity:.85;word-break:break-word">{{ n.b }}</div>
+  {% if n.l %}<a href="{{ n.l }}" target="_blank" rel="noopener" style="display:block;margin:14px 0 8px;padding:11px;border-radius:10px;background:linear-gradient(90deg,#ff2d95,#7c5cff);color:#fff;text-align:center;font-weight:800;text-decoration:none">Open campaign</a>{% endif %}
   {% if n.c %}<div style="margin:14px 0;display:flex;gap:8px"><code style="flex:1;padding:12px;background:#0b1020;border-radius:10px;font-size:17px;font-weight:800;letter-spacing:.04em">{{ n.c }}</code>
   <button type="button" onclick="navigator.clipboard.writeText('{{ n.c }}');this.textContent='Copied ✓'" style="padding:0 14px;border:0;border-radius:10px;background:#5865F2;color:#fff;font-weight:700;cursor:pointer">Copy</button></div>
-  <button type="button" class="mnclose" style="width:100%;padding:11px;border:1px solid #ffffff33;border-radius:10px;background:none;color:#fff;font-weight:700;cursor:pointer">Done</button>
+  {% endif %}{% if n.c or n.l %}<button type="button" class="mnclose" style="width:100%;padding:11px;border:1px solid #ffffff33;border-radius:10px;background:none;color:#fff;font-weight:700;cursor:pointer">Done</button>
   {% else %}<i class="mnbar" style="position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#ff2d95,#7c5cff);transition:width 3s linear"></i>{% endif %}
 </div>{% endfor %}</div>
 <script>(function(){

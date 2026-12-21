@@ -8,6 +8,7 @@ import io
 import logging
 import os
 import re
+import html as _html_mod
 import json
 import urllib.parse
 import urllib.request
@@ -1552,6 +1553,65 @@ def _server_stats() -> dict:
     except OSError:
         disk = 0
     return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024}
+
+
+_VYRO_URL = "https://vyro.com/campaigns"
+
+
+def _vyro_campaigns() -> list:
+    """The public Vyro campaign list: [(id, title, link)]."""
+    req = urllib.request.Request(_VYRO_URL, headers={"User-Agent": "Mozilla/5.0 (Devinity campaign alert; checks every 20 min)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        page = r.read().decode("utf-8", "replace")
+    out, seen = [], set()
+    for m in re.finditer(r'<a[^>]+href="(/campaigns/[a-z0-9-]+-([A-Za-z0-9_-]{6,12}))"[^>]*>(.*?)</a>', page, re.S):
+        href, cid, inner = m.group(1), m.group(2), m.group(3)
+        if cid in seen:
+            continue
+        seen.add(cid)
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()
+        out.append((cid, _html_mod.unescape(text)[:160] or href.split("/")[-1], "https://vyro.com" + href))
+    return out
+
+
+async def _vyro_loop():
+    """New Vyro campaign → a pop-up on the website for every member, and a Discord DM for members
+    who are not on the website right now. Runs on the main site (VPS) only."""
+    if os.getenv("RENDER"):
+        return
+    await asyncio.sleep(60)
+    while True:
+        try:
+            if (await run(db.get_setting, "vyro_watch", "1")) != "0":
+                camps = await run(_vyro_campaigns)
+                old = set(json.loads(await run(db.get_setting, "vyro_seen", "") or "[]") or [])
+                first = not old
+                new = [c for c in camps if c[0] not in old]
+                if camps:
+                    await run(db.set_setting, "vyro_seen", json.dumps(sorted(old | {c[0] for c in camps})[-500:]))
+                if new and not first:            # the very first check only remembers what is there
+                    await _vyro_announce(new)
+        except Exception as e:  # noqa: BLE001
+            log.warning("vyro check: %s", e)
+        await asyncio.sleep(1200)
+
+
+async def _vyro_announce(new: list) -> None:
+    users = [u for u in await run(db.list_web_users, 1000) if u.active]
+    for cid, title, link in new[:5]:
+        for u in users:
+            await run(notice_add, u.username, "🎬 New Vyro campaign", title, "", "vyro:" + cid, link)
+        await run(bridge.log_line, "Vyro", f"New campaign: {title}\n{link}")
+    names = "\n".join(f"• {t}" for _, t, _ in new[:5])
+    for u in users:
+        if not u.discord_user_id or time.time() - _SEEN.get(u.username, 0) < 900:
+            continue                            # on the website now: the pop-up is enough
+        try:
+            await run(bridge.dm, int(u.discord_user_id), "🎬 New Vyro campaign",
+                      f"{names}\n\nOpen the website to see it: {(await run(_primary_site)) or ''}/watch")
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(1.5)
 
 
 async def _server_beat_loop():
@@ -5158,7 +5218,7 @@ async def prompt_cooldown_save(request):
 templates.env.globals["now_ts"] = time.time
 
 # ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
-def notice_add(username: str, title: str, body: str, code: str = "", about: str = "") -> None:
+def notice_add(username: str, title: str, body: str, code: str = "", about: str = "", link: str = "") -> None:
     if not username:
         return
     key = f"notice:{username}"
@@ -5169,13 +5229,18 @@ def notice_add(username: str, title: str, body: str, code: str = "", about: str 
     # One pop-up per job (a retry or a second report replaces it), and never the same message twice.
     items = [x for x in items if not (about and x.get("about") == about) and not (x.get("t") == title[:120] and x.get("b") == body[:600])]
     items.append({"id": secrets.token_hex(4), "t": title[:120], "b": body[:600], "c": code[:60], "at": int(time.time()),
-                  "about": about[:40]})
+                  "about": about[:40], "l": link[:300]})
     db.set_setting(key, json.dumps(items[-10:]))
+
+
+_SEEN: dict = {}       # member -> last time a page was opened (to know who is on the website now)
 
 
 def member_notices(request) -> list:
     try:
         user = request.session.get("member")
+        if user:
+            _SEEN[user] = time.time()
     except Exception:  # noqa: BLE001  (page rendered without a request)
         return []
     if not user:
@@ -8905,9 +8970,10 @@ async def lifespan(app):
     ytch_task = asyncio.create_task(ytchannels.weekly_refresh())
     ping_task = asyncio.create_task(_bot_ping_loop())
     beat_task = asyncio.create_task(_server_beat_loop())
+    vyro_task = asyncio.create_task(_vyro_loop())
     log.info("Startup: website ready (no Discord bot).")
     yield
-    for t in (clipfinder_task, ytch_task, ping_task, beat_task):
+    for t in (clipfinder_task, ytch_task, ping_task, beat_task, vyro_task):
         t.cancel()
 
 
