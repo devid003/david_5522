@@ -374,7 +374,369 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 .clip{background:#0b101b;border:1px solid #1e2639;border-radius:12px;overflow:hidden}.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block;object-fit:contain}
 .clip .ci{padding:8px 10px;font-size:13px}.clip .sc{color:#3ccf7a;font-weight:800}.clip a{display:inline-block;margin-top:6px;font-weight:700;color:#aab3ff}
 </style>
-<script></script>
+<script>
+
+(function(){
+  var mode='file', file=null, f=document.getElementById('vid'), go=document.getElementById('go'), drop=document.getElementById('drop');
+  var bar=document.getElementById('bar'), fill=document.getElementById('barFill'), st=document.getElementById('status'), err=document.getElementById('err');
+  var can={{ 'true' if can else 'false' }};
+  document.querySelectorAll('.t2').forEach(function(b){ b.onclick=function(){ document.querySelectorAll('.t2').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); mode=b.dataset.m;
+    document.getElementById('m-file').hidden=mode!=='file'; document.getElementById('m-link').hidden=mode!=='link'; }; });
+  function styleUI(){ var st=(document.getElementById('style')||{}).value||'normal'; var si=document.getElementById('styleinfo'); if(!si)return;
+    si.textContent={normal:'',whop:'Whop / Content Rewards format: hook box on top, blurred background, word-by-word captions, quiet music. Each version looks different so posts are not duplicates.',meme:'Meme edit: zoom punches and shakes on the punchlines, meme sound effects, emoji pops, word-by-word captions, progress bar and hype music. Every version is a different mix.'}[st]; }
+  document.getElementById('style').addEventListener('change',styleUI);
+  document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; };
+  function pick(x){ if(!x)return; err.textContent=''; if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
+    file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; }
+  f.onchange=function(){ pick(f.files[0]); };
+  ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
+  ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
+  drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
+  go.onclick=function(){
+    if(!can)return; err.textContent='';
+    var link=document.getElementById('link').value.trim();
+    {% if mode == 'skill' %}if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
+    if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
+    {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
+    if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
+    if(!svNoSkill()&&!SKSEL){ err.textContent='Pick or add your skill first (step 1).'; return; }
+    if(svNoSkill()&&svAnim()==='ai'){ err.textContent='AI pictures needs a skill. Pick another style or use + My skill.'; return; }{% endif %}
+    if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
+    var len=document.getElementById('len').value.split('-');
+    var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    if(mode==='file'){ if(file) fd.append('video',file); } else fd.append('link',link);
+    fd.append('count',document.getElementById('count').value); fd.append('min_len',len[0]); fd.append('max_len',len[1]);
+    fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
+    fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
+    fd.append('notes',document.getElementById('notes').value);
+    var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
+    if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
+    fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
+    {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
+    fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
+    fd.append('fps',document.getElementById('fps').value); var pp=document.getElementById('picprov'); if(pp) fd.append('pic_provider',pp.value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);
+    fd.append('anim',svAnim()); fd.append('voice',VOICE==='kokoro'?'kokoro':'upload');
+    if(VOICE==='kokoro'){ fd.append('script',document.getElementById('script').value); fd.append('kvoice',document.getElementById('kvoice').value); }
+    if(VOICE==='site'||VOICE==='eleven') fd.append('script_text',document.getElementById('script').value);{% endif %}
+    go.disabled=true; bar.style.display='block'; fill.style.width='0'; st.textContent=mode==='file'?'Uploading… 0%':'Sending…';
+    var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
+    x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
+    x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){} go.disabled=false; bar.style.display='none';
+      if(!d.ok){ st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
+      if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
+    x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
+    x.send(fd);
+  };
+  {% if mode == 'skill' %}
+  var VOICE='upload';
+  var ANIMINFO={mix:'The AI splits your voice-over into scenes and picks the best animation for each one (graphs, maps, space, line art, 3D game scenes). Drawn fully in code, free.',
+    'stick-figure':'The AI writes a whole stick-figure cartoon timed to your voice, with its own word captions. Takes about 10-20 minutes.',
+    'zach-d-films':'3D cartoon people and props, slow-motion beats, word captions. Voice-over up to 60 seconds. Slow on the free server (about 30-60 minutes).',
+    ai:'One AI picture per scene in your skill\'s style, animated with zoom and pan. Needs your .skill or style notes.'};
+  function animUI(){ var a=document.getElementById('anim').value; document.getElementById('animinfo').textContent=ANIMINFO[a]||'Every scene uses this one style, filled with your words. Drawn in code, free.';
+    document.getElementById('skillopt').textContent=a==='ai'?'(needed)':'(optional)';
+ }
+  document.getElementById('anim').addEventListener('change',animUI); animUI();
+  document.querySelectorAll('#vtabs .t2').forEach(function(b){ b.onclick=function(){
+    document.querySelectorAll('#vtabs .t2').forEach(function(x){x.classList.toggle('on',x===b);}); VOICE=b.dataset.v;
+    document.getElementById('m-file').hidden=VOICE!=='upload'; document.getElementById('v-script').hidden=VOICE==='upload';
+    document.getElementById('vsite').hidden=VOICE!=='site'; document.getElementById('kvoice').hidden=VOICE!=='kokoro'; document.getElementById('evoice').hidden=VOICE!=='eleven';
+    if(VOICE==='eleven') loadEleven();
+    document.getElementById('vnote').textContent=VOICE==='site'?'Uses the website Voice-over (Filipino or English). It is made first, then your video starts.':VOICE==='kokoro'?'Kokoro, free and made on the clip server. English only.':VOICE==='eleven'?'ElevenLabs multilingual voice (Tagalog, Taglish, English). Uses the owner\'s ElevenLabs credits.':'';
+    if(VOICE!=='upload'){ file=null; } }; });
+  var elevenLoaded=false;
+  function loadEleven(){ if(elevenLoaded)return; elevenLoaded=true; var sel=document.getElementById('evoice');
+    fetch('/watch/voiceover/eleven-voices',{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      if(!d.enabled){ sel.innerHTML='<option value="">ElevenLabs is not set up (owner: add the API key)</option>'; return; }
+      sel.innerHTML=(d.voices||[]).map(function(v){return '<option value="'+esc(v.id)+'">'+esc(v.name)+(v.author?' · '+esc(v.author):'')+'</option>';}).join('')||'<option value="">No voices</option>';
+    }).catch(function(){ sel.innerHTML='<option value="">Could not load voices</option>'; elevenLoaded=false; }); }
+  function makeSiteVoice(){ var txt=document.getElementById('script').value.trim();
+    if(txt.split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }
+    go.disabled=true; st.textContent='Making the voice…';
+    fetch('/watch/voiceover/generate',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':'{{ csrf }}'},
+      body:JSON.stringify({text:txt,provider:VOICE==='eleven'?'elevenlabs':'edge',voice:VOICE==='eleven'?document.getElementById('evoice').value:document.getElementById('vsite').value,rate:'0%'})})
+    .then(function(r){ var ct=r.headers.get('content-type')||''; if(!r.ok||ct.indexOf('audio')<0) return r.json().catch(function(){return {};}).then(function(d){ throw new Error(d.message||'The voice could not be made. Try again.'); });
+      return r.blob(); })
+    .then(function(b){ file=new File([b],'voice.mp3',{type:b.type||'audio/mpeg'}); go.disabled=false; go.onclick(); file=null; })
+    .catch(function(e){ go.disabled=false; st.textContent=''; err.textContent=e.message; }); }
+  {% endif %}
+  function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  var COPY={};
+  function copyBtns(c){ var id='c'+Math.random().toString(36).slice(2); COPY[id]=c;
+    return '<button type="button" class="cp" data-c="'+id+'" data-k="title">Copy title</button>'+(c.description?'<button type="button" class="cp" data-c="'+id+'" data-k="description">Copy caption</button>':'')+((c.hashtags||[]).length?'<button type="button" class="cp" data-c="'+id+'" data-k="hashtags">Copy #</button>':'')+'<button type="button" class="cp" data-c="'+id+'" data-k="all">Copy all</button>'; }
+  document.addEventListener('click',function(e){ var b=e.target.closest('.cp'); if(!b)return; var c=COPY[b.dataset.c]; if(!c)return;
+    var tags=(c.hashtags||[]).join(' '), t={title:c.title,description:c.description||'',hashtags:tags,all:c.title+'\n\n'+(c.description||'')+(tags?'\n\n'+tags:'')}[b.dataset.k];
+    navigator.clipboard.writeText(t); var o=b.textContent; b.textContent='Copied ✓'; setTimeout(function(){b.textContent=o;},1200); });
+  var SAVED=[];
+  function drawSaved(){ if(!document.getElementById('savedList')) return; var q=(document.getElementById('sq').value||'').toLowerCase();
+    var list=SAVED.filter(function(x){ return !q||(x.c.title+' '+(x.c.description||'')+' '+(x.c.hashtags||[]).join(' ')).toLowerCase().indexOf(q)>=0; });
+    document.getElementById('savedCount').textContent='('+SAVED.length+')';
+    document.getElementById('savedList').innerHTML=list.length?list.map(function(x){ var u='/watch/autoclip/clip/'+x.j+'/'+x.c.file;
+      return '<div class="sv"><b>'+esc(x.c.title)+'</b>'+(x.c.score?' <span class="sc" style="color:#3ccf7a;font-size:12px;font-weight:800">'+x.c.score+'</span>':'')+
+        (x.c.description?'<div style="font-size:12.5px;margin-top:4px;color:#cdd5e6">'+esc(x.c.description)+'</div>':'')+((x.c.hashtags||[]).length?'<div class="tags">'+esc(x.c.hashtags.join(' '))+'</div>':'')+
+        '<div class="s" style="font-size:11.5px;margin-top:4px">'+esc(x.src).slice(0,60)+' · '+esc(x.at)+'</div><div>'+copyBtns(x.c)+'<a class="cp" style="text-decoration:none;display:inline-block" href="'+u+'" target="_blank" rel="noopener" title="Watch">▶</a>'+((x.c.drive||[])[0]?'<a class="cp" style="text-decoration:none;display:inline-block" href="'+esc(x.c.drive[0].link)+'" target="_blank" rel="noopener" title="Google Drive">Drive</a>':'')+'<a class="cp" style="text-decoration:none;display:inline-block" href="'+u+'?dl=1" title="Download">⬇</a></div></div>'; }).join('')
+      :'<div class="s">'+(SAVED.length?'Nothing matches.':'Your generated titles, captions and hashtags are saved here.')+'</div>'; }
+  if(document.getElementById('sq')) document.getElementById('sq').addEventListener('input',drawSaved);
+  var timer=null;
+  function load(){
+    fetch('/watch/autoclip/jobs?kind={{ mode }}',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+      if(d.error) throw new Error(d.error);
+      try{ localStorage.setItem('ac_jobs_{{ mode }}_{{ username }}', JSON.stringify(d)); }catch(e){}
+      draw(d); }).catch(function(){ clearTimeout(timer); timer=setTimeout(load,8000); });
+  }
+  function draw(d){ (function(){
+      var box=document.getElementById('jobs'), running=false;
+      var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
+      d.jobs=ALLJ.filter(function(j){ return j.status!=='done'; });   // finished videos live in 💾 Saved clips
+      if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML='<div class="s">Walang ginagawang video ngayon. Ang mga tapos na ay nasa <a href="/watch/files" style="color:#c9a8ff">📁 Files</a>.</div>'; BLOG.id=null; return; }
+      if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
+      if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
+      var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
+      var _sl=box.scrollLeft; setTimeout(function(){ box.scrollLeft=_sl; },0);
+      box.innerHTML=d.jobs.map(function(j){
+        var done=j.status==='done', failed=j.status==='failed'; if(!done&&!failed) running=true;
+        var h='<div class="job" data-job="'+j.id+'"><div class="jh"><b>🎬 '+esc(j.source)+'</b><span class="s">'+esc(j.created)+' UTC</span><span class="pill '+(done?'p-done':failed?'p-failed':'p-run')+'">'+(done?'DONE':failed?'FAILED':(j.progress+'%'))+'</span>'+(!done&&!failed?netPill():'')
+          +'<span class="jact">'+(!done&&!failed?'<button type="button" data-act="stop" data-id="'+j.id+'" title="Stop">⏹</button>':'')
+          +(failed?'<button type="button" data-act="retry" data-id="'+j.id+'" title="Retry">↻</button>':'')
+          +(done?'<button type="button" class="jtog" data-tog="'+j.id+'" title="Show / hide video">'+((window.JOPEN&&JOPEN[j.id])?'▴':'▾')+'</button>':'')
+          +'<button type="button" class="del" data-act="delete" data-id="'+j.id+'" title="Delete">✕</button></span></div>';
+
+        if(!done){ var pg=failed?100:Math.max(3,j.progress);
+          if(failed) h+='<div class="vbar" style="display:block"><i style="width:100%;background:#ef4b5f"></i></div>';
+          else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
+          h+='<div class="s" style="margin-top:6px">'+esc(j.message)+(failed?'':' <b class="eta" data-id="'+j.id+'"></b>')+'</div>';
+          if(!failed) etaNote(j); }
+        if(done){ var op=!!(window.JOPEN&&JOPEN[j.id]); h+='<div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+          return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+((c.drive||[]).length?'<div>'+c.drive.map(function(f){return '<a class="gdlink" target="_blank" rel="noopener" href="'+esc(f.link)+'"><svg width=\"18\" height=\"16\" viewBox=\"0 0 87.3 78\" aria-hidden=\"true\"><path d=\"m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z\" fill=\"#0066da\"/><path d=\"m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z\" fill=\"#00ac47\"/><path d=\"m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z\" fill=\"#ea4335\"/><path d=\"m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z\" fill=\"#00832d\"/><path d=\"m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z\" fill=\"#2684fc\"/><path d=\"m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z\" fill=\"#ffba00\"/></svg> Open in Google Drive</a>';}).join('')+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div></div>'; }
+        return h+'</div>'; }).join('');
+      setTimeout(placeLog,0);
+
+      clearTimeout(timer); if(running) timer=setTimeout(load,5000);
+    })(); }
+  try{ var c0=JSON.parse(localStorage.getItem('ac_jobs_{{ mode }}_{{ username }}')||'null'); if(c0) draw(c0); }catch(e){}
+  load();
+  function feed(){ fetch('/watch/autoclip/feed?kind={{ mode }}',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+      try{ localStorage.setItem('ac_feed_{{ mode }}', JSON.stringify(d)); }catch(e){} drawFeed(d); }).catch(function(){}); }
+  function drawFeed(d){
+      var b=document.getElementById('logbox');
+      if(!d.items||!d.items.length){ b.innerHTML='<div class="s">No events yet.</div>'; return; }
+      b.innerHTML=d.items.map(function(x){ var cls=x.status==='done'?'ok':x.status==='failed'?'bad':'run';
+        var st=x.status==='done'?'DONE':x.status==='failed'?'FAILED':(x.status.toUpperCase()+' '+x.progress+'%');
+        return '<div class="ll">['+esc(x.when)+' UTC] <span class="u'+(x.me?' me':'')+'">'+esc(x.user)+(x.me?' (you)':'')+'</span> · '+esc(x.source)+' · <span class="'+cls+'">'+st+'</span>'+
+          (x.status==='done'?' · '+x.clips.length+' clips: '+x.clips.map(function(c){return '“'+esc(c.title)+'”'+(c.score?' '+c.score:'');}).join(', '):'')+
+          (x.status!=='done'?'<br><span class="s">'+esc(x.message)+'</span>':'')+'</div>'; }).join('');
+  }
+  try{ var f0=JSON.parse(localStorage.getItem('ac_feed_{{ mode }}')||'null'); if(f0) drawFeed(f0); }catch(e){}
+  feed(); setInterval(feed,5000);
+
+
+  document.addEventListener('click',function(e){ var b=e.target.closest('.jact button'); if(!b||!b.dataset.act) return;
+    var a=b.dataset.act, q={stop:'Stop this video? Your credits come back.',retry:'Start this video again from the beginning? It uses credits again.',delete:'Delete this video for good?'}[a];
+    if(!confirm(q)) return; b.disabled=true; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    fetch('/watch/autoclip/job/'+b.dataset.id+'/'+a,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      var cp=document.getElementById('crpill'); alert(d.message||'Done.'); if(d.ok&&a!=='delete'&&cp) location.reload(); else load(); })
+      .catch(function(){ b.disabled=false; alert('Network error. Try again.'); }); });
+
+
+  {% if mode == 'skill' %}
+  // My skills: saved .skill files, pick one instead of uploading again.
+  window.SKSEL=null; var SKS=[];
+  function skUse(s){ var changed=(!SKSEL&&s)||(SKSEL&&!s)||(SKSEL&&s&&SKSEL.id!==s.id); SKSEL=s; if(changed){ if(s&&window.skStart) setTimeout(skStart,0); else if(!s&&window.skStep) skStep(1); } document.getElementById('skusing').hidden=!s; document.getElementById('sknew').hidden=!!s;
+    if(s) document.getElementById('skusingname').textContent=s.name; try{ localStorage.setItem('sk_sel_{{ username }}', s?String(s.id):''); }catch(e){}
+    document.querySelectorAll('.skitem').forEach(function(x){ x.classList.toggle('on', !!s && +x.dataset.id===s.id); }); }
+  function skView(s){ var v=document.getElementById('skview'); v.hidden=false; document.getElementById('skvname').textContent=s.name;
+    document.getElementById('skvsecs').innerHTML=s.sections.map(function(x){return '<i>'+esc(x)+'</i>';}).join('');
+    document.getElementById('skvtext').textContent=s.text; }
+  function skDraw(){ var l=document.getElementById('sklist'); document.getElementById('skcount').textContent=SKS.length?SKS.length+' saved':'';
+    l.innerHTML=SKS.length?SKS.map(function(s){ return '<div class="skitem" data-id="'+s.id+'"><div class="n"><span>🧩 '+esc(s.name)+'</span>'
+      +'<button type="button" data-k="view" title="See what is inside">👁</button><button type="button" data-k="ren" title="Rename">✎</button><button type="button" data-k="del" title="Delete">✕</button></div>'
+      +'<div class="s" style="font-size:12px">'+esc(s.created)+' · '+Math.round(s.chars/100)/10+'k characters</div>'
+      +(s.sections.length?'<div class="skchips">'+s.sections.slice(0,5).map(function(x){return '<i>'+esc(x)+'</i>';}).join('')+'</div>':'')+'</div>'; }).join('')
+      :'<div class="s">Empty</div>';
+    var keep=SKSEL&&SKS.find(function(x){return x.id===SKSEL.id;}); skUse(keep||null); }
+  function skLoad(after){ fetch('/watch/skills/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ SKS=d.skills||[];
+    if(after==='restore'){ var id=0; try{ id=+localStorage.getItem('sk_sel_{{ username }}')||0; }catch(e){} SKSEL=SKS.find(function(x){return x.id===id;})||null; }
+    skDraw(); }).catch(function(){ document.getElementById('sklist').innerHTML='<div class="s">Could not load your skills.</div>'; }); }
+  function skPost(what,data){ var fd=new FormData(); fd.append('csrf','{{ csrf }}'); for(var k in data) fd.append(k,data[k]);
+    return fetch('/watch/skills/'+what,{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ SKS=d.skills||SKS; skDraw(); }); }
+  document.getElementById('sklist').addEventListener('click',function(e){ var it=e.target.closest('.skitem'); if(!it) return; var s=SKS.find(function(x){return x.id===+it.dataset.id;}); if(!s) return;
+    var k=(e.target.closest('button')||{}).dataset; k=k&&k.k;
+    if(k==='del'){ if(confirm('Delete "'+s.name+'" from your skills?')){ if(SKSEL&&SKSEL.id===s.id) skUse(null); skPost('delete',{id:s.id}); document.getElementById('skview').hidden=true; } return; }
+    if(k==='ren'){ var n=prompt('New name',s.name); if(n) skPost('rename',{id:s.id,name:n}); return; }
+    if(k==='view'){ skView(s); return; }
+    skUse(SKSEL&&SKSEL.id===s.id?null:s); if(SKSEL) skView(s); });
+  document.getElementById('skvclose').onclick=function(){ document.getElementById('skview').hidden=true; };
+  document.getElementById('skclear').onclick=function(){ skUse(null); };
+  skLoad('restore'); window.skReload=skLoad;
+  {% endif %}
+
+  {% if mode == 'skill' %}
+  // Step by step: 1 skill -> 2 talk to the skill (it asks what it needs) -> 3 voice + settings -> 4 make.
+  var SKH=[], SKBUSY=false; window.skStart=function(){ skStart(); }; window.skStep=function(n){ skStep(n); };
+  function skStep(n){ document.getElementById('sk2').hidden=n<2; document.getElementById('sk3').hidden=n<3;
+    if(n>=2) document.getElementById('sk2').scrollIntoView({behavior:'smooth',block:'nearest'}); }
+  function skMsg(role,text,wait){ var d=document.createElement('div'); d.className='skm '+(role==='me'?'me':'ai')+(wait?' wait':''); d.textContent=text;
+    var b=document.getElementById('skmsgs'); b.appendChild(d); b.scrollTop=b.scrollHeight; return d; }
+  function skAsk(text){ if(SKBUSY||!SKSEL) return; SKBUSY=true; document.getElementById('sksend').disabled=true;
+    if(text){ SKH.push({role:'user',text:text}); skMsg('me',text); }
+    var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH));
+    (function go(tries){ fetch('/watch/skills/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
+      if(r.status>=500||r.status===429) throw new Error('busy'); return r.json(); }).then(function(d){
+      SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait');
+      if(!d.ok){ w.textContent=d.message||'Something went wrong.'; return; }
+      w.textContent=d.reply; SKH.push({role:'ai',text:d.reply+(d.brief?'\nBRIEF: '+d.brief:'')});
+      if(d.brief){ document.getElementById('topic').value=d.brief; document.getElementById('briefbox').hidden=false;
+        document.getElementById('briefbox').scrollIntoView({behavior:'smooth',block:'nearest'}); }
+      document.getElementById('skin').focus(); })
+    .catch(function(){ if(tries<4){ w.textContent='Reconnecting… ('+(tries+1)+')'; setTimeout(function(){ go(tries+1); },4000); return; }
+      SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait'); w.textContent='The website is busy right now. Wait a minute, then send again.'; }); })(0); }
+  function skStart(){ SKH=[]; document.getElementById('skmsgs').innerHTML=''; document.getElementById('briefbox').hidden=true; document.getElementById('topic').value='';
+    skStep(2); skAsk(''); }
+  document.getElementById('skform').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('skin'), t=i.value.trim(); if(!t) return; i.value=''; skAsk(t); };
+  document.getElementById('skskip').onclick=function(e){ e.preventDefault(); document.getElementById('briefbox').hidden=false; document.getElementById('topic').focus(); skStep(3); };
+  document.getElementById('brieftok').onclick=function(){ if(document.getElementById('topic').value.trim().length<5){ document.getElementById('topic').focus(); return; } skStep(3);
+    document.getElementById('sk3').scrollIntoView({behavior:'smooth',block:'start'}); };
+  var SKSRC='file';
+  document.querySelectorAll('#sksrc .t2').forEach(function(b){ b.onclick=function(){ SKSRC=b.dataset.s;
+    document.querySelectorAll('#sksrc .t2').forEach(function(x){x.classList.toggle('on',x===b);});
+    document.getElementById('skillf').hidden=SKSRC!=='file'; document.getElementById('skilllink').hidden=SKSRC!=='link'; document.getElementById('skilltxt').hidden=SKSRC!=='paste';
+    document.getElementById('skerr').textContent=''; }; });
+  document.getElementById('skuse').onclick=function(){ var f=document.getElementById('skillf').files[0], t=document.getElementById('skilltxt').value.trim(), u=document.getElementById('skilllink').value.trim(), e=document.getElementById('skerr');
+    e.textContent='';
+    if(SKSRC==='file'&&!f){ e.textContent='Choose a file.'; return; }
+    if(SKSRC==='link'&&!/^https:\/\/\S+$/.test(u)){ e.textContent='Paste an https link.'; return; }
+    if(SKSRC==='paste'&&t.length<20){ e.textContent='Paste more of your skill.'; return; }
+    var b=this; b.disabled=true; b.textContent='Checking…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
+    var con=document.getElementById('skcon'), cl=[]; con.hidden=false; con.style.color='#9fe8a6';
+    function say(t){ cl.push(t); con.textContent=cl.join('\n'); con.scrollTop=1e9; }
+    say('$ install skill'); say('> uploading…'); var tk=setTimeout(function(){ say('> AI is reading your skill…'); },1500);
+    if(SKSRC==='file') fd.append('file',f); else if(SKSRC==='link') fd.append('url',u); else fd.append('text',t);
+    fetch('/watch/skills/save',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ if(d.not_skill){ say('> checking if this is a skill… ✗ NOT A SKILL'); (d.review&&d.review.bad||[]).forEach(function(x){ say('  - '+x); }); } say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
+      var rv=d.review||{}; if(rv.verdict) say('> checking if this is a skill… ✓ YES, skill ito'); say('✓ saved');
+      if(rv.verdict){ var em={GOOD:'😎 GWAPO',OKAY:'🙂 OKAY LANG',WEAK:'😬 PANGIT'}[rv.verdict]||rv.verdict;
+        say(''); say('SCORE: '+rv.score+'/10  →  '+em); if(rv.summary) say(rv.summary);
+        (rv.good||[]).forEach(function(x){ say('  + '+x); }); (rv.bad||[]).forEach(function(x){ say('  - '+x); });
+        con.style.color=rv.verdict==='GOOD'?'#9fe8a6':(rv.verdict==='OKAY'?'#ffd479':'#ff9b9b'); }
+      else say('(AI check skipped — busy. Skill still works.)');
+      SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value=''; document.getElementById('skilllink').value='';
+      var s=SKS.find(function(x){return x.id===d.id;}); skDraw(); if(s){ skUse(s); } })
+    .catch(function(){ clearTimeout(tk); say('✗ network error'); b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };
+  {% endif %}
+
+  {% if mode == 'skill' %}
+  // Dedicated = the skill decides the look (needs a skill). Integrated = pick a website style, with or without a skill.
+  var VMODE='dedicated', SKMODE='with';
+  function vApply(){ var ded=VMODE==='dedicated', noskill=!ded&&SKMODE==='without';
+    document.querySelectorAll('#vmode button').forEach(function(b){ b.classList.toggle('on',b.dataset.v===VMODE); });
+    document.querySelectorAll('#skmode button').forEach(function(b){ b.classList.toggle('on',b.dataset.k===SKMODE); });
+    document.getElementById('intbox').hidden=ded; document.getElementById('skillarea').hidden=noskill;
+    document.getElementById('sk2title').textContent=noskill?'2. Topic of your video':'2. Talk to your skill';
+    document.getElementById('brieftok').hidden=noskill;
+    if(noskill){ document.getElementById('sk2').hidden=false; document.querySelector('#sk2 .skchat').hidden=true;
+      document.getElementById('skskip').parentNode.hidden=true; document.getElementById('briefbox').hidden=false; document.getElementById('sk3').hidden=false; }
+    else { document.querySelector('#sk2 .skchat').hidden=false; document.getElementById('skskip').parentNode.hidden=false;
+      if(!window.SKSEL){ document.getElementById('sk2').hidden=true; document.getElementById('sk3').hidden=true; } }
+    try{ localStorage.setItem('sv_vmode_{{ username }}',VMODE+'|'+SKMODE); }catch(e){} }
+  document.querySelectorAll('#vmode button').forEach(function(b){ b.onclick=function(){ VMODE=b.dataset.v; vApply(); }; });
+  document.querySelectorAll('#skmode button').forEach(function(b){ b.onclick=function(){ SKMODE=b.dataset.k; vApply(); }; });
+  try{ var vm=(localStorage.getItem('sv_vmode_{{ username }}')||'').split('|'); if(vm[0]) VMODE=vm[0]; if(vm[1]) SKMODE=vm[1]; }catch(e){}
+  setTimeout(vApply,0);
+  window.svAnim=function(){ return VMODE==='dedicated'?'skill':document.getElementById('anim').value; };
+  window.svNoSkill=function(){ return VMODE==='integrated'&&SKMODE==='without'; };
+  {% endif %}
+  // Build log: the newest job (or the one tapped) streams its steps here, like a server log. No IPs.
+  var BLOG={id:null,pinned:false,t:null};
+
+  function placeLog(){ var bl=document.getElementById('blog'); if(!bl||!BLOG.id) return;
+    var card=document.querySelector('.job[data-job="'+BLOG.id+'"]'); if(card){ (card.querySelector('.jbody')||card).appendChild(bl); bl.hidden=false; } }
+
+  // ---- member's own internet speed (shown next to a running job) ----
+  var NET=null;
+  function netPill(){
+    if(!NET) return '<span class="pill p-net" title="Checking your internet…">📶 …</span>';
+    var weak=NET.down<3||NET.up<1;
+    return '<span class="pill p-net'+(weak?' weak':'')+'" title="'+(weak?'Your internet is slow: uploads/downloads take longer':'Your internet is fine: the wait is the server making the video')+'">📶 ⬇ '+NET.down+' ⬆ '+NET.up+' Mbps'+(weak?' · slow wifi':'')+'</span>';
+  }
+  function speedTest(){
+    var t0=performance.now();
+    fetch('/watch/speedtest?r='+Math.random(),{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.arrayBuffer();}).then(function(b){
+      var down=(b.byteLength*8/((performance.now()-t0)/1000)/1e6);
+      var data=new Uint8Array(1024*1024); var t1=performance.now();
+      return fetch('/watch/speedtest',{method:'POST',body:data,credentials:'same-origin',cache:'no-store'}).then(function(){
+        var up=(data.byteLength*8/((performance.now()-t1)/1000)/1e6);
+        NET={down:down.toFixed(1),up:up.toFixed(1)};
+        [].forEach.call(document.querySelectorAll('.p-net'),function(e){ e.outerHTML=netPill(); });
+      });
+    }).catch(function(){});
+  }
+  speedTest(); setInterval(function(){ if(document.querySelector('.p-run')) speedTest(); },180000);
+
+  (function(){ var f=document.getElementById('vid'), o=document.getElementById('autolen'); if(!f||!o) return;
+    f.addEventListener('change',function(){ var x=f.files&&f.files[0]; if(!x) return; var a=document.createElement(x.type.indexOf('video')===0?'video':'audio');
+      a.preload='metadata'; a.onloadedmetadata=function(){ var d=a.duration; URL.revokeObjectURL(a.src); if(!isFinite(d)) return;
+        var s=Math.min(90,Math.round(d)); o.textContent='Auto · '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+(d>90?' (cut to 1:30)':''); };
+      a.src=URL.createObjectURL(x); }); })();
+
+  (function(){ var pp=document.getElementById('picprov'), box=document.getElementById('monidbox'); if(!pp||!box) return;
+    var has={{ 'true' if monid_tail else 'false' }};
+    function sync(){ box.hidden = pp.value!=='monid'; }
+    pp.addEventListener('change',sync); sync();
+    function send(extra){ var fd=new FormData(); fd.append('csrf','{{ csrf }}'); for(var k in extra) fd.append(k,extra[k]);
+      return fetch('/watch/monid-key',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}); }
+    document.getElementById('monidsave').onclick=function(){ var k=document.getElementById('monidkey').value.trim(), m=document.getElementById('monidmsg');
+      send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
+        m.textContent=''; document.getElementById('monidtail').textContent='…'+d.tail;
+        document.getElementById('monidon').hidden=false; document.getElementById('monidoff').hidden=true; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
+    document.getElementById('monidrm').onclick=function(ev){ ev.preventDefault(); send({remove:1}).then(function(){ has=false;
+        document.getElementById('monidon').hidden=true; document.getElementById('monidoff').hidden=false; }); };
+  })();
+
+  (function(){ var b=document.getElementById('jobs'); if(!b) return;
+    function step(d){ var c=b.querySelector('.job'); var w=c?c.getBoundingClientRect().width+12:340; b.scrollBy({left:d*w,behavior:'smooth'}); }
+    document.getElementById('jprev').onclick=function(){ step(-1); }; document.getElementById('jnext').onclick=function(){ step(1); };
+    function cnt(){ var n=b.querySelectorAll('.job').length; if(!n) return; var c=b.querySelector('.job'), w=c.getBoundingClientRect().width+12;
+      document.getElementById('jcnt').textContent=(Math.min(n,Math.round(b.scrollLeft/w)+1))+' / '+n+' · swipe left or right'; }
+    b.addEventListener('scroll',function(){ clearTimeout(b._t); b._t=setTimeout(cnt,80); }); setInterval(cnt,2000);
+  })();
+  function showLog(id,pin){ if(pin) BLOG.pinned=true; if(BLOG.id!==id){ BLOG.id=id; document.getElementById('blogbody').innerHTML=''; } pullLog(); }
+  function pullLog(){ clearTimeout(BLOG.t); if(!BLOG.id) return;
+    fetch('/watch/autoclip/log/'+BLOG.id,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      var box=document.getElementById('blog'), body=document.getElementById('blogbody'); placeLog();
+      var atEnd=body.scrollHeight-body.scrollTop-body.clientHeight<30;
+      body.innerHTML=(d.lines||[]).map(function(x){ var m=esc(x[2]).replace(/^==&gt;/,'<b>==&gt;</b>');
+        return '<div class="bl '+x[1]+'"><span class="t">'+esc(x[0])+'</span><span class="l">'+esc(x[1])+'</span><span class="m">'+m+'</span></div>'; }).join('')||'<div class="bl"><span class="m">Waiting for the first step…</span></div>';
+      if(atEnd) body.scrollTop=body.scrollHeight;
+      document.getElementById('blogtitle').textContent='Build log · '+(d.source||'');
+      var run=d.status!=='done'&&d.status!=='failed';
+      box.className='blog'+(run?'':(d.status==='failed'?' bad':' off'));
+      document.getElementById('blogstate').textContent=run?(d.progress+'% · live'):(d.status==='done'?'finished':'failed');
+      if(run) BLOG.t=setTimeout(pullLog,3000); }).catch(function(){ BLOG.t=setTimeout(pullLog,6000); }); }
+  document.getElementById('blogcopy').onclick=function(){ var t=[].map.call(document.querySelectorAll('#blogbody .bl'),function(r){return r.innerText.replace(/\n/g,' ');}).join('\n');
+    navigator.clipboard.writeText(t); this.textContent='✓'; var b=this; setTimeout(function(){b.textContent='⧉';},1200); };
+  document.addEventListener('click',function(e){ var c=e.target.closest('.job'); if(!c||e.target.closest('button,a,video')) return; var b=c.querySelector('[data-id]'); if(b){ showLog(b.dataset.id,true); placeLog(); } });
+  // Time left: measured from how fast this job's progress actually moves, counted down every second.
+  var ETA={};
+  function etaNote(j){ var now=Date.now(), e=ETA[j.id];
+    var t0=Date.parse((j.created||'').replace(' ','T')+'Z')||now;
+    if(!e){ e=ETA[j.id]={p:j.progress,at:now,rate:0,left:null}; }
+    if(j.progress>e.p){ var r=(j.progress-e.p)/((now-e.at)/1000); e.rate=e.rate?e.rate*0.6+r*0.4:r; e.p=j.progress; e.at=now; }
+    var p=Math.max(1,j.progress), avg=p/Math.max(1,(now-t0)/1000);      // % per second since start
+    var rate=e.rate?(e.rate*0.5+avg*0.5):avg;
+    e.left=Math.max(5,Math.round((100-p)/Math.max(rate,0.0005))); e.set=now; }
+  function fmt(s){ var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60; return (h?h+'h ':'')+(h||m?m+'m ':'')+x+'s'; }
+  setInterval(function(){ document.querySelectorAll('.eta').forEach(function(b){ var e=ETA[b.dataset.id]; if(!e||e.left==null)return;
+    var s=Math.max(1,e.left-Math.round((Date.now()-e.set)/1000)); b.textContent='· ⏱ about '+fmt(s)+' left'; }); },1000);
+  // remember the settings and notes
+  var KEEP=['style','versions','count','len','lang','crop','reframe','caps','cpreset','cstyle','notes'];
+  try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
+    document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
+  styleUI();
+  KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
+    var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); if(!e2) return; o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
+})();
+</script>
 {% include "_notices.html" %}
 {% if mode == 'skill' %}{% include "_topup.html" %}{% endif %}
 {% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
