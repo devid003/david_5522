@@ -1543,7 +1543,7 @@ def _server_stats() -> dict:
     tot = mem.get("MemTotal", 0)
     ram = round(100 * (tot - mem.get("MemAvailable", tot)) / tot) if tot else 0
     try:
-        cpu = round(100 * os.getloadavg()[0] / (os.cpu_count() or 1))
+        cpu = min(100, round(100 * os.getloadavg()[1] / (os.cpu_count() or 1)))   # 5-min average, never over 100 %
     except OSError:
         cpu = 0
     try:
@@ -1588,8 +1588,11 @@ def _servers_health() -> list:
         if not d or age > 300:
             out.append((name, "down", "No heartbeat for " + (f"{int(age // 60)} min" if d else "ever") + " — server may be off"))
             continue
-        peak = max(d.get("ram", 0), d.get("cpu", 0), d.get("disk", 0))
-        st = "down" if peak >= 98 else "warn" if peak >= 85 else "fine" if peak >= 60 else "ok"
+        cpu = min(100, d.get("cpu", 0))
+        peak = max(d.get("ram", 0), d.get("disk", 0))
+        # a busy CPU is not a dead server: CPU alone can only make it WARNING
+        st = "down" if peak >= 98 else "warn" if (peak >= 85 or cpu >= 95) else "fine" if max(peak, cpu) >= 60 else "ok"
+        d["cpu"] = cpu
         out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
     return out
 
