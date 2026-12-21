@@ -1598,6 +1598,14 @@ def _servers_health() -> list:
     return out
 
 
+def _gh_slots() -> int:
+    """How many GitHub servers can run at once: 20 on GitHub Free, 40 on Pro (setting gh_slots)."""
+    try:
+        return max(1, min(60, int(db.get_setting("gh_slots", "20") or 20)))
+    except ValueError:
+        return 20
+
+
 def _gh_beats() -> dict:
     try:
         b = json.loads(db.get_setting("gh_beats", "{}") or "{}")
@@ -1614,8 +1622,8 @@ def _github_health() -> list:
     except Exception:  # noqa: BLE001
         qn, qage = 0, 0
     wait = f" · {qn} waiting for GitHub to start (longest {int(qage // 60)} min)" if qn else ""
-    st0 = "warn" if (len(beats) >= 16 or qage > 300) else "ok"
-    out = [("Server · GitHub", st0, f"{len(beats)} of 20 servers working" + wait +
+    st0 = "warn" if (len(beats) >= _gh_slots() - 2 or qage > 300) else "ok"
+    out = [("Server · GitHub", st0, f"{len(beats)} of {_gh_slots()} servers working" + wait +
             ("" if beats or qn else ". Idle, they start when a member makes a video."))]
     for i, v in enumerate(beats, 1):
         peak = max(v.get("ram", 0), v.get("disk", 0))
@@ -7565,7 +7573,7 @@ async def clipper_helpers(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     data = await request.json()
     jid = str(data.get("job", ""))[:32]
-    n = max(1, min(8, int(data.get("n", 0) or 0)))
+    n = max(1, min(40, int(data.get("n", 0) or 0)))
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed"):
         return JSONResponse({"ok": False, "started": 0})
@@ -7573,7 +7581,10 @@ async def clipper_helpers(request):
     # so every member's video gets its own server first.
     busy = await run(autoclipper.active_count)
     # one member alone: pour the servers into their video; more members: share them
-    n = min(n, 7 if busy <= 1 else 4 if busy <= 3 else 2 if busy <= 6 else 1 if busy <= 10 else 0)
+    # share the GitHub servers evenly: alone = up to 15 on one video, 2 members = half each, and so on
+    slots = await run(_gh_slots)
+    per = min(15, slots // max(1, busy))
+    n = min(n, max(0, per - 1))
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
     started, k0 = 0, 1

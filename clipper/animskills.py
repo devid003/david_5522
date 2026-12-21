@@ -447,7 +447,7 @@ Return ONLY the JavaScript code."""
 
 
 SPLIT = {"site": "", "secret": "", "on": False}   # set by worker.py on the main GitHub server
-HELPERS = 3                                         # extra GitHub servers for one video
+HELPERS = 14                                        # most extra GitHub servers for one video (the site may give fewer)
 
 
 def _site_req(path, data=None, method=None, timeout=120):
@@ -492,9 +492,10 @@ def _render_shots(job, d, eng, shots, n, update):
         with tarfile.open(tgz, "w:gz") as t:
             t.add(d, arcname="reel", filter=lambda ti: None if "/seg" in ti.name else ti)
         _site_req(f"/bridge/clipper/part/{jid}/bundle.tgz", open(tgz, "rb").read(), timeout=300)
-        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": HELPERS}).encode(), timeout=60) or b"{}")
+        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, shots // 2)}).encode(), timeout=60) or b"{}")
         if not got.get("started"):
             raise RuntimeError("no helpers")
+        parts = int(got.get("started")) + 1          # the helpers were told k/parts
         print(f"split rendering: {got.get('started')} helper servers")
         update(job, status="cutting", progress=42, message=f"Rendering {shots} shots on {got.get('started') + 1} servers at once…")
     except Exception as e:  # noqa: BLE001

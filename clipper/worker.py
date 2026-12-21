@@ -808,7 +808,7 @@ def run(job):
     if os.environ.get("GITHUB_RUN_ID") and len(clips) >= 4:     # few members busy: more GitHub servers on this video
         try:
             part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_}).encode())
-            got = site("/bridge/clipper/helpers", {"job": job, "n": min(7, len(clips) // 2)})
+            got = site("/bridge/clipper/helpers", {"job": job, "n": min(14, len(clips) - 1)})
             parts = 1 + int(got.get("started") or 0)
         except Exception as e:  # noqa: BLE001
             print("clip split off:", str(e)[:200])
