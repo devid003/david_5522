@@ -178,17 +178,17 @@ const MOODS = {
   warm: { tint: 'rgba(255,170,90,0.10)', filter: 'saturate(1.15) contrast(1.05)', exp: 1.05 },
   happy: { tint: 'rgba(255,220,120,0.08)', filter: 'saturate(1.25) contrast(1.04) brightness(1.04)', exp: 1.1 },
   sad: { tint: 'rgba(80,110,170,0.22)', filter: 'saturate(0.6) contrast(1.05)', exp: 0.95 },
-  fear: { tint: 'rgba(220,30,20,0.38)', filter: 'saturate(1.3) contrast(1.25)', exp: 1.0 },
+  fear: { tint: 'rgba(200,20,20,0.22)', filter: 'saturate(1.2) contrast(1.18)', exp: 1.0 },
   night: { tint: 'rgba(20,40,90,0.18)', filter: 'saturate(0.85) contrast(1.12) brightness(1.05)', exp: 1.15 },
   mystery: { tint: 'rgba(90,40,140,0.2)', filter: 'saturate(0.9) contrast(1.15)', exp: 0.95 },
 };
 
 // ---------- scene state ----------
-let S = null, scene = null, cam = null, chars = {}, setInfo = null, shotIdx = -1;
+let S = null, scene = null, cam = null, chars = {}, setInfo = null, shotIdx = -1, setGroup = null;
 const lights = {};
 function buildShot(sh) {
   scene = new THREE.Scene(); chars = {};
-  const g = new THREE.Group(); scene.add(g);
+  const g = new THREE.Group(); scene.add(g); setGroup = g;
   setInfo = (SETS[sh.set] || SETS.living_room)(g);
   scene.background = col(setInfo.sky);
   if (setInfo.fog) scene.fog = new THREE.Fog(setInfo.fog[0], setInfo.fog[1], setInfo.fog[2]);
@@ -204,7 +204,7 @@ function buildShot(sh) {
     const spec = (S.cast || {})[c.id] || { skin: SKINS[i % SKINS.length] };
     const ch = makeChar(spec); ch.userData.shot = c; chars[c.id] = ch; scene.add(ch);
   });
-  cam = new THREE.PerspectiveCamera(sh.cam && sh.cam.type === 'wide' ? 50 : 38, W / H, 0.1, 200);
+  cam = new THREE.PerspectiveCamera(sh.cam && sh.cam.type === 'wide' ? 50 : 40, W / H, 0.2, 200);
   gl.toneMappingExposure = (MOODS[sh.mood] || MOODS.warm).exp;
 }
 
@@ -253,23 +253,43 @@ function placeCamera(sh, t) {
   else if (type === 'high') { eye = front(3.2, 2.8); }
   else if (type === 'top') { eye = new THREE.Vector3(p.x, p.y + 3.2 * push, p.z + 0.4); }
   else if (type === 'wide') { eye = new THREE.Vector3(p.x + 1.5, p.y + 1.5, p.z + 10 * push); look.y -= 0.6; }
-  else if (type === 'over') { eye = new THREE.Vector3(p.x - fx * 2.6 + fz * 0.8, p.y + 0.5, p.z - fz * 2.6 - fx * 0.8); look = front(4, -0.6); }
+  else if (type === 'over') { eye = new THREE.Vector3(p.x - fx * 4.2 + fz * 1.6, p.y + 0.9, p.z - fz * 4.2 - fx * 1.6); look = front(5, -0.8); }
   else { eye = front(6.2, 0.1); look.y -= 0.55; }
   cam.position.copy(eye.add(sway)); cam.lookAt(look);
+  // nothing may stand between the camera and the face: other characters step out of the shot,
+  // walls and furniture pull the camera in front of them
+  for (const ch of Object.values(chars)) {
+    if (ch === tgt) { ch.visible = true; continue; }
+    ch.updateMatrixWorld(); const q = new THREE.Vector3(); ch.userData.P.head.getWorldPosition(q);
+    const toT = look.clone().sub(cam.position), toC = q.clone().sub(cam.position);
+    const along = toC.dot(toT.clone().normalize()), side = toC.clone().sub(toT.clone().normalize().multiplyScalar(along)).length();
+    ch.visible = !(along > 0 && along < toT.length() && side < 1.1);
+  }
+  if (tgt) {
+    const dir = look.clone().sub(cam.position), dist = dir.length(); dir.normalize();
+    const rc = new THREE.Raycaster(look.clone(), dir.clone().negate(), 0.4, dist);
+    const blockers = setGroup ? rc.intersectObject(setGroup, true) : [];
+    if (blockers.length) cam.position.copy(look.clone().add(dir.clone().negate().multiplyScalar(Math.max(0.9, blockers[0].distance - 0.25))));
+    cam.lookAt(look);
+  }
 }
 
-function caption(sh, t) {
-  const cp = sh.caption; if (!cp || !cp.text) return;
-  const a = ease(t * 6), y = H * 0.66;
-  const words = String(cp.text).trim(), key = String(cp.key || '').trim().toUpperCase();
+function caption(time) {
+  if (!S.showCaptions) return;
+  const cp = (S.captions || []).find(c => time >= c.s && time < c.e); if (!cp) return;
+  const t = (time - cp.s), a = ease(t * 8), y = H * 0.66;
   ctx.save(); ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.globalAlpha = a;
-  const scale = 0.85 + 0.15 * ease(t * 8);
-  ctx.translate(W / 2, y); ctx.scale(scale, scale);
-  ctx.font = '700 64px "Arial Rounded MT Bold","Nunito","Poppins","DejaVu Sans",sans-serif';
-  ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.fillStyle = '#ffffff';
-  ctx.strokeText(words, 0, 0); ctx.fillText(words, 0, 0);
-  if (key) { ctx.font = '900 82px "Arial Rounded MT Bold","Nunito","Poppins","DejaVu Sans",sans-serif';
-    ctx.lineWidth = 14; ctx.strokeText(key, 0, 92); ctx.fillStyle = cp.color || '#39ff6a'; ctx.fillText(key, 0, 92); }
+  const scale = 0.85 + 0.15 * ease(t * 10); ctx.translate(W / 2, y); ctx.scale(scale, scale);
+  const font = s => `900 ${s}px "Arial Rounded MT Bold","Nunito","Poppins","DejaVu Sans",sans-serif`;
+  if (cp.key) {
+    ctx.font = font(64); ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.fillStyle = '#fff';
+    if (cp.text) { ctx.strokeText(cp.text, 0, 0); ctx.fillText(cp.text, 0, 0); }
+    ctx.font = font(86); ctx.lineWidth = 14; ctx.strokeText(cp.key.toUpperCase(), 0, cp.text ? 94 : 0);
+    ctx.fillStyle = cp.color || '#39ff6a'; ctx.fillText(cp.key.toUpperCase(), 0, cp.text ? 94 : 0);
+  } else {
+    ctx.font = font(72); ctx.lineWidth = 13; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.fillStyle = '#fff';
+    ctx.strokeText(cp.text, 0, 0); ctx.fillText(cp.text, 0, 0);
+  }
   ctx.restore();
 }
 
@@ -289,7 +309,7 @@ window.renderFrame = function (f, fps = 60) {
   const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.75);
   v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.45)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
   if (life < 0.12) { ctx.fillStyle = `rgba(255,255,255,${0.35 * (1 - life / 0.12)})`; ctx.fillRect(0, 0, W, H); }  // quick flash cut
-  caption(sh, t);
+  caption(time);
   return out.toDataURL('image/jpeg', 0.9);
 };
 window.READY = true;

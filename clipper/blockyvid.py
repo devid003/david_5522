@@ -79,7 +79,39 @@ def plan(ask_json, segs, total, opts):
         shots[-1]["dur"] = round(shots[-1]["dur"] + total - t, 3)
     for v in cast.values():
         v["hair"] = v.get("hair") if v.get("hair") in HAIR else "short"
-    return {"cast": cast, "shots": shots}
+    return {"cast": cast, "shots": shots, "captions": captions(segs, shots), "showCaptions": bool(opts.get("captions"))}
+
+
+def captions(segs, shots):
+    """The words being said, 2-3 at a time, in sync with the voice; the shot's key word is shown big and coloured."""
+    import re
+    words = [(a, b, str(w).strip()) for s in segs for (a, b, w) in s.get("w", []) if str(w).strip()]
+    starts, t = [], 0.0
+    for sh in shots:
+        starts.append((t, t + sh["dur"], sh.get("caption") or {}))
+        t += sh["dur"]
+
+    def keyinfo(time):
+        for a, b, cp in starts:
+            if a <= time < b:
+                return {re.sub(r"\W", "", k.lower()) for k in str(cp.get("key", "")).split()}, cp.get("color") or "#39ff6a"
+        return set(), "#39ff6a"
+    out, cur = [], []
+    for i, (a, b, w) in enumerate(words):
+        cur.append((a, b, w))
+        end = re.sub(r"\W", "", w.lower()) in keyinfo(a)[0] or len(cur) >= 3 or re.search(r"[.,!?…]$", w) or i == len(words) - 1 or (i + 1 < len(words) and words[i + 1][0] - b > 0.45)
+        if not end:
+            continue
+        keys, color = keyinfo(cur[0][0])
+        last_is_key = re.sub(r"\W", "", cur[-1][2].lower()) in keys
+        plain = [x[2] for x in (cur[:-1] if last_is_key else cur)]
+        big = [cur[-1][2]] if last_is_key else []
+        out.append({"s": round(cur[0][0], 2), "e": round(max(cur[-1][1], cur[0][0] + 0.35), 2),
+                    "text": " ".join(plain).strip(".,!?…").lower(), "key": " ".join(big).strip(".,!?…"), "color": color})
+        cur = []
+    for k in range(len(out) - 1):                        # no blank flashes between captions
+        out[k]["e"] = max(out[k]["e"], min(out[k + 1]["s"], out[k]["e"] + 0.4))
+    return out
 
 
 def render(story, work, fps, update_msg, procs=1):
