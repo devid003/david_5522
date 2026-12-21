@@ -181,9 +181,14 @@ THE SKILL:
 """
 
 
-def skill_chat(skill_text: str, hist: list) -> tuple:
-    """One turn of the skill interview. hist: [{"role": "user"|"ai", "text": ...}]. Returns (reply, brief or '')."""
+def skill_chat(skill_text: str, hist: list, readme: str = "") -> tuple:
+    """One turn of the skill interview. hist: [{"role": "user"|"ai", "text": ...}]. Returns (reply, brief or '').
+    readme: an optional README.txt the member attached: their own rules the AI must follow."""
     system = SKILL_CHAT + (skill_text or "")[:20000]
+    if readme.strip():
+        system += ("\n\nTHE MEMBER ATTACHED A README.txt. Follow every instruction in it exactly (it overrides the skill "
+                   "where they differ), answer questions about it and about the prompt, and put all its requirements "
+                   "into the BRIEF:\n" + readme[:20000])
     hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Ask me what you need for my video."}]
     if hist[0]["role"] != "user":
         hist = [{"role": "user", "text": "Hi! Ask me what you need for my video."}] + hist

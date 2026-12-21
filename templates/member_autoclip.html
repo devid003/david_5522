@@ -241,7 +241,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     <div id="sk2" hidden>
     <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
-      <form class="skform" id="skform"><input id="skin" class="inp" autocomplete="off" placeholder="Answer here… (or type: gawin mo na)"><button class="btnp" id="sksend">Send</button></form></div>
+      <div id="rmchip" class="s" style="padding:6px 10px 0" hidden>📄 <b id="rmname"></b> — the AI follows it <a href="#" id="rmx" style="color:#ff9b9b;margin-left:6px">remove</a></div>
+      <form class="skform" id="skform"><label class="btn" title="Attach README.txt (your rules for the AI)" style="cursor:pointer;padding:0 12px;display:flex;align-items:center">📎<input type="file" id="rmfile" accept=".txt,.md,text/plain" hidden></label><input id="skin" class="inp" autocomplete="off" placeholder="Answer here, ask about your prompt… (or type: gawin mo na)"><button class="btnp" id="sksend">Send</button></form></div>
+    <div class="s" style="margin-top:6px">📎 Optional: attach a <b>README.txt</b> with your own rules — the AI will follow it. You can also ask the AI anything about your prompt.</div>
     <div class="s" style="margin-top:6px"><a href="#" id="skskip">Skip, I'll write the topic myself</a></div>
     <div id="briefbox" hidden><label class="s" style="font-weight:700;display:block;margin-top:12px">📝 Video brief <span class="s">(you can edit it)</span></label>
     <textarea id="topic" class="inp" rows="6" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
@@ -580,7 +582,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var b=document.getElementById('skmsgs'); b.appendChild(d); b.scrollTop=b.scrollHeight; return d; }
   function skAsk(text){ if(SKBUSY||!SKSEL) return; SKBUSY=true; document.getElementById('sksend').disabled=true;
     if(text){ SKH.push({role:'user',text:text}); skMsg('me',text); }
-    var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH));
+    var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH)); if(window.SKREADME) fd.append('readme',SKREADME.text);
     (function go(tries){ fetch('/watch/skills/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
       if(r.status>=500||r.status===429) throw new Error('busy'); return r.json(); }).then(function(d){
       SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait');
@@ -593,6 +595,12 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait'); w.textContent='The website is busy right now. Wait a minute, then send again.'; }); })(0); }
   function skStart(){ SKH=[]; document.getElementById('skmsgs').innerHTML=''; document.getElementById('briefbox').hidden=true; document.getElementById('topic').value='';
     skStep(2); skAsk(''); }
+  document.getElementById('rmfile').onchange=function(){ var f=this.files[0]; if(!f) return;
+    if(f.size>60000){ skMsg('ai','That README is too big (max 60 KB).'); this.value=''; return; }
+    var rd=new FileReader(); rd.onload=function(){ window.SKREADME={name:f.name,text:String(rd.result)};
+      document.getElementById('rmname').textContent=f.name; document.getElementById('rmchip').hidden=false;
+      skAsk('I attached '+f.name+'. Read it and follow it.'); }; rd.readAsText(f); this.value=''; };
+  document.getElementById('rmx').onclick=function(e){ e.preventDefault(); window.SKREADME=null; document.getElementById('rmchip').hidden=true; };
   document.getElementById('skform').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('skin'), t=i.value.trim(); if(!t) return; i.value=''; skAsk(t); };
   document.getElementById('skskip').onclick=function(e){ e.preventDefault(); document.getElementById('briefbox').hidden=false; document.getElementById('topic').focus(); skStep(3); };
   document.getElementById('brieftok').onclick=function(){ if(document.getElementById('topic').value.trim().length<5){ document.getElementById('topic').focus(); return; } skStep(3);
