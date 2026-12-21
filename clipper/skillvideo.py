@@ -190,6 +190,9 @@ def _card(text, w, h, out, seed):
 _MONID = {"ep": None, "tried": False}
 
 
+MONID_NOTE = []
+
+
 def _monid_call(key, path, body, timeout=120):
     req = urllib.request.Request("https://api.monid.ai" + path, data=json.dumps(body).encode() if body is not None else None,
                                  method="POST" if body is not None else "GET",
@@ -249,20 +252,26 @@ def _monid(cfg, prompt, w, h, out):
     key = cfg.get("monid_key")
     if not key:
         return False
+    if _MONID.get("down", 0) >= 2:          # Monid failed twice: don't make every picture wait for it
+        return False
     ep = _monid_endpoint(key)
     if not ep:
+        MONID_NOTE.append("Monid: no ChatGPT image tool found for this key")
         return False
     size = "1024x1536" if h > w else ("1536x1024" if w > h else "1024x1024")
     try:
         res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1],
-                                           "input": {"prompt": prompt[:3800], "size": size, "n": 1}}, timeout=240)
-        for _ in range(60):                               # async tools: wait for the result
+                                           "input": {"prompt": prompt[:3800], "size": size, "n": 1}}, timeout=150)
+        for _ in range(30):                               # async tools: wait for the result
             if str(res.get("status", "")).upper() in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
                 break
             time.sleep(4)
             res = _monid_call(key, f"/v1/runs/{res.get('runId')}", None)
         if str(res.get("status", "")).upper() != "COMPLETED":
-            print("monid image:", res.get("status"), str(res.get("providerResponse") or res.get("reason") or "")[:200])
+            why = f"{res.get('status')} {str(res.get('providerResponse') or res.get('reason') or res.get('error') or '')[:160]}"
+            print("monid image:", why)
+            MONID_NOTE.append("Monid: " + why)
+            _MONID["down"] = _MONID.get("down", 0) + 1
             return False
         for v in _walk(res.get("output")):
             if not isinstance(v, str):
@@ -281,8 +290,11 @@ def _monid(cfg, prompt, w, h, out):
                     f.write(base64.b64decode(v.split(",", 1)[1]))
                 return True
         print("monid image: no picture in the answer")
+        MONID_NOTE.append("Monid: answered without a picture")
     except Exception as e:  # noqa: BLE001
         print("monid image:", str(e)[:200])
+        MONID_NOTE.append("Monid: " + str(e)[:160])
+    _MONID["down"] = _MONID.get("down", 0) + 1
     return False
 
 

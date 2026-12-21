@@ -27,6 +27,7 @@ jobs:
       CLIPPER_SECRET: ${{ secrets.CLIPPER_SECRET }}
       SITE_URL: ${{ inputs.site || secrets.SITE_URL }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      PYTHONUNBUFFERED: "1"
     steps:
       - name: Tell the website the server started
         if: inputs.part == ''

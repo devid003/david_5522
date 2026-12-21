@@ -617,7 +617,8 @@ def run(job):
                 done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
             except skillvideo.PicturesDown:
                 print("AI pictures unavailable, animating in code instead")
-                update(job, status="picking", progress=35, message="AI pictures are busy, animating your video instead…")
+                note = (" (" + skillvideo.MONID_NOTE[0][:140] + ")") if skillvideo.MONID_NOTE else ""
+                update(job, status="picking", progress=35, message="AI pictures are busy" + note + ", animating your video instead…")
                 opts["anim"] = "stick-figure"
                 try:
                     done = animskills.build(job, os.path.abspath(src), opts, segs, total, ask_gemini, ask_text, update,
