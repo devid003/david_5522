@@ -335,8 +335,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
       <div class="blogbody" id="blogbody"></div>
     </div></div>
-    <section><div id="jobspane">
-      <div class="jobnav"><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
+    <section id="jobsec" hidden><h2 class="sec">⏳ Ginagawa</h2><div id="jobspane">
+      <div class="jobnav" id="jobnav" hidden><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
       <div id="jobs"><div class="s">Loading…</div></div>
       </div><div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
         <div class="s" style="margin-bottom:10px">Every clip job from all members, live: who, which video, status and the clips made. Updates every 5 seconds.</div>
@@ -490,8 +490,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
       var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
-      d.jobs=ALLJ.filter(function(j){ return j.status!=='done'; });   // finished videos live in 💾 Saved clips
-      if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML='<div class="s">Walang ginagawang video ngayon. Ang mga tapos na ay nasa <a href="/watch/files" style="color:#c9a8ff">📁 Files</a>.</div>'; BLOG.id=null; return; }
+      d.jobs=ALLJ.filter(function(j){ return j.status!=='done'; });
+      document.getElementById('jobsec').hidden=!d.jobs.length; document.getElementById('jobnav').hidden=d.jobs.length<2;   // finished videos live in 💾 Saved clips
+      if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML=''; document.getElementById('jobsec').hidden=true; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
       var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
