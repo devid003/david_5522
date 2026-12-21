@@ -43,6 +43,17 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .bub{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap}
 .bub.bot{background:#161d2e;align-self:flex-start}.bub.me{background:#5865f2;color:#fff;align-self:flex-end}
 .chatin{border-top:1px solid #1e2639}.chatin textarea{width:100%;box-sizing:border-box;background:transparent;border:0;color:inherit;font:inherit;padding:12px 14px;resize:vertical;outline:none}
+
+.ddone{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .3s}
+.ddone.out{opacity:0;transition:opacity .3s}
+.ddbox{width:min(400px,100%);background:#141021;border:1px solid #ff2d9566;border-radius:20px;padding:28px 24px;text-align:center;color:#fff;animation:ddpop .5s cubic-bezier(.2,1.5,.4,1)}
+.ddcheck{width:74px;height:74px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;font-size:38px;font-weight:900;
+  background:linear-gradient(135deg,#ff2d95,#7c5cff);box-shadow:0 0 0 0 #ff2d9588;animation:ddring 1.6s ease-out infinite}
+.ddt{font-size:21px;font-weight:900;margin-bottom:6px}.dds{opacity:.8;font-size:14px;margin-bottom:18px}
+.ddgo{display:block;padding:12px;border-radius:12px;background:linear-gradient(90deg,#ff2d95,#7c5cff);color:#fff;font-weight:800;text-decoration:none;margin-bottom:8px}
+.ddx{width:100%;padding:11px;border-radius:12px;border:1px solid #ffffff2a;background:none;color:#fff;font-weight:700;cursor:pointer}
+@keyframes ddfade{from{opacity:0}}@keyframes ddpop{0%{transform:scale(.5) translateY(40px);opacity:0}100%{transform:none;opacity:1}}
+@keyframes ddring{0%{box-shadow:0 0 0 0 #ff2d9588}100%{box-shadow:0 0 0 22px #ff2d9500}}
 </style>
 <style>
 .fx{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0 30px}
@@ -470,6 +481,16 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var tags=(c.hashtags||[]).join(' '), t={title:c.title,description:c.description||'',hashtags:tags,all:c.title+'\n\n'+(c.description||'')+(tags?'\n\n'+tags:'')}[b.dataset.k];
     navigator.clipboard.writeText(t); var o=b.textContent; b.textContent='Copied ✓'; setTimeout(function(){b.textContent=o;},1200); });
   var SAVED=[];
+  function driveDone(j){
+    var first=''; (j.clips||[]).some(function(c){ if(c.drive&&c.drive[0]){ first=c.drive[0].link; return true; } });
+    try{ fetch('/watch/notice/dismiss',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({about:'job:'+j.id})}); }catch(e){}
+    var o=document.createElement('div'); o.className='ddone';
+    o.innerHTML='<div class="ddbox"><div class="ddcheck">✓</div><div class="ddt">Your video is ready</div>'
+      +'<div class="dds">It is saved in your Google Drive, in the Devinity folder.</div>'
+      +'<a class="ddgo" target="_blank" rel="noopener" href="'+(first||'https://drive.google.com/drive/my-drive')+'">Open Google Drive</a>'
+      +'<button type="button" class="ddx">Done</button></div>';
+    document.body.appendChild(o); o.querySelector('.ddx').onclick=function(){ o.classList.add('out'); setTimeout(function(){ o.remove(); },300); };
+  }
   function drawSaved(){ if(!document.getElementById('savedList')) return; var q=(document.getElementById('sq').value||'').toLowerCase();
     var list=SAVED.filter(function(x){ return !q||(x.c.title+' '+(x.c.description||'')+' '+(x.c.hashtags||[]).join(' ')).toLowerCase().indexOf(q)>=0; });
     document.getElementById('savedCount').textContent='('+SAVED.length+')';
@@ -489,13 +510,19 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
       var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
-      d.jobs=ALLJ.slice(0,30);
+      function _saved(j){ return j.status==='done' && (j.clips||[]).some(function(c){ return c.drive&&c.drive.length; }); }
+      window.JRUN=window.JRUN||{};
+      ALLJ.forEach(function(j){                       // a video just finished and is in Google Drive: say so, then hide it
+        if(_saved(j) && window.JRUN[j.id]){ delete window.JRUN[j.id]; driveDone(j); }
+        else if(j.status!=='failed' && !_saved(j)) window.JRUN[j.id]=1; });
+      window.JWAIT=(window.JWAIT||0)+1;
+      d.jobs=ALLJ.filter(function(j){ return !_saved(j); }).slice(0,30);
       document.getElementById('jobsec').hidden=!d.jobs.length; document.getElementById('jobnav').hidden=d.jobs.length<2;
       if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML=''; document.getElementById('jobsec').hidden=true; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
       var _sig=JSON.stringify(d.jobs.map(function(j){ return [j.id,j.status,j.progress,j.message,(j.clips||[]).length]; }));
-      if(_sig===window.JSIG && box.children.length){ clearTimeout(timer); if(d.jobs.some(function(x){ return x.status!=='done'&&x.status!=='failed'; })) timer=setTimeout(load,5000); return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
+      if(_sig===window.JSIG && box.children.length){ clearTimeout(timer); if(d.jobs.some(function(x){ return x.status!=='failed'; }) && window.JWAIT<200) timer=setTimeout(load,5000); return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
       box.style.minHeight=box.offsetHeight+'px'; setTimeout(function(){ box.style.minHeight=''; },400);
       var _cs={}; box.querySelectorAll('.job').forEach(function(c){ _cs[c.dataset.job]=c.scrollTop; });
       setTimeout(function(){ box.querySelectorAll('.job').forEach(function(c){ if(_cs[c.dataset.job]) c.scrollTop=_cs[c.dataset.job]; }); },0);
@@ -519,7 +546,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
         return h+'</div>'; }).join('');
       setTimeout(placeLog,0);
 
-      clearTimeout(timer); if(running) timer=setTimeout(load,5000);
+      var waitDrive=d.jobs.some(function(x){ return x.status==='done'; }) && window.JWAIT<40;   // Drive copy still going
+      clearTimeout(timer); if(running||waitDrive) timer=setTimeout(load,5000);
     })(); }
   try{ var c0=JSON.parse(localStorage.getItem('ac_jobs_{{ mode }}_{{ username }}')||'null'); if(c0) draw(c0); }catch(e){}
   load();

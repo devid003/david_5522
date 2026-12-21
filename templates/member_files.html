@@ -69,8 +69,9 @@ document.querySelectorAll('.cat').forEach(b=>b.addEventListener('click',()=>{doc
     document.getElementById('mvc').textContent='('+L.length+')';
     document.getElementById('myvids').innerHTML=L.length?L.map(function(x){ var u='/watch/autoclip/clip/'+x.j.id+'/'+x.c.file, dr=(x.c.drive||[])[0];
       return '<article class="file"><span class="ficon" aria-hidden="true">🎬</span><div><b>'+esc(x.c.title||'Video')+'</b><div style="color:#9aa6bc;font-size:12.5px">'+esc(x.j.created)+(x.c.duration?' · '+Math.round(x.c.duration)+' s':'')+'</div></div>'
-        +'<div class="dl" style="display:flex;gap:6px;flex-wrap:wrap"><a class="back" href="'+u+'" target="_blank" rel="noopener">Watch</a>'
-        +(dr?'<a class="back" href="'+esc(dr.link)+'" target="_blank" rel="noopener">Drive</a>':'')+'<a class="back" href="'+u+'?dl=1">Download</a></div></article>'; }).join('')
+        +'<div class="dl" style="display:flex;gap:6px;flex-wrap:wrap">'
+        +(dr?'<a class="back" href="'+esc(dr.link)+'" target="_blank" rel="noopener">Open in Google Drive</a>'
+            :'<a class="back" href="'+u+'" target="_blank" rel="noopener">Watch</a><a class="back" href="'+u+'?dl=1">Download</a>')+'</div></article>'; }).join('')
       :'<p class="lead" style="margin:0">No finished videos yet. Videos you make in Skill video, Long Form, Auto clip and the other tools show up here.</p>';
   }).catch(function(){ document.getElementById('myvids').innerHTML='<p class="lead" style="margin:0">Could not load your videos. Refresh the page.</p>'; });
 })();

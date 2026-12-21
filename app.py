@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from html import escape as html_escape
 import secrets
+import shutil
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -5218,7 +5219,7 @@ async def prompt_cooldown_save(request):
 templates.env.globals["now_ts"] = time.time
 
 # ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
-def notice_add(username: str, title: str, body: str, code: str = "", about: str = "", link: str = "") -> None:
+def notice_add(username: str, title: str, body: str, code: str = "", about: str = "", link: str = "", label: str = "") -> None:
     if not username:
         return
     key = f"notice:{username}"
@@ -5229,7 +5230,7 @@ def notice_add(username: str, title: str, body: str, code: str = "", about: str 
     # One pop-up per job (a retry or a second report replaces it), and never the same message twice.
     items = [x for x in items if not (about and x.get("about") == about) and not (x.get("t") == title[:120] and x.get("b") == body[:600])]
     items.append({"id": secrets.token_hex(4), "t": title[:120], "b": body[:600], "c": code[:60], "at": int(time.time()),
-                  "about": about[:40], "l": link[:300]})
+                  "about": about[:40], "l": link[:300], "lt": label[:40]})
     db.set_setting(key, json.dumps(items[-10:]))
 
 
@@ -5263,7 +5264,8 @@ async def member_notice_dismiss(request):
     except Exception:  # noqa: BLE001
         data = {}
     ids = {str(x) for x in (data.get("ids") or [])[:20]} | {str(data.get("id", ""))}
-    items = [x for x in member_notices(request) if x.get("id") not in ids]
+    about = str(data.get("about", ""))[:40]
+    items = [x for x in member_notices(request) if x.get("id") not in ids and not (about and x.get("about") == about)]
     await run(db.set_setting, f"notice:{user}", json.dumps(items))
     return JSONResponse({"ok": True})
 
@@ -7862,6 +7864,14 @@ def _save_to_drive(jid: str) -> None:
                 saved += 1
         autoclipper.set_status(jid, clips=json.dumps(clips))
         L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity)", "DONE")
+        if saved:
+            first = next((d["link"] for c in clips for d in (c.get("drive") or [])), "")
+            notice_add(j.username, "✅ Your video is ready",
+                       f"{saved} file{'s' if saved != 1 else ''} saved to your Google Drive, in the Devinity folder.",
+                       about="job:" + jid, link=first or "https://drive.google.com/drive/my-drive", label="Open Google Drive")
+            shutil.rmtree(os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(jid)), ignore_errors=True)  # Drive has it now
+            autoclipper.set_status(jid, log="")                                  # keep the databases small
+            db.set_setting(f"aclog:{jid}", "")
         try:
             os.remove(os.path.join(autoclipper.CACHE_DIR, jid + ".zip"))
         except OSError:
