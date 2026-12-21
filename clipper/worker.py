@@ -212,7 +212,59 @@ def download(job, kind, url):
     return src
 
 
+def _groq_transcribe(src, lang):
+    """Groq's hosted Whisper (large-v3-turbo): an hour of speech in well under a minute, instead of many minutes
+    on the server's CPU. The audio goes in 20-minute pieces (Groq takes files up to 25 MB)."""
+    import uuid
+    key = config().get("groq_key")
+    if not key:
+        return None
+    total = duration(src) or 0
+    piece = 1200.0
+    out, language, t = [], "", 0.0
+    while t < max(total, 1):
+        mp3 = f"_groq_{int(t)}.mp3"
+        sh("ffmpeg", "-v", "error", "-y", "-ss", str(t), "-t", str(piece), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+           "-b:a", "48k", mp3)
+        if not os.path.exists(mp3) or os.path.getsize(mp3) < 2000:
+            break
+        b = "----dv" + uuid.uuid4().hex
+        fields = [("model", "whisper-large-v3-turbo"), ("response_format", "verbose_json"),
+                  ("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
+        if lang not in ("", "auto"):
+            fields.append(("language", lang))
+        body = b"".join(f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k, v in fields)
+        body += (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n"
+                 f"Content-Type: audio/mpeg\r\n\r\n").encode() + open(mp3, "rb").read() + f"\r\n--{b}--\r\n".encode()
+        req = urllib.request.Request("https://api.groq.com/openai/v1/audio/transcriptions", data=body, method="POST",
+                                     headers={"Authorization": "Bearer " + key, "User-Agent": "devinity-worker",
+                                              "Content-Type": "multipart/form-data; boundary=" + b})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            d = json.loads(r.read())
+        os.remove(mp3)
+        language = language or d.get("language", "")
+        words = d.get("words") or []
+        for sg in d.get("segments") or []:
+            a, e = float(sg["start"]), float(sg["end"])
+            ws = [(round(w["start"] + t, 2), round(w["end"] + t, 2), str(w["word"]).strip())
+                  for w in words if a - 0.05 <= float(w["start"]) < e + 0.05]
+            if str(sg.get("text", "")).strip():
+                out.append({"s": round(a + t, 2), "e": round(e + t, 2), "t": str(sg["text"]).strip(), "w": ws})
+        t += piece
+    if not out:
+        return None
+    names = {"english": "en", "tagalog": "tl", "filipino": "tl", "spanish": "es"}
+    return out, names.get(str(language).lower(), str(language)[:5] or "en")
+
+
 def transcribe(src, lang):
+    try:
+        got = _groq_transcribe(src, lang)
+        if got:
+            print("transcribed with Groq Whisper")
+            return got
+    except Exception as e:  # noqa: BLE001
+        print("Groq transcription failed, using the server's Whisper:", str(e)[:200])
     # Decode the audio with ffmpeg ourselves (16 kHz mono float) and hand Whisper the samples,
     # so it never needs PyAV to open the file (newer PyAV broke faster-whisper's open()).
     import numpy as np
@@ -681,9 +733,9 @@ def run(job):
     if style != "normal":
         import styles
         styles.library(site, fetch)
-    for i, c in enumerate(clips, 1):
-        update(job, status="cutting", progress=60 + int(35 * (i - 1) / len(clips)),
-               message=f"Editing clip {i} of {len(clips)}" + (f" ({versions} versions)…" if style != "normal" else "…"))
+    nd = [0]
+
+    def edit(i, c):
         if style == "normal":
             c["file"], c["raw"] = cut(src, c, i, segs, opts, sw, sh_)
         else:
@@ -700,7 +752,15 @@ def run(job):
             else:
                 c["file"], c["raw"] = c["versions"][0], ""
         c["dur"] = round(c["end"] - c["start"], 1)
-        done.append(c)
+        nd[0] += 1
+        update(job, status="cutting", progress=60 + int(35 * nd[0] / len(clips)),
+               message=f"Edited {nd[0]} of {len(clips)} clips" + (f" ({versions} versions each)" if style != "normal" else "") + "…")
+        return c
+    update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips at the same time…")
+    from concurrent.futures import ThreadPoolExecutor
+    par = max(1, min(3, (os.cpu_count() or 1) // 2 + (1 if os.environ.get("GITHUB_RUN_ID") else 0)))
+    with ThreadPoolExecutor(par) as ex:
+        done = list(ex.map(lambda ic: edit(*ic), enumerate(clips, 1)))
     save_result(job, status="uploading", progress=97, message="Saving your clips…", clips=done,
            source_seconds=int(total), language=lang)
 
