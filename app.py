@@ -7506,6 +7506,12 @@ async def clipper_helpers(request):
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed"):
         return JSONResponse({"ok": False, "started": 0})
+    # GitHub runs 20 servers at once for free. Many members at once: fewer (or no) helpers per video,
+    # so every member's video gets its own server first.
+    busy = await run(autoclipper.active_count)
+    n = min(n, 3 if busy <= 3 else 2 if busy <= 6 else 1 if busy <= 10 else 0)
+    if n <= 0:
+        return JSONResponse({"ok": False, "started": 0})
     started = 0
     for k in range(1, n + 1):
         ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n + 1}")
@@ -8039,6 +8045,11 @@ async def member_autoclip_start(request):
         has_file, link = False, "script:"
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
+    if user != await run(_owner_member):
+        lim = int(await run(db.get_setting, "video_per_member", "1") or 1)
+        if await run(autoclipper.active_count, user) >= lim:
+            return JSONResponse({"ok": False, "message": f"You already have {lim} video{'s' if lim > 1 else ''} being made. "
+                                 "Wait for it to finish, then make the next one."})
     cpool = "lf" if opts.get("style") == "megaeditzz" else "sv"
     if opts.get("style") in ("skillvideo", "megaeditzz"):
         okc, st = await run(credits.spend, user, cpool)

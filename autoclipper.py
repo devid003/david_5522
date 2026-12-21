@@ -312,6 +312,16 @@ def used_today(user) -> int:
     return len([j for j in jobs_of(user, 200) if (j.created_at or "").startswith(day) and j.status != "failed"])
 
 
+ACTIVE = ("queued", "starting", "downloading", "picking", "cutting", "uploading", "rendering")
+
+
+def active_count(user=None) -> int:
+    """Videos still being made (for everyone, or one member). Old stuck ones (2 h+) don't count."""
+    cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = jobs_of(user, 50) if user else recent(80)
+    return len([j for j in rows if j.status not in ("done", "failed") and (j.created_at or "") >= cut])
+
+
 def recent(limit=40):
     rows = _each(lambda s, u: list(s.scalars(select(ClipJob).order_by(ClipJob.created_at.desc()).limit(limit))))
     return sorted(rows, key=lambda j: j.created_at or "", reverse=True)[:limit]
