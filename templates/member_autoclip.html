@@ -241,9 +241,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     <div id="sk2" hidden>
     <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
-      <div id="rmchip" class="s" style="padding:6px 10px 0" hidden>📄 <b id="rmname"></b> — the AI follows it <a href="#" id="rmx" style="color:#ff9b9b;margin-left:6px">remove</a></div>
-      <form class="skform" id="skform"><label class="btn" title="Attach README.txt (your rules for the AI)" style="cursor:pointer;padding:0 12px;display:flex;align-items:center">📎<input type="file" id="rmfile" accept=".txt,.md,text/plain" hidden></label><input id="skin" class="inp" autocomplete="off" placeholder="Answer here, ask about your prompt… (or type: gawin mo na)"><button class="btnp" id="sksend">Send</button></form></div>
-    <div class="s" style="margin-top:6px">📎 Optional: attach a <b>README.txt</b> with your own rules — the AI will follow it. You can also ask the AI anything about your prompt.</div>
+      <div id="rmchip" class="s" style="padding:6px 10px 0" hidden><b id="rmname"></b> · the AI follows it <a href="#" id="rmx" style="color:#ff9b9b;margin-left:6px">Remove</a></div>
+      <form class="skform" id="skform"><label class="btn" title="Attach README.txt (your rules for the AI)" style="cursor:pointer;padding:0 12px;display:flex;align-items:center">📎<input type="file" id="rmfile" accept=".txt,.md,text/plain" hidden></label><input id="skin" class="inp" autocomplete="off" placeholder="Answer here, ask about your prompt… (or type: make it now)"><button class="btnp" id="sksend">Send</button></form></div>
+    <div class="s" style="margin-top:6px">Optional: attach a README.txt with your own rules and the AI will follow them. You can also ask about your prompt here.</div>
     <div class="s" style="margin-top:6px"><a href="#" id="skskip">Skip, I'll write the topic myself</a></div>
     <div id="briefbox" hidden><label class="s" style="font-weight:700;display:block;margin-top:12px">📝 Video brief <span class="s">(you can edit it)</span></label>
     <textarea id="topic" class="inp" rows="6" maxlength="3000" placeholder="What the video is about, names, places, things that must appear..."></textarea>
@@ -335,7 +335,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       <div class="bloghead"><span class="dot"></span><b id="blogtitle">Build log</b><span class="s" id="blogstate"></span><button type="button" id="blogcopy" title="Copy log">⧉</button></div>
       <div class="blogbody" id="blogbody"></div>
     </div></div>
-    <section id="jobsec" hidden><h2 class="sec">⏳ Ginagawa</h2><div id="jobspane">
+    <section id="jobsec" hidden><h2 class="sec">In progress</h2><div id="jobspane">
       <div class="jobnav" id="jobnav" hidden><button type="button" id="jprev" aria-label="Previous">‹</button><button type="button" id="jnext" aria-label="Next">›</button><span class="cnt" id="jcnt">Swipe left or right</span></div>
       <div id="jobs"><div class="s">Loading…</div></div>
       </div><div class="logcat"><h2 style="margin:0 0 4px;font-size:18px">LIVE LOGCAT</h2>
@@ -354,7 +354,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 /* jobs side by side: swipe left / right instead of a long page */
 #jobs{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:10px;scrollbar-width:thin;align-items:flex-start}
 #jobs::-webkit-scrollbar{display:block;height:7px}#jobs::-webkit-scrollbar-thumb{background:#ff2d9577;border-radius:9px}
-#jobs>.job{flex:0 0 min(420px,86vw);scroll-snap-align:start;margin-bottom:0;max-height:78vh;overflow-y:auto}
+#jobs>.job{flex:0 0 100%;min-width:0;scroll-snap-align:start;margin-bottom:0;max-height:78vh;overflow-y:auto}
 #jobs>.s{flex:1}
 .jobnav{display:flex;align-items:center;gap:8px;margin:0 0 8px}.jobnav button{width:34px;height:34px;border-radius:50%;border:1px solid #3a4560;background:#161d2e;color:#fff;font-size:18px;cursor:pointer}
 .jobnav .cnt{font-size:12.5px;opacity:.75}
@@ -495,6 +495,11 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML=''; document.getElementById('jobsec').hidden=true; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
+      var _sig=JSON.stringify(d.jobs.map(function(j){ return [j.id,j.status,j.progress,j.message,(j.clips||[]).length]; }));
+      if(_sig===window.JSIG && box.children.length){ return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
+      box.style.minHeight=box.offsetHeight+'px'; setTimeout(function(){ box.style.minHeight=''; },400);
+      var _cs={}; box.querySelectorAll('.job').forEach(function(c){ _cs[c.dataset.job]=c.scrollTop; });
+      setTimeout(function(){ box.querySelectorAll('.job').forEach(function(c){ if(_cs[c.dataset.job]) c.scrollTop=_cs[c.dataset.job]; }); },0);
       var _bl=document.getElementById('blog'); if(_bl) document.getElementById('blogpark').appendChild(_bl);
       var _sl=box.scrollLeft; setTimeout(function(){ box.scrollLeft=_sl; },0);
       box.innerHTML=d.jobs.map(function(j){
@@ -619,16 +624,16 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var b=this; b.disabled=true; b.textContent='Checking…'; var fd=new FormData(); fd.append('csrf','{{ csrf }}');
     var con=document.getElementById('skcon'), cl=[]; con.hidden=false; con.style.color='#9fe8a6';
     function say(t){ cl.push(t); con.textContent=cl.join('\n'); con.scrollTop=1e9; }
-    say('$ install skill'); say('> uploading…'); var tk=setTimeout(function(){ say('> AI is reading your skill…'); },1500);
+    say('$ install skill'); say('> uploading…'); var tk=setTimeout(function(){ say('> reviewing…'); },1500);
     if(SKSRC==='file') fd.append('file',f); else if(SKSRC==='link') fd.append('url',u); else fd.append('text',t);
     fetch('/watch/skills/save',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
-      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ if(d.not_skill){ say('> checking if this is a skill… ✗ NOT A SKILL'); (d.review&&d.review.bad||[]).forEach(function(x){ say('  - '+x); }); } say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
-      var rv=d.review||{}; if(rv.verdict) say('> checking if this is a skill… ✓ YES, skill ito'); say('✓ saved');
-      if(rv.verdict){ var em={GOOD:'😎 GWAPO',OKAY:'🙂 OKAY LANG',WEAK:'😬 PANGIT'}[rv.verdict]||rv.verdict;
+      clearTimeout(tk); b.disabled=false; b.textContent='Use this skill →'; if(!d.ok){ if(d.not_skill){ say('> checking the file… not a skill'); (d.review&&d.review.bad||[]).forEach(function(x){ say('  - '+x); }); } say('✗ ERROR: '+(d.message||'Could not save the skill.')); con.style.color='#ff9b9b'; e.textContent=d.message||'Could not save the skill.'; return; }
+      var rv=d.review||{}; if(rv.verdict) say('> checking the file… valid skill'); say('✓ saved');
+      if(rv.verdict){ var em={GOOD:'GOOD',OKAY:'OKAY',WEAK:'WEAK'}[rv.verdict]||rv.verdict;
         say(''); say('SCORE: '+rv.score+'/10  →  '+em); if(rv.summary) say(rv.summary);
         (rv.good||[]).forEach(function(x){ say('  + '+x); }); (rv.bad||[]).forEach(function(x){ say('  - '+x); });
         con.style.color=rv.verdict==='GOOD'?'#9fe8a6':(rv.verdict==='OKAY'?'#ffd479':'#ff9b9b'); }
-      else say('(AI check skipped — busy. Skill still works.)');
+      else say('(review skipped, the skill still works)');
       SKS=d.skills||SKS; document.getElementById('skillf').value=''; document.getElementById('skilltxt').value=''; document.getElementById('skilllink').value='';
       var s=SKS.find(function(x){return x.id===d.id;}); skDraw(); if(s){ skUse(s); } })
     .catch(function(){ clearTimeout(tk); say('✗ network error'); b.disabled=false; b.textContent='Use this skill →'; e.textContent='Network error. Try again.'; }); };

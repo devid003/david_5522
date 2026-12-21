@@ -8186,7 +8186,7 @@ async def member_skills_api(request):
                 review = {}
             if review and not review.get("is_skill", True):
                 return JSONResponse({"ok": False, "not_skill": True, "review": review,
-                                     "message": "Hindi ito skill. " + (review.get("summary") or "Upload a real video skill (.skill / SKILL.md).")})
+                                     "message": "This file isn't a video skill. " + (review.get("summary") or "Upload a real skill (.skill / SKILL.md).")})
             nid = await run(memskills.save, user, txt, fname)
             return JSONResponse({"ok": True, "id": nid, "review": review, "skills": await run(memskills.listing, user)})
         elif what == "chat":

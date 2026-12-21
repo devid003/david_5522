@@ -42,9 +42,9 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <h1>Downloads</h1>
 <p class="lead">Files shared with members. Each download is recorded on your account.</p>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
-<h2 style="margin:18px 0 8px;font-size:18px">🎬 My videos <span id="mvc" style="color:#9aa6bc;font-weight:500;font-size:14px"></span></h2>
+<h2 style="margin:18px 0 8px;font-size:18px">My videos <span id="mvc" style="color:#9aa6bc;font-weight:500;font-size:14px"></span></h2>
 <section class="list" id="myvids"><p class="lead" style="margin:0">Loading…</p></section>
-<h2 style="margin:22px 0 8px;font-size:18px">📦 Shared files</h2>
+<h2 style="margin:22px 0 8px;font-size:18px">Shared files</h2>
 <p class="note">Before installing an APK, make sure your phone allows installs from this browser (Settings → Apps → Special access → Install unknown apps). Only install files from this page.</p>
 {% set catlist = files|map(attribute='category')|reject('equalto','')|unique|list %}
 {% if catlist|length > 1 %}<div class="cats" role="group" aria-label="Filter by category"><button class="cat" type="button" data-cat="" aria-pressed="true">All</button>{% for c in catlist %}<button class="cat" type="button" data-cat="{{ c|e }}" aria-pressed="false">{{ c }}</button>{% endfor %}</div>{% endif %}
@@ -53,7 +53,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 <span class="ficon" aria-hidden="true">{{ '📱' if f.filename.lower().endswith('.apk') else '📦' }}</span>
 <div><h3>{{ f.title }}</h3>{% if f.description %}<p class="desc">{{ f.description }}</p>{% endif %}
 <div class="chips">{% if f.category %}<span class="chip">{{ f.category }}</span>{% endif %}<span class="chip">{{ f.filename }}</span><span class="chip">{{ size(f.size) }}</span></div></div>
-<a class="dl" href="/watch/files/{{ f.id }}/download" rel="nofollow" data-progress data-name="{{ f.filename }}" data-size="{{ f.size }}">⬇ Download</a>
+<a class="dl" href="/watch/files/{{ f.id }}/download" rel="nofollow" data-progress data-name="{{ f.filename }}" data-size="{{ f.size }}">Download</a>
 </article>{% else %}<div class="empty">No files yet. Check back later.</div>{% endfor %}
 </section>
 </main>
@@ -69,10 +69,10 @@ document.querySelectorAll('.cat').forEach(b=>b.addEventListener('click',()=>{doc
     document.getElementById('mvc').textContent='('+L.length+')';
     document.getElementById('myvids').innerHTML=L.length?L.map(function(x){ var u='/watch/autoclip/clip/'+x.j.id+'/'+x.c.file, dr=(x.c.drive||[])[0];
       return '<article class="file"><span class="ficon" aria-hidden="true">🎬</span><div><b>'+esc(x.c.title||'Video')+'</b><div style="color:#9aa6bc;font-size:12.5px">'+esc(x.j.created)+(x.c.duration?' · '+Math.round(x.c.duration)+' s':'')+'</div></div>'
-        +'<div class="dl" style="display:flex;gap:6px;flex-wrap:wrap"><a class="back" href="'+u+'" target="_blank" rel="noopener">▶ Watch</a>'
-        +(dr?'<a class="back" href="'+esc(dr.link)+'" target="_blank" rel="noopener">Drive</a>':'')+'<a class="back" href="'+u+'?dl=1">⬇ Download</a></div></article>'; }).join('')
-      :'<p class="lead" style="margin:0">Wala pang tapos na video. Gumawa sa Skill video, Long Form, Auto clip at iba pa.</p>';
-  }).catch(function(){ document.getElementById('myvids').innerHTML='<p class="lead" style="margin:0">Hindi ma-load ang videos. I-refresh ang page.</p>'; });
+        +'<div class="dl" style="display:flex;gap:6px;flex-wrap:wrap"><a class="back" href="'+u+'" target="_blank" rel="noopener">Watch</a>'
+        +(dr?'<a class="back" href="'+esc(dr.link)+'" target="_blank" rel="noopener">Drive</a>':'')+'<a class="back" href="'+u+'?dl=1">Download</a></div></article>'; }).join('')
+      :'<p class="lead" style="margin:0">No finished videos yet. Videos you make in Skill video, Long Form, Auto clip and the other tools show up here.</p>';
+  }).catch(function(){ document.getElementById('myvids').innerHTML='<p class="lead" style="margin:0">Couldn't load your videos. Refresh the page.</p>'; });
 })();
 </script>
 </body></html>

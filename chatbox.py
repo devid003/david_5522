@@ -175,7 +175,7 @@ Rules:
 - Usually 2-4 rounds is enough. When you have enough, reply with ONE short line saying it's ready, then a line
   that starts exactly with BRIEF: followed by the full brief for the video (topic, story/points in order,
   names, places, characters, tone, must-show things, and how the skill's rules apply). Plain text, no markdown.
-- If the member says "go", "ok na", "gawin mo na" or similar, write the BRIEF right away with what you have.
+- If the member says "go", "ok na", "gawin mo na", "make it now" or similar, write the BRIEF right away with what you have.
 
 THE SKILL:
 """
@@ -214,7 +214,7 @@ First decide if it really IS a video skill (style/how-to instructions for making
 a song, code, a homework, a recipe, an empty template or spam is NOT a skill.
 Reply ONLY with JSON: {"is_skill": true|false, "score": 1-10, "verdict": "GOOD"|"OKAY"|"WEAK", "summary": "one short line",
 "good": ["up to 3 short strengths"], "bad": ["up to 3 short problems or missing things"]}.
-Write the short lines in simple Taglish. Skill:
+Write the short lines in simple English. Skill:
 """
 
 
