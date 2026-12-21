@@ -3444,6 +3444,11 @@ async def member_login_submit(request):
 
 
 async def member_logout(request):
+    if request.method == "GET":       # the "Log out" link: a tiny page that posts the logout (keeps CSRF protection)
+        t = csrf_token(request)
+        return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width"><body style="background:#0b0a12;color:#fff;font-family:sans-serif">'
+                            '<form id="f" method="post" action="/members/logout"><input type="hidden" name="csrf" value="' + t + '">'
+                            '<button>Log out</button></form><script>document.getElementById("f").submit()</script></body>')
     form, resp = await public_post(request)
     if resp:
         return resp
@@ -9046,7 +9051,7 @@ app = Starlette(
         Route("/join", join_submit_1dev, methods=["POST"]),
         Route("/members/login", member_login_page),
         Route("/members/login", member_login_submit_1dev, methods=["POST"]),
-        Route("/members/logout", member_logout, methods=["POST"]),
+        Route("/members/logout", member_logout, methods=["GET", "POST"]),
         Route("/watch", watch_page_1dev),
         Route("/watch/downloader", member_downloader, methods=["GET","POST"]),
         Route("/watch/logcat", member_global_logcat_page),
