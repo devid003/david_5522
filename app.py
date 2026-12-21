@@ -8327,7 +8327,8 @@ async def member_autoclip_jobs(request):
         log.warning("autoclip jobs failed: %s", e)
         return JSONResponse({"jobs": [], "error": "database"}, status_code=503)
     kind = request.query_params.get("kind", "clip")
-    rows = [j for j in rows if _job_kind(j) == kind]
+    if kind != "all":
+        rows = [j for j in rows if _job_kind(j) == kind]
     out = []
     for j in rows:
         d = autoclipper.as_dict(j)
