@@ -520,7 +520,7 @@ async def owner_site(request):
         await run(db.set_setting, "own_hand:" + _own_hash(t), json.dumps({"m": m, "exp": time.time() + 60}))
         return RedirectResponse(prim + "/watch/owner-enter?t=" + t, status_code=302)
     request.session["member"] = m
-    return redirect("/watch/chat")
+    return redirect("/watch")
 
 
 async def owner_enter(request):
@@ -536,7 +536,7 @@ async def owner_enter(request):
     if not d or float(d.get("exp", 0)) < time.time() or d.get("m") != await run(_owner_member):
         return redirect("/members/login")
     request.session["member"] = d["m"]
-    resp = redirect("/watch/chat")
+    resp = redirect("/watch")
     if not await run(_own_known, request.cookies.get(_OWN_COOKIE, "")):
         _set_own_cookie(request, resp, await run(_own_add, "Owner · " + _device_label(request)))
     return resp
@@ -2653,7 +2653,7 @@ def _is_member_path(p: str) -> bool:
 
 
 
-_MNAV = [("/watch/chat", "💬 AI Chat"), ("/watch", "📚 Lessons"), ("/watch/prompts", "🧠 Prompts"),
+_MNAV = [("/watch", "📚 Lessons"), ("/watch/chat", "💬 AI Chat"), ("/watch/prompts", "🧠 Prompts"),
          ("/watch/skill-video", "🎬 Skill video"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
@@ -2663,7 +2663,9 @@ _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
 def _mnav_html(path: str) -> str:
     best = max((p for p, _ in _MNAV if path == p or path.startswith(p + "/")), key=len, default="")
     tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}</a>' for p, t in _MNAV)
-    return (f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch/chat" title="Devinity">D</a>{tabs}'
+    return (f'<button id="mnavbtn" type="button" aria-label="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
+            f'<div id="mnavshade" onclick="document.body.classList.remove(\'mnav-open\')"></div>'
+            f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch" title="Devinity">D</a>{tabs}'
             f'<span class="msp"></span><a class="mout" href="/members/logout">Log out</a></nav>')
 
 
@@ -3516,7 +3518,7 @@ async def member_login_submit(request):
     if u is not None and u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_success")
         request.session["member"] = username
-        return redirect("/watch/chat")
+        return redirect("/watch")
     if u is not None and not u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_failed")
         flash(request, "Your account is disabled. Contact the owner.")
