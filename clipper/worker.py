@@ -475,8 +475,32 @@ TRANSCRIPT:
     try:
         clips = ask_gemini(prompt).get("clips", [])
     except Exception as e:  # noqa: BLE001
-        print("AI pick failed, using simple pick:", e)
+        print("AI pick failed, trying a shorter transcript:", str(e)[:200])
         clips = []
+    if not clips:          # long video or Gemini busy: a shorter transcript (10 s blocks) that every AI can take
+        short, blk, cur = [], None, []
+        for sg in segs:
+            if blk is None:
+                blk = sg["s"]
+            cur.append(sg["t"])
+            if sg["e"] - blk >= 10:
+                short.append(f"[{blk:.0f}-{sg['e']:.0f}] {' '.join(cur)}")
+                blk, cur = None, []
+        if cur:
+            short.append(f"[{blk:.0f}-{segs[-1]['e']:.0f}] {' '.join(cur)}")
+        txt = "\n".join(short)
+        if len(txt) > 50000:                      # keep every part of the video, a bit less of each
+            step = len(txt) / 50000
+            keep = [ln for i, ln in enumerate(short) if int(i / step) != int((i - 1) / step) or step < 1]
+            txt = "\n".join(keep)[:50000]
+        p2 = prompt.split("TRANSCRIPT:")[0] + "TRANSCRIPT:\n" + txt
+        for fn in (lambda q: _groq(q, True), ask_gemini):
+            try:
+                clips = fn(p2).get("clips", [])
+                if clips:
+                    break
+            except Exception as e:  # noqa: BLE001
+                print("AI pick (short) failed:", str(e)[:200])
     good = []
     for c in clips:
         try:
@@ -508,7 +532,14 @@ TRANSCRIPT:
                 break
             a, b = t, min(total, t + win)
             if all(b <= g["start"] or a >= g["end"] for g in good):
-                good.append({"start": a, "end": b, "title": f"Clip {len(good) + 1}", "hook": "", "score": 0, "reason": ""})
+                # start and end on whole sentences, and name the clip after what is said in it
+                inside = [sg for sg in segs if sg["e"] > a and sg["s"] < b]
+                if inside:
+                    a, b = max(0.0, inside[0]["s"]), min(total, inside[-1]["e"])
+                words = " ".join(sg["t"] for sg in inside).split()
+                good.append({"start": a, "end": b, "title": (" ".join(words[:8]) + "…") if words else f"Clip {len(good) + 1}",
+                             "hook": " ".join(words[:14]), "score": 0, "reason": "",
+                             "description": " ".join(words[:30]) + ("…" if len(words) > 30 else ""), "hashtags": ["#shorts", "#viral", "#fyp"]})
     good.sort(key=lambda c: -c["score"])
     return good[:n]
 
