@@ -24,6 +24,10 @@ KEYS = {
                      "where": "enter.pollinations.ai → Keys (use a secret key, sk_...)", "hint": "sk_..."},
     "gemini": {"label": "Google Gemini (prompt creator)", "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
                "where": "aistudio.google.com → Get API key (free)", "hint": "AIza..."},
+    "tokenharbor": {"label": "TokenHarbor (DeepSeek for scripts)", "env": ["TOKENHARBOR_API_KEY"],
+                    "where": "tokenharbor.ai → Dashboard → API keys", "hint": "thk_live_..."},
+    "tokenharbor_model": {"label": "TokenHarbor model ID (empty = DeepSeek)", "env": ["TOKENHARBOR_MODEL"],
+                          "where": "tokenharbor.ai/models (e.g. deepseek-v4-flash)", "hint": "deepseek-v4-flash", "plain": True},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
               "where": "platform.agnes-ai.com → Settings → API Keys", "hint": ""},
 }

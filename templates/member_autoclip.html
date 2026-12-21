@@ -54,6 +54,14 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .ddx{width:100%;padding:11px;border-radius:12px;border:1px solid #ffffff2a;background:none;color:#fff;font-weight:700;cursor:pointer}
 @keyframes ddfade{from{opacity:0}}@keyframes ddpop{0%{transform:scale(.5) translateY(40px);opacity:0}100%{transform:none;opacity:1}}
 @keyframes ddring{0%{box-shadow:0 0 0 0 #ff2d9588}100%{box-shadow:0 0 0 22px #ff2d9500}}
+
+.aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .25s}
+.aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff;animation:ddpop .45s cubic-bezier(.2,1.5,.4,1)}
+.ait{font-size:19px;font-weight:900}.ais{opacity:.7;font-size:13px;margin:4px 0 14px}
+.aiopt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin-bottom:8px;padding:12px 14px;border-radius:12px;
+  border:1px solid #ffffff22;background:#ffffff08;color:#fff;cursor:pointer;text-align:left;transition:transform .15s,border-color .15s}
+.aiopt:hover{transform:translateY(-2px);border-color:#ff2d95}.aiopt.on{border-color:#ff2d95;background:#ff2d9518}
+.aiopt span{font-size:12.5px;opacity:.7}.aicancel{width:100%;padding:10px;border-radius:12px;border:0;background:none;color:#aab;cursor:pointer}
 </style>
 <style>
 .fx{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0 30px}
@@ -404,7 +412,23 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
   ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
   drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
+  var AIS={{ ai_have|tojson }};
   go.onclick=function(){
+    if(!can) return;
+    if(AIS.length<2){ window.AIPICK='auto'; return doGo(); }
+    var last=''; try{ last=localStorage.getItem('aipick')||''; }catch(e){}
+    var L={auto:['⚡ All at once','Fastest: they race, first good answer wins'],gemini:['✨ Gemini','Google, best for long scripts'],
+           groq:['🚀 Groq','Very fast on short tasks'],deepseek:['🐋 DeepSeek','Smart and cheap, via TokenHarbor']};
+    var o=document.createElement('div'); o.className='aipk';
+    o.innerHTML='<div class="aibox"><div class="ait">Which AI writes your video?</div><div class="ais">Script, prompts and picking the best moments.</div>'
+      +['auto'].concat(AIS).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
+      +'<button type="button" class="aicancel">Cancel</button></div>';
+    document.body.appendChild(o);
+    o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');
+      if(b){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} o.remove(); doGo(); }
+      else if(e.target===o||e.target.closest('.aicancel')) o.remove(); });
+  };
+  function doGo(){
     if(!can)return; err.textContent='';
     var link=document.getElementById('link').value.trim();
     {% if mode == 'skill' %}if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
@@ -424,6 +448,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
+    fd.append('ai',window.AIPICK||'auto');
     {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
     fd.append('fps',document.getElementById('fps').value); var pp=document.getElementById('picprov'); if(pp) fd.append('pic_provider',pp.value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);

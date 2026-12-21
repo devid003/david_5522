@@ -365,11 +365,67 @@ def _groq(prompt, as_json):
     raise RuntimeError(f"Groq failed: {last}")
 
 
+_TH_MODEL = []
+
+
+def _deepseek(prompt, as_json):
+    """DeepSeek through TokenHarbor (OpenAI-compatible). The model is the one set on the API keys page, or the
+    first DeepSeek model TokenHarbor lists."""
+    key = config().get("th_key")
+    if not key:
+        raise RuntimeError("no TokenHarbor key")
+    hdr = {"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "autoclip-worker"}
+    model = (config().get("th_model") or "").strip() or (_TH_MODEL[0] if _TH_MODEL else "")
+    if not model:
+        try:
+            with urllib.request.urlopen(urllib.request.Request("https://tokenharbor.ai/v1/models", headers=hdr), timeout=30) as r:
+                ids = [m.get("id", "") for m in json.loads(r.read()).get("data", [])]
+            ds = [i for i in ids if "deepseek" in i.lower()]
+            model = next((i for i in ds if "flash" in i or "chat" in i), ds[0] if ds else "deepseek-v4-flash")
+        except Exception:  # noqa: BLE001
+            model = "deepseek-v4-flash"
+        _TH_MODEL[:] = [model]
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.4,
+            "max_tokens": 8000 if as_json else 30000}
+    if as_json:
+        body["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request("https://tokenharbor.ai/v1/chat/completions", data=json.dumps(body).encode(), method="POST", headers=hdr)
+    with urllib.request.urlopen(req, timeout=180) as r:
+        text = json.loads(r.read())["choices"][0]["message"]["content"]
+    if as_json:
+        return json.loads(text[text.find("{"): text.rfind("}") + 1])
+    if len(text) < 200:
+        raise RuntimeError("empty answer")
+    return text
+
+
+AI_PICK = {"v": "auto"}      # the member's choice for this video: auto | gemini | groq | deepseek
+
+
 def _gemini(prompt, as_json, images=None):
-    """Gemini and Groq work at the same time on short questions: the first good answer wins.
-    Long ones (the animation code) and ones with pictures stay on Gemini (Groq's free limits are small)."""
-    if images or len(prompt) > 60000 or not config().get("groq_key"):
+    """The member's chosen AI writes the script, prompts and picks the moments (others are the backup).
+    Auto: Gemini, Groq and DeepSeek work at the same time on short questions and the first good answer wins.
+    Long ones (the animation code) and ones with pictures stay on Gemini."""
+    fns = {"gemini": lambda: _gemini_only(prompt, as_json), "groq": lambda: _groq(prompt, as_json),
+           "deepseek": lambda: _deepseek(prompt, as_json)}
+    have = {"gemini": bool(config().get("gemini_key")), "groq": bool(config().get("groq_key")),
+            "deepseek": bool(config().get("th_key"))}
+    pick = AI_PICK["v"]
+    if images:
         return _gemini_only(prompt, as_json, images)
+    if pick in fns and have.get(pick) and (pick != "groq" or len(prompt) <= 60000):
+        try:
+            res = fns[pick]()
+            print(f"AI answer from {pick} (member's choice)")
+            return res
+        except Exception as e:  # noqa: BLE001
+            print(f"{pick} failed, using the others:", str(e)[:200])
+    if len(prompt) > 60000:
+        use = [n for n in ("gemini", "deepseek") if have[n]]
+    else:
+        use = [n for n in ("gemini", "groq", "deepseek") if have[n]]
+    if len(use) <= 1:
+        return _gemini_only(prompt, as_json, images) if not use or use[0] == "gemini" else fns[use[0]]()
     import queue
     import threading
     q = queue.Queue()
@@ -379,10 +435,10 @@ def _gemini(prompt, as_json, images=None):
             q.put((name, fn(), None))
         except Exception as e:  # noqa: BLE001
             q.put((name, None, e))
-    threading.Thread(target=go, args=("gemini", lambda: _gemini_only(prompt, as_json)), daemon=True).start()
-    threading.Thread(target=go, args=("groq", lambda: _groq(prompt, as_json)), daemon=True).start()
+    for n in use:
+        threading.Thread(target=go, args=(n, fns[n]), daemon=True).start()
     errs = []
-    for _ in range(2):
+    for _ in range(len(use)):
         name, res, err = q.get()
         if err is None:
             print(f"AI answer from {name}")
@@ -680,6 +736,10 @@ def pick_renderer(skill):
 
 
 def run(job):
+    try:
+        AI_PICK["v"] = str((load(job)[2] or {}).get("ai", "auto"))
+    except Exception:  # noqa: BLE001
+        AI_PICK["v"] = "auto"
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
     RACE["on"] = bool(opts.get("race"))
