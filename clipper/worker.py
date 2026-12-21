@@ -62,6 +62,7 @@ def db():
 
 
 _LOGCOL = [False]
+_LEADCOL = [False]
 _LAST = [""]
 
 
@@ -99,10 +100,25 @@ def update(job, **f):
         if RACE["on"]:
             where += " AND status NOT IN ('done', 'failed', 'uploading')"
             if isinstance(f.get("progress"), int):
-                where += " AND COALESCE(progress, 0) <= %s"
-                extra = [f["progress"]]
+                # the server that is ahead owns the progress line; at the same % only the last writer may talk,
+                # so two servers never mix their messages ("scene 1 of 5" / "scene 1 of 4")
+                cols += ", lead = %s"
+                where += " AND (COALESCE(progress, 0) < %s OR (COALESCE(progress, 0) = %s AND COALESCE(lead, '') IN ('', %s)))"
+                extra = [f["progress"], f["progress"], RACER]
+                f = dict(f)
+                f["__lead"] = RACER
+        lead = [f.pop("__lead")] if "__lead" in f else []
+        if lead and not _LEADCOL[0]:
+            try:
+                cur.execute("ALTER TABLE clip_jobs ADD COLUMN IF NOT EXISTS lead TEXT DEFAULT ''")
+            except Exception as e:  # noqa: BLE001
+                print("lead column:", e)
+            _LEADCOL[0] = True
+        if lead:     # 'lead = %s' sits after the f columns and before the log column in cols
+            cols = cols.replace(", lead = %s", "")
+            cols = ", ".join(f"{k} = %s" for k in f) + ", lead = %s" + (", log = RIGHT(COALESCE(log, '') || %s, 30000)" if line else "")
         cur.execute(f"UPDATE clip_jobs SET {cols} WHERE {where}",
-                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + ([line] if line else []) + [job] + extra)
+                    [json.dumps(v) if isinstance(v, (list, dict)) else v for v in f.values()] + lead + ([line] if line else []) + [job] + extra)
     print("status:", {k: v for k, v in f.items() if k in ("status", "progress", "message")})
 
 

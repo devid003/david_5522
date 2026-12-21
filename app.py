@@ -7541,11 +7541,13 @@ async def clipper_callback(request):
         return JSONResponse({"ok": False})
     if data.get("status") == "racer_failed":
         who = "vps" if str(data.get("racer", "")) == "vps" else "gh"
+        if who not in await run(autoclipper.race_list, jid):
+            return JSONResponse({"ok": True})                    # already reported once
         left = await run(autoclipper.race_drop, jid, who)
         name = "VPS" if who == "vps" else "GitHub"
         if left:
-            await run(autoclipper.log_line, jid, f"{name} hit a problem ({str(data.get('why', ''))[:120]}) · "
-                                                 f"{'GitHub' if who == 'vps' else 'VPS'} keeps going", "WARN")
+            why = str(data.get("why", "")).split(" Your credits")[0].strip().rstrip(".")[:120]
+            await run(autoclipper.log_line, jid, f"{name} stopped ({why}). {'GitHub' if who == 'vps' else 'VPS'} is still making the video.", "WARN")
             return JSONResponse({"ok": True})
         if j.status in ("done", "failed"):
             return JSONResponse({"ok": True})
