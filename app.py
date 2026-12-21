@@ -7548,12 +7548,17 @@ async def clipper_callback(request):
         if left:
             why = str(data.get("why", "")).split(" Your credits")[0].strip().rstrip(".")[:120]
             await run(autoclipper.log_line, jid, f"{name} stopped ({why}). {'GitHub' if who == 'vps' else 'VPS'} is still making the video.", "WARN")
+            for ln in (data.get("detail") or [])[-10:]:
+                await run(autoclipper.log_line, jid, f"{name} › {str(ln)[:220]}", "WARN")
             return JSONResponse({"ok": True})
         if j.status in ("done", "failed"):
             return JSONResponse({"ok": True})
         await run(autoclipper.set_status, jid, status="failed", message=str(data.get("why", "Something went wrong."))[:300])
         j = await run(autoclipper.get, jid)
         data = {"job": jid, "status": "failed"}
+    if data.get("status") == "failed" and data.get("detail"):
+        for ln in (data.get("detail") or [])[-10:]:
+            await run(autoclipper.log_line, jid, "› " + str(ln)[:220], "WARN")
     if data.get("status") in ("done", "failed"):
         if await run(db.get_setting, f"cb_end:{jid}", "") == "1":
             return JSONResponse({"ok": True})          # the other racer already finished it

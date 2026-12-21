@@ -48,8 +48,9 @@ def ask(path):
         return json.loads(r.read() or b"{}")
 
 
-def worker(*args, cwd=None, timeout=None):
-    return subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), *args], cwd=cwd, timeout=timeout)
+def worker(*args, cwd=None, timeout=None, env=None):
+    return subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), *args], cwd=cwd, timeout=timeout,
+                          env=dict(os.environ, **(env or {})))
 
 
 RUNNING = os.path.join(CLIPS, "_running.json")
@@ -162,7 +163,10 @@ def _run_job(jid):
         worker("finish", jid, cwd=d, timeout=120)
         print(f"[{jid}] done", flush=True)
     elif not stopped:
-        worker("fail", jid, cwd=d, timeout=120)
+        rc = p.returncode
+        why = ("ran out of memory (the system stopped it)" if rc in (-9, 137) else
+               "was stopped by a server restart or update" if rc in (-15, 143) else "")
+        worker("fail", jid, cwd=d, timeout=120, env={"FAIL_WHY": why} if why else None)
         print(f"[{jid}] failed", flush=True)
     else:
         print(f"[{jid}] stopped by the member", flush=True)

@@ -718,8 +718,54 @@ def _owner(job):
         return cur.fetchone() or ("", "")
 
 
+TAIL_FILE = "worker_tail.txt"
+
+
+class _Tee:
+    """Keeps the last lines this server printed, so the website can show members what went wrong."""
+    def __init__(self, s):
+        self.s = s
+    def write(self, x):
+        self.s.write(x)
+        try:
+            with open(TAIL_FILE, "a", encoding="utf-8") as f:
+                f.write(x)
+        except OSError:
+            pass
+        return len(x)
+    def flush(self):
+        self.s.flush()
+    def __getattr__(self, k):
+        return getattr(self.s, k)
+
+
+def tail_lines(n=12):
+    """Last useful lines (no progress spam), safe to show: no IPs, keys or links."""
+    import re
+    try:
+        lines = open(TAIL_FILE, encoding="utf-8", errors="replace").read().splitlines()[-400:]
+    except OSError:
+        return []
+    out = []
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith(("status:", "[W:onnx", "Traceback")) or "onnxruntime" in ln:
+            continue
+        ln = re.sub(r"https?://\S+", "[link]", ln)
+        ln = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "[hidden]", ln)
+        ln = re.sub(r"[A-Za-z0-9_\-]{28,}", "[hidden]", ln)
+        out.append(ln[:220])
+    return out[-n:]
+
+
 def main():
     action, job = sys.argv[1], sys.argv[2]
+    if action == "run":
+        try:
+            open(TAIL_FILE, "w").close()
+        except OSError:
+            pass
+        sys.stdout, sys.stderr = _Tee(sys.stdout), _Tee(sys.stderr)
     JOB["id"] = job
     if action == "part":                   # a helper GitHub server for split rendering
         import animskills
@@ -740,10 +786,11 @@ def main():
             print("FAILED:", msg)
             try:
                 if RACE["on"]:                 # the other server may still finish it
-                    site("/bridge/clipper/callback", {"job": job, "status": "racer_failed", "racer": RACER, "why": msg})
+                    site("/bridge/clipper/callback", {"job": job, "status": "racer_failed", "racer": RACER, "why": msg,
+                                                      "detail": tail_lines()})
                 else:
                     update(job, status="failed", message=msg)
-                    site("/bridge/clipper/callback", {"job": job, "status": "failed"})
+                    site("/bridge/clipper/callback", {"job": job, "status": "failed", "detail": tail_lines()})
             except Exception as e2:  # noqa: BLE001
                 print("couldn't report failure:", e2)
             sys.exit(1)
@@ -769,7 +816,8 @@ def main():
                 if st in ("done", "failed") or (st == "uploading" and run_id != RACER):
                     return
                 site("/bridge/clipper/callback", {"job": job, "status": "racer_failed", "racer": RACER,
-                                                  "why": "the server stopped unexpectedly"})
+                                                  "why": os.environ.get("FAIL_WHY") or "the server stopped unexpectedly",
+                                                  "detail": tail_lines()})
                 return
             with db() as c, c.cursor() as cur:
                 cur.execute("SELECT status FROM clip_jobs WHERE id = %s", [job])
