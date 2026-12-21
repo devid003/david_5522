@@ -1571,6 +1571,10 @@ def _vyro_campaigns() -> list:
             continue
         seen.add(cid)
         text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()
+        text = re.sub(r"\b\d+\s*(?:s|m|h|d|w|mo|y)\s+ago\b", "", text)          # "2d ago"
+        text = re.sub(r"\bPer View\b", "", text)
+        text = re.sub(r"(.{8,}?)\s+\1", r"\1", text)                               # the title is printed twice
+        text = re.sub(r"\s{2,}", " ", text).strip()
         out.append((cid, _html_mod.unescape(text)[:160] or href.split("/")[-1], "https://vyro.com" + href))
     return out
 
