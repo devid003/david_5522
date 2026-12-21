@@ -1,0 +1,16 @@
+{"cast":{"dad":{"skin":"#f4c28f","shirt":"#ffffff","pants":"#3a3a3a","hair":"bald","hairColor":"#1a1a1a","beard":true},
+ "girl":{"skin":"#e0a46b","shirt":"#f5c6d6","pants":"#5b7db1","hair":"long","hairColor":"#3b2414","kid":true},
+ "boy":{"skin":"#f4c28f","shirt":"#ffffff","pants":"#2c2c2c","hair":"spiky","hairColor":"#5a3519","kid":true}},
+"shots":[
+ {"dur":2.2,"set":"living_room","mood":"warm","cam":{"type":"medium","target":"dad"},
+  "chars":[{"id":"dad","pos":[0,0],"action":"idle","face":"happy"},{"id":"girl","pos":[-2.2,0.6],"action":"wave","face":"smile"},{"id":"boy","pos":[2.2,0.6],"action":"idle","face":"happy"}],
+  "caption":{"text":"this man","key":"adopted","color":"#39ff6a"}},
+ {"dur":1.8,"set":"living_room","mood":"fear","cam":{"type":"close","target":"dad"},
+  "chars":[{"id":"dad","pos":[0,0],"action":"talk","face":"evil"}],"caption":{"text":"but nobody came out","key":"alive","color":"#ff2b2b"}},
+ {"dur":2.0,"set":"graveyard_night","mood":"night","cam":{"type":"medium","target":"dad"},
+  "chars":[{"id":"dad","from":[-3,2],"to":[0,1],"action":"walk","face":"angry"}],"caption":{"text":"a funeral","key":"ended","color":"#ffffff"}},
+ {"dur":1.8,"set":"bedroom","mood":"sad","cam":{"type":"top","target":"boy"},
+  "chars":[{"id":"boy","pos":[-4,-1.5],"action":"lie","on_bed":true,"face":"dizzy"}],"caption":{"text":"he brought him","key":"home","color":"#ffd23a"}},
+ {"dur":2.0,"set":"house_outside","mood":"happy","cam":{"type":"over","target":"boy"},
+  "chars":[{"id":"boy","from":[0,9],"to":[0,4],"action":"walk","face":"neutral"}],"caption":{"text":"finally walked into","key":"his house","color":"#39ff6a"}}
+]}
