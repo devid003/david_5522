@@ -16,7 +16,7 @@
 
 <section class="panel" id="status" style="padding:16px;margin-bottom:14px;scroll-margin-top:20px">
   <h2 style="margin:0 0 10px;font-size:16px">Status</h2>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
+  <div id="stgrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
   {% for name, st, why in health %}
     {% set full = name.startswith('DB · ') and 'Full' in why %}{% set col = {'ok':'#3ccf7a','fine':'#4aa8f5','warn':'#f5b54a','down':'#ef4b5f'}[st] %}
     <div style="border:1px solid {{ col }}55;background:{{ col }}12;border-radius:12px;padding:10px 12px">
@@ -164,7 +164,13 @@ setInterval(function(){
   fetch('/api/overview/live',{credentials:'same-origin'}).then(function(r){if(r.status===401){location.href='/login';throw 0;}return r.json();})
   .then(function(d){var p=document.getElementById('ov-gw-pending');if(p){p.textContent=d.gw_pending;p.style.color=d.gw_pending?'var(--warn)':'';}
     var a=document.getElementById('ov-gw-approved');if(a)a.textContent=d.gw_approved;
-    var q=document.getElementById('ov-prompts');if(q)q.textContent=d.prompts_total;}).catch(function(){});
-},15000);
+    var q=document.getElementById('ov-prompts');if(q)q.textContent=d.prompts_total; drawStatus(d.health);}).catch(function(){});
+},5000);
+function drawStatus(h){ var g=document.getElementById('stgrid'); if(!g||!h) return;
+  var C={ok:'#3ccf7a',fine:'#4aa8f5',warn:'#f5b54a',down:'#ef4b5f'}, L={ok:'OKAY',fine:'FINE',warn:'WARNING',down:'DOWN'};
+  function e(x){ return String(x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  g.innerHTML=h.map(function(r){ var n=r[0],st=r[1],w=r[2],c=C[st]||'#888',full=n.indexOf('DB · ')===0&&w.indexOf('Full')>=0;
+    return '<div style="border:1px solid '+c+'55;background:'+c+'12;border-radius:12px;padding:10px 12px"><div style="display:flex;align-items:center;gap:8px;font-weight:700"><span style="width:9px;height:9px;border-radius:50%;background:'+c+'"></span>'+e(n)
+      +'<span style="margin-left:auto;font-size:11px;font-weight:800;color:'+c+'">'+(full?'FULL':L[st])+'</span></div><div style="font-size:12.5px;opacity:.75;margin-top:4px">'+e(w)+'</div></div>'; }).join(''); }
 </script>
 {% endblock %}

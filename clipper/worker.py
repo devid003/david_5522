@@ -758,8 +758,40 @@ def tail_lines(n=12):
     return out[-n:]
 
 
+def _beat_loop(part=""):
+    """Tell the website how this GitHub server is doing (RAM, CPU, disk) every 20 s, for the Overview."""
+    import shutil as _shu
+    while True:
+        try:
+            mem = {}
+            for ln in open("/proc/meminfo"):
+                k, v = ln.split(":", 1)
+                mem[k] = int(v.split()[0])
+            tot = mem.get("MemTotal", 0)
+            du = _shu.disk_usage("/")
+            site("/bridge/clipper/beat", {"run": os.environ.get("GITHUB_RUN_ID", ""), "part": part,
+                                          "ram": round(100 * (tot - mem.get("MemAvailable", tot)) / tot) if tot else 0,
+                                          "cpu": min(100, round(100 * os.getloadavg()[0] / (os.cpu_count() or 1))),
+                                          "disk": round(100 * du.used / du.total), "ram_mb": tot // 1024}, timeout=15)
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(20)
+
+
+def _beat_end():
+    try:
+        site("/bridge/clipper/beat", {"run": os.environ.get("GITHUB_RUN_ID", ""), "end": 1}, timeout=15)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main():
     action, job = sys.argv[1], sys.argv[2]
+    if os.environ.get("GITHUB_RUN_ID") and action in ("run", "part"):
+        import atexit
+        import threading
+        threading.Thread(target=_beat_loop, args=(sys.argv[3] if action == "part" else "",), daemon=True).start()
+        atexit.register(_beat_end)
     if action == "run":
         try:
             open(TAIL_FILE, "w").close()

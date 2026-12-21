@@ -1586,7 +1586,7 @@ def _servers_health() -> list:
         name = "Server · " + key[4:]
         age = time.time() - float(d.get("at") or 0)
         if not d or age > 300:
-            out.append((name, "down", "No heartbeat for " + (f"{int(age // 60)} min" if d else "ever") + " — server may be off"))
+            out.append((name, "down", "No heartbeat for " + (f"{int(age // 60)} min" if d else "ever") + ". The server may be off."))
             continue
         cpu = min(100, d.get("cpu", 0))
         peak = max(d.get("ram", 0), d.get("disk", 0))
@@ -1594,7 +1594,54 @@ def _servers_health() -> list:
         st = "down" if peak >= 98 else "warn" if (peak >= 85 or cpu >= 95) else "fine" if max(peak, cpu) >= 60 else "ok"
         d["cpu"] = cpu
         out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
+    out.extend(_github_health())
     return out
+
+
+def _gh_beats() -> dict:
+    try:
+        b = json.loads(db.get_setting("gh_beats", "{}") or "{}")
+    except ValueError:
+        b = {}
+    return {k: v for k, v in b.items() if time.time() - float(v.get("at", 0)) < 120}
+
+
+def _github_health() -> list:
+    """One card per GitHub server that is working right now (free plan: up to 20 at once)."""
+    beats = sorted(_gh_beats().values(), key=lambda v: v.get("start", 0))
+    out = [("Server · GitHub", "ok" if len(beats) < 16 else "warn",
+            f"{len(beats)} of 20 servers working" + ("" if beats else ". Idle, they start when a member makes a video."))]
+    for i, v in enumerate(beats, 1):
+        peak = max(v.get("ram", 0), v.get("disk", 0))
+        cpu = min(100, v.get("cpu", 0))
+        st = "down" if peak >= 98 else "warn" if (peak >= 85 or cpu >= 95) else "fine" if max(peak, cpu) >= 60 else "ok"
+        role = f"helper {v['part']}" if v.get("part") else "making a video"
+        mins = int((time.time() - v.get("start", time.time())) // 60)
+        out.append((f"Server · GitHub #{i}", st, f"RAM {v.get('ram', 0)}% of {round(v.get('ram_mb', 0) / 1024, 1)} GB · "
+                    f"CPU {cpu}% · Disk {v.get('disk', 0)}% · {role} · {mins} min"))
+    return out
+
+
+async def clipper_beat(request):
+    """A GitHub server says how it is doing (RAM, CPU, disk) every 20 s while it works."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    d = await request.json()
+    rid = str(d.get("run", ""))[:40]
+    if not rid:
+        return JSONResponse({"ok": False})
+
+    def save():
+        b = _gh_beats()
+        if d.get("end"):
+            b.pop(rid, None)
+        else:
+            old = b.get(rid, {})
+            b[rid] = {"at": time.time(), "start": old.get("start", time.time()), "part": str(d.get("part", ""))[:8],
+                      **{k: int(d.get(k, 0) or 0) for k in ("ram", "cpu", "disk", "ram_mb")}}
+        db.set_setting("gh_beats", json.dumps(b))
+    await run(save)
+    return JSONResponse({"ok": True})
 
 
 def _overview_health() -> list:
@@ -1638,9 +1685,9 @@ def _overview_health() -> list:
         seen = 1e9
     if seen < 1e8:
         out.append(("Video helper (VPS)", "ok" if seen < 90 else "fine" if seen < 3600 else "warn",
-                    "Free — takes the next video" if seen < 90 else
-                    "Busy making a video — GitHub takes the others" if seen < 3600 else
-                    f"Not seen for {int(seen // 3600)} h — GitHub makes all videos"))
+                    ("Busy making a video. New videos go to GitHub." if autoclipper._vps_busy() else "Free and ready for the next video") if seen < 90 else
+                    "Busy making a video. New videos go to GitHub." if seen < 3600 else
+                    f"Not seen for {int(seen // 3600)} h. GitHub makes all videos."))
     crdy, cwhy = autoclipper.ready()
     if not crdy:
         out.append(("Auto clipper", "down", cwhy))
@@ -3071,7 +3118,17 @@ async def overview_live(request):
         "regs_total": data.get("regs_total", 0),
         "regs_pending": data.get("regs_pending", 0),
         "prompts_total": _OVERVIEW_COUNTS["prompts"],
+        "health": await _health_cached(),
     }, headers={"Cache-Control": "no-store"})
+
+
+_HEALTH = {"at": 0.0, "v": []}
+
+
+async def _health_cached():
+    if time.time() - _HEALTH["at"] > 8:
+        _HEALTH.update(at=time.time(), v=await run(_overview_health))
+    return _HEALTH["v"]
 
 
 SITE_KEYS = ["site_title", "site_desc", "link_discord", "link_tiktok", "link_youtube", "link_facebook"]
@@ -9042,6 +9099,7 @@ app = Starlette(
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/part/{jid}/{name}", clipper_part, methods=["GET", "POST"]),
         Route("/bridge/clipper/helpers", clipper_helpers, methods=["POST"]),
+        Route("/bridge/clipper/beat", clipper_beat, methods=["POST"]),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
         Route("/bridge/clipper/sfx/{sid}", clipper_sfx_file),
         Route("/bridge/clipper/callback", clipper_callback, methods=["POST"]),
