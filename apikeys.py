@@ -207,6 +207,37 @@ def test(name: str) -> str:
             return {401: "Rejected: the key is wrong or was deleted."}.get(e.code, f"Agnes answered with error {e.code}.")
         except Exception as e:
             return f"Couldn't reach Agnes AI: {type(e).__name__}."
+    if name in ("tokenharbor", "tokenharbor_model"):
+        key = get("tokenharbor")
+        if not key:
+            return "Saved. Add the TokenHarbor key to test."
+        hdr = {"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0 devinity"}
+        ids = []
+        try:
+            with urllib.request.urlopen(urllib.request.Request("https://tokenharbor.ai/v1/models", headers=hdr), timeout=20) as r:
+                ids = [m.get("id", "") for m in json.loads(r.read() or b"{}").get("data", [])]
+        except Exception:
+            pass
+        ds = [i for i in ids if "deepseek" in i.lower()]
+        model = get("tokenharbor_model") or next((i for i in ds if "flash" in i or "chat" in i), ds[0] if ds else "deepseek-v4-flash")
+        body = json.dumps({"model": model, "messages": [{"role": "user", "content": "Say OK"}], "max_tokens": 5}).encode()
+        req = urllib.request.Request("https://tokenharbor.ai/v1/chat/completions", data=body, method="POST",
+                                     headers=dict(hdr, **{"Content-Type": "application/json"}))
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                json.loads(r.read() or b"{}")
+            return f"Works: TokenHarbor answered with {model}." + (f" DeepSeek models: {', '.join(ds[:5])}" if ds else "")
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read(300).decode("utf-8", "replace")
+            except Exception:
+                pass
+            hint = (f" Models it has: {', '.join(ids[:8])}. Put one in 'TokenHarbor model ID'." if ids and e.code in (400, 404) else "")
+            return {401: "Rejected: the key is wrong or was deleted.", 402: "The key works, but the account has no credits.",
+                    403: "Rejected: the key has no permission."}.get(e.code, f"TokenHarbor error {e.code} with model {model}: {detail[:150]}") + hint
+        except Exception as e:
+            return f"Couldn't reach TokenHarbor: {type(e).__name__}."
     if name == "elevenlabs":
         req = urllib.request.Request("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key})
     else:
