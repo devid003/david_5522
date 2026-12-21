@@ -5,7 +5,7 @@ import * as THREE from './three.module.min.js';
 const W = 1080, H = 1920;
 const gl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 gl.setPixelRatio(1); gl.setSize(W, H);
-gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap;
+gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap; gl.physicallyCorrectLights = false;
 gl.toneMapping = THREE.ACESFilmicToneMapping; gl.outputColorSpace = THREE.SRGBColorSpace;
 const out = document.createElement('canvas'); out.width = W; out.height = H;
 const ctx = out.getContext('2d');
@@ -79,6 +79,11 @@ function makeChar(spec) {
   P.armL = limb(0.98, 2, 1, s.sleeves || s.shirt); P.armL.position.set(-1.5, 4, 0);
   P.armR = limb(0.98, 2, 1, s.sleeves || s.shirt); P.armR.position.set(1.5, 4, 0);
   for (const a of [P.armL, P.armR]) { const hand = box(0.98, 0.45, 1, s.skin, 0, -1.78, 0); a.add(hand); }
+  for (const l of [P.legL, P.legR]) l.add(box(1.02, 0.35, 1.15, s.shoes || '#2b2b2b', 0, -1.85, 0.06));   // shoes
+  P.torso.add(box(2.03, 0.22, 1.03, s.belt || '#2a1d14', 0, -0.95, 0));                                      // belt
+  P.torso.add(box(0.7, 0.35, 0.05, s.skin, 0, 0.83, 0.51));                                                    // neck opening
+  if (s.print) P.torso.add(box(1.0, 0.7, 0.04, s.print, 0, 0.15, 0.52));                                       // shirt logo
+  if (s.stripes) for (let i = 0; i < 3; i++) P.torso.add(box(2.03, 0.14, 1.03, s.stripes, 0, 0.55 - i * 0.45, 0));
   P.head = new THREE.Group(); P.head.position.set(0, 4.6, 0);
   const headMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 1.2, 24), mat(s.skin, 0.7));
   headMesh.castShadow = true; P.head.add(headMesh);
@@ -91,9 +96,19 @@ function makeChar(spec) {
   if (s.hair === 'long') { P.head.add(box(1.34, 0.32, 1.34, hc, 0, 0.72, 0)); P.head.add(box(1.36, 1.9, 0.35, hc, 0, -0.15, -0.55));
     P.head.add(box(0.25, 1.4, 1.2, hc, -0.7, 0.05, -0.05)); P.head.add(box(0.25, 1.4, 1.2, hc, 0.7, 0.05, -0.05)); }
   if (s.hair === 'bald') { /* nothing */ }
+  if (s.hair === 'curly') { for (let i = 0; i < 14; i++) { const a = i / 14 * 6.283; P.head.add(box(0.42, 0.42, 0.42, hc, Math.cos(a) * 0.55, 0.62 + (i % 2) * 0.12, Math.sin(a) * 0.55 - 0.05)); }
+    P.head.add(box(1.1, 0.35, 1.1, hc, 0, 0.78, 0)); }
+  if (s.hair === 'ponytail') { P.head.add(box(1.34, 0.32, 1.34, hc, 0, 0.72, 0)); P.head.add(box(1.34, 0.8, 0.3, hc, 0, 0.35, -0.55));
+    const pt = box(0.4, 1.3, 0.4, hc, 0, 0.1, -0.85); pt.rotation.x = 0.35; P.head.add(pt); }
+  if (s.hair === 'bun') { P.head.add(box(1.34, 0.32, 1.34, hc, 0, 0.72, 0)); P.head.add(box(1.34, 0.7, 0.3, hc, 0, 0.4, -0.55)); P.head.add(box(0.6, 0.5, 0.6, hc, 0, 1.1, -0.2)); }
+  if (s.hair === 'mohawk') { for (let i = 0; i < 5; i++) P.head.add(box(0.26, 0.55, 0.3, hc, 0, 0.95, 0.45 - i * 0.25)); }
+  if (s.glasses) { const gm = mat('#111', 0.4); for (const x of [-0.25, 0.25]) { const r = box(0.36, 0.26, 0.05, '#111', x, 0.08, 0.65, { mat: gm }); P.head.add(r); }
+    P.head.add(box(0.14, 0.05, 0.05, '#111', 0, 0.12, 0.65)); }
   if (s.hair === 'cap') { P.head.add(box(1.34, 0.4, 1.34, s.capColor || '#c0392b', 0, 0.72, 0)); P.head.add(box(1.1, 0.12, 0.6, s.capColor || '#c0392b', 0, 0.56, 0.85)); }
   if (s.beard) { P.head.add(box(1.3, 0.55, 0.55, hc, 0, -0.52, 0.36)); P.head.add(box(0.5, 0.12, 0.2, hc, 0, -0.2, 0.6)); }
   for (const k of ['legL', 'legR', 'torso', 'armL', 'armR', 'head']) root.add(P[k]);
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(1.7, 24), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.28, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.02; root.add(blob);
   root.scale.setScalar(sc * 0.6);
   root.userData = { P, spec: s, face: 'neutral' };
   return root;
@@ -105,13 +120,44 @@ function setFace(ch, kind) {
 
 // ---------- sets ----------
 function room(g, wall, floor, opts = {}) {
-  g.add(box(30, 0.2, 30, floor, 0, -0.1, 0, { cast: false, rough: 0.6 }));
-  g.add(box(30, 12, 0.4, wall, 0, 6, -6, { cast: false }));
-  g.add(box(0.4, 12, 30, wall, -9, 6, 0, { cast: false }));
-  g.add(box(0.4, 12, 30, wall, 9, 6, 0, { cast: false }));
+  const wm = wallpaper(wall, opts.stripe || 'rgba(255,255,255,0.08)');
+  g.add(box(30, 0.2, 30, floor, 0, -0.1, 0, { cast: false, mat: planks(floor) }));
+  g.add(box(30, 12, 0.4, wall, 0, 6, -6, { cast: false, mat: wm }));
+  g.add(box(0.4, 12, 30, wall, -9, 6, 0, { cast: false, mat: wm }));
+  g.add(box(0.4, 12, 30, wall, 9, 6, 0, { cast: false, mat: wm }));
   g.add(box(30, 0.4, 30, '#f4efe6', 0, 12, 0, { cast: false }));
   g.add(box(30, 0.5, 0.45, opts.trim || '#5a3b23', 0, 0.25, -5.8, { cast: false }));
 }
+function wallpaper(c1, c2) {
+  const k = 'wp' + c1 + c2; if (mats[k]) return mats[k];
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64; const q = cv.getContext('2d');
+  q.fillStyle = c1; q.fillRect(0, 0, 64, 64); q.fillStyle = c2; for (let i = 0; i < 64; i += 16) q.fillRect(i, 0, 6, 64);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(12, 5); t.colorSpace = THREE.SRGBColorSpace;
+  return (mats[k] = new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }));
+}
+function planks(c) {
+  const k = 'pl' + c; if (mats[k]) return mats[k];
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128; const q = cv.getContext('2d');
+  q.fillStyle = c; q.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 8; i++) { q.fillStyle = `rgba(0,0,0,${0.05 + (i % 3) * 0.04})`; q.fillRect(0, i * 16, 128, 15); q.fillStyle = 'rgba(0,0,0,.35)'; q.fillRect(0, i * 16 + 15, 128, 1); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); t.colorSpace = THREE.SRGBColorSpace;
+  return (mats[k] = new THREE.MeshStandardMaterial({ map: t, roughness: 0.55 }));
+}
+function windowLit(g, x, y, z, rotY = 0) {
+  const w = new THREE.Group(); w.position.set(x, y, z); w.rotation.y = rotY;
+  w.add(box(3.4, 3.4, 0.3, '#ffffff')); w.add(box(3, 3, 0.32, '#cfe9ff', 0, 0, 0.02, { mat: new THREE.MeshStandardMaterial({ color: '#dff1ff', emissive: '#bfe3ff', emissiveIntensity: 0.9 }) }));
+  w.add(box(0.12, 3, 0.36, '#ffffff')); w.add(box(3, 0.12, 0.36, '#ffffff'));
+  w.add(box(1.1, 3.8, 0.15, '#c0392b', -2.1, -0.1, 0.25)); w.add(box(1.1, 3.8, 0.15, '#c0392b', 2.1, -0.1, 0.25));
+  g.add(w);
+}
+function lamp(g, x, z) {
+  g.add(box(0.8, 0.2, 0.8, '#333', x, 0.1, z)); g.add(box(0.15, 4.2, 0.15, '#333', x, 2.2, z));
+  g.add(box(1.4, 1, 1.4, '#fff3d0', x, 4.6, z, { mat: new THREE.MeshStandardMaterial({ color: '#fff3d0', emissive: '#ffd98a', emissiveIntensity: 1.2 }) }));
+  const l = new THREE.PointLight('#ffcf7a', 18, 14); l.position.set(x, 4.3, z); g.add(l);
+}
+function plant(g, x, z) { g.add(box(1, 1, 1, '#b5651d', x, 0.5, z)); for (let i = 0; i < 5; i++) { const lf = box(0.3, 1.6, 0.1, '#2e8b3a', x + (i - 2) * 0.18, 1.6, z); lf.rotation.z = (i - 2) * 0.3; g.add(lf); } }
+function frame(g, x, y, z, c) { g.add(box(1.8, 1.4, 0.1, '#3b2a1a', x, y, z)); g.add(box(1.5, 1.1, 0.12, c, x, y, z + 0.02)); }
+function tv(g, x, z) { g.add(box(4, 1.4, 1.2, '#4a3426', x, 0.7, z)); g.add(box(3.6, 2.1, 0.15, '#111', x, 2.6, z - 0.2, { mat: new THREE.MeshStandardMaterial({ color: '#111', emissive: '#1c3c6b', emissiveIntensity: 0.6, roughness: 0.2 }) })); }
 function door(g, x, z, c = '#f5f0d6', frame = '#c9a15d') {
   g.add(box(3.2, 6.6, 0.3, frame, x, 3.3, z));
   const d = box(2.6, 6.1, 0.2, c, x, 3.05, z + 0.12); g.add(d);
@@ -145,15 +191,24 @@ function house(g, x, z, c = '#f2e2b5') {
 function stone(g, x, z) { const s = box(1.6, 2.4, 0.5, '#7d7d7d', x, 1.2, z); g.add(s); g.add(box(1.8, 0.4, 0.7, '#6a6a6a', x, 0.2, z)); }
 
 const SETS = {
-  living_room(g) { room(g, '#7cc06a', '#8a5a33'); door(g, -2, -5.75); shelf(g, 6.3, -5.2); sofa(g, 1, -4.2, '#f1ead8');
+  living_room(g) { room(g, '#7cc06a', '#8a5a33'); door(g, -5, -5.75); shelf(g, 6.3, -5.2); sofa(g, 1, -4.2, '#f1ead8');
+    windowLit(g, -8.75, 6, -1, Math.PI / 2); lamp(g, -3, -4.8); plant(g, 4.2, -5); frame(g, 1, 6.5, -5.75, '#5a8fd0'); frame(g, 3.4, 6.2, -5.75, '#d08f5a');
     g.add(box(7, 0.08, 5, '#c9b28a', 0, 0.02, 0.5, { cast: false })); return { sky: '#d9ecff', light: 'warm' }; },
-  bedroom(g) { room(g, '#f2d184', '#7a5232'); bed(g, -4, -2.4); shelf(g, 6, -5.2); g.add(box(2.6, 3, 0.15, '#bfe3ff', 3, 6, -5.7, { rough: 0.2 }));
+  bedroom(g) { room(g, '#f2d184', '#7a5232'); bed(g, -4, -2.4); shelf(g, 6, -5.2); windowLit(g, 2, 6.5, -5.7);
+    lamp(g, -7.2, -4.5); plant(g, 7.5, 2); frame(g, -4, 6.8, -5.75, '#8e44ad');
     return { sky: '#e8f2ff', light: 'warm' }; },
-  kitchen(g) { room(g, '#e9e4d8', '#d9d2c3'); for (let i = 0; i < 4; i++) g.add(box(2.2, 3, 2, '#ffffff', -6 + i * 2.3, 1.5, -4.8));
+  kitchen(g) { room(g, '#e9e4d8', '#d9d2c3'); windowLit(g, 4, 6.5, -5.7); tv(g, 6, 1); for (let i = 0; i < 4; i++) g.add(box(2.2, 3, 2, '#ffffff', -6 + i * 2.3, 1.5, -4.8));
     g.add(box(9.4, 0.3, 2.2, '#3d3d3d', -2.5, 3.15, -4.8)); g.add(box(3, 3, 3, '#a0522d', 4, 1.5, -2)); return { sky: '#f2f6ff', light: 'cool' }; },
   house_outside(g) { g.add(box(80, 0.2, 80, '#4caf50', 0, -0.1, 0, { cast: false, rough: 1 }));
     g.add(box(6, 0.25, 40, '#cfcfcf', 0, 0.02, 8, { cast: false })); g.add(box(80, 0.2, 7, '#3c3c3c', 0, 0.02, 14, { cast: false }));
     house(g, 0, -6); house(g, -16, -6, '#cfe3c2'); house(g, 16, -6, '#e7d1b8'); tree(g, -8, 2); tree(g, 9, 3);
+    for (let i = -6; i <= 6; i++) if (Math.abs(i) > 1) { g.add(box(0.25, 1.6, 0.25, '#ffffff', i * 1.2, 0.8, 4)); }
+    g.add(box(15, 0.2, 0.2, '#ffffff', -4.3, 1.3, 4)); g.add(box(15, 0.2, 0.2, '#ffffff', 4.3, 1.3, 4));
+    g.add(box(0.3, 2.2, 0.3, '#555', 3, 1.1, 5)); g.add(box(1.1, 0.8, 0.7, '#2c5fa8', 3, 2.4, 5));
+    const car = new THREE.Group(); car.add(box(6, 1.4, 2.8, '#c0392b', 0, 1.2, 0)); car.add(box(3.4, 1.2, 2.6, '#a93226', -0.3, 2.4, 0));
+    car.add(box(3.2, 1.0, 2.65, '#9ad0ff', -0.3, 2.45, 0, { rough: 0.15 })); for (const xx of [-2, 2]) for (const zz of [-1.3, 1.3]) car.add(box(1.2, 1.2, 0.5, '#111', xx, 0.6, zz));
+    car.position.set(-7, 0, 13); g.add(car);
+    for (let i = 0; i < 4; i++) g.add(box(4 + i, 1.2, 2.2, '#ffffff', -20 + i * 13, 22 + (i % 2) * 3, -40, { cast: false }));
     return { sky: '#7ec8ff', light: 'sun' }; },
   street_night(g) { g.add(box(80, 0.2, 80, '#2f3b2c', 0, -0.1, 0, { cast: false })); g.add(box(80, 0.2, 8, '#1f1f1f', 0, 0.02, 4, { cast: false }));
     house(g, -12, -10, '#6e6a60'); house(g, 12, -10, '#5d6470'); for (const x of [-6, 6]) { g.add(box(0.3, 7, 0.3, '#333', x, 3.5, 0));
@@ -163,7 +218,11 @@ const SETS = {
     for (let i = 0; i < 9; i++) stone(g, -10 + (i % 5) * 5, -2 - Math.floor(i / 5) * 6);
     for (let i = 0; i < 6; i++) tree(g, -16 + i * 6.5, -16, true);
     for (let i = 0; i < 20; i++) g.add(box(0.15, 2.2, 0.15, '#1a1a1a', -20 + i * 2, 1.1, -12));
-    g.add(box(40, 0.15, 0.15, '#1a1a1a', 0, 2.1, -12)); return { sky: '#171a22', light: 'night', fog: ['#171a22', 6, 38] }; },
+    g.add(box(40, 0.15, 0.15, '#1a1a1a', 0, 2.1, -12));
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(2.2, 24, 16), new THREE.MeshBasicMaterial({ color: '#f3f1d8' })); moon.position.set(10, 22, -45); g.add(moon);
+    for (const x of [-4, 4]) { g.add(box(0.3, 3, 0.3, '#333', x, 1.5, 2)); const l = new THREE.PointLight('#ffb36b', 10, 9); l.position.set(x, 3.2, 2); g.add(l);
+      g.add(box(0.6, 0.6, 0.6, '#ffb36b', x, 3.2, 2, { mat: new THREE.MeshStandardMaterial({ color: '#ffb36b', emissive: '#ff9a3c', emissiveIntensity: 2 }) })); }
+    return { sky: '#171a22', light: 'night', fog: ['#171a22', 6, 38] }; },
   classroom(g) { room(g, '#f3f0e6', '#b08355'); g.add(box(10, 4, 0.2, '#244f3b', 0, 6, -5.75));
     for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) { g.add(box(2.6, 0.25, 1.6, '#c79a62', -5 + c * 5, 2.4, -2.5 - r * 3)); g.add(box(0.2, 2.4, 0.2, '#555', -5 + c * 5, 1.2, -2.5 - r * 3)); }
     return { sky: '#eaf4ff', light: 'cool' }; },

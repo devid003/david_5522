@@ -14,7 +14,7 @@ CAMS = ["close", "extreme_close", "medium", "low", "high", "top", "wide", "over"
 ACTS = ["idle", "walk", "run", "talk", "wave", "point", "hug", "scared", "cry", "sit", "lie", "fall", "jump",
         "look_around", "angry", "dance"]
 FACES = ["neutral", "happy", "smile", "sad", "scared", "angry", "evil", "dead", "dizzy", "sleep", "shock"]
-HAIR = ["short", "spiky", "long", "bald", "cap"]
+HAIR = ["short", "spiky", "long", "bald", "cap", "curly", "ponytail", "bun", "mohawk"]
 
 PROMPT = """You direct a short vertical 3D story video made of blocky characters (Roblox-story style, original
 characters only - never real brands, logos or real people). Below is the voice-over with timings. Cut it into shots of
@@ -24,7 +24,8 @@ with no gaps.
 {rules}
 Return ONLY JSON:
 {{"cast": {{"<id>": {{"skin": "#hex", "shirt": "#hex", "pants": "#hex", "hair": one of {hair}, "hairColor": "#hex",
-             "beard": true|false, "kid": true|false}}}},
+             "beard": true|false, "kid": true|false, "glasses": true|false, "shoes": "#hex",
+             "stripes": "#hex or omit", "print": "#hex or omit"}}}},
  "shots": [{{"start": s, "end": s, "set": one of {sets}, "mood": one of {moods},
    "cam": {{"type": one of {cams}, "target": "<cast id>"}},
    "chars": [{{"id": "<cast id>", "pos": [x, z], "from": [x, z], "to": [x, z], "action": one of {acts},
