@@ -400,6 +400,9 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
                 f"PlayResY: {styles.H}", f"PlayResY: {h}")
             f.write(txt)
         vf.append("subtitles=sv.ass")
+    q = int(opts.get("quality") or 1080) if str(opts.get("quality") or "1080") in ("1080", "1440", "2160") else 1080
+    if q > 1080:                              # 2K / 4K: scale up first, the captions (laid out at 1080p) scale with it
+        vf.insert(0, f"scale={int(round(w * q / 1080)) // 2 * 2}:{int(round(h * q / 1080)) // 2 * 2}:flags=lanczos")
     name = "skill_video.mp4"
     cmd = ["ffmpeg", "-y", "-i", "video.mp4", "-i", audio]
     if vf:

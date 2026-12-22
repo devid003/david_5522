@@ -8386,6 +8386,33 @@ async def member_autoclip_page(request):
     return resp
 
 
+def _server_load() -> dict:
+    """How busy the video servers are, for the 'expected delay' pop-up (no server names or addresses)."""
+    try:
+        active = autoclipper.active_count()
+    except Exception:  # noqa: BLE001
+        active = 0
+    slots = _gh_slots()
+    working = len(_gh_beats())
+    try:
+        qn, qage = autoclipper.gh_queued()
+    except Exception:  # noqa: BLE001
+        qn, qage = 0, 0
+    over = active >= max(4, slots // 2) or working >= slots - 1 or (qn and qage > 120)
+    busy = over or active >= max(3, slots // 4) or working >= slots * 0.6 or qn
+    extra = 0
+    if busy:
+        extra = max((qage / 60 + 3) if qn else 0, (active - slots // 4) * 1.5, 3)
+    return {"level": "overload" if over else "busy" if busy else "ok", "making": active,
+            "extra_min": int(min(90, round(extra)))}
+
+
+async def member_autoclip_load(request):
+    if not request.session.get("member"):
+        return JSONResponse({"level": "ok"})
+    return JSONResponse(await run(_server_load))
+
+
 async def member_autoclip_start(request):
     try:
         return await _member_autoclip_start(request)
@@ -8430,6 +8457,7 @@ async def _member_autoclip_start(request):
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
             "reframe": form.get("reframe", "0") == "1",
+            "quality": int(form.get("quality")) if str(form.get("quality", "")) in ("1080", "1440", "2160") else 1080,
             "ai": form.get("ai", "auto") if form.get("ai", "auto") in ("auto", "gemini", "groq", "deepseek", "sandbase") else "auto",
             "caption_preset": str(form.get("caption_preset", "highlight")) if form.get("caption_preset") in ("highlight", "bold", "clean", "simple") else "highlight",
             "notes": (str(form.get("notes", ""))[:800] + (
@@ -9519,6 +9547,7 @@ app = Starlette(
         Route("/watch/studio", member_studio_page),
         Route("/watch/autoclip/chunk", member_autoclip_chunk, methods=["POST"]),
         Route("/watch/autoclip/reqs", member_autoclip_reqs, methods=["POST"]),
+        Route("/watch/autoclip/load", member_autoclip_load),
         Route("/watch/studio/api/{what}", member_studio_api, methods=["GET", "POST"]),
         Route("/bridge/studio/{what}", studio_bridge, methods=["POST"]),
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),

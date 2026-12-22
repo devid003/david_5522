@@ -947,16 +947,18 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
         raise RuntimeError(f"animation failed: {last}")
     update(job, status="cutting", progress=90, message="Adding your voice…")
     aspect = opts.get("aspect", "9:16")
-    ow, oh = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(aspect, (W, H))
+    ow, oh = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(aspect, (W, H))      # caption layout (1080p)
+    q = int(opts.get("quality") or 1080) if str(opts.get("quality") or "1080") in ("1080", "1440", "2160") else 1080
+    fw, fh = (int(round(ow * q / 1080)) // 2 * 2, int(round(oh * q / 1080)) // 2 * 2)   # real size: 1080p, 2K or 4K
     if aspect != "9:16":                          # the skills draw 9:16: put it on a blurred copy of itself
-        fc = (f"[0:v]split[a][b];[a]scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},boxblur=30:3[bg];"
-              f"[b]scale=-2:{oh}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
+        fc = (f"[0:v]split[a][b];[a]scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},boxblur=30:3[bg];"
+              f"[b]scale=-2:{fh}:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
     else:
-        fc = "[0:v]null"
+        fc = f"[0:v]scale={fw}:{fh}:flags=lanczos" if q > 1080 else "[0:v]null"
     if opts.get("captions", True) and not own_caps:
         ass = os.path.join(work, "c.ass")
         with open(ass, "w", encoding="utf-8") as f:
-            f.write(reel_ass([x for s in segs for x in s["w"]], 0, total, ow, oh))
+            f.write(reel_ass([x for s in segs for x in s["w"]], 0, total, ow, oh))   # libass scales it to the real size
         fc += f",subtitles={ass}"
     name = "skill_video.mp4"
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", mixed or audio, "-filter_complex", fc + "[v]",

@@ -251,6 +251,36 @@ def _sniff(url, out):
     return False
 
 
+QUAL = {"h": 1080}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
+
+
+def qset(opts):
+    try:
+        q = int(opts.get("quality") or 1080)
+    except (TypeError, ValueError):
+        q = 1080
+    QUAL["h"] = q if q in (1080, 1440, 2160) else 1080
+    return QUAL["h"]
+
+
+def qdim(n):
+    """Scale a 1080p size to the chosen quality (even number, as video needs)."""
+    v = int(round(n * QUAL["h"] / 1080))
+    return v - (v % 2)
+
+
+def upscale(path, q=None):
+    """Make a finished 1080p video 2K or 4K (sharp Lanczos scaling), in place."""
+    q = q or QUAL["h"]
+    if q <= 1080 or not os.path.exists(path):
+        return
+    k = q / 1080
+    tmp = path + ".q.mp4"
+    sh("ffmpeg", "-y", "-v", "error", "-i", path, "-vf", f"scale=trunc(iw*{k}/2)*2:trunc(ih*{k}/2)*2:flags=lanczos",
+       "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp)
+    os.replace(tmp, path)
+
+
 def download(job, kind, url):
     src = "src.mp4"
     if kind != "upload" and is_adult(url):
@@ -267,7 +297,8 @@ def download(job, kind, url):
                     break
                 f.write(b)
     else:
-        base = ["yt-dlp", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+        qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
+        base = ["yt-dlp", "--no-playlist", "-f", f"bv*[height<={qh}]+ba/b[height<={qh}]/b", "--merge-output-format", "mp4",
                 "--max-filesize", "2G", "--retries", "3"]
         if os.environ.get("YT_COOKIES", "").strip():
             with open("cookies.txt", "w") as f:
@@ -859,13 +890,16 @@ def _captions(segs, a, b, w, h, opts):
 def cut(src, clip, i, segs, opts, sw, sh_):
     a, b = clip["start"], clip["end"]
     vertical = opts.get("crop", True)
-    if vertical and sw / sh_ > 9 / 16 + 0.01:
-        vf, w, h = "crop=ih*9/16:ih,scale=1080:1920", 1080, 1920
-    elif vertical:
-        vf, w, h = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2", 1080, 1920
-    else:                                        # original shape, but always 1080p
+    # w, h: the caption layout size (1080p); W, H: the real output size (1080p, 2K or 4K). libass scales the captions up.
+    if vertical:
+        w, h = 1080, 1920
+    else:
         w, h = (1920, 1080) if sw >= sh_ else (1080, 1920)
-        vf = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    W, H = qdim(w), qdim(h)
+    if vertical and sw / sh_ > 9 / 16 + 0.01:
+        vf = f"crop=ih*9/16:ih,scale={W}:{H}:flags=lanczos"
+    else:
+        vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
     vf += ",fps=60"                              # every clip is locked to 60 fps
     track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", False)
 
@@ -873,8 +907,9 @@ def cut(src, clip, i, segs, opts, sw, sh_):
         if track_face:                       # AI reframe: the 9:16 window follows the speaker's face
             try:
                 import reframe
-                extra = filters.split("scale=1080:1920", 1)[1].lstrip(",") if "scale=1080:1920" in filters else ""
-                reframe.render(src, a, b, 1080, 1920, extra, os.path.join(OUT, out), fps_out=60)
+                tag = f"scale={W}:{H}:flags=lanczos"
+                extra = filters.split(tag, 1)[1].lstrip(",") if tag in filters else ""
+                reframe.render(src, a, b, W, H, extra, os.path.join(OUT, out), fps_out=60)
                 return
             except Exception as e:  # noqa: BLE001
                 print("reframe failed, using center crop:", str(e)[-300:])
@@ -906,6 +941,7 @@ def edit_clip(job, src, c, i, segs, opts, sw, sh_):
             name = f"clip_{i:02d}_v{v}.mp4"
             try:
                 styles.render(src, c, segs, opts, sw, sh_, os.path.join(OUT, name), v, seed=hash((job, i, v)) & 0xFFFFFFF)
+                upscale(os.path.join(OUT, name))          # 2K / 4K when chosen
                 c["versions"].append(name)
             except Exception as e:  # noqa: BLE001
                 print(f"version {v} of clip {i} failed:", str(e)[-400:])
@@ -956,6 +992,7 @@ def run(job):
         AI_PICK["v"] = "auto"
     os.makedirs(OUT, exist_ok=True)
     kind, url, opts = load(job)
+    qset(opts)
     RACE["on"] = bool(opts.get("race"))
     if opts.get("style") == "skillvideo":
         import skillvideo
@@ -1209,6 +1246,7 @@ def help_clips(job, part, plan):
     k, of = (int(x) for x in part.split("/"))
     QUIET["on"] = True
     kind, url, opts = load(job)
+    qset(opts)
     os.makedirs(OUT, exist_ok=True)
     src = download(job, kind, url)
     clips, segs, sw, sh_ = plan["clips"], plan["segs"], plan["sw"], plan["sh"]

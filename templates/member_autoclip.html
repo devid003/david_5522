@@ -310,6 +310,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label>Size<select id="aspect"><option value="9:16">9:16 (Reels / TikTok)</option><option value="16:9">16:9 (YouTube / FB)</option><option value="1:1">1:1</option></select></label>
       <label>Length<span id="autolen" style="display:block;background:#121826;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:8px 10px;margin-top:4px;white-space:nowrap" title="The video is as long as your voice-over (max 1:30)">Auto · follows the voice</span></label>
       <label hidden>FPS<select id="fps"><option value="60">60 fps</option></select></label>
+      <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
       <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option><option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
@@ -335,6 +336,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       {% else %}<input type="hidden" id="style" value="normal"><input type="hidden" id="versions" value="1">{% endif %}
       <label>Clips<select id="count">{% for n in [3,5,8,10,15] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
       <label>Length<select id="len"><option value="15-30">15-30 s</option><option value="20-60" selected>20-60 s</option><option value="30-90">30-90 s</option><option value="60-180">1-3 min</option></select></label>
+      <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="crop" checked> 9:16 vertical</label>
       <label class="chk" title="The 9:16 frame follows the speaker's face"><input type="checkbox" id="reframe"> 🎯 AI reframe (follow face)</label>
@@ -479,8 +481,10 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(b){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} o.remove(); doGo(); }
       else if(e.target===o||e.target.closest('.aicancel')) o.remove(); });
   };
+  window._doGo=function(){ return doGo(); };
   function doGo(){
     if(!can)return; err.textContent='';
+    if(window.LOADINFO&&window.LOADINFO.level==='overload'&&!window.LOADOK){ showLoad(true); return; }
     var link=document.getElementById('link').value.trim();
     {% if mode == 'skill' %}if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
@@ -499,7 +503,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
-    fd.append('ai',window.AIPICK||'auto');
+    fd.append('ai',window.AIPICK||'auto'); var _q=document.getElementById('quality'); if(_q) fd.append('quality',_q.value);
     {% if mode != 'skill' %}fd.append('platform',window.PLATFORM||'own'); if(window.PLATFORM&&window.PLATFORM!=='own'){
       var rq=document.getElementById('reqs').value.trim(); if(rq.length<15){ err.textContent='Paste the campaign requirements first (or pick My own clips).'; return; } fd.append('reqs',rq); }{% endif %}
     {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
@@ -869,12 +873,52 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   setInterval(function(){ document.querySelectorAll('.eta').forEach(function(b){ var e=ETA[b.dataset.id]; if(!e||e.left==null)return;
     var s=Math.max(1,e.left-Math.round((Date.now()-e.set)/1000)); b.textContent='· ⏱ about '+fmt(s)+' left'; }); },1000);
   // remember the settings and notes
-  var KEEP=['style','versions','count','len','lang','crop','caps','cpreset','cstyle','notes'];
+  var KEEP=['style','versions','count','len','lang','crop','caps','cpreset','cstyle','notes','quality'];
   try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
   styleUI();
   KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){
     var o={}; KEEP.forEach(function(k){ var e2=document.getElementById(k); if(!e2) return; o[k]=e2.type==='checkbox'?e2.checked:e2.value; }); try{ localStorage.setItem('ac_opts_{{ mode }}',JSON.stringify(o)); }catch(e){} }); });
+})();
+</script>
+<style>
+.ldpk{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .25s}
+.ldbox{width:min(420px,100%);background:#1a1208;border:1px solid #ffb34766;border-radius:20px;padding:22px;color:#fff;animation:ddpop .45s cubic-bezier(.2,1.5,.4,1)}
+.ldbox h3{margin:0 0 6px;font-size:19px;color:#ffc46b}.ldbox p{margin:6px 0;color:#e8dcc8;font-size:14px;line-height:1.45}
+.ldbtns{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}.ldbtns button{flex:1;border:0;border-radius:12px;padding:11px;font-weight:700;cursor:pointer}
+.ldgo{background:#ffb347;color:#1a1208}.ldno{background:#2a2216;color:#fff;border:1px solid #ffb34744!important}
+.ldbar{display:none;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#2a1d0a;border:1px solid #ffb34755;color:#ffd79a;font-size:13px}
+</style>
+<script>
+(function(){
+  var shownAt=0;
+  window.showLoad=function(start){
+    var L=window.LOADINFO||{}; if(document.querySelector('.ldpk')) return;
+    var o=document.createElement('div'); o.className='ldpk';
+    var over=L.level==='overload';
+    o.innerHTML='<div class="ldbox"><h3>'+(over?'⚠️ Expected delay due to overload':'⏳ Servers are busy')+'</h3>'
+      +'<p>Our servers are making a lot of videos right now'+(L.making?' ('+L.making+' in progress)':'')+'.</p>'
+      +'<p>Yours may take about <b>'+(L.extra_min||5)+' extra minutes</b>. It still gets made, in order, and we DM you on Discord when it\'s ready.</p>'
+      +'<div class="ldbtns">'+(start?'<button type="button" class="ldgo">Start anyway</button><button type="button" class="ldno">Wait</button>':'<button type="button" class="ldgo">OK, got it</button>')+'</div></div>';
+    document.body.appendChild(o);
+    o.addEventListener('click',function(e){
+      if(e.target.closest('.ldgo')){ o.remove(); if(start){ window.LOADOK=true; if(window._doGo) window._doGo(); else { var g=document.getElementById('go'); if(g) g.click(); } } }
+      else if(e.target.closest('.ldno')||e.target===o) o.remove(); });
+  };
+  function bar(){
+    var L=window.LOADINFO||{}, b=document.getElementById('ldbar');
+    if(!b){ b=document.createElement('div'); b.id='ldbar'; b.className='ldbar'; var f=document.querySelector('.opts'); if(f&&f.parentNode) f.parentNode.insertBefore(b,f); }
+    if(L.level&&L.level!=='ok'){ b.style.display='block'; b.textContent=(L.level==='overload'?'⚠️ Expected delay due to overload':'⏳ Busy right now')+' · about '+(L.extra_min||5)+' extra minutes'; }
+    else b.style.display='none';
+  }
+  function check(){
+    fetch('/watch/autoclip/load',{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
+      var was=(window.LOADINFO||{}).level; window.LOADINFO=d; bar();
+      if(d.level!=='ok'&&(was!==d.level)&&Date.now()-shownAt>120000){ shownAt=Date.now(); window.showLoad(false); }
+      if(d.level==='ok') window.LOADOK=false;
+    }).catch(function(){});
+  }
+  check(); setInterval(check,60000);
 })();
 </script>
 {% include "_notices.html" %}
