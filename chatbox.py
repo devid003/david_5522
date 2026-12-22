@@ -191,13 +191,15 @@ PROVIDERS = {"gemini": ("✨ Gemini", _gemini), "groq": ("🚀 Groq", _groq), "d
 def available() -> list:
     have = {"gemini": apikeys.get("gemini"), "groq": apikeys.env("GROQ_API_KEY"), "deepseek": apikeys.get("tokenharbor"),
             "sandbase": apikeys.get("sandbase"), "onemin": apikeys.get("onemin")}
-    out = []
+    out, off = [], []
     for k, (label, _fn) in PROVIDERS.items():
+        if k == "onemin":
+            label = "🧠 " + (apikeys.get("onemin_model") or "1min.AI")
         if have.get(k):
-            if k == "onemin":
-                label = "🧠 " + (apikeys.get("onemin_model") or "1min.AI")
-            out.append({"key": k, "label": label})
-    return out
+            out.append({"key": k, "label": label, "off": False})
+        else:                                   # still listed (greyed out), so members see every choice
+            off.append({"key": k, "label": label + " (not set up yet)", "off": True})
+    return out + off
 
 
 def call(pick: str, hist, system=None):

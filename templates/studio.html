@@ -63,7 +63,7 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
       <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is"></textarea><button class="btn btnp" id="send">Send</button></form>
       <div class="row"><span class="mode" id="mode"><button type="button" class="on" data-m="build">🛠 Build</button><button type="button" data-m="ask">💬 Ask</button></span>
         🤖 Model:
-        <select id="model">{% for m in models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select>
+        <select id="model">{% for m in models %}<option value="{{ m.key }}"{% if m.off %} disabled{% endif %}>{{ m.label }}</option>{% endfor %}</select>
         <label><input type="checkbox" id="auto" checked> Run right away</label>
         <span style="flex:1"></span><button class="btn" id="clear" type="button">🗑 Clear chat</button>
       </div>
@@ -211,11 +211,11 @@ document.getElementById('log').addEventListener('click',function(e){
 document.querySelectorAll('#mode button').forEach(function(b){ b.onclick=function(){
   document.querySelectorAll('#mode button').forEach(function(x){x.classList.toggle('on',x===b);}); MODE=b.dataset.m;
   document.getElementById('in').placeholder=MODE==='ask'?'Ask anything about '+NAMES[T]+' (nothing will change in your scene)':'Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is';
-  var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; } }; });
+  var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]:not([disabled])')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; } }; });
 document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
 document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
-(function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
+(function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]:not([disabled])')) m.value=v; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
 load(); setInterval(load,2500);
 </script>{% endif %}
 </body></html>

@@ -56,6 +56,7 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 @keyframes ddring{0%{box-shadow:0 0 0 0 #ff2d9588}100%{box-shadow:0 0 0 22px #ff2d9500}}
 
 .aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px}
+.aiopt.off{opacity:.45;cursor:not-allowed}.aisoon{font-style:normal;font-size:11px;font-weight:700;color:#ffb347;background:#ffb34722;border-radius:999px;padding:1px 7px;margin-left:4px}
 .aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff}
 .airec{font-style:normal;font-size:11px;font-weight:800;background:linear-gradient(90deg,#ffd23a,#ff8a3a);color:#1a1020;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:middle}
 .ait{font-size:19px;font-weight:900}.ais{opacity:.7;font-size:13px;margin:4px 0 14px}
@@ -260,8 +261,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     </div>
     <div id="sk2" hidden>
     <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
-    {% if chat_models|length > 1 %}<div class="s" style="margin:6px 0 8px;display:flex;align-items:center;gap:8px">🤖 AI model:
-      <select id="skmodel" class="inp" style="width:auto;padding:6px 10px">{% for m in chat_models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select></div>{% endif %}
+    {% if chat_models %}<div class="s" style="margin:6px 0 8px;display:flex;align-items:center;gap:8px">🤖 AI model:
+      <select id="skmodel" class="inp" style="width:auto;padding:6px 10px">{% for m in chat_models %}<option value="{{ m.key }}"{% if m.off %} disabled{% endif %}>{{ m.label }}</option>{% endfor %}</select></div>{% endif %}
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
       <div id="rmchip" class="s" style="padding:6px 10px 0" hidden><b id="rmname"></b> · the AI follows it <a href="#" id="rmx" style="color:#ff9b9b;margin-left:6px">Remove</a></div>
       <form class="skform" id="skform"><label class="btn" title="Attach README.txt (your rules for the AI)" style="cursor:pointer;padding:0 12px;display:flex;align-items:center">📎<input type="file" id="rmfile" accept=".txt,.md,text/plain" hidden></label><input id="skin" class="inp" autocomplete="off" placeholder="Answer here, ask about your prompt… (or type: make it now)"><button class="btnp" id="sksend">Send</button></form></div>
@@ -440,7 +441,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
   drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
   (function(){ var m=document.getElementById('skmodel'); if(!m) return; var v=''; try{ v=localStorage.getItem('skmodel')||''; }catch(e){}
-    if(v && m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
+    var ok=function(k){ var o=m.querySelector('option[value="'+k+'"]'); return o&&!o.disabled; };
+    if(v && ok(v)) m.value=v; else if(ok('sandbase')) m.value='sandbase'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
   {% if mode != 'skill' %}
   window.PLATFORM='own';
   document.querySelectorAll('#ptabs .t2').forEach(function(b){ b.onclick=function(){
@@ -466,20 +468,22 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
     if(!can) return;
-    if(!AIS.length){ window.AIPICK='auto'; return doGo(); }
     var last=''; try{ last=localStorage.getItem('aipick')||''; }catch(e){}
     var REC=AIS.indexOf('sandbase')>=0?'sandbase':({% if anim_page %}AIS.indexOf('deepseek')>=0?'deepseek':{% endif %}'');
     if(!last||AIS.indexOf(last)<0&&last!=='auto') last=REC;
     var L={auto:['⚡ All at once','Fastest: they race, first good answer wins'],gemini:['✨ Gemini','Google, best for long scripts'],
            groq:['🚀 Groq','Very fast on short tasks'],deepseek:['🐋 DeepSeek','Smart and cheap, via TokenHarbor'],sandbase:['🐳 DeepSeek Free','Free DeepSeek V4.1 Flash via SandBase, smart and fast']};
-    var ORD=REC?[REC].concat(AIS.filter(function(k){return k!==REC;})):AIS;
+    var ALL=['sandbase','gemini','deepseek','groq'];       // every choice is shown; ones without a key are greyed out
+    var ORD=(REC?[REC]:[]).concat(AIS.filter(function(k){return k!==REC;})).concat(ALL.filter(function(k){return AIS.indexOf(k)<0;}));
     var o=document.createElement('div'); o.className='aipk';
-    o.innerHTML='<div class="aibox"><div class="ait">Which AI writes your video?</div><div class="ais">Script, prompts and picking the best moments.</div>'
-      +ORD.concat(AIS.length>1?['auto']:[]).map(function(k){ return '<button type="button" class="aiopt'+(k===last?' on':'')+'" data-k="'+k+'"><b>'+L[k][0]+(k===REC?' <i class="airec">⭐ Recommended</i>':'')+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
+    o.innerHTML='<div class="aibox"><div class="ait">Which AI writes your video?</div><div class="ais">Script, prompts and picking the best moments. The others help if yours is slow.</div>'
+      +ORD.concat(['auto']).map(function(k){ var off=k!=='auto'&&AIS.indexOf(k)<0;
+        return '<button type="button" class="aiopt'+(k===last&&!off?' on':'')+(off?' off':'')+'" data-k="'+k+'"'+(off?' disabled':'')+'><b>'+L[k][0]
+          +(k===REC?' <i class="airec">⭐ Recommended</i>':'')+(off?' <i class="aisoon">Not set up yet</i>':'')+'</b><span>'+L[k][1]+'</span></button>'; }).join('')
       +'<button type="button" class="aicancel">Cancel</button></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');
-      if(b){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} popClose(o, doGo); }
+      if(b&&!b.disabled){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} popClose(o, doGo); }
       else if(e.target===o||e.target.closest('.aicancel')) popClose(o); });
   };
   window._doGo=function(){ return doGo(); };
