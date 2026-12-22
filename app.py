@@ -9112,6 +9112,20 @@ async def gateway_admin_unban_device(request):
     form, resp = await guarded_post(request)
     if resp:
         return resp
+    part = str(form.get("part", ""))
+    if part in ("hw", "ip"):
+        r = await run(gateway.unban_part, parse_int(form.get("id")) or 0, part)
+        if r is None:
+            flash(request, "That ban was not found.")
+        else:
+            dev, ip_left, hw_left, duid = r
+            flash(request, ("Hardware unbanned" if part == "hw" else "IP address unbanned") + f" ({dev or 'device'})."
+                  + (" The IP is still banned." if part == "hw" and ip_left else "")
+                  + (" The hardware is still banned." if part == "ip" and hw_left else "")
+                  + (" Nothing is banned on it anymore." if not ip_left and not hw_left else ""))
+            if not ip_left and not hw_left and duid and await run(bridge.ready):
+                _bg(bridge.dm, duid, "✅ Your ban was lifted", "The owner lifted the ban on your device/network.")
+        return redirect("/gateway-admin?s=banned")
     b = await run(gateway.remove_device_ban, parse_int(form.get("id")) or 0)
     if b is None:
         flash(request, "That device ban was not found.")

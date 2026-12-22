@@ -921,6 +921,23 @@ def remove_device_bans_of(username: str, uid: int) -> int:
     return n
 
 
+def unban_part(bid: int, part: str):
+    """Lift only the hardware (device) part or only the IP part of a ban. Nothing left: the ban is gone."""
+    with db.Session.begin() as s:
+        b = s.get(DeviceBan, bid)
+        if b is None:
+            return None
+        if part == "hw":
+            b.device_hash = ""
+        elif part == "ip":
+            b.ip_address = ""
+        out = (b.device, b.ip_address, b.device_hash, int(b.discord_user_id or 0))
+        if not b.device_hash and not b.ip_address:
+            s.delete(b)
+    _DEVBAN_CACHE["at"] = 0
+    return out
+
+
 def remove_device_ban(bid: int):
     with db.Session.begin() as s:
         b = s.get(DeviceBan, bid)
