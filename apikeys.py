@@ -223,6 +223,15 @@ def test(name: str) -> str:
         if not key:
             return "Saved. Add the 1min.AI key to test."
         model = get("onemin_model") or "gpt-4o-mini"
+        try:
+            q = urllib.request.Request("https://api.1min.ai/openai/v1/chat/completions", method="POST",
+                                       data=json.dumps({"model": model, "messages": [{"role": "user", "content": "Say OK"}], "max_tokens": 5}).encode(),
+                                       headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 devinity"})
+            with urllib.request.urlopen(q, timeout=60) as r:
+                json.loads(r.read() or b"{}")
+            return f"Works: 1min.AI answered with {model}."
+        except Exception:
+            pass
         body = json.dumps({"type": "CHAT_WITH_AI", "model": model, "promptObject": {"prompt": "Say OK", "isMixed": False}}).encode()
         req = urllib.request.Request("https://api.1min.ai/api/features", data=body, method="POST",
                                      headers={"API-KEY": key, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 devinity"})

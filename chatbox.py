@@ -166,6 +166,10 @@ def _onemin(hist, system=None):
     if not key:
         raise RuntimeError("no 1min.AI key")
     model = apikeys.get("onemin_model") or "gpt-4o-mini"
+    try:                                     # 1min.AI's OpenAI-style endpoint first
+        return _oai("https://api.1min.ai/openai/v1/chat/completions", key, model, hist, system, "1min.AI")
+    except Exception:  # noqa: BLE001
+        pass
     talk = "\n\n".join(("User: " if m["role"] == "user" else "Assistant: ") + m["text"][:8000] for m in hist[-16:])
     prompt = (system or SYSTEM) + "\n\n" + talk + "\n\nAssistant:"
     res = _post("https://api.1min.ai/api/features", {"type": "CHAT_WITH_AI", "model": model,
