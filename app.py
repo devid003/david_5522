@@ -8305,11 +8305,11 @@ async def topup_admin(request):
         elif act == "approve":
             pool = "lf" if form.get("pool") == "lf" else "sv"
             st = await run(credits.set_member, r.username, None, add, False, pool)
-            await run(notice_add, r.username, "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added. You now have {st['left']}.")
+            await run(notice_add, r.username, "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added to your top-up credits (they never expire). Top-up credits: {st['bonus']}. Your daily credits did not change.")
             wu = await run(db.get_web_user, r.username)
             if wu and getattr(wu, "discord_user_id", 0):
-                _bg(bridge.dm, int(wu.discord_user_id), "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added to your Devinity account. You now have {st['left']}.")
-            flash(request, f"{r.username}: +{add} credits.")
+                _bg(bridge.dm, int(wu.discord_user_id), "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added to your Devinity top-up credits (they never expire). Top-up credits: {st['bonus']}. Your daily credits did not change.")
+            flash(request, f"{r.username}: +{add} top-up credits (now {st['bonus']}). Daily credits unchanged.")
         else:
             reason = str(form.get("reason", ""))[:200] or "The payment couldn't be confirmed."
             await run(notice_add, r.username, "❌ Top-up not approved", reason + " Message the owner if you think this is wrong.")
