@@ -8041,7 +8041,13 @@ async def member_studio_api(request):
     data = await request.json()
     target = str(data.get("target", "blender"))
     if what == "send":
-        text = str(data.get("text", "")).strip()[:4000]
+        raw = str(data.get("text", "")).strip()
+        if data.get("script") or studio.looks_like_code(raw, target):    # a ready script: run it as is, no AI
+            if len(raw) > 200000:
+                return JSONResponse({"ok": False, "message": "That script is too big (max 200 KB)."})
+            res = await run(studio.add_script, user, target, raw, bool(data.get("auto")), str(data.get("name", ""))[:80])
+            return JSONResponse(dict(res, ok=True))
+        text = raw[:4000]
         if not text:
             return JSONResponse({"ok": False, "message": "Type what you want."})
         acct = await run(db.get_web_user, user)

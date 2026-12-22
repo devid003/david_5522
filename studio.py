@@ -142,6 +142,27 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool) -> dict:
     return {"id": cid, "reply": reply, "code": code, "status": ("queued" if auto else "hold") if code else "done", "model": used}
 
 
+def looks_like_code(text: str, target: str) -> bool:
+    t = text.strip()
+    if t.count("\n") < 3:
+        return False
+    if target == "blender":
+        return "import bpy" in t or t.count("bpy.") >= 3
+    return bool(re.search(r"\b(Instance\.new|game:GetService|workspace\.|local\s+\w+\s*=)", t))
+
+
+def add_script(user: str, target: str, code: str, auto: bool, name: str = "") -> dict:
+    """The member pasted or attached a ready script: run it as is (no AI)."""
+    target = target if target in TARGETS else "blender"
+    with db.Session() as s:
+        row = StudioCmd(username=user, target=target, ask=("📄 " + name if name else "📄 Pasted script"),
+                        reply="Your script" + (" is running in " + TARGETS[target] + "." if auto else " is ready. Press Run."),
+                        code=code[:200000], status="queued" if auto else "hold", model="your script")
+        s.add(row)
+        s.commit()
+        return {"id": row.id, "reply": row.reply, "code": row.code, "status": row.status, "model": row.model}
+
+
 def run_cmd(user: str, cid: int, code: str = None) -> bool:
     """The member pressed Run (optionally after editing the code)."""
     with db.Session() as s:
@@ -149,7 +170,7 @@ def run_cmd(user: str, cid: int, code: str = None) -> bool:
         if row is None or row.username != user or not row.code:
             return False
         if code is not None and code.strip():
-            row.code = code[:60000]
+            row.code = code[:200000]
         row.status, row.result = "queued", ""
         s.commit()
         return True

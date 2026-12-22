@@ -49,7 +49,7 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
   <div class="grid">
     <div class="card">
       <div id="log"></div>
-      <form id="f"><textarea id="in" placeholder="e.g. Make a low-poly house with a red roof and animate the door opening"></textarea><button class="btn btnp" id="send">Send</button></form>
+      <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is"></textarea><button class="btn btnp" id="send">Send</button></form>
       <div class="row">🤖 Model:
         <select id="model">{% for m in models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select>
         <label><input type="checkbox" id="auto" checked> Run right away</label>
@@ -122,6 +122,11 @@ document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) 
     busy=false; var w=document.getElementById('wait'); if(!d.ok){ if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">'+esc(d.message||'Error')+'</div>'; return; } last=''; load(); })
   .catch(function(){ busy=false; });
 };
+document.getElementById('scriptf').onchange=function(){ var fl=this.files[0]; if(!fl) return; this.value='';
+  if(fl.size>200000){ alert('That script is too big (max 200 KB).'); return; }
+  fl.text().then(function(code){ var L=document.getElementById('log');
+    L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">📄 '+esc(fl.name)+'</div></div>'); L.scrollTop=L.scrollHeight;
+    api('send',{target:T,text:code,script:true,name:fl.name,auto:document.getElementById('auto').checked}).then(function(d){ if(!d.ok) alert(d.message||'Error'); last=''; load(); }); }); };
 document.getElementById('in').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); document.getElementById('f').requestSubmit(); } });
 document.getElementById('log').addEventListener('click',function(e){
   var r=e.target.closest('[data-run]'), c=e.target.closest('[data-copy]');
