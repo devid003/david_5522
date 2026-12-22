@@ -256,16 +256,24 @@ def poll(key: str, target: str, scene: str = "") -> dict:
         return {"ok": False, "error": "bad key"}
     with db.Session() as s:
         row = s.get(StudioKey, user)
-        setattr(row, f"{target}_seen", dt.datetime.utcnow())
-        if scene:
+        now = dt.datetime.utcnow()
+        dirty = False
+        seen = getattr(row, f"{target}_seen", None)
+        if seen is None or (now - seen).total_seconds() > 10:     # "online" only needs a fresh time now and then
+            setattr(row, f"{target}_seen", now)
+            dirty = True
+        if scene and scene[:6000] != (getattr(row, f"{target}_scene", "") or ""):
             setattr(row, f"{target}_scene", scene[:6000])
+            dirty = True
         cmd = s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target,
                                                 StudioCmd.status == "queued").order_by(StudioCmd.id)).first()
         out = {"ok": True, "user": user}
         if cmd:
-            cmd.status, cmd.sent_at = "sent", dt.datetime.utcnow()
+            cmd.status, cmd.sent_at = "sent", now
             out.update(id=cmd.id, code=cmd.code)
-        s.commit()
+            dirty = True
+        if dirty:
+            s.commit()
         return out
 
 
@@ -302,20 +310,26 @@ def roblox_plugin(site: str, key: str) -> str:
     return ROBLOX_PLUGIN.replace("__SITE__", site.rstrip("/")).replace("__KEY__", key)
 
 
-BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (1, 1), "blender": (3, 0, 0),
+BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (1, 2), "blender": (3, 0, 0),
            "location": "View3D > Sidebar > Devinity", "description": "Run what you ask the Devinity website AI", "category": "Development"}
-import bpy, json, threading, traceback, io, contextlib, urllib.request
+import bpy, json, threading, traceback, io, contextlib, time, urllib.request
 
 SITE = "__SITE__"
 KEY = "__KEY__"
-_state = {"on": False, "busy": False, "last": "Not connected", "job": None}
+_state = {"on": False, "busy": False, "last": "Not connected", "job": None,
+          "dirty": True, "sent_at": 0.0, "active_at": 0.0}
+
+
+def _mark_dirty(*_a):
+    _state["dirty"] = True          # cheap: only flips a flag; the scene list is built later, and rarely
 
 
 def _scene():
     sc = bpy.context.scene
     lines = [f"Scene '{sc.name}', frames {sc.frame_start}-{sc.frame_end}, fps {sc.render.fps}"]
     for o in list(sc.objects)[:80]:
-        mats = ",".join(m.name for m in getattr(o.data, "materials", []) if m) if getattr(o, "data", None) else ""
+        d = getattr(o, "data", None)
+        mats = ",".join(m.name for m in getattr(d, "materials", [])[:4] if m) if d is not None else ""
         lines.append(f"- {o.name} ({o.type}) at {tuple(round(v, 2) for v in o.location)}" + (f" mats:{mats}" if mats else "")
                      + (" animated" if o.animation_data and o.animation_data.action else ""))
     return "\n".join(lines)
@@ -342,9 +356,11 @@ def _fetch(scene):
 def _tick():
     if not _state["on"]:
         return None
-    job = _state.pop("job", None)
+    now = time.time()
+    job = _state.get("job")
     _state["job"] = None
     if job:
+        _state["active_at"] = now
         out = io.StringIO()
         ok = True
         try:
@@ -359,12 +375,19 @@ def _tick():
             out.write(traceback.format_exc()[-1500:])
         txt = out.getvalue()[-3000:] or ("Done." if ok else "Error.")
         sc = _scene()
+        _state["dirty"], _state["sent_at"] = False, now
         threading.Thread(target=lambda: _post("/bridge/studio/result", {"key": KEY, "id": job["id"], "ok": ok,
                                                                         "text": txt, "scene": sc}), daemon=True).start()
     if not _state["busy"]:
         _state["busy"] = True
-        threading.Thread(target=_fetch, args=(_scene(),), daemon=True).start()
-    return 1.5
+        # build the scene list only when something changed (and at most every 10 s), never on every check
+        sc = ""
+        if _state["dirty"] and now - _state["sent_at"] > 10:
+            sc = _scene()
+            _state["dirty"], _state["sent_at"] = False, now
+        threading.Thread(target=_fetch, args=(sc,), daemon=True).start()
+    # quick checks right after you used it, slower when idle (less work for Blender and the website)
+    return 1.0 if now - _state["active_at"] < 120 else 3.0
 
 
 class DEVINITY_OT_toggle(bpy.types.Operator):
@@ -374,7 +397,9 @@ class DEVINITY_OT_toggle(bpy.types.Operator):
     def execute(self, context):
         _state["on"] = not _state["on"]
         if _state["on"]:
-            bpy.app.timers.register(_tick, first_interval=0.5)
+            _state["dirty"], _state["sent_at"], _state["active_at"] = True, 0.0, time.time()
+            if not bpy.app.timers.is_registered(_tick):        # never two timers at once
+                bpy.app.timers.register(_tick, first_interval=0.3)
         else:
             _state["last"] = "Disconnected"
         return {"FINISHED"}
@@ -397,10 +422,16 @@ class DEVINITY_PT_panel(bpy.types.Panel):
 def register():
     bpy.utils.register_class(DEVINITY_OT_toggle)
     bpy.utils.register_class(DEVINITY_PT_panel)
+    if _mark_dirty not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_mark_dirty)
 
 
 def unregister():
     _state["on"] = False
+    if _mark_dirty in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_mark_dirty)
+    if bpy.app.timers.is_registered(_tick):
+        bpy.app.timers.unregister(_tick)
     bpy.utils.unregister_class(DEVINITY_PT_panel)
     bpy.utils.unregister_class(DEVINITY_OT_toggle)
 '''
@@ -417,6 +448,15 @@ local KEY = "__KEY__"
 local toolbar = plugin:CreateToolbar("Devinity")
 local button = toolbar:CreateButton("Devinity", "Connect to the Devinity website AI", "rbxassetid://4458901886")
 local on = false
+local dirty, sentAt, activeAt = true, 0, 0
+
+-- only flip a flag when something changes; the scene list is built later, and rarely
+local function markDirty() dirty = true end
+for _, svc in ipairs({workspace, game:GetService("ServerScriptService"), game:GetService("StarterGui"),
+	game:GetService("ReplicatedStorage"), game:GetService("StarterPlayer")}) do
+	svc.ChildAdded:Connect(markDirty)
+	svc.ChildRemoved:Connect(markDirty)
+end
 
 local function scene()
 	local lines = {}
@@ -476,6 +516,7 @@ local function runCode(id, code)
 		m:Destroy()
 	end
 	ChangeHistoryService:SetWaypoint("Devinity AI " .. tostring(id))
+	dirty, sentAt, activeAt = false, os.clock(), os.clock()
 	local text = table.concat(logs, "\n")
 	if not ok then text = text .. "\nERROR: " .. tostring(msg or err) end
 	post("/bridge/studio/result", {key = KEY, id = id, ok = ok and true or false, text = text ~= "" and text or "Done.", scene = scene()})
@@ -484,18 +525,26 @@ end
 button.Click:Connect(function()
 	on = not on
 	button:SetActive(on)
+	dirty, sentAt, activeAt = true, 0, os.clock()
 	print(on and "[Devinity] Connected. Chat on the website." or "[Devinity] Disconnected.")
 end)
 
 task.spawn(function()
 	while true do
+		local now = os.clock()
 		if on then
-			local res = post("/bridge/studio/poll", {key = KEY, target = "roblox", scene = scene()})
+			local sc = ""
+			if dirty and now - sentAt > 10 then          -- send the scene only when it changed (at most every 10 s)
+				sc = scene()
+				dirty, sentAt = false, now
+			end
+			local res = post("/bridge/studio/poll", {key = KEY, target = "roblox", scene = sc})
 			if res and res.code then
 				runCode(res.id, res.code)
 			end
 		end
-		task.wait(1.5)
+		-- quick checks right after you used it, slower when idle
+		task.wait((on and now - activeAt < 120) and 1 or 3)
 	end
 end)
 '''
