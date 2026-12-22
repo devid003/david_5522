@@ -32,6 +32,16 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
 <div class="wrap">
   <h1>🧩 Studio Link</h1>
   <div class="sub">Keep Blender or Roblox Studio open on your computer, chat here, and the AI builds and changes things there for you.</div>
+  {% if pflash %}<div class="card" style="margin-bottom:14px;border-color:#7785ff">{{ pflash }}</div>{% endif %}
+  {% if need_key %}
+  <div class="card" style="max-width:560px">
+    <h2 style="margin:0 0 6px;font-size:20px">🔑 Enter your Studio Link access code</h2>
+    <p class="sub" style="margin:0 0 12px">Studio Link needs its own access code from the owner. It looks like <b>DAVID_5522-12345678</b> and works only for your Discord account.</p>
+    <form method="post" action="/watch/prompts/key" style="display:block"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tool" value="st">
+      <input name="key" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="DAVID_5522-12345678" style="width:100%;background:#0c1019;border:1px solid #273149;color:#ececf1;border-radius:12px;padding:10px;font:inherit;font-weight:700;letter-spacing:.04em">
+      <button class="btn btnp" style="margin-top:10px">Unlock</button></form>
+  </div>
+  {% else %}
   <div class="tabs">
     <button class="tab on" data-t="blender"><span class="dot" id="d-blender"></span>🟠 Blender</button>
     <button class="tab" data-t="roblox"><span class="dot" id="d-roblox"></span>🟦 Roblox Studio</button>
@@ -65,8 +75,9 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
       <div class="card" style="margin-top:14px"><b>What's in your scene</b><div class="scene" id="scene">Not connected yet.</div></div>
     </div>
   </div>
+{% endif %}
 </div>
-<script>
+{% if not need_key %}<script>
 var T='blender', CS='{{ csrf }}', busy=false, last='';
 function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function api(w,b){ return fetch('/watch/studio/api/'+w,{method:'POST',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify(b)}).then(function(r){return r.json();}); }
@@ -114,5 +125,5 @@ document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
 (function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
 load(); setInterval(load,2500);
-</script>
+</script>{% endif %}
 </body></html>

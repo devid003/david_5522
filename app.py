@@ -4230,7 +4230,7 @@ async def member_prompt_library(request):
 _TK_TRIES: dict = {}
 
 
-_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form"}
+_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form", "st": "/watch/studio"}
 _TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form"}
 
 
@@ -8002,7 +8002,11 @@ async def member_studio_page(request):
     if not ok:
         return redirect("/members/login")
     user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
     resp = templates.TemplateResponse(request=request, name="studio.html", context={
+        "need_key": not owner and not await run(toolkeys.has_access, "st", user),
+        "pflash": request.session.pop("flash", None),
         "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
@@ -8014,6 +8018,9 @@ async def member_studio_api(request):
     if not ok:
         return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
     user = request.session.get("member", "")
+    acct = await run(db.get_web_user, user)
+    if int(getattr(acct, "discord_user_id", 0) or 0) not in OWNER_IDS and not await run(toolkeys.has_access, "st", user):
+        return JSONResponse({"ok": False, "message": "Enter your Studio Link access code first."}, status_code=403)
     what = request.path_params["what"]
     target = request.query_params.get("target", "blender")
     if what == "state":

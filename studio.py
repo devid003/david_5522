@@ -58,11 +58,22 @@ def link_key(user: str, new: bool = False) -> str:
 
 
 def user_for_key(key: str) -> str:
+    """The member this add-on key belongs to, but only while they still have Studio Link access."""
     if not key or len(key) < 20:
         return ""
     with db.Session() as s:
         row = s.scalars(select(StudioKey).where(StudioKey.key == key)).first()
-        return row.username if row else ""
+        user = row.username if row else ""
+    if not user:
+        return ""
+    import toolkeys
+    try:
+        acct = db.get_web_user(user)
+        import gateway
+        owner = int(getattr(acct, "discord_user_id", 0) or 0) in getattr(gateway, "OWNER_IDS", set())
+    except Exception:  # noqa: BLE001
+        owner = False
+    return user if owner or toolkeys.has_access("st", user) else ""
 
 
 def status(user: str) -> dict:
