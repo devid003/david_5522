@@ -1083,6 +1083,9 @@ def main():
             if plan:
                 help_clips(job, sys.argv[3], json.loads(plan))
                 return
+            if part_get(job, "blocky_story.json") is not None:
+                animskills.help_blocky(job, sys.argv[3])
+                return
             if part_get(job, "bundle.tgz") is not None:
                 animskills.help_part(job, sys.argv[3])
                 return

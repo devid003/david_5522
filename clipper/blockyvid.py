@@ -115,16 +115,16 @@ def captions(segs, shots):
     return out
 
 
-def render(story, work, fps, update_msg, procs=1):
-    """Film the story with several Chrome windows at once (each one a part), then join the parts."""
-    total = sum(s["dur"] for s in story["shots"])
-    n = int(round(total * fps))
+def frames_of(story, fps):
+    return int(round(sum(s["dur"] for s in story["shots"]) * fps))
+
+
+def film_range(sf, a, b, fps, out, work, procs=1, cb=None, tag="r"):
+    """Film frames [a, b) of the story file with several Chrome windows, joined into `out`."""
+    n = b - a
     procs = max(1, min(procs, 6, n // 60 or 1))
-    sf = os.path.join(work, "blocky_story.json")
-    with open(sf, "w") as f:
-        json.dump(story, f)
-    cuts = [round(n * i / procs) for i in range(procs + 1)]
-    parts = [os.path.join(work, f"blk_{i:02d}.mp4") for i in range(procs)]
+    cuts = [a + round(n * i / procs) for i in range(procs + 1)]
+    parts = [os.path.join(work, f"blk_{tag}_{i:02d}.mp4") for i in range(procs)]
     ps = [subprocess.Popen(["node", "film.mjs", sf, str(cuts[i]), str(cuts[i + 1]), str(fps), parts[i]], cwd=HERE,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(procs)]
     prog = [0] * procs
@@ -144,17 +144,33 @@ def render(story, work, fps, update_msg, procs=1):
         t.start()
     while any(p.poll() is None for p in ps):
         time.sleep(2)
-        if time.time() - last > 8:
+        if cb and time.time() - last > 8:
             last = time.time()
-            update_msg(sum(prog), n)
+            cb(sum(prog), n)
     for t in ths:
         t.join(timeout=5)
     bad = [i for i, p in enumerate(ps) if p.returncode != 0 or not os.path.exists(parts[i])]
     if bad:
         raise RuntimeError(f"blocky film part(s) {bad} failed")
-    lst = os.path.join(work, "blk_list.txt")
+    join(parts, out, work, tag)
+    return out
+
+
+def join(parts, out, work, tag="j"):
+    lst = os.path.join(work, f"blk_list_{tag}.txt")
     with open(lst, "w") as f:
         f.writelines(f"file '{p}'\n" for p in parts)
-    silent = os.path.join(work, "blocky_silent.mp4")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent], check=True)
-    return silent
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out], check=True)
+
+
+def save_story(story, work, fps):
+    sf = os.path.join(work, "blocky_story.json")
+    with open(sf, "w") as f:
+        json.dump(dict(story, fps=fps), f)
+    return sf
+
+
+def render(story, work, fps, update_msg, procs=1):
+    """Film the whole story on this server."""
+    sf = save_story(story, work, fps)
+    return film_range(sf, 0, frames_of(story, fps), fps, os.path.join(work, "blocky_silent.mp4"), work, procs, update_msg, "all")

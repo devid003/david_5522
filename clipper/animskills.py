@@ -809,6 +809,76 @@ Return ONLY the JavaScript code."""
     return silent, {}, "3D cartoon animation", True, None
 
 
+def _cuts(frames, parts):
+    return [round(frames * i / parts) for i in range(parts + 1)]
+
+
+def _blocky_split(job, story, work, fps, procs, update):
+    """Share the 3D filming with other GitHub servers: each films one stretch of frames, this server joins them."""
+    import json as _j
+    import blockyvid
+    frames = blockyvid.frames_of(story, fps)
+    if frames < 600:                                      # under 10 s: not worth it
+        return None
+    jid = job if isinstance(job, str) else str(getattr(job, "id", job))
+    try:
+        sf = blockyvid.save_story(story, work, fps)
+        _site_req(f"/bridge/clipper/part/{jid}/blocky_story.json", open(sf, "rb").read(), timeout=120)
+        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, frames // 300)}).encode(), timeout=60) or b"{}")
+        if not got.get("started"):
+            raise RuntimeError("no helpers")
+        parts = int(got["started"]) + 1
+    except Exception as e:  # noqa: BLE001
+        print("blocky split off:", str(e)[:200])
+        return None
+    print(f"blocky split: {parts} servers")
+    update(job, status="cutting", progress=42, message=f"Filming the 3D scenes on {parts} servers at once…")
+    cuts = _cuts(frames, parts)
+    outs = [os.path.join(work, f"blk_part_{k:02d}.mp4") for k in range(parts)]
+    blockyvid.film_range(sf, cuts[0], cuts[1], fps, outs[0], work, procs, None, "p00")      # my stretch
+    want = list(range(1, parts))
+    t0 = time.time()
+    while want and time.time() - t0 < 900:
+        for k in list(want):
+            try:
+                data = _site_req(f"/bridge/clipper/part/{jid}/blk_part_{k:02d}.mp4", timeout=120)
+                with open(outs[k], "wb") as f:
+                    f.write(data)
+                want.remove(k)
+            except Exception:  # noqa: BLE001  (not there yet)
+                pass
+        if want:
+            update(job, status="cutting", progress=45 + int(40 * (parts - len(want)) / parts),
+                   message=f"Filming on {parts} servers… {parts - len(want)} of {parts} parts done")
+            time.sleep(8)
+    for k in want:                                        # a helper never came back: film that part here
+        print("blocky helper missed part", k)
+        blockyvid.film_range(sf, cuts[k], cuts[k + 1], fps, outs[k], work, procs, None, f"p{k:02d}")
+    silent = os.path.join(work, "blocky_silent.mp4")
+    blockyvid.join(outs, silent, work, "final")
+    return silent
+
+
+def help_blocky(jid, part):
+    """A helper GitHub server: film one stretch of a blocky 3D story and send it back."""
+    import blockyvid
+    k, of = (int(x) for x in part.split("/"))
+    setup()
+    work = os.path.abspath("anim_work")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    import json as _j
+    story = _j.loads(_site_req(f"/bridge/clipper/part/{jid}/blocky_story.json", timeout=120))
+    fps = int(story.get("fps", 60))
+    sf = blockyvid.save_story(story, work, fps)
+    cuts = _cuts(blockyvid.frames_of(story, fps), of)
+    out = os.path.join(work, f"blk_part_{k:02d}.mp4")
+    procs = max(1, min(4, _cpus(), int(_mem_mb() // 700)))
+    print(f"blocky helper {k}/{of}: frames {cuts[k]}-{cuts[k + 1]}")
+    blockyvid.film_range(sf, cuts[k], cuts[k + 1], fps, out, work, procs, None, f"h{k:02d}")
+    _site_req(f"/bridge/clipper/part/{jid}/blk_part_{k:02d}.mp4", open(out, "rb").read(), timeout=300)
+
+
 def blocky_video(job, opts, segs, total, ask_json, update, work, fps):
     """Animation tab: blocky 3D story (the AI directs the shots, the blocky engine films them)."""
     import blockyvid
@@ -816,9 +886,11 @@ def blocky_video(job, opts, segs, total, ask_json, update, work, fps):
     story = blockyvid.plan(ask_json, segs, total, opts)
     update(job, status="cutting", progress=40, message=f"Filming {len(story['shots'])} 3D shots in 1080p 60 fps…")
     procs = max(1, min(4, _cpus(), int(_mem_mb() // 700)))
-    silent = blockyvid.render(story, work, fps, lambda a, n: update(
-        job, status="cutting", progress=40 + int(45 * a / max(1, n)), message=f"Filming the 3D scenes… {int(100 * a / max(1, n))}%"),
-        procs=procs)
+    msg = (lambda a, n: update(job, status="cutting", progress=40 + int(45 * a / max(1, n)),
+                               message=f"Filming the 3D scenes… {int(100 * a / max(1, n))}%"))
+    silent = _blocky_split(job, story, work, fps, procs, update) if SPLIT["on"] and SPLIT["site"] else None
+    if silent is None:
+        silent = blockyvid.render(story, work, fps, msg, procs=procs)
     return silent, {}, f"blocky 3D story · {len(story['shots'])} shots", True, None
 
 
