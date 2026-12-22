@@ -40,9 +40,18 @@ class StudioCmd(db.Base):
     result: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow, index=True)
+    sent_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=True)
+    done_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=True)
 
 
 db.Base.metadata.create_all(db.engine, tables=[StudioKey.__table__, StudioCmd.__table__])
+for _col in ("sent_at", "done_at"):                    # when it was picked up / finished (for the console times)
+    try:
+        with db.engine.begin() as _c:
+            from sqlalchemy import text as _t
+            _c.execute(_t(f"ALTER TABLE studio_cmds ADD COLUMN {_col} TIMESTAMP"))
+    except Exception:  # noqa: BLE001  (already there)
+        pass
 
 
 def link_key(user: str, new: bool = False) -> str:
@@ -92,8 +101,10 @@ def history(user: str, target: str, n: int = 40) -> list:
     with db.Session() as s:
         rows = s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target)
                          .order_by(StudioCmd.id.desc()).limit(n)).all()
+        iso = (lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ") if d else "")
         return [{"id": r.id, "ask": r.ask, "reply": r.reply, "code": r.code, "status": r.status,
-                 "result": r.result[:2000], "model": r.model, "at": r.created_at.strftime("%H:%M")} for r in reversed(rows)]
+                 "result": r.result[:4000], "model": r.model, "at": iso(r.created_at), "sent": iso(r.sent_at),
+                 "done": iso(r.done_at)} for r in reversed(rows)]
 
 
 BLENDER_RULES = """You control the member's open Blender (4.x) by writing ONE Python script that runs inside Blender with bpy.
@@ -233,7 +244,7 @@ def run_cmd(user: str, cid: int, code: str = None) -> bool:
             return False
         if code is not None and code.strip():
             row.code = code[:200000]
-        row.status, row.result = "queued", ""
+        row.status, row.result, row.sent_at, row.done_at = "queued", "", None, None
         s.commit()
         return True
 
@@ -252,7 +263,7 @@ def poll(key: str, target: str, scene: str = "") -> dict:
                                                 StudioCmd.status == "queued").order_by(StudioCmd.id)).first()
         out = {"ok": True, "user": user}
         if cmd:
-            cmd.status = "sent"
+            cmd.status, cmd.sent_at = "sent", dt.datetime.utcnow()
             out.update(id=cmd.id, code=cmd.code)
         s.commit()
         return out
@@ -266,7 +277,7 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
         row = s.get(StudioCmd, cid)
         if row is None or row.username != user:
             return False
-        row.status, row.result = ("done" if ok else "error"), (text or "")[:6000]
+        row.status, row.result, row.done_at = ("done" if ok else "error"), (text or "")[:6000], dt.datetime.utcnow()
         k = s.get(StudioKey, user)
         if scene and k:
             setattr(k, f"{row.target}_scene", scene[:6000])

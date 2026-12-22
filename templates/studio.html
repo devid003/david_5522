@@ -31,6 +31,7 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
 .mode button{background:#141a27;color:var(--mut);border:0;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer}
 .mode button.on{background:#2a2350;color:#fff}
 .con{background:#05070c;border:1px solid #1d2a3a;border-radius:12px;font:12.5px/1.55 ui-monospace,Consolas,monospace;color:#9fe8a6;height:230px;overflow:auto;padding:10px 12px;white-space:pre-wrap}
+.con{color:#e9eef8;font-weight:600}.con .t{color:#6b7a99;font-weight:400;margin-right:12px}.con .ok{color:#5fe08f}
 .con .c{color:#7fb6ff}.con .e{color:#ff9aa6}.con .w{color:#ffe27a}.con .d{color:#5c6b85}
 .conin{display:flex;gap:8px;margin-top:8px}.conin span{font:13px ui-monospace,Consolas,monospace;color:#7fb6ff;align-self:center}
 .conin input{flex:1;background:#05070c;border:1px solid #1d2a3a;color:#d6ffe0;border-radius:10px;padding:9px 10px;font:13px ui-monospace,Consolas,monospace}
@@ -137,17 +138,23 @@ function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':
 function api(w,b){ return fetch('/watch/studio/api/'+w,{method:'POST',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify(b)}).then(function(r){return r.json();}); }
 var NAMES={blender:'Blender',roblox:'Roblox Studio'};
 var MODE='build';
+function tm(iso){ if(!iso) return '--:--:--'; var d=new Date(iso); return d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}); }
+function secs(a,b){ if(!a||!b) return ''; var s=(new Date(b)-new Date(a))/1000; return s>=0?' · '+(s<10?s.toFixed(1):Math.round(s))+' s':''; }
 function renderCon(h){
   var C=document.getElementById('con'), atEnd=C.scrollHeight-C.scrollTop-C.clientHeight<40, out=[];
-  out.push('<span class="d">Devinity Studio Link · '+NAMES[T]+(document.getElementById('d-'+T).className.indexOf('on')>=0?' · connected':' · not connected')+'</span>');
+  function L(t,txt,cls){ out.push('<span class="t">'+tm(t)+'</span>'+(cls?'<span class="'+cls+'">':'')+txt+(cls?'</span>':'')); }
+  var on=document.getElementById('d-'+T).className.indexOf('on')>=0;
+  L(new Date().toISOString(),'Devinity Studio Link · '+NAMES[T]+' · '+(on?'connected':'not connected'),'d');
   h.forEach(function(x){
-    if(x.model==='console') out.push('<span class="c">'+esc(x.ask)+'</span>');
-    else if(x.code) out.push('<span class="c">$ run '+(x.ask.indexOf('📄')===0?esc(x.ask.slice(2).trim()):'AI script #'+x.id)+'</span>');
-    else return;
-    if(x.status==='queued') out.push('<span class="w">… waiting for '+NAMES[T]+'</span>');
-    else if(x.status==='sent') out.push('<span class="w">… running</span>');
-    else if(x.status==='hold') out.push('<span class="d">(not run yet)</span>');
-    if(x.result) out.push('<span class="'+(x.status==='error'?'e':'')+'">'+esc(x.result)+'</span>');
+    var name = x.model==='console' ? esc(x.ask) : (x.ask.indexOf('📄')===0 ? 'Running your script: '+esc(x.ask.slice(2).trim()) : (x.code?'Running the AI\'s script #'+x.id:''));
+    if(!name) return;
+    L(x.at, x.model==='console' ? name : '==> '+name, 'c');
+    if(x.status==='hold'){ L(x.at,'Waiting: press ▶ Run in the chat','d'); return; }
+    if(x.status==='queued'){ L(x.at,'Sending to '+NAMES[T]+'…'+(on?'':' (connect '+NAMES[T]+' first)'),'w'); return; }
+    L(x.sent,'Sent to '+NAMES[T]+'. Working… [50%]');
+    if(x.status==='sent') return;
+    (x.result||'').split('\n').filter(function(l){ return l.trim(); }).slice(-40).forEach(function(l){ L(x.done, esc(l), x.status==='error'?'e':''); });
+    L(x.done, x.status==='error' ? '==> RESULT: ❌ failed'+secs(x.sent,x.done)+' · copy the error into the chat and say "fix this"' : '==> RESULT: ✅ done'+secs(x.sent,x.done)+' · check your '+NAMES[T], x.status==='error'?'e':'ok');
   });
   C.innerHTML=out.join('\n'); if(atEnd) C.scrollTop=C.scrollHeight;
 }
@@ -161,7 +168,7 @@ function render(h){
       +'<div class="meta">'+(x.code?'<span class="st '+x.status+'">'+({hold:'Not run yet',queued:'Waiting for '+NAMES[T],sent:'Running…',done:'✅ Done',error:'❌ Error'}[x.status]||x.status)+'</span> ':'')
       +(x.code&&x.status!=='queued'&&x.status!=='sent'?'<button class="btn" style="padding:3px 10px;font-size:12px" data-run="'+x.id+'">▶ '+(x.status==='hold'?'Run':'Run again')+'</button> ':'')
       +(x.code?'<button class="btn" style="padding:3px 10px;font-size:12px" data-copy="'+x.id+'">Copy</button> ':'')
-      +esc(x.model)+' · '+esc(x.at)+'</div>'+(x.result?'<div class="res">'+esc(x.result)+'</div>':'')+'</div>';
+      +esc(x.model)+' · '+tm(x.at)+'</div>'+(x.result?'<div class="res">'+esc(x.result)+'</div>':'')+'</div>';
   }).join(''):'<div class="sub" style="text-align:center;margin-top:18vh">Connect '+NAMES[T]+', then tell the AI what to make or change.<br>It sees what is in your scene, so you can say things like "make the roof blue".</div>';
   if(atEnd) L.scrollTop=L.scrollHeight;
 }
