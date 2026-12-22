@@ -227,13 +227,14 @@ def _groq_transcribe(src, lang):
         return None
     total = duration(src) or 0
     piece = 1200.0
-    out, language, t = [], "", 0.0
-    while t < max(total, 1):
+    starts = [i * piece for i in range(int(max(total, 1) // piece) + 1)]
+
+    def one(t):
         mp3 = f"_groq_{int(t)}.mp3"
         sh("ffmpeg", "-v", "error", "-y", "-ss", str(t), "-t", str(piece), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
            "-b:a", "48k", mp3)
         if not os.path.exists(mp3) or os.path.getsize(mp3) < 2000:
-            break
+            return t, "", []
         b = "----dv" + uuid.uuid4().hex
         fields = [("model", "whisper-large-v3-turbo"), ("response_format", "verbose_json"),
                   ("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
@@ -242,28 +243,129 @@ def _groq_transcribe(src, lang):
         body = b"".join(f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k, v in fields)
         body += (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n"
                  f"Content-Type: audio/mpeg\r\n\r\n").encode() + open(mp3, "rb").read() + f"\r\n--{b}--\r\n".encode()
-        req = urllib.request.Request("https://api.groq.com/openai/v1/audio/transcriptions", data=body, method="POST",
-                                     headers={"Authorization": "Bearer " + key, "User-Agent": "devinity-worker",
-                                              "Content-Type": "multipart/form-data; boundary=" + b})
-        with urllib.request.urlopen(req, timeout=300) as r:
-            d = json.loads(r.read())
+        last = None
+        for attempt in range(4):                       # Groq says "slow down" sometimes: wait and try again
+            try:
+                req = urllib.request.Request("https://api.groq.com/openai/v1/audio/transcriptions", data=body, method="POST",
+                                             headers={"Authorization": "Bearer " + key, "User-Agent": "devinity-worker",
+                                                      "Content-Type": "multipart/form-data; boundary=" + b})
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    d = json.loads(r.read())
+                break
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code != 429:
+                    raise
+                time.sleep(8 * (attempt + 1))
+        else:
+            raise last
         os.remove(mp3)
-        language = language or d.get("language", "")
         words = d.get("words") or []
+        segs_ = []
         for sg in d.get("segments") or []:
             a, e = float(sg["start"]), float(sg["end"])
             ws = [(round(w["start"] + t, 2), round(w["end"] + t, 2), str(w["word"]).strip())
                   for w in words if a - 0.05 <= float(w["start"]) < e + 0.05]
             if str(sg.get("text", "")).strip():
-                out.append({"s": round(a + t, 2), "e": round(e + t, 2), "t": str(sg["text"]).strip(), "w": ws})
-        t += piece
+                segs_.append({"s": round(a + t, 2), "e": round(e + t, 2), "t": str(sg["text"]).strip(), "w": ws})
+        return t, d.get("language", ""), segs_
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(4, len(starts))) as ex:     # all the 20-minute pieces at the same time
+        got = sorted(ex.map(one, starts), key=lambda x: x[0])
+    out = [sg for _t, _l, ss in got for sg in ss]
+    language = next((l for _t, l, _s in got if l), "")
     if not out:
         return None
     names = {"english": "en", "tagalog": "tl", "filipino": "tl", "spanish": "es"}
     return out, names.get(str(language).lower(), str(language)[:5] or "en")
 
 
-def transcribe(src, lang):
+TR_PARTS = {"n": 1}        # helper servers already started for the speech-to-text (they stay to edit clips too)
+
+
+def _whisper(src_or_audio, lang, offset=0.0):
+    import numpy as np
+    if isinstance(src_or_audio, str):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", src_or_audio, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                             capture_output=True, check=True).stdout
+        audio = np.frombuffer(raw, dtype=np.float32).copy()
+    else:
+        audio = src_or_audio
+    from faster_whisper import WhisperModel
+    model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    segs, info = model.transcribe(audio, language=None if lang in ("", "auto") else lang, word_timestamps=True, vad_filter=True)
+    out = [{"s": round(s.start + offset, 2), "e": round(s.end + offset, 2), "t": s.text.strip(),
+            "w": [(round(w.start + offset, 2), round(w.end + offset, 2), w.word.strip()) for w in (s.words or [])]} for s in segs]
+    return out, info.language
+
+
+def _split_transcribe(job, src, lang, total):
+    """No Groq: the server's own Whisper is slow on a long video, so other GitHub servers each listen to one piece."""
+    want = max(1, min(14, int(total // 300)))
+    if want < 2:
+        return None
+    pieces = want + 1
+    L = total / pieces
+    for k in range(1, pieces):
+        mp3 = f"_tr_{k:02d}.mp3"
+        sh("ffmpeg", "-v", "error", "-y", "-ss", str(k * L), "-t", str(L + 1), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", mp3)
+        part_put(job, f"aud_{k:02d}.mp3", open(mp3, "rb").read())
+    part_put(job, "tr_plan.json", json.dumps({"of": pieces, "piece": L, "lang": lang}).encode())
+    got = site("/bridge/clipper/helpers", {"job": job, "n": want})
+    started = int(got.get("started") or 0)
+    if started < 1:
+        return None
+    if started + 1 != pieces:                     # fewer servers than pieces: they share the pieces k, k+of, …
+        part_put(job, "tr_plan.json", json.dumps({"of": started + 1, "pieces": pieces, "piece": L, "lang": lang}).encode())
+    TR_PARTS["n"] = started + 1
+    update(job, status="transcribing", progress=22, message=f"Listening to the video on {started + 1} servers at once…")
+    sh("ffmpeg", "-v", "error", "-y", "-t", str(L + 1), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", "_tr_00.mp3")
+    out, language = _whisper("_tr_00.mp3", lang)
+    res = {0: out}
+    t0 = time.time()
+    while len(res) < pieces and time.time() - t0 < 1200:
+        for k in range(1, pieces):
+            if k in res:
+                continue
+            d = part_get(job, f"tr_{k:02d}.json")
+            if d is not None:
+                res[k] = json.loads(d)["segs"]
+        update(job, status="transcribing", progress=22 + int(30 * len(res) / pieces),
+               message=f"Listening on {started + 1} servers… {len(res)} of {pieces} parts done")
+        if len(res) < pieces:
+            time.sleep(8)
+    for k in range(1, pieces):                      # a helper didn't answer: do that piece here
+        if k not in res:
+            res[k], _l = _whisper(f"_tr_{k:02d}.mp3", lang, offset=k * L)
+    segs = []
+    for k in range(pieces):                          # pieces overlap by 1 s: drop the doubles
+        for sg in res[k]:
+            if not segs or sg["s"] >= segs[-1]["e"] - 0.2:
+                segs.append(sg)
+    return segs, language
+
+
+def help_transcribe(job, part, plan):
+    k, of = (int(x) for x in part.split("/"))
+    pieces = int(plan.get("pieces", of))
+    L = float(plan["piece"])
+    for p in range(k, pieces, of):
+        data = part_get(job, f"aud_{p:02d}.mp3")
+        if data is None:
+            continue
+        open("_tr_in.mp3", "wb").write(data)
+        segs, _l = _whisper("_tr_in.mp3", plan.get("lang", "auto"), offset=p * L)
+        part_put(job, f"tr_{p:02d}.json", json.dumps({"segs": segs}).encode())
+        print(f"helper {part}: listened to piece {p}")
+    for _ in range(120):                              # stay to help edit the clips too
+        plan2 = part_get(job, "plan.json")
+        if plan2:
+            help_clips(job, part, json.loads(plan2))
+            return
+        time.sleep(10)
+
+
+def transcribe(src, lang, job=None):
     try:
         got = _groq_transcribe(src, lang)
         if got:
@@ -271,6 +373,14 @@ def transcribe(src, lang):
             return got
     except Exception as e:  # noqa: BLE001
         print("Groq transcription failed, using the server's Whisper:", str(e)[:200])
+    total = duration(src) or 0
+    if job and os.environ.get("GITHUB_RUN_ID") and total > 600:
+        try:
+            got = _split_transcribe(job, src, lang, total)
+            if got:
+                return got
+        except Exception as e:  # noqa: BLE001
+            print("split listening off:", str(e)[:200])
     # Decode the audio with ffmpeg ourselves (16 kHz mono float) and hand Whisper the samples,
     # so it never needs PyAV to open the file (newer PyAV broke faster-whisper's open()).
     import numpy as np
@@ -865,7 +975,7 @@ def run(job):
         raise RuntimeError("That video is longer than 3 hours.")
     sw, sh_ = size_of(src)
     update(job, status="transcribing", progress=20, message="Listening to the video (speech to text)…")
-    segs, lang = transcribe(src, opts.get("lang", "auto"))
+    segs, lang = transcribe(src, opts.get("lang", "auto"), job)
     update(job, status="picking", progress=55, message="AI is choosing the best moments…")
     clips = pick(segs, total, opts)
     if not clips:
@@ -889,8 +999,11 @@ def run(job):
     if os.environ.get("GITHUB_RUN_ID") and len(clips) >= 4:     # few members busy: more GitHub servers on this video
         try:
             part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_}).encode())
-            got = site("/bridge/clipper/helpers", {"job": job, "n": min(14, len(clips) - 1)})
-            parts = 1 + int(got.get("started") or 0)
+            if TR_PARTS["n"] > 1:                           # the listening helpers are already waiting
+                parts = TR_PARTS["n"]
+            else:
+                got = site("/bridge/clipper/helpers", {"job": job, "n": min(14, len(clips) - 1)})
+                parts = 1 + int(got.get("started") or 0)
         except Exception as e:  # noqa: BLE001
             print("clip split off:", str(e)[:200])
     update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips" +
@@ -1079,6 +1192,10 @@ def main():
         import animskills
         animskills.SPLIT.update(site=SITE, secret=SECRET)
         for _ in range(90):
+            trp = part_get(job, "tr_plan.json")
+            if trp and part_get(job, "plan.json") is None:
+                help_transcribe(job, sys.argv[3], json.loads(trp))
+                return
             plan = part_get(job, "plan.json")
             if plan:
                 help_clips(job, sys.argv[3], json.loads(plan))
