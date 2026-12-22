@@ -458,7 +458,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
         +(d.summary.length?'<ul style="margin:6px 0 0 18px;padding:0">'+d.summary.map(function(x){return '<li>'+x.replace(/</g,'&lt;')+'</li>';}).join('')+'</ul>':'')
         +(d.warnings.length?'<div style="color:#ffd38a;margin-top:6px">⚠️ You still need to: '+d.warnings.map(function(x){return x.replace(/</g,'&lt;');}).join(' · ')+'</div>':'')
         +'<div style="margin-top:6px">The AI will also follow these rules while picking your clips.</div>'; })
-    .catch(function(){ b.disabled=false; out.textContent='Couldn't reach the server. Try again.'; }); };
+    .catch(function(){ b.disabled=false; out.textContent='Could not reach the server. Try again.'; }); };
   {% endif %}
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
