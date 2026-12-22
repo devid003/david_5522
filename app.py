@@ -8183,6 +8183,7 @@ async def member_autoclip_page(request):
         "cr": None if not request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else await run(credits.status, user),
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
+        "chat_models": await run(chatbox.available),
         "ai_have": [k for k, v in (("gemini", await run(apikeys.get, "gemini")), ("groq", await run(apikeys.env, "GROQ_API_KEY")),
                                    ("deepseek", await run(apikeys.get, "tokenharbor")),
                                    ("sandbase", await run(apikeys.get, "sandbase"))) if v],
@@ -8469,7 +8470,8 @@ async def member_skills_api(request):
                 hist = []
             hist = [{"role": "ai" if h.get("role") == "ai" else "user", "text": str(h.get("text", ""))[:4000]} for h in hist if isinstance(h, dict)]
             try:
-                reply, brief = await run_slow(chatbox.skill_chat, row.text, hist, str(form.get("readme", ""))[:20000])
+                reply, brief = await run_slow(chatbox.skill_chat, row.text, hist, str(form.get("readme", ""))[:20000],
+                                              str(form.get("model", ""))[:20])
             except Exception as e:  # noqa: BLE001
                 log.warning("skill chat failed: %s", e)
                 return JSONResponse({"ok": False, "message": "The AI is busy right now. Wait a few seconds and send again."})

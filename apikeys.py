@@ -28,6 +28,10 @@ KEYS = {
                     "where": "tokenharbor.ai → Dashboard → API keys", "hint": "thk_live_..."},
     "sandbase": {"label": "SandBase (free DeepSeek, 200 a day)", "env": ["SANDBASE_API_KEY"],
                  "where": "sandbase.ai → Console → API keys", "hint": "sk-..."},
+    "onemin": {"label": "1min.AI (many models)", "env": ["ONEMIN_API_KEY"],
+               "where": "app.1min.ai → API keys", "hint": "your 1min.AI API key"},
+    "onemin_model": {"label": "1min.AI model ID", "env": ["ONEMIN_MODEL"], "plain": True,
+                     "where": "the model's ID on 1min.AI (e.g. gpt-4o-mini)", "hint": "gpt-4o-mini"},
     "tokenharbor_model": {"label": "TokenHarbor model ID (empty = DeepSeek)", "env": ["TOKENHARBOR_MODEL"],
                           "where": "tokenharbor.ai/models (e.g. deepseek-v4-flash)", "hint": "deepseek-v4-flash", "plain": True},
     "agnes": {"label": "Agnes AI (video)", "env": ["AGNES_API_KEY"],
@@ -214,6 +218,28 @@ def test(name: str) -> str:
             return {401: "Rejected: the key is wrong or was deleted."}.get(e.code, f"Agnes answered with error {e.code}.")
         except Exception as e:
             return f"Couldn't reach Agnes AI: {type(e).__name__}."
+    if name in ("onemin", "onemin_model"):
+        key = get("onemin")
+        if not key:
+            return "Saved. Add the 1min.AI key to test."
+        model = get("onemin_model") or "gpt-4o-mini"
+        body = json.dumps({"type": "CHAT_WITH_AI", "model": model, "promptObject": {"prompt": "Say OK", "isMixed": False}}).encode()
+        req = urllib.request.Request("https://api.1min.ai/api/features", data=body, method="POST",
+                                     headers={"API-KEY": key, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 devinity"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                json.loads(r.read() or b"{}")
+            return f"Works: 1min.AI answered with {model}."
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read(300).decode("utf-8", "replace")
+            except Exception:
+                pass
+            return {401: "Rejected: the key is wrong.", 403: "Rejected: the key has no permission.",
+                    402: "The key works, but the account has no credits."}.get(e.code, f"1min.AI error {e.code} with model {model}: {detail[:150]}")
+        except Exception as e:
+            return f"Couldn't reach 1min.AI: {type(e).__name__}."
     if name == "sandbase":
         key = get("sandbase")
         body = json.dumps({"model": "deepseek/deepseek-v4.1-flash:free", "messages": [{"role": "user", "content": "Say OK"}], "max_tokens": 5}).encode()

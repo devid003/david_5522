@@ -134,6 +134,81 @@ def _groq(hist, system=None):
     raise RuntimeError(f"Groq failed: {last}")
 
 
+def _oai(url, key, model, hist, system, name, max_tokens=4000):
+    msgs = [{"role": "system", "content": system or SYSTEM}] + [
+        {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"][:12000]} for m in hist]
+    res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": max_tokens},
+                {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"}, timeout=120)
+    text = (res["choices"][0]["message"].get("content") or "").strip()
+    if not text:
+        raise RuntimeError("empty answer")
+    return text, name
+
+
+def _deepseek(hist, system=None):
+    key = apikeys.get("tokenharbor")
+    if not key:
+        raise RuntimeError("no TokenHarbor key")
+    return _oai("https://tokenharbor.ai/v1/chat/completions", key, apikeys.get("tokenharbor_model") or "deepseek-v4-flash",
+                hist, system, "DeepSeek")
+
+
+def _sandbase(hist, system=None):
+    key = apikeys.get("sandbase")
+    if not key:
+        raise RuntimeError("no SandBase key")
+    return _oai("https://api.sandbase.ai/v1/chat/completions", key, "deepseek/deepseek-v4.1-flash:free", hist, system, "DeepSeek Free")
+
+
+def _onemin(hist, system=None):
+    """1min.AI (its own API, not OpenAI style): one prompt with the chat written out."""
+    key = apikeys.get("onemin")
+    if not key:
+        raise RuntimeError("no 1min.AI key")
+    model = apikeys.get("onemin_model") or "gpt-4o-mini"
+    talk = "\n\n".join(("User: " if m["role"] == "user" else "Assistant: ") + m["text"][:8000] for m in hist[-16:])
+    prompt = (system or SYSTEM) + "\n\n" + talk + "\n\nAssistant:"
+    res = _post("https://api.1min.ai/api/features", {"type": "CHAT_WITH_AI", "model": model,
+                "promptObject": {"prompt": prompt[:60000], "isMixed": False, "webSearch": False}},
+                {"API-KEY": key}, timeout=150)
+    rec = res.get("aiRecord") or {}
+    out = ((rec.get("aiRecordDetail") or {}).get("resultObject") or [])
+    text = ("".join(out) if isinstance(out, list) else str(out)).strip()
+    if not text:
+        raise RuntimeError("empty answer")
+    return text, "1min.AI"
+
+
+# Every chat model the website can use. key = what the member picks.
+PROVIDERS = {"gemini": ("✨ Gemini", _gemini), "groq": ("🚀 Groq", _groq), "deepseek": ("🐋 DeepSeek", _deepseek),
+             "sandbase": ("🐳 DeepSeek Free", _sandbase), "onemin": ("🧠 1min.AI", _onemin)}
+
+
+def available() -> list:
+    have = {"gemini": apikeys.get("gemini"), "groq": apikeys.env("GROQ_API_KEY"), "deepseek": apikeys.get("tokenharbor"),
+            "sandbase": apikeys.get("sandbase"), "onemin": apikeys.get("onemin")}
+    out = []
+    for k, (label, _fn) in PROVIDERS.items():
+        if have.get(k):
+            if k == "onemin":
+                label = "🧠 " + (apikeys.get("onemin_model") or "1min.AI")
+            out.append({"key": k, "label": label})
+    return out
+
+
+def call(pick: str, hist, system=None):
+    """The member's chosen model first; the others step in when it fails."""
+    order = [pick] if pick in PROVIDERS else []
+    order += [k for k in ("sandbase", "gemini", "deepseek", "groq", "onemin") if k not in order]
+    errs = []
+    for k in order:
+        try:
+            return PROVIDERS[k][1](hist, system)
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{k}: {str(e)[:80]}")
+    raise RuntimeError("; ".join(errs))
+
+
 def ask(user: str, tid: int, text: str) -> dict:
     text = text.strip()[:6000]
     with db.Session.begin() as s:
@@ -181,7 +256,7 @@ THE SKILL:
 """
 
 
-def skill_chat(skill_text: str, hist: list, readme: str = "") -> tuple:
+def skill_chat(skill_text: str, hist: list, readme: str = "", model: str = "") -> tuple:
     """One turn of the skill interview. hist: [{"role": "user"|"ai", "text": ...}]. Returns (reply, brief or '').
     readme: an optional README.txt the member attached: their own rules the AI must follow."""
     system = SKILL_CHAT + (skill_text or "")[:20000]
@@ -192,13 +267,11 @@ def skill_chat(skill_text: str, hist: list, readme: str = "") -> tuple:
     hist = [m for m in hist if m.get("text")][-24:] or [{"role": "user", "text": "Hi! Ask me what you need for my video."}]
     if hist[0]["role"] != "user":
         hist = [{"role": "user", "text": "Hi! Ask me what you need for my video."}] + hist
-    reply, errors = "", []
-    for fn in (_gemini, _groq):
-        try:
-            reply, _m = fn(hist, system)
-            break
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{fn.__name__[1:]}: {str(e)[:60]}")
+    reply = ""
+    try:
+        reply, _m = call(model or "gemini", hist, system)
+    except Exception:  # noqa: BLE001
+        reply = ""
     if not reply:
         return "Sorry, the AI is busy right now. Try again in a minute, or tap Skip and write the topic yourself.", ""
     brief = ""

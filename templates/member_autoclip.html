@@ -259,6 +259,8 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     </div>
     <div id="sk2" hidden>
     <label class="s" id="sk2title" style="font-weight:700;display:block;margin-top:16px">2. Talk to your skill</label>
+    {% if chat_models|length > 1 %}<div class="s" style="margin:6px 0 8px;display:flex;align-items:center;gap:8px">🤖 AI model:
+      <select id="skmodel" class="inp" style="width:auto;padding:6px 10px">{% for m in chat_models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select></div>{% endif %}
     <div class="skchat"><div class="skmsgs" id="skmsgs"></div>
       <div id="rmchip" class="s" style="padding:6px 10px 0" hidden><b id="rmname"></b> · the AI follows it <a href="#" id="rmx" style="color:#ff9b9b;margin-left:6px">Remove</a></div>
       <form class="skform" id="skform"><label class="btn" title="Attach README.txt (your rules for the AI)" style="cursor:pointer;padding:0 12px;display:flex;align-items:center">📎<input type="file" id="rmfile" accept=".txt,.md,text/plain" hidden></label><input id="skin" class="inp" autocomplete="off" placeholder="Answer here, ask about your prompt… (or type: make it now)"><button class="btnp" id="sksend">Send</button></form></div>
@@ -421,6 +423,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
   ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('on');});});
   drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
+  (function(){ var m=document.getElementById('skmodel'); if(!m) return; var v=''; try{ v=localStorage.getItem('skmodel')||''; }catch(e){}
+    if(v && m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
     if(!can) return;
@@ -652,7 +656,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var b=document.getElementById('skmsgs'); b.appendChild(d); b.scrollTop=b.scrollHeight; return d; }
   function skAsk(text){ if(SKBUSY||!SKSEL) return; SKBUSY=true; document.getElementById('sksend').disabled=true;
     if(text){ SKH.push({role:'user',text:text}); skMsg('me',text); }
-    var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH)); if(window.SKREADME) fd.append('readme',SKREADME.text);
+    var w=skMsg('ai','Thinking…',true), fd=new FormData(); fd.append('csrf','{{ csrf }}'); fd.append('id',SKSEL.id); fd.append('hist',JSON.stringify(SKH)); var _skm=document.getElementById('skmodel'); if(_skm){ fd.append('model',_skm.value); try{localStorage.setItem('skmodel',_skm.value);}catch(e){} } if(window.SKREADME) fd.append('readme',SKREADME.text);
     (function go(tries){ fetch('/watch/skills/chat',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
       if(r.status>=500||r.status===429) throw new Error('busy'); return r.json(); }).then(function(d){
       SKBUSY=false; document.getElementById('sksend').disabled=false; w.classList.remove('wait');
