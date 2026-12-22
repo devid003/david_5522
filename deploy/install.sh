@@ -44,6 +44,61 @@ else
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env
 fi
 docker compose up -d --build
+echo "==> Shield: SSH guard, flood limits and kernel protection"
+apt-get install -y -qq fail2ban iptables > /dev/null 2>&1 || true
+mkdir -p /etc/fail2ban/jail.d
+cat > /etc/fail2ban/jail.d/devinity.conf <<'F2B'
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+F2B
+systemctl enable --now fail2ban >/dev/null 2>&1 || true
+systemctl restart fail2ban >/dev/null 2>&1 || true
+cat > /etc/sysctl.d/90-devinity-shield.conf <<'SYS'
+net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_max_syn_backlog = 4096
+net.ipv4.tcp_synack_retries = 2
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.core.somaxconn = 4096
+SYS
+sysctl -q --system >/dev/null 2>&1 || true
+cat > /usr/local/bin/devinity-shield <<'SH'
+#!/usr/bin/env bash
+# Per-visitor limits on the website ports (Docker sends them through DOCKER-USER):
+# at most 80 open connections and 40 new ones a second (burst 120) from one address.
+iptables -N DEVSHIELD 2>/dev/null || iptables -F DEVSHIELD
+iptables -A DEVSHIELD -p tcp -m connlimit --connlimit-above 80 --connlimit-mask 32 -j DROP
+iptables -A DEVSHIELD -p tcp -m conntrack --ctstate NEW -m hashlimit --hashlimit-name devweb --hashlimit-mode srcip \
+  --hashlimit-above 40/second --hashlimit-burst 120 -j DROP
+iptables -A DEVSHIELD -j RETURN
+iptables -N DOCKER-USER 2>/dev/null || true
+for p in 80 443; do
+  iptables -C DOCKER-USER -p tcp -m conntrack --ctorigdstport $p -j DEVSHIELD 2>/dev/null || \
+    iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport $p -j DEVSHIELD
+done
+SH
+chmod +x /usr/local/bin/devinity-shield
+cat > /etc/systemd/system/devinity-shield.service <<'UNIT'
+[Unit]
+Description=Devinity flood limits
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/devinity-shield
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload && systemctl enable devinity-shield >/dev/null 2>&1 || true
 echo "==> Auto-update every 5 minutes (when new code is pushed)"
 cat > /usr/local/bin/devinity-update <<'UP'
 #!/usr/bin/env bash
@@ -57,6 +112,7 @@ UP
 chmod +x /usr/local/bin/devinity-update
 ( crontab -l 2>/dev/null | grep -v devinity-update; echo "*/5 * * * * /usr/local/bin/devinity-update" ) | crontab -
 docker image prune -f >/dev/null || true
+systemctl restart devinity-shield >/dev/null 2>&1 || /usr/local/bin/devinity-shield || true
 echo
 echo "✅ Done. Open https://$(grep '^DOMAIN=' .env | cut -d= -f2)  (HTTPS may take a minute the first time)"
 echo "   Logs:  cd $DIR/deploy && docker compose logs -f web worker"
