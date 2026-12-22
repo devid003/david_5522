@@ -887,6 +887,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 .ldbox h3{margin:0 0 6px;font-size:19px;color:#ffc46b}.ldbox p{margin:6px 0;color:#e8dcc8;font-size:14px;line-height:1.45}
 .ldbtns{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}.ldbtns button{flex:1;border:0;border-radius:12px;padding:11px;font-weight:700;cursor:pointer}
 .ldgo{background:#ffb347;color:#1a1208}.ldno{background:#2a2216;color:#fff;border:1px solid #ffb34744!important}
+.ldsig{margin-top:12px!important;text-align:right;font-style:italic;color:#ffc46b!important;font-size:13px!important}
 .ldbar{display:none;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#2a1d0a;border:1px solid #ffb34755;color:#ffd79a;font-size:13px}
 </style>
 <script>
@@ -899,6 +900,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     o.innerHTML='<div class="ldbox"><h3>'+(over?'⚠️ Expected delay due to overload':'⏳ Servers are busy')+'</h3>'
       +'<p>Our servers are making a lot of videos right now'+(L.making?' ('+L.making+' in progress)':'')+'.</p>'
       +'<p>Yours may take about <b>'+(L.extra_min||5)+' extra minutes</b>. It still gets made, in order, and we DM you on Discord when it\'s ready.</p>'
+      +'<p class="ldsig">At your service, <b>david_5522</b></p>'
       +'<div class="ldbtns">'+(start?'<button type="button" class="ldgo">Start anyway</button><button type="button" class="ldno">Wait</button>':'<button type="button" class="ldgo">OK, got it</button>')+'</div></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){
