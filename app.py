@@ -3455,6 +3455,11 @@ async def _signup_device(request) -> tuple:
             f"{device} · {platform} · {browser}")
 
 
+def _hwid(request) -> str:
+    v = request.cookies.get("shw", "")
+    return v if re.fullmatch(r"[0-9a-f]{40}", v or "") else ""
+
+
 def _hours(sec: int) -> str:
     h, m = sec // 3600, (sec % 3600) // 60
     return f"{h} hr {m} min" if h else f"{m} min"
@@ -3511,7 +3516,7 @@ async def join_submit(request):
         r = redirect("/join")
         _set_dev_cookie(r, new)
         return r
-    existing = await run(gateway.accounts_on, dev_hash, ip)
+    existing = sorted(set(await run(gateway.accounts_on, dev_hash, ip)) | set(await run(gateway.hw_accounts, _hwid(request), ip)))
     if existing:
         # A second account on the same phone or WiFi is a bypass: ban this device and network.
         r = await _ban_bypass(request, str(form.get("username", ""))[:40], 0,
@@ -3545,6 +3550,7 @@ async def join_submit(request):
     if not ok:
         return back("That username is taken. Try another one.")
     await run(gateway.record_signup, username, dev_hash, ip, label)
+    await run(gateway.hw_record, _hwid(request), username, ip)
     if inviter is not None:
         await run(gateway.save_inviter, username, inviter)
     platform, browser, device, ua = _login_device_details(request)
@@ -3607,6 +3613,8 @@ async def member_login_submit(request):
     username = str(form.get("username", "")).strip()
     password = str(form.get("password", ""))
     u = await run(db.get_web_user, username)
+    if u is not None and _hwid(request):
+        _bg(gateway.hw_record, _hwid(request), u.username, _client_ip(request))
     if u is not None and u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_success")
         request.session["member"] = username
@@ -9070,6 +9078,7 @@ async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = 
     platform, browser, device, ua = _login_device_details(request)
     label = f"{device} · {platform} · {browser}"
     await run(gateway.ban_device, dev, ip, username, uid, label, reason)
+    await run(gateway.hw_record, _hwid(request), username, ip, True, reason)
     await run(db.add_device_log, platform, browser, device, "device_banned", f"Device/network banned: {reason}"[:300],
               request.url.path, ua, ip)
     request.session.pop("member", None)
@@ -9101,6 +9110,8 @@ class DeviceBanGate(BaseHTTPMiddleware):
         if path.startswith(self.OPEN) or path == "/" and authed(request) or authed(request):
             return await call_next(request)
         _why = await run(gateway.device_ban_reason, _device_hash(request), _client_ip(request))
+        if not _why and _hwid(request):            # same hardware as a banned device (incognito, other browser…)
+            _why = await run(gateway.hw_ban_reason, _hwid(request), _client_ip(request))
         if _why:
             if path.startswith(("/watch/api", "/api/")):
                 return JSONResponse({"ok": False, "error": "banned"}, status_code=403)

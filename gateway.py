@@ -857,6 +857,62 @@ class DeviceBan(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
+class HwSeen(db.Base):
+    """A hardware ID (graphics chip, screen, cores… from hw.js) seen with an account, or banned.
+    It only counts together with the same network area, so two people with the same phone model elsewhere don't clash."""
+    __tablename__ = "hw_seen"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    hwid: Mapped[str] = mapped_column(String(64), index=True)
+    username: Mapped[str] = mapped_column(String(40), default="", index=True)
+    net: Mapped[str] = mapped_column(String(64), default="", index=True)
+    banned: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+db.Base.metadata.create_all(db.engine, tables=[HwSeen.__table__])
+
+
+def net_of(ip: str) -> str:
+    """The network area: first 3 parts of an IPv4 address, first 3 groups of an IPv6 one."""
+    ip = (ip or "").strip()
+    return ":".join(ip.split(":")[:3]) if ":" in ip else ".".join(ip.split(".")[:3])
+
+
+def hw_record(hwid: str, username: str, ip: str, banned: bool = False, reason: str = "") -> None:
+    if not hwid or not (username or banned):
+        return
+    n = net_of(ip)
+    with db.Session.begin() as s:
+        if not banned and s.scalar(select(HwSeen.id).where(HwSeen.hwid == hwid, HwSeen.username == username, HwSeen.net == n)):
+            return
+        s.add(HwSeen(hwid=hwid, username=(username or "")[:40], net=n[:64], banned=1 if banned else 0, reason=(reason or "")[:400]))
+
+
+def hw_accounts(hwid: str, ip: str) -> list:
+    """Accounts already made on the same hardware in the same network area."""
+    if not hwid:
+        return []
+    with db.Session() as s:
+        names = set(s.scalars(select(HwSeen.username).where(HwSeen.hwid == hwid, HwSeen.net == net_of(ip), HwSeen.banned == 0)))
+    return sorted(n for n in names if n and db.get_web_user(n) is not None)
+
+
+def hw_ban_reason(hwid: str, ip: str) -> str:
+    if not hwid:
+        return ""
+    with db.Session() as s:
+        return s.scalar(select(HwSeen.reason).where(HwSeen.hwid == hwid, HwSeen.net == net_of(ip), HwSeen.banned == 1)
+                        .order_by(HwSeen.id.desc()).limit(1)) or ""
+
+
+def hw_unban(username: str) -> None:
+    from sqlalchemy import delete
+    if username:
+        with db.Session.begin() as s:
+            s.execute(delete(HwSeen).where(HwSeen.username == username, HwSeen.banned == 1))
+
+
 _DEVBAN_CACHE = {"at": 0.0, "dev": set(), "ip": set()}
 
 
@@ -917,6 +973,7 @@ def remove_device_bans_of(username: str, uid: int) -> int:
         return 0
     with db.Session.begin() as s:
         n = s.execute(delete(DeviceBan).where(or_(*conds))).rowcount or 0
+    hw_unban(username)
     _DEVBAN_CACHE["at"] = 0
     return n
 
@@ -929,10 +986,12 @@ def unban_part(bid: int, part: str):
             return None
         if part == "hw":
             b.device_hash = ""
+            hw_unban(b.username)
         elif part == "ip":
             b.ip_address = ""
         out = (b.device, b.ip_address, b.device_hash, int(b.discord_user_id or 0))
         if not b.device_hash and not b.ip_address:
+            hw_unban(b.username)
             s.delete(b)
     _DEVBAN_CACHE["at"] = 0
     return out
@@ -946,6 +1005,7 @@ def remove_device_ban(bid: int):
         s.delete(b)
         s.flush()
         s.expunge(b)
+    hw_unban(b.username)
     _DEVBAN_CACHE["at"] = 0
     return b
 
