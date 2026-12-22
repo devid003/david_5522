@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Studio Link · {{ public_name }}</title>
+<style>
+:root{--bg:#0d0f14;--card:#131825;--line:#ffffff14;--t:#ececf1;--mut:#9aa3b5;--acc:#7c6cff;--ok:#3ccf7a;--bad:#ef4b5f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:22px 16px 40px}
+h1{margin:0;font-size:26px}.sub{color:var(--mut);margin:4px 0 18px}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:#161b28;color:var(--t);padding:10px 16px;border-radius:12px;cursor:pointer;font:inherit;font-weight:700;display:flex;align-items:center;gap:8px}
+.tab.on{background:linear-gradient(90deg,#7c6cff,#c04cff);border-color:transparent}
+.dot{width:9px;height:9px;border-radius:50%;background:#555}.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.grid{display:grid;grid-template-columns:1fr 320px;gap:14px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+#log{height:56vh;min-height:320px;overflow:auto;padding:4px 4px 10px}
+.m{margin:0 0 14px}.me{display:flex;justify-content:flex-end}.me .b{background:#262b3a;border-radius:16px;padding:9px 14px;max-width:85%;white-space:pre-wrap}
+.ai .b{white-space:pre-wrap}.ai .meta{color:var(--mut);font-size:12px;margin-top:4px}
+pre.code{background:#07090e;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:260px;overflow:auto;font:12.5px/1.5 ui-monospace,Consolas,monospace;margin:8px 0 6px;white-space:pre}
+.st{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;display:inline-block}
+.st.done{background:#123a25;color:#7ff0ac}.st.error{background:#3d1419;color:#ff9aa6}.st.sent,.st.queued{background:#2a2a12;color:#ffe27a}.st.hold{background:#1d2333;color:#aab4ff}
+.res{background:#0a0d14;border-left:3px solid #2c3550;padding:6px 10px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:#c9d1e3;margin-top:6px;max-height:160px;overflow:auto}
+.btn{border:1px solid var(--line);background:#1b2030;color:var(--t);padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:#232a3d}.btnp{background:linear-gradient(90deg,#7c6cff,#c04cff);border:0;color:#fff}
+form{display:flex;gap:8px;margin-top:10px}
+textarea,select{background:#0c1019;border:1px solid #273149;color:var(--t);border-radius:12px;padding:10px;font:inherit}
+#in{flex:1;resize:none;height:52px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--mut);font-size:13px}
+ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2}
+.warn{background:#2a1d0c;border:1px solid #6b4b16;color:#ffd38a;border-radius:12px;padding:10px;font-size:13px;margin-top:10px}
+.scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
+</style></head><body>
+<div class="wrap">
+  <h1>🧩 Studio Link</h1>
+  <div class="sub">Keep Blender or Roblox Studio open on your computer, chat here, and the AI builds and changes things there for you.</div>
+  <div class="tabs">
+    <button class="tab on" data-t="blender"><span class="dot" id="d-blender"></span>🟠 Blender</button>
+    <button class="tab" data-t="roblox"><span class="dot" id="d-roblox"></span>🟦 Roblox Studio</button>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div id="log"></div>
+      <form id="f"><textarea id="in" placeholder="e.g. Make a low-poly house with a red roof and animate the door opening"></textarea><button class="btn btnp" id="send">Send</button></form>
+      <div class="row">🤖 Model:
+        <select id="model">{% for m in models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select>
+        <label><input type="checkbox" id="auto" checked> Run right away</label>
+        <span style="flex:1"></span><button class="btn" id="clear" type="button">🗑 Clear chat</button>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <b id="setupTitle">Connect Blender</b>
+        <div id="setup-blender"><ol>
+          <li><a class="btn" href="/watch/studio/api/blender">⬇ Download add-on</a></li>
+          <li>Blender → <b>Edit → Preferences → Add-ons → Install</b> → pick the file → tick <b>Devinity Studio Link</b>.</li>
+          <li>In the 3D view press <b>N</b> → <b>Devinity</b> tab → <b>Connect to Devinity</b>.</li>
+          <li>The dot above turns green. Now chat here.</li></ol></div>
+        <div id="setup-roblox" hidden><ol>
+          <li><a class="btn" href="/watch/studio/api/roblox">⬇ Download plugin</a></li>
+          <li>Studio → <b>Plugins</b> tab → <b>Plugins Folder</b> → put the file there, then restart Studio.</li>
+          <li>Press the <b>Devinity</b> button in the Plugins tab. Allow HTTP and script injection when Studio asks.</li>
+          <li>The dot above turns green. Now chat here.</li></ol></div>
+        <div class="warn">⚠️ The file has your own private link key. Don't share it. If you did, press <a href="#" id="newkey" style="color:#ffd38a">make a new key</a> and download again.</div>
+        <div class="warn" style="background:#1a1430;border-color:#3c2f6b;color:#cfc5ff">The AI's code runs inside your Blender / Studio. Untick <b>Run right away</b> to check the code first. Save your work often.</div>
+      </div>
+      <div class="card" style="margin-top:14px"><b>What's in your scene</b><div class="scene" id="scene">Not connected yet.</div></div>
+    </div>
+  </div>
+</div>
+<script>
+var T='blender', CS='{{ csrf }}', busy=false, last='';
+function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+function api(w,b){ return fetch('/watch/studio/api/'+w,{method:'POST',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify(b)}).then(function(r){return r.json();}); }
+var NAMES={blender:'Blender',roblox:'Roblox Studio'};
+function render(h){
+  var sig=JSON.stringify(h); if(sig===last) return; last=sig;
+  var L=document.getElementById('log'), atEnd=L.scrollHeight-L.scrollTop-L.clientHeight<60;
+  L.innerHTML=h.length?h.map(function(x){
+    return '<div class="m me"><div class="b">'+esc(x.ask)+'</div></div><div class="m ai"><div class="b">'+esc(x.reply)+'</div>'
+      +(x.code?'<pre class="code" contenteditable="'+(x.status==='hold'||x.status==='error')+'" data-id="'+x.id+'">'+esc(x.code)+'</pre>':'')
+      +'<div class="meta">'+(x.code?'<span class="st '+x.status+'">'+({hold:'Not run yet',queued:'Waiting for '+NAMES[T],sent:'Running…',done:'✅ Done',error:'❌ Error'}[x.status]||x.status)+'</span> ':'')
+      +(x.code&&x.status!=='queued'&&x.status!=='sent'?'<button class="btn" style="padding:3px 10px;font-size:12px" data-run="'+x.id+'">▶ '+(x.status==='hold'?'Run':'Run again')+'</button> ':'')
+      +(x.code?'<button class="btn" style="padding:3px 10px;font-size:12px" data-copy="'+x.id+'">Copy</button> ':'')
+      +esc(x.model)+' · '+esc(x.at)+'</div>'+(x.result?'<div class="res">'+esc(x.result)+'</div>':'')+'</div>';
+  }).join(''):'<div class="sub" style="text-align:center;margin-top:18vh">Connect '+NAMES[T]+', then tell the AI what to make or change.<br>It sees what is in your scene, so you can say things like "make the roof blue".</div>';
+  if(atEnd) L.scrollTop=L.scrollHeight;
+}
+function load(){
+  fetch('/watch/studio/api/state?target='+T).then(function(r){return r.json();}).then(function(d){
+    if(!d.ok) return;
+    ['blender','roblox'].forEach(function(k){ document.getElementById('d-'+k).className='dot'+(d.status[k].online?' on':''); });
+    document.getElementById('scene').textContent=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.';
+    render(d.history);
+  });
+}
+document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
+  document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x===b);}); T=b.dataset.t; last='';
+  document.getElementById('setup-blender').hidden=T!=='blender'; document.getElementById('setup-roblox').hidden=T!=='roblox';
+  document.getElementById('setupTitle').textContent='Connect '+NAMES[T]; load(); }; });
+document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) return;
+  var i=document.getElementById('in'), t=i.value.trim(); if(!t) return; busy=true; i.value='';
+  var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">Thinking…</div></div>'); L.scrollTop=L.scrollHeight;
+  var m=document.getElementById('model').value; try{localStorage.setItem('stmodel',m);}catch(e2){}
+  api('send',{target:T,text:t,model:m,auto:document.getElementById('auto').checked}).then(function(d){
+    busy=false; var w=document.getElementById('wait'); if(!d.ok){ if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">'+esc(d.message||'Error')+'</div>'; return; } last=''; load(); })
+  .catch(function(){ busy=false; });
+};
+document.getElementById('in').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); document.getElementById('f').requestSubmit(); } });
+document.getElementById('log').addEventListener('click',function(e){
+  var r=e.target.closest('[data-run]'), c=e.target.closest('[data-copy]');
+  if(r){ var pre=document.querySelector('pre[data-id="'+r.dataset.run+'"]'); api('run',{id:+r.dataset.run,code:pre?pre.innerText:null}).then(function(){ last=''; load(); }); }
+  if(c){ var p=document.querySelector('pre[data-id="'+c.dataset.copy+'"]'); if(p&&navigator.clipboard) navigator.clipboard.writeText(p.innerText); c.textContent='Copied'; }
+});
+document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
+document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
+(function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
+load(); setInterval(load,2500);
+</script>
+</body></html>

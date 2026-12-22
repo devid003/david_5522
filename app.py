@@ -59,6 +59,7 @@ import image_ai  # noqa: E402  (AI image studio, Cloudflare Workers AI)
 import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
+import studio  # noqa: E402  (Studio Link: Blender / Roblox Studio driven from the website)
 import memskills
 import gdrive
 import topup
@@ -2745,7 +2746,7 @@ def _is_member_path(p: str) -> bool:
 
 
 _MNAV = [("/watch", "📚 Lessons"), ("/watch/chat", "💬 AI Chat"), ("/watch/prompts", "🧠 Prompts"),
-         ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/studio", "🧩 Studio Link"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
@@ -7996,6 +7997,79 @@ async def terms_page(request):
     return HTMLResponse(_TERMS)
 
 
+async def member_studio_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    resp = templates.TemplateResponse(request=request, name="studio.html", context={
+        "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available),
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+async def member_studio_api(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    user = request.session.get("member", "")
+    what = request.path_params["what"]
+    target = request.query_params.get("target", "blender")
+    if what == "state":
+        return JSONResponse({"ok": True, "status": await run(studio.status, user),
+                             "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
+    if what in ("blender", "roblox"):                    # the add-on / plugin file, with this member's link key inside
+        key = await run(studio.link_key, user)
+        if what == "blender":
+            return Response(studio.blender_addon(_site_url(request), key), media_type="text/x-python",
+                            headers={"Content-Disposition": 'attachment; filename="devinity_studio_link.py"'})
+        return Response(studio.roblox_plugin(_site_url(request), key), media_type="text/plain",
+                        headers={"Content-Disposition": 'attachment; filename="DevinityStudioLink.lua"'})
+    if request.method != "POST" or request.headers.get("x-csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    data = await request.json()
+    target = str(data.get("target", "blender"))
+    if what == "send":
+        text = str(data.get("text", "")).strip()[:4000]
+        if not text:
+            return JSONResponse({"ok": False, "message": "Type what you want."})
+        acct = await run(db.get_web_user, user)
+        owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+        if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
+            return JSONResponse({"ok": False, "message": "You used all your AI messages for today. Come back tomorrow."})
+        try:
+            res = await run_slow(studio.ask_ai, user, target, text, str(data.get("model", ""))[:20], bool(data.get("auto")))
+        except Exception as e:  # noqa: BLE001
+            log.warning("studio ai failed: %s", e)
+            return JSONResponse({"ok": False, "message": "The AI is busy right now. Try again or pick another model."})
+        return JSONResponse(dict(res, ok=True))
+    if what == "run":
+        good = await run(studio.run_cmd, user, parse_int(data.get("id")) or 0, data.get("code"))
+        return JSONResponse({"ok": good})
+    if what == "clear":
+        await run(studio.clear, user, target)
+        return JSONResponse({"ok": True})
+    if what == "newkey":
+        await run(studio.link_key, user, True)
+        return JSONResponse({"ok": True})
+    return JSONResponse({"ok": False}, status_code=404)
+
+
+async def studio_bridge(request):
+    """Called by the Blender add-on / Roblox plugin (no login: they use the member's link key)."""
+    try:
+        data = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False}, status_code=400)
+    key = str(data.get("key", ""))[:80]
+    if request.path_params["what"] == "poll":
+        return JSONResponse(await run(studio.poll, key, str(data.get("target", "")), str(data.get("scene", ""))[:6000]))
+    good = await run(studio.result, key, parse_int(data.get("id")) or 0, bool(data.get("ok")),
+                     str(data.get("text", ""))[:6000], str(data.get("scene", ""))[:6000])
+    return JSONResponse({"ok": good})
+
+
 async def member_chat_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -9276,6 +9350,9 @@ app = Starlette(
         Route("/watch/topup/mine", member_topup_mine),
         Route("/member-accounts/topup", topup_admin, methods=["POST"]),
         Route("/watch/chat", member_chat_page),
+        Route("/watch/studio", member_studio_page),
+        Route("/watch/studio/api/{what}", member_studio_api, methods=["GET", "POST"]),
+        Route("/bridge/studio/{what}", studio_bridge, methods=["POST"]),
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),
         Route("/watch/autoedit-pro", member_autoclip_page),
         Route("/watch/skill-video", member_autoclip_page),
