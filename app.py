@@ -8235,7 +8235,7 @@ async def member_chat_api(request):
 def _topup_cfg() -> dict:
     c = topup.cfg()
     return {"note": c["note"], "any": c["any"], "methods": [
-        {"key": k, "label": topup.METHODS[k], "name": m.get("name", ""), "number": m.get("number", ""), "qr": m.get("qr", "")}
+        {"key": k, "label": topup.METHODS[k], "number": m.get("number", ""), "qr": m.get("qr", "")}
         for k, m in c["methods"].items() if m.get("qr") or m.get("number")]}
 
 
@@ -8291,7 +8291,7 @@ async def topup_admin(request):
                 return redirect("/member-accounts#topup")
             import base64 as _b64
             qr = f"data:{mime};base64," + _b64.b64encode(raw).decode()
-        await run(topup.save_cfg, str(form.get("note", "")), str(form.get("method", "")), str(form.get("name", "")),
+        await run(topup.save_cfg, str(form.get("note", "")), str(form.get("method", "")), "",      # no account name shown
                   str(form.get("number", "")), qr, form.get("clear_qr") == "1")
         flash(request, "Top-up settings saved.")
     elif act in ("approve", "reject"):

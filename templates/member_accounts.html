@@ -75,7 +75,6 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg"><input type="hidden" name="method" value="{{ k }}"><input type="hidden" name="note" value="{{ tp_cfg.note }}">
       <b>{{ label }}</b>
       {% if m.qr %}<img src="{{ m.qr }}" alt="{{ label }} QR" style="display:block;width:140px;height:140px;object-fit:contain;background:#fff;border-radius:8px;margin:6px 0">{% endif %}
-      <label class="muted small" style="display:block">Account name<br><input name="name" value="{{ m.name }}" style="width:100%"></label>
       <label class="muted small" style="display:block">{{ 'PayPal link / email' if k == 'paypal' else 'Number' }}<br><input name="number" value="{{ m.number }}" style="width:100%"></label>
       <label class="muted small" style="display:block">QR image (max 1 MB)<br><input type="file" name="qr" accept="image/*"></label>
       {% if m.qr %}<label class="muted small"><input type="checkbox" name="clear_qr" value="1"> remove QR</label>{% endif %}

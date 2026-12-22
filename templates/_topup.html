@@ -26,8 +26,7 @@
   <div class="tpqr" data-k="{{ m.key }}" {% if not loop.first %}hidden{% endif %}>
     {% if m.qr %}<img src="{{ m.qr }}" alt="{{ m.label }} QR code">{% endif %}
     <div><div style="font-size:18px;font-weight:800">{{ m.label }}</div>
-      {% if m.name %}<div>Name: <b>{{ m.name }}</b></div>{% endif %}
-      {% if m.number %}<div>{{ 'Link / email' if m.key == 'paypal' else 'Number' }}: <b>{{ m.number }}</b></div>{% endif %}
+      {% if m.number %}<div>{{ 'Link / email' if m.key == 'paypal' else 'Account number' }}: <b>{{ m.number }}</b></div>{% endif %}
       <div style="color:#a59cc9;font-size:13px;margin-top:6px">1. Scan and pay.<br>2. Take a screenshot of the receipt.<br>3. Send it below.</div></div>
   </div>{% endfor %}
   <form class="tpf" id="tpform">
