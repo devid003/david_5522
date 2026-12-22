@@ -8494,6 +8494,13 @@ async def member_autoclip_start(request):
     else:
         piece_path = ""
     fname = (str(form.get("upload_name", ""))[:200] or "video.mp4") if piece_path else (up.filename if has_file else "")
+    if link and not has_file:
+        _host = urllib.parse.urlparse(link if "://" in link else "https://" + link).netloc.lower()
+        if any(w in _host for w in ("pornhub", "xvideos", "xnxx", "xhamster", "redtube", "youporn", "spankbang", "onlyfans",
+                                    "fansly", "chaturbate", "brazzers", "eporner", "tnaflix", "porntrex", "hqporner",
+                                    "motherless", "rule34", "hentai", "stripchat", "bongacams", "camsoda", "myfreecams",
+                                    "livejasmin", "porn", "xxx", "javhd")):
+            return JSONResponse({"ok": False, "message": "Adult sites are not allowed."})
     if opts.get("style") == "skillvideo" and not has_file and opts.get("voice") != "kokoro":
         return JSONResponse({"ok": False, "message": "Upload your voice-over (max 1:30)."})
     if opts.get("voice") == "kokoro":

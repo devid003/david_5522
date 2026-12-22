@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SITE = (os.environ.get("SITE_URL") or "https://david-05522.onrender.com").rstrip("/")
@@ -178,8 +179,84 @@ def size_of(path):
     return int(w), int(h)
 
 
+ADULT = ("pornhub", "xvideos", "xnxx", "xhamster", "redtube", "youporn", "spankbang", "onlyfans", "fansly", "chaturbate",
+         "brazzers", "eporner", "tnaflix", "porntrex", "hqporner", "motherless", "rule34", "hentai", "stripchat", "bongacams",
+         "camsoda", "myfreecams", "livejasmin", "nhentai", "4tube", "porn", "xxx", "javhd")
+
+
+def is_adult(url):
+    host = urllib.parse.urlparse(url).netloc.lower()
+    return any(w in host for w in ADULT)
+
+
+def _fix_link(url):
+    """Share links that hide the real file behind a page: point them at the file itself."""
+    u = urllib.parse.urlparse(url)
+    h = u.netloc.lower()
+    if "dropbox.com" in h:
+        q = urllib.parse.parse_qs(u.query)
+        q["dl"] = ["1"]
+        return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(q, doseq=True)))
+    if h.endswith("1drv.ms") or "onedrive.live.com" in h:
+        return url + ("&" if "?" in url else "?") + "download=1"
+    return url
+
+
+def _direct(url, out, headers=None):
+    """A plain file link (…/video.mp4, or a link that answers with a video): just download it."""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        ct = (r.headers.get("Content-Type") or "").lower()
+        if not (ct.startswith("video/") or ct.startswith("application/octet-stream") or ct.startswith("binary/")):
+            return False
+        with open(out + ".part", "wb") as f:
+            got = 0
+            while True:
+                b = r.read(8 << 20)
+                if not b:
+                    break
+                got += len(b)
+                if got > 10 * 1024 ** 3:
+                    raise RuntimeError("That video is over 10 GB.")
+                f.write(b)
+    sh("ffmpeg", "-v", "error", "-y", "-i", out + ".part", "-c", "copy", "-movflags", "+faststart", out)
+    os.remove(out + ".part")
+    return True
+
+
+def _sniff(url, out):
+    """Last try: open the page in a real browser, press play and save the video it loads (Frame.io, review links…)."""
+    import animskills
+    animskills.setup()
+    res = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sniff.mjs"), url],
+                         capture_output=True, text=True, timeout=180)
+    try:
+        data = json.loads((res.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        print("sniff failed:", (res.stderr or "")[-400:])
+        return False
+    vids = sorted(data.get("videos") or [], key=lambda v: (v["type"] == "hls", v.get("size") or 0), reverse=True)
+    for v in vids:
+        if is_adult(v["url"]):
+            continue
+        hdr = "".join(f"{k}: {val}\r\n" for k, val in (v.get("headers") or {}).items() if val)
+        try:
+            sh("ffmpeg", "-v", "error", "-y", "-headers", hdr, "-i", v["url"], "-c", "copy", "-bsf:a", "aac_adtstoasc",
+               "-movflags", "+faststart", out)
+            if duration(out) and duration(out) > 3:
+                print("got the video from the page:", v["type"], (v.get("size") or 0) // 1048576, "MB")
+                return True
+        except RuntimeError as e:
+            print("sniffed file failed:", str(e)[-200:])
+    return False
+
+
 def download(job, kind, url):
     src = "src.mp4"
+    if kind != "upload" and is_adult(url):
+        raise RuntimeError("Adult sites are not allowed.")
+    if kind != "upload":
+        url = _fix_link(url)
     if kind == "upload":
         req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}", headers={"Authorization": "Bearer " + SECRET,
                                                                           "User-Agent": "autoclip-worker"})
@@ -210,11 +287,18 @@ def download(job, kind, url):
                 for f in os.listdir("."):
                     if f.startswith("src.") and f != "src.mp4":
                         os.remove(f)
+        if last and "youtu" not in url:                    # not a site yt-dlp knows: try the file itself, then a real browser
+            try:
+                if _direct(url, src) or _sniff(url, src):
+                    last = ""
+            except Exception as e:  # noqa: BLE001
+                print("other ways failed:", str(e)[:200])
         if last:
             if "youtu" in url and ("Sign in" in last or "bot" in last.lower() or "player response" in last):
                 raise RuntimeError("YouTube blocked the clip server. Download the video and upload the file instead"
                                    + ("" if os.environ.get("YT_COOKIES") else " (or the owner can add YouTube cookies)") + ".")
-            raise RuntimeError("Couldn't download that link: " + last.strip().split("\n")[-1][:200])
+            raise RuntimeError("Couldn't get the video from that link. If it needs a login or the owner turned off "
+                               "downloads, download it yourself and upload the file instead.")
     return src
 
 
