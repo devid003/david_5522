@@ -67,9 +67,8 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
         <label><input type="checkbox" id="auto" checked> Run right away</label>
         <span style="flex:1"></span><button class="btn" id="clear" type="button">🗑 Clear chat</button>
       </div>
-      <div style="margin-top:14px"><b>🖥 Console</b> <span class="sub" style="font-size:12px" id="conhint">runs in your Blender: pip install, Python lines</span>
+      <div style="margin-top:14px"><b>🖥 Console</b> <span class="sub" style="font-size:12px" id="conhint">what runs in your Blender, live</span>
         <div class="con" id="con"></div>
-        <form class="conin" id="conf"><span id="conps">blender&gt;</span><input id="conl" autocomplete="off" spellcheck="false" placeholder="pip install requests   ·   len(bpy.data.objects)   ·   bpy.ops.mesh.primitive_monkey_add()"><button class="btn">Run</button></form>
       </div>
       <details class="guide card" style="margin-top:14px" id="guide"><summary>📘 Guide: how to use Studio Link</summary>
         <h4>1. Connect</h4>
@@ -88,17 +87,17 @@ Why is my character falling through the floor? (Roblox)</pre>
         <h4>4. Your own script 📎</h4>
         <div class="sub">Paste a whole script in the chat or attach a <code>.py</code> (Blender) / <code>.lua</code> (Roblox). It runs as is, no AI.</div>
         <h4>5. Console 🖥</h4>
-        <div class="sub">Quick commands that run in your app. Blender examples:</div>
+        <div class="sub">The black box shows everything that runs, live. To run a quick command, type it in the chat starting with <code>pip</code> or <code>$</code>. Blender examples:</div>
         <pre>pip install requests          ← adds a Python package to Blender
 pip list                      ← what is installed
 pip uninstall requests
-len(bpy.data.objects)         ← shows the answer
-bpy.context.scene.frame_end = 240
-bpy.ops.mesh.primitive_monkey_add()</pre>
+$ len(bpy.data.objects)       ← shows the answer
+$ bpy.context.scene.frame_end = 240
+$ bpy.ops.mesh.primitive_monkey_add()</pre>
         <div class="sub">Roblox examples:</div>
-        <pre>print(#workspace:GetChildren())
-workspace.Gravity = 50
-local p = Instance.new("Part", workspace); p.Anchored = true</pre>
+        <pre>$ print(#workspace:GetChildren())
+$ workspace.Gravity = 50
+$ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
         <h4>Tips</h4>
         <div class="sub">• Save your file often. In Roblox, <span class="kbd">Ctrl+Z</span> undoes the AI's change. In Blender use <span class="kbd">Ctrl+Z</span> too.<br>
         • See colours: in Blender press <span class="kbd">Z</span> → <b>Rendered</b>; camera view <span class="kbd">Numpad 0</span>; play <span class="kbd">Space</span>.<br>
@@ -186,13 +185,13 @@ document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
   document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x===b);}); T=b.dataset.t; last='';
   document.getElementById('setup-blender').hidden=T!=='blender'; document.getElementById('setup-roblox').hidden=T!=='roblox';
   document.getElementById('setupTitle').textContent='Connect '+NAMES[T];
-  document.getElementById('conps').textContent=(T==='blender'?'blender':'roblox')+'>';
-  document.getElementById('conhint').textContent=T==='blender'?'runs in your Blender: pip install, Python lines':'runs in your Roblox Studio: Luau lines';
-  document.getElementById('conl').placeholder=T==='blender'?'pip install requests   ·   len(bpy.data.objects)   ·   bpy.ops.mesh.primitive_monkey_add()':'print(#workspace:GetChildren())   ·   workspace.Gravity = 50';
+  document.getElementById('conhint').textContent='what runs in your '+NAMES[T]+', live';
   window.SHOWSETUP=false; load(); }; });
 document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) return;
   var i=document.getElementById('in'), t=i.value.trim(); if(!t) return; busy=true; i.value='';
   var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">Thinking…</div></div>'); L.scrollTop=L.scrollHeight;
+  if(/^(pip3? |\$ ?)/.test(t)){ var line=t.replace(/^\$ ?/,''); document.getElementById('wait').remove();
+    api('console',{target:T,line:line}).then(function(d){ busy=false; if(!d.ok) alert(d.message||'Error'); last=''; load(); }); return; }
   var m=document.getElementById('model').value; try{localStorage.setItem('stmodel',m);}catch(e2){}
   api('send',{target:T,text:t,model:m,mode:MODE,auto:document.getElementById('auto').checked}).then(function(d){
     busy=false; var w=document.getElementById('wait'); if(!d.ok){ if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">'+esc(d.message||'Error')+'</div>'; return; } last=''; load(); })
@@ -213,8 +212,6 @@ document.querySelectorAll('#mode button').forEach(function(b){ b.onclick=functio
   document.querySelectorAll('#mode button').forEach(function(x){x.classList.toggle('on',x===b);}); MODE=b.dataset.m;
   document.getElementById('in').placeholder=MODE==='ask'?'Ask anything about '+NAMES[T]+' (nothing will change in your scene)':'Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is';
   var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; } }; });
-document.getElementById('conf').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('conl'), l=i.value.trim(); if(!l) return; i.value='';
-  api('console',{target:T,line:l}).then(function(d){ if(!d.ok){ var C=document.getElementById('con'); C.innerHTML+='\n<span class="e">'+esc(d.message||'Error')+'</span>'; C.scrollTop=C.scrollHeight; } last=''; load(); }); };
 document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
 document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
