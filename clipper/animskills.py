@@ -472,7 +472,11 @@ def _site_req(path, data=None, method=None, timeout=120):
     req = urllib.request.Request(SPLIT["site"] + path, data=data, method=method or ("POST" if data is not None else "GET"),
                                  headers={"User-Agent": "autoclip-worker"})
     req.add_unredirected_header("Authorization", "Bearer " + SPLIT["secret"])
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    try:
+        from worker import site_open                     # rides out the site restarting (502/503)
+    except Exception:  # noqa: BLE001
+        site_open = None
+    with (site_open(req, timeout=timeout) if site_open else urllib.request.urlopen(req, timeout=timeout)) as r:
         return r.read()
 
 

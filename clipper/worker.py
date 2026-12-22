@@ -26,12 +26,34 @@ RACE = {"on": False}
 MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"]
 
 
+_BUSY = (429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
+
+
+def site_open(req, timeout=60, wait=300):
+    """Open a request to the website, riding out short outages (the site restarting after an update shows 502/503
+    for a minute or two). Tries again for up to `wait` seconds before giving up."""
+    end, d = time.time() + wait, 3
+    while True:
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in _BUSY or time.time() + d > end:
+                raise
+            print(f"website busy ({e.code}), trying again in {d}s")
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+            if time.time() + d > end:
+                raise
+            print(f"website unreachable ({str(e)[:80]}), trying again in {d}s")
+        time.sleep(d)
+        d = min(30, d * 2)
+
+
 def site(path, data=None, timeout=60):
     req = urllib.request.Request(SITE + path, data=json.dumps(data).encode() if data is not None else None,
                                  method="POST" if data is not None else "GET",
                                  headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json",
                                           "User-Agent": "autoclip-worker"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with site_open(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
@@ -44,7 +66,7 @@ JOB = {"id": ""}
 def fetch(path, out):
     req = urllib.request.Request(SITE + path, headers={"User-Agent": "autoclip-worker"})
     req.add_unredirected_header("Authorization", "Bearer " + SECRET)   # not sent on to the file host
-    with urllib.request.urlopen(req, timeout=120) as r, open(out, "wb") as f:
+    with site_open(req, timeout=120) as r, open(out, "wb") as f:
         f.write(r.read())
 
 
@@ -290,12 +312,20 @@ def download(job, kind, url):
     if kind == "upload":
         req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}", headers={"Authorization": "Bearer " + SECRET,
                                                                           "User-Agent": "autoclip-worker"})
-        with urllib.request.urlopen(req, timeout=1800) as r, open(src, "wb") as f:
-            while True:
-                b = r.read(8 << 20)
-                if not b:
-                    break
-                f.write(b)
+        for attempt in range(3):                      # a cut-off download (site restarting) starts again
+            try:
+                with site_open(req, timeout=1800) as r, open(src, "wb") as f:
+                    while True:
+                        b = r.read(8 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                break
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+                if attempt == 2:
+                    raise
+                print("upload download cut off, again:", str(e)[:120])
+                time.sleep(10)
     else:
         qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
         base = ["yt-dlp", "--no-playlist", "-f", f"bv*[height<={qh}]+ba/b[height<={qh}]/b", "--merge-output-format", "mp4",
@@ -710,8 +740,13 @@ def _gemini_only(prompt, as_json, images=None):
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}})
     models = [config().get("model")] + MODELS
     last = None
+    end = time.time() + (240 if as_json else 600)     # never sit on one answer for ages: give up and use the fallback
     for m in [x for i, x in enumerate(models) if x and x not in models[:i]]:
+        if time.time() > end:
+            break
         for attempt in range(3):
+            if time.time() > end:
+                break
             # Speed: ask the model to think briefly (much faster answers). A model that doesn't know the setting
             # answers 400 once; after that it's asked without it.
             g = dict(gen)
@@ -722,7 +757,7 @@ def _gemini_only(prompt, as_json, images=None):
                 req = urllib.request.Request(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", data=body,
                     method="POST", headers={"x-goog-api-key": key, "Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=180 if as_json else 420) as r:
+                with urllib.request.urlopen(req, timeout=max(20, min(180 if as_json else 420, end - time.time()))) as r:
                     data = json.loads(r.read())
                 text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
                 if not as_json:
@@ -1220,7 +1255,7 @@ def tail_lines(n=12):
 def part_put(job, name, data: bytes):
     req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", data=data, method="POST",
                                  headers={"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker"})
-    with urllib.request.urlopen(req, timeout=600) as r:
+    with site_open(req, timeout=600) as r:
         r.read()
 
 
@@ -1229,7 +1264,7 @@ def part_get(job, name):
     req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", headers={"User-Agent": "autoclip-worker"})
     req.add_unredirected_header("Authorization", "Bearer " + SECRET)
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
+        with site_open(req, timeout=600) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:

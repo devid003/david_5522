@@ -163,7 +163,11 @@ def _run_job(jid):
                     with open(os.path.join(out, f), "rb") as fh:
                         req = urllib.request.Request(f"{SITE}/bridge/clipper/upload/{jid}/{f}", data=fh.read(), method="POST",
                                                      headers={"Authorization": "Bearer " + SECRET, "Content-Type": "video/mp4"})
-                        urllib.request.urlopen(req, timeout=900).read()
+                        try:
+                            from worker import site_open        # waits out the site restarting
+                        except Exception:  # noqa: BLE001
+                            site_open = None
+                        (site_open(req, timeout=900) if site_open else urllib.request.urlopen(req, timeout=900)).read()
                 except Exception as e:  # noqa: BLE001
                     print(f"[{jid}] upload of {f} failed: {e}", flush=True)
                     ok = False
