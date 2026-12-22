@@ -229,7 +229,7 @@ def roblox_plugin(site: str, key: str) -> str:
     return ROBLOX_PLUGIN.replace("__SITE__", site.rstrip("/")).replace("__KEY__", key)
 
 
-BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (1, 0), "blender": (3, 0, 0),
+BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (1, 1), "blender": (3, 0, 0),
            "location": "View3D > Sidebar > Devinity", "description": "Run what you ask the Devinity website AI", "category": "Development"}
 import bpy, json, threading, traceback, io, contextlib, urllib.request
 
@@ -275,7 +275,11 @@ def _tick():
         out = io.StringIO()
         ok = True
         try:
-            with contextlib.redirect_stdout(out):
+            win = bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None
+            area = next((a for a in (win.screen.areas if win else []) if a.type == "VIEW_3D"), None)
+            over = {"window": win, "screen": win.screen, "area": area,
+                    "region": next((r for r in area.regions if r.type == "WINDOW"), None)} if win and area else {}
+            with contextlib.redirect_stdout(out), bpy.context.temp_override(**over):
                 exec(compile(job["code"], "devinity_ai", "exec"), {"bpy": bpy, "__name__": "__main__"})
         except Exception:
             ok = False
