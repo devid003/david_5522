@@ -385,7 +385,7 @@ def _whisper(src_or_audio, lang, offset=0.0):
 
 def _split_transcribe(job, src, lang, total):
     """No Groq: the server's own Whisper is slow on a long video, so other GitHub servers each listen to one piece."""
-    want = max(1, min(14, int(total // 300)))
+    want = max(1, min(29, int(total // 300)))     # the site trims this to what GitHub allows
     if want < 2:
         return None
     pieces = want + 1
@@ -1086,7 +1086,7 @@ def run(job):
             if TR_PARTS["n"] > 1:                           # the listening helpers are already waiting
                 parts = TR_PARTS["n"]
             else:
-                got = site("/bridge/clipper/helpers", {"job": job, "n": min(14, len(clips) - 1)})
+                got = site("/bridge/clipper/helpers", {"job": job, "n": min(29, len(clips) - 1)})
                 parts = 1 + int(got.get("started") or 0)
         except Exception as e:  # noqa: BLE001
             print("clip split off:", str(e)[:200])

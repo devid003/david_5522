@@ -7698,13 +7698,13 @@ async def clipper_helpers(request):
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed"):
         return JSONResponse({"ok": False, "started": 0})
-    # GitHub runs 20 servers at once for free. Many members at once: fewer (or no) helpers per video,
+    # GitHub runs 20 servers at once for free (40 on Pro). Many members at once: fewer (or no) helpers per video,
     # so every member's video gets its own server first.
     busy = await run(autoclipper.active_count)
     # one member alone: pour the servers into their video; more members: share them
     # share the GitHub servers evenly: alone = up to 15 on one video, 2 members = half each, and so on
     slots = await run(_gh_slots)
-    per = min(15, slots // max(1, busy))
+    per = min(max(15, slots * 3 // 4), slots // max(1, busy))     # alone: 15 of 20 (Free) or 30 of 40 (Pro)
     n = min(n, max(0, per - 1))
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})

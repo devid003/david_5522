@@ -464,7 +464,7 @@ Return ONLY the JavaScript code."""
 
 
 SPLIT = {"site": "", "secret": "", "on": False}   # set by worker.py on the main GitHub server
-HELPERS = 14                                        # most extra GitHub servers for one video (the site may give fewer)
+HELPERS = 29                                        # most extra GitHub servers for one video (the site gives fewer on GitHub Free)
 
 
 def _site_req(path, data=None, method=None, timeout=120):
