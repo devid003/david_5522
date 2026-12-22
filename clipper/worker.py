@@ -688,19 +688,15 @@ def _gemini(prompt, as_json, images=None):
     pick = AI_PICK["v"]
     if images:
         return _gemini_only(prompt, as_json, images)
-    if pick in fns and have.get(pick) and (pick != "groq" or len(prompt) <= 60000):
-        try:
-            res = fns[pick]()
-            print(f"AI answer from {pick} (member's choice)")
-            return res
-        except Exception as e:  # noqa: BLE001
-            print(f"{pick} failed, using the others:", str(e)[:200])
-    if len(prompt) > 60000:
-        use = [n for n in ("gemini", "deepseek", "sandbase") if have[n]]
-    else:
-        use = [n for n in ("gemini", "groq", "deepseek", "sandbase") if have[n]]
-    if len(use) <= 1:
-        return _gemini_only(prompt, as_json, images) if not use or use[0] == "gemini" else fns[use[0]]()
+    use = [n for n in ("gemini", "groq", "deepseek", "sandbase") if have[n] and (n != "groq" or len(prompt) <= 60000)]
+    if not use:
+        return _gemini_only(prompt, as_json, images)
+    if len(use) == 1:
+        res = fns[use[0]]()
+        print(f"AI answer from {use[0]} (the only AI with a key)")
+        return res
+    # Every AI with a key works at the same time, so one slow or busy AI never holds the video up.
+    # The member's chosen AI still wins if it answers within 30 s of the first answer.
     import queue
     import threading
     q = queue.Queue()
@@ -712,13 +708,27 @@ def _gemini(prompt, as_json, images=None):
             q.put((name, None, e))
     for n in use:
         threading.Thread(target=go, args=(n, fns[n]), daemon=True).start()
-    errs = []
-    for _ in range(len(use)):
-        name, res, err = q.get()
-        if err is None:
-            print(f"AI answer from {name}")
+    errs, first, left, chosen = [], None, len(use), pick if pick in use else None
+    deadline = None
+    while left:
+        try:
+            name, res, err = q.get(timeout=None if deadline is None else max(0.1, deadline - time.time()))
+        except queue.Empty:
+            break                                        # the chosen AI is too slow: use the first good answer
+        left -= 1
+        if err is not None:
+            errs.append(f"{name}: {str(err)[:150]}")
+            if name == chosen and first is not None:
+                break
+            continue
+        if chosen is None or name == chosen:
+            print(f"AI answer from {name}" + (" (member's choice)" if name == chosen else " (fastest)"))
             return res
-        errs.append(f"{name}: {err}")
+        if first is None:
+            first, deadline = (name, res), time.time() + 30
+    if first is not None:
+        print(f"AI answer from {first[0]} (fastest; {chosen} was slower)")
+        return first[1]
     raise RuntimeError("; ".join(errs))
 
 
