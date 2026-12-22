@@ -4233,7 +4233,8 @@ async def member_prompt_library(request):
 _TK_TRIES: dict = {}
 
 
-_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form", "st": "/watch/studio"}
+_TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form", "sv": "/watch/skill-video",
+              "an": "/watch/animation", "st": "/watch/studio"}
 _TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form"}
 
 
@@ -8359,8 +8360,11 @@ async def member_autoclip_page(request):
             rdy, why = False, f"database: {type(e).__name__}"
     acct = await run(db.get_web_user, user)
     owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
-    need_key = not owner and not await run(toolkeys.has_access, "ac", user)
+    p = request.url.path
+    tool = "an" if p.startswith("/watch/animation") else "sv" if p.startswith("/watch/skill-video") else "ac"
+    need_key = not owner and not await run(toolkeys.has_access, tool, user)
     resp = templates.TemplateResponse(request=request, name="member_autoclip.html", context={
+        "tool": tool,
         "anim_page": request.url.path.startswith("/watch/animation"),
         "mode": "skill" if request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
@@ -8398,8 +8402,9 @@ async def member_autoclip_start(request):
     acct = await run(db.get_web_user, user)
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
     is_mega = form.get("style") == "megaeditzz"
-    if uid not in OWNER_IDS and not await run(toolkeys.has_access, "me" if is_mega else "ac", user):
-        return JSONResponse({"ok": False, "message": ("Long Form" if is_mega else "Auto clip") + " needs an access code from the owner."})
+    tool = "me" if is_mega else ("an" if form.get("anim") == "blocky" else "sv") if form.get("style") == "skillvideo" else "ac"
+    if uid not in OWNER_IDS and not await run(toolkeys.has_access, tool, user):
+        return JSONResponse({"ok": False, "message": toolkeys.TOOLS[tool] + " needs its own access code from the owner."})
     if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
         return JSONResponse({"ok": False, "message": f"You made {autoclipper.DAILY} clip jobs today. Come back tomorrow."})
     def num(k, d, lo, hi):
