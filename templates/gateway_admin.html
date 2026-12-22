@@ -31,6 +31,24 @@
 </div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
+<details class="gw-set" id="switches" open>
+  <summary><b>Switches</b> <span class="hint">one tap</span>
+    {% if signup_closed %}<span class="pill rejected">Sign-up closed</span>{% endif %}
+    {% set _down = features|selectattr(2)|list %}{% if _down %}<span class="pill pending">{{ _down|length }} in maintenance</span>{% endif %}</summary>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 6px">
+    <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="signup">
+      <button class="btn {{ 'primary' if signup_closed else 'bad' }}">{{ '✅ Open account creation' if signup_closed else '⛔ Close account creation' }}</button></form>
+    <span class="hint">{% if signup_closed %}New people see: <i>"Account creation is not available right now. Please contact the admin."</i>{% else %}Anyone with an invite can make an account.{% endif %}</span>
+  </div>
+  <label style="margin-top:14px">Maintenance per feature <span class="hint">members see "under maintenance" on that page only</span></label>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+    {% for k, n, down in features %}
+    <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="feature:{{ k }}">
+      <button class="btn sm {{ 'bad' if down else '' }}" title="{{ 'Tap to bring it back' if down else 'Tap to put it in maintenance' }}">{{ n }} · {{ '🛠 Maintenance' if down else '🟢 Live' }}</button></form>
+    {% endfor %}
+  </div>
+</details>
+
 <details class="gw-set" {% if not oauth_ready or not invite %}open{% endif %}>
   <summary><b>Settings</b> {% if oauth_ready and invite %}<span class="pill approved">Ready</span>{% else %}<span class="pill pending">Needs setup</span>{% endif %}</summary>
   <form method="post" action="/gateway-admin/settings">

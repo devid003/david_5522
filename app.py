@@ -113,6 +113,85 @@ async def health_db(request):
         return PlainTextResponse(f"db error: {type(e).__name__}: {str(e).splitlines()[0][:200]}", status_code=503)
 
 
+# ---------- one-tap switches: close account creation, and maintenance per member feature ----------
+# key, name, pages (GET is blocked on these), start-tool (the shared video "start" checks this)
+FEATURES = [
+    ("skill-video", "🎬 Skill video", ("/watch/skill-video",)),
+    ("animation", "🧸 Animation", ("/watch/animation",)),
+    ("studio", "🧩 Studio Link", ("/watch/studio", "/bridge/studio")),
+    ("long-form", "🎞 Long Form", ("/watch/long-form",)),
+    ("autoclip", "✂️ Auto clip", ("/watch/autoclip",)),
+    ("autoedit", "🔥 Auto edit", ("/watch/autoedit-pro",)),
+    ("chat", "💬 AI Chat", ("/watch/chat",)),
+    ("prompts", "🧠 Prompts", ("/watch/prompts",)),
+    ("voiceover", "🎙 Voice-over", ("/voiceover", "/watch/voiceover")),
+    ("prompt-creator", "✍️ Prompt creator", ("/prompt-creator",)),
+    ("image", "🖼 Image AI", ("/image-studio",)),
+    ("video-ai", "🎥 Video AI", ("/video-studio",)),
+    ("clips", "🎞 Clips", ("/watch/clips",)),
+    ("sfx", "🔊 SFX", ("/watch/sfx",)),
+    ("files", "📁 Files", ("/watch/files",)),
+]
+FEATURE_NAME = {k: n for k, n, _ in FEATURES}
+_AC_SHARED = ("/watch/autoclip/",)            # start / upload / load are shared by several video pages: checked per tool instead
+_FSW = {"at": 0.0, "off": set(), "signup_closed": False}
+
+
+def feature_switches(fresh: bool = False) -> dict:
+    """Which features are in maintenance, and whether new accounts are closed (cached a few seconds)."""
+    if fresh or time.time() - _FSW["at"] > 5:
+        try:
+            off = set(json.loads(db.get_setting("feature_maint", "[]") or "[]"))
+        except ValueError:
+            off = set()
+        _FSW.update(at=time.time(), off={k for k in off if k in FEATURE_NAME},
+                    signup_closed=db.get_setting("signup_closed", "0") == "1")
+    return _FSW
+
+
+def feature_down(key: str) -> bool:
+    return key in feature_switches()["off"]
+
+
+def feature_of_path(path: str):
+    if path.startswith(_AC_SHARED):
+        return None
+    for k, _n, pages in FEATURES:
+        for p in pages:
+            if path == p or path.startswith(p + "/"):
+                return k
+    return None
+
+
+def _maint_page(key: str) -> str:
+    name = html_escape(FEATURE_NAME.get(key, "This feature"))
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{name} · Maintenance</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;"
+            "background:#07060d;color:#f3efff;font:16px/1.55 Inter,system-ui,sans-serif;padding:24px'>"
+            "<div style='width:min(460px,100%);background:#141021;border:1px solid #ffb34766;border-radius:20px;padding:28px 24px;text-align:center;"
+            "box-shadow:0 0 40px #ffb3471f;animation:mp .42s cubic-bezier(.16,1,.3,1) both'>"
+            "<div style='font-size:46px'>🛠</div>"
+            f"<h1 style='margin:8px 0 6px;font-size:22px;color:#ffc46b'>{name} is under maintenance</h1>"
+            "<p style='margin:0;color:#d9d2ee'>We're improving this feature right now. Please check back soon. Your other tools still work.</p>"
+            "<p style='margin:16px 0 0;text-align:right;font-style:italic;color:#ffc46b;font-size:13px'>At your service, <b>david_5522</b></p>"
+            "<a href='/watch' style='display:block;margin-top:18px;padding:12px;border-radius:12px;background:linear-gradient(90deg,#ff2d95,#7c5cff);"
+            "color:#fff;font-weight:800;text-decoration:none'>Back to lessons</a></div>"
+            "<style>@keyframes mp{from{opacity:0;transform:translateY(20px) scale(.95)}}</style></body></html>")
+
+
+class FeatureMaintGate(BaseHTTPMiddleware):
+    """A feature the owner switched to maintenance: its pages show a notice, its requests get a short JSON reason."""
+
+    async def dispatch(self, request, call_next):
+        key = feature_of_path(request.url.path)
+        if key and await run(feature_down, key):
+            if request.method == "GET" and "application/json" not in request.headers.get("accept", ""):
+                return HTMLResponse(_maint_page(key), status_code=503)
+            return JSONResponse({"ok": False, "error": "maintenance",
+                                 "message": f"{FEATURE_NAME[key]} is under maintenance. Please try again later."}, status_code=503)
+        return await call_next(request)
+
+
 class MaintenanceGate(BaseHTTPMiddleware):
     """Block member-facing tools during maintenance; authenticated admins retain access."""
     async def dispatch(self, request, call_next):
@@ -132,7 +211,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
             return HTMLResponse(_DB_DOWN_PAGE, status_code=503)
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/switch", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -2754,7 +2833,12 @@ _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
 
 def _mnav_html(path: str) -> str:
     best = max((p for p, _ in _MNAV if path == p or path.startswith(p + "/")), key=len, default="")
-    tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}</a>' for p, t in _MNAV)
+    try:
+        down = feature_switches()["off"]
+    except Exception:  # noqa: BLE001
+        down = set()
+    tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}'
+                   + (' <small style="color:#ffc46b">🛠</small>' if feature_of_path(p) in down else '') + '</a>' for p, t in _MNAV)
     return (f'<button id="mnavbtn" type="button" aria-label="Menu" title="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
             f'<div id="mnavshade" onclick="document.body.classList.remove(\'mnav-open\')"></div>'
             f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch" title="Devinity">D</a>{tabs}'
@@ -3487,7 +3571,9 @@ async def join_page(request):
         return redirect("/gateway")
     dev_hash, new, ip, _label = await _signup_device(request)
     blocked = ""
-    if await run(gateway.accounts_on, dev_hash, ip):
+    if (await run(feature_switches, True))["signup_closed"]:
+        blocked = "Account creation is not available right now. Please contact the admin."
+    elif await run(gateway.accounts_on, dev_hash, ip):
         blocked = ("This phone or network already has an account. Only one account is allowed per device "
                    "and network. Log in to that account instead.")
     left = await run(gateway.cooldown_left, dev_hash, ip)
@@ -3516,6 +3602,8 @@ async def join_submit(request):
         r = redirect("/join")
         _set_dev_cookie(r, new)
         return r
+    if (await run(feature_switches, True))["signup_closed"]:
+        return back("Account creation is not available right now. Please contact the admin.")
     existing = sorted(set(await run(gateway.accounts_on, dev_hash, ip)) | set(await run(gateway.hw_accounts, _hwid(request), ip)))
     if existing:
         # A second account on the same phone or WiFi is a bypass: ban this device and network.
@@ -6271,8 +6359,10 @@ async def gateway_admin_page(request):
         bot["channels"], bot["channels_error"] = await run(bridge.channels, request.query_params.get("refresh") == "1")
     else:
         bot["channels"], bot["channels_error"] = [], ""
+    _sw = await run(feature_switches, True)
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
+        "signup_closed": _sw["signup_closed"], "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
         "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
         "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
@@ -8444,6 +8534,10 @@ async def _member_autoclip_start(request):
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
     is_mega = form.get("style") == "megaeditzz"
     tool = "me" if is_mega else ("an" if form.get("anim") == "blocky" else "sv") if form.get("style") == "skillvideo" else "ac"
+    fkey = {"me": "long-form", "an": "animation", "sv": "skill-video"}.get(tool) or (
+        "autoedit" if form.get("style") in ("whop", "meme") else "autoclip")
+    if await run(feature_down, fkey):
+        return JSONResponse({"ok": False, "message": f"{FEATURE_NAME[fkey]} is under maintenance. Please try again later."})
     if uid not in OWNER_IDS and not await run(toolkeys.has_access, tool, user):
         return JSONResponse({"ok": False, "message": toolkeys.TOOLS[tool] + " needs its own access code from the owner."})
     if uid not in OWNER_IDS and await run(autoclipper.used_today, user) >= autoclipper.DAILY:
@@ -9163,6 +9257,27 @@ class DeviceBanGate(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+async def gateway_admin_switch(request):
+    """One tap: open/close account creation, or put one member feature in/out of maintenance."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    what = str(form.get("what", ""))
+    if what == "signup":
+        closed = db.get_setting("signup_closed", "0") != "1"
+        await run(db.set_setting, "signup_closed", "1" if closed else "0")
+        flash(request, "Account creation is now CLOSED. New people see: contact the admin." if closed else "Account creation is open again.")
+    elif what.startswith("feature:") and what[8:] in FEATURE_NAME:
+        key = what[8:]
+        off = set(feature_switches(True)["off"])
+        on_now = key not in off
+        (off.add if on_now else off.discard)(key)
+        await run(db.set_setting, "feature_maint", json.dumps(sorted(off)))
+        flash(request, f"{FEATURE_NAME[key]}: " + ("under maintenance." if on_now else "back online."))
+    feature_switches(True)
+    return redirect("/gateway-admin#switches")
+
+
 async def gateway_admin_unban_device(request):
     form, resp = await guarded_post(request)
     if resp:
@@ -9524,6 +9639,7 @@ app = Starlette(
         Route("/gateway-admin/lookup", gateway_admin_lookup),
         Route("/gateway-admin/unban", gateway_admin_unban, methods=["POST"]),
         Route("/gateway-admin/unban-device", gateway_admin_unban_device, methods=["POST"]),
+        Route("/gateway-admin/switch", gateway_admin_switch, methods=["POST"]),
         Route("/gateway-admin/nick", gateway_admin_nick, methods=["POST"]),
         Route("/gateway-admin/bot", gateway_admin_bot, methods=["POST"]),
         Route("/bridge/config", bridge_config),
@@ -9679,6 +9795,7 @@ app = Starlette(
                 Middleware(OwnerDevice),              # the owner's remembered phone / PC log in by themselves
                 Middleware(PrimarySiteRedirect),      # Render: members go to the main site (VPS)
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
+                Middleware(FeatureMaintGate),         # one feature in maintenance (owner's one-tap switch)
                 Middleware(DiscordBanWebsiteGate),
                 Middleware(GatewayBlackScreen),
                 Middleware(DeviceBanGate),
