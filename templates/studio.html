@@ -57,7 +57,12 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
       </div>
     </div>
     <div>
-      <div class="card">
+      <div class="card" id="conncard" hidden style="border-color:#2f7a52;background:linear-gradient(135deg,#0f2a1c,#131825)">
+        <div style="display:flex;align-items:center;gap:10px"><span class="dot on" style="width:12px;height:12px"></span><b style="font-size:18px;color:#7ff0ac">CONNECTED</b></div>
+        <div class="sub" style="margin:6px 0 0" id="conntxt">Blender is linked. Chat on the left.</div>
+        <div class="sub" style="margin:8px 0 0;font-size:12px"><a href="#" id="showsetup" style="color:#9aa3b5">Setup help</a></div>
+      </div>
+      <div class="card" id="setupcard">
         <b id="setupTitle">Connect Blender</b>
         <div id="setup-blender"><ol>
           <li><a class="btn" href="/watch/studio/api/blender">⬇ Download add-on</a></li>
@@ -99,6 +104,8 @@ function load(){
   fetch('/watch/studio/api/state?target='+T).then(function(r){return r.json();}).then(function(d){
     if(!d.ok) return;
     ['blender','roblox'].forEach(function(k){ document.getElementById('d-'+k).className='dot'+(d.status[k].online?' on':''); });
+    var on=d.status[T].online; document.getElementById('conncard').hidden=!on || window.SHOWSETUP; document.getElementById('setupcard').hidden=on && !window.SHOWSETUP;
+    document.getElementById('conntxt').textContent=NAMES[T]+' is linked. Chat on the left.';
     document.getElementById('scene').textContent=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.';
     render(d.history);
   });
@@ -121,6 +128,7 @@ document.getElementById('log').addEventListener('click',function(e){
   if(r){ var pre=document.querySelector('pre[data-id="'+r.dataset.run+'"]'); api('run',{id:+r.dataset.run,code:pre?pre.innerText:null}).then(function(){ last=''; load(); }); }
   if(c){ var p=document.querySelector('pre[data-id="'+c.dataset.copy+'"]'); if(p&&navigator.clipboard) navigator.clipboard.writeText(p.innerText); c.textContent='Copied'; }
 });
+document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
 document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
 (function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
