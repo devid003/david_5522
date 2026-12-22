@@ -8042,7 +8042,7 @@ async def member_studio_api(request):
     target = str(data.get("target", "blender"))
     if what == "send":
         raw = str(data.get("text", "")).strip()
-        if data.get("script") or studio.looks_like_code(raw, target):    # a ready script: run it as is, no AI
+        if data.get("script") or (data.get("mode") != "ask" and studio.looks_like_code(raw, target)):    # a ready script: run it as is, no AI
             if len(raw) > 200000:
                 return JSONResponse({"ok": False, "message": "That script is too big (max 200 KB)."})
             res = await run(studio.add_script, user, target, raw, bool(data.get("auto")), str(data.get("name", ""))[:80])
@@ -8055,11 +8055,14 @@ async def member_studio_api(request):
         if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
             return JSONResponse({"ok": False, "message": "You used all your AI messages for today. Come back tomorrow."})
         try:
-            res = await run_slow(studio.ask_ai, user, target, text, str(data.get("model", ""))[:20], bool(data.get("auto")))
+            res = await run_slow(studio.ask_ai, user, target, text, str(data.get("model", ""))[:20], bool(data.get("auto")),
+                                 "ask" if data.get("mode") == "ask" else "build")
         except Exception as e:  # noqa: BLE001
             log.warning("studio ai failed: %s", e)
             return JSONResponse({"ok": False, "message": "The AI is busy right now. Try again or pick another model."})
         return JSONResponse(dict(res, ok=True))
+    if what == "console":
+        return JSONResponse(await run(studio.console_cmd, user, target, str(data.get("line", ""))))
     if what == "run":
         good = await run(studio.run_cmd, user, parse_int(data.get("id")) or 0, data.get("code"))
         return JSONResponse({"ok": good})

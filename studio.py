@@ -117,7 +117,14 @@ Answer in this exact shape:
 If they only ask a question and nothing needs to change, answer without code."""
 
 
-def ask_ai(user: str, target: str, text: str, model: str, auto: bool) -> dict:
+ASK_RULES = """You are a friendly {app} teacher inside the Devinity website. The member asks questions about {app}
+(how to do something, what a tool does, errors, scripting, add-ons, pip packages, rendering, animation, game design).
+Answer clearly and step by step, in the language they wrote in. Use short lists. You may show small code examples in
+```{lang}``` blocks, but they are only examples: nothing runs. If they want you to actually change their scene, tell them to
+switch to Build mode. You can see what is in their scene below."""
+
+
+def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str = "build") -> dict:
     target = target if target in TARGETS else "blender"
     st = status(user)[target]
     past = history(user, target, 8)
@@ -128,7 +135,16 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool) -> dict:
                                             + (f"\n[Result in {TARGETS[target]}: {h['result'][:800]}]" if h["result"] else ""))})
     scene = st["scene"] or "(unknown: the add-on has not sent the scene yet)"
     hist.append({"role": "user", "text": f"What is in my {TARGETS[target]} right now:\n{scene[:3000]}\n\nMy request: {text}"})
-    rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", "python" if target == "blender" else "lua")
+    lang = "python" if target == "blender" else "lua"
+    if mode == "ask":
+        answer, used = chatbox.call(model, hist, ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang))
+        with db.Session() as s:
+            row = StudioCmd(username=user, target=target, ask="💬 " + text[:4000], reply=answer[:8000], code="",
+                            status="done", model=used)
+            s.add(row)
+            s.commit()
+            return {"id": row.id, "reply": answer, "code": "", "status": "done", "model": used}
+    rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang)
     answer, used = chatbox.call(model, hist, rules)
     m = re.search(r"```[a-zA-Z]*\n(.*?)```", answer, re.S)
     code = m.group(1).strip() if m else ""
@@ -161,6 +177,52 @@ def add_script(user: str, target: str, code: str, auto: bool, name: str = "") ->
         s.add(row)
         s.commit()
         return {"id": row.id, "reply": row.reply, "code": row.code, "status": row.status, "model": row.model}
+
+
+PIP_CODE = r"""import subprocess, sys
+args = {args!r}
+try:
+    import pip  # noqa
+except ImportError:
+    subprocess.run([sys.executable, "-m", "ensurepip", "--user"], capture_output=True, text=True)
+r = subprocess.run([sys.executable, "-m", "pip"] + args, capture_output=True, text=True)
+print(("$ pip " + " ".join(args) + "\n" + r.stdout)[-3500:])
+if r.returncode:
+    print(r.stderr[-1500:])
+    raise RuntimeError("pip failed (code %d)" % r.returncode)
+"""
+
+
+def console_cmd(user: str, target: str, line: str) -> dict:
+    """The console box: `pip install x` / `pip list` (Blender), or one line of Python (Blender) / Luau (Roblox)."""
+    target = target if target in TARGETS else "blender"
+    line = line.strip()[:4000]
+    parts = line.split()
+    if parts and parts[0] in ("pip", "pip3") and target == "blender":
+        args = parts[1:] or ["list"]
+        if args[0] not in ("install", "uninstall", "list", "show", "freeze"):
+            return {"ok": False, "message": "Only pip install / uninstall / list / show / freeze work here."}
+        if args[0] == "install" and "--user" not in args:
+            args.insert(1, "--user")
+        if args[0] == "uninstall" and "-y" not in args:
+            args.insert(1, "-y")
+        code = PIP_CODE.replace("{args!r}", repr(args))
+    elif parts and parts[0] in ("pip", "pip3"):
+        return {"ok": False, "message": "pip works only in Blender. Roblox Studio runs Luau, not Python."}
+    elif target == "blender":
+        # one expression: print its value; statements run as they are
+        try:
+            compile(line, "<console>", "eval")
+            code = f"__r = ({line})\nprint(repr(__r))"
+        except SyntaxError:
+            code = line
+    else:
+        code = line if line.startswith(("print", "local", "for", "if", "game", "workspace", "--")) or "=" in line else f"print({line})"
+    with db.Session() as s:
+        row = StudioCmd(username=user, target=target, ask="$ " + line, reply="", code=code, status="queued", model="console")
+        s.add(row)
+        s.commit()
+        return {"ok": True, "id": row.id}
 
 
 def run_cmd(user: str, cid: int, code: str = None) -> bool:

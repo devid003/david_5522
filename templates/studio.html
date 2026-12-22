@@ -27,6 +27,16 @@ textarea,select{background:#0c1019;border:1px solid #273149;color:var(--t);borde
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--mut);font-size:13px}
 ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2}
 .warn{background:#2a1d0c;border:1px solid #6b4b16;color:#ffd38a;border-radius:12px;padding:10px;font-size:13px;margin-top:10px}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.mode button{background:#141a27;color:var(--mut);border:0;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer}
+.mode button.on{background:#2a2350;color:#fff}
+.con{background:#05070c;border:1px solid #1d2a3a;border-radius:12px;font:12.5px/1.55 ui-monospace,Consolas,monospace;color:#9fe8a6;height:230px;overflow:auto;padding:10px 12px;white-space:pre-wrap}
+.con .c{color:#7fb6ff}.con .e{color:#ff9aa6}.con .w{color:#ffe27a}.con .d{color:#5c6b85}
+.conin{display:flex;gap:8px;margin-top:8px}.conin span{font:13px ui-monospace,Consolas,monospace;color:#7fb6ff;align-self:center}
+.conin input{flex:1;background:#05070c;border:1px solid #1d2a3a;color:#d6ffe0;border-radius:10px;padding:9px 10px;font:13px ui-monospace,Consolas,monospace}
+details.guide summary{cursor:pointer;font-weight:800}details.guide h4{margin:12px 0 4px}
+details.guide code,.kbd{background:#0a0d14;border:1px solid #273149;border-radius:6px;padding:1px 6px;font:12.5px ui-monospace,Consolas,monospace;color:#d6ffe0}
+details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px;padding:8px 10px;font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fe8a6;white-space:pre-wrap;margin:6px 0}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
 </style></head><body>
 <div class="wrap">
@@ -50,11 +60,50 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
     <div class="card">
       <div id="log"></div>
       <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is"></textarea><button class="btn btnp" id="send">Send</button></form>
-      <div class="row">🤖 Model:
+      <div class="row"><span class="mode" id="mode"><button type="button" class="on" data-m="build">🛠 Build</button><button type="button" data-m="ask">💬 Ask</button></span>
+        🤖 Model:
         <select id="model">{% for m in models %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select>
         <label><input type="checkbox" id="auto" checked> Run right away</label>
         <span style="flex:1"></span><button class="btn" id="clear" type="button">🗑 Clear chat</button>
       </div>
+      <div style="margin-top:14px"><b>🖥 Console</b> <span class="sub" style="font-size:12px" id="conhint">runs in your Blender: pip install, Python lines</span>
+        <div class="con" id="con"></div>
+        <form class="conin" id="conf"><span id="conps">blender&gt;</span><input id="conl" autocomplete="off" spellcheck="false" placeholder="pip install requests   ·   len(bpy.data.objects)   ·   bpy.ops.mesh.primitive_monkey_add()"><button class="btn">Run</button></form>
+      </div>
+      <details class="guide card" style="margin-top:14px" id="guide"><summary>📘 Guide: how to use Studio Link</summary>
+        <h4>1. Connect</h4>
+        <div class="sub">Download the add-on (Blender) or plugin (Roblox) on the right, install it once, press <b>Connect</b>. The dot turns green and you see <b>CONNECTED</b>.</div>
+        <h4>2. Build mode 🛠: the AI makes things</h4>
+        <div class="sub">Say what you want. The AI writes the code and it runs in your app right away (untick <b>Run right away</b> to check it first).</div>
+        <pre>Make a low-poly house with a red roof
+Add 3 trees around it and a moon
+Animate the door opening for 2 seconds
+Make the roof blue</pre>
+        <h4>3. Ask mode 💬: ask anything</h4>
+        <div class="sub">The AI (DeepSeek by default) answers questions. Nothing runs, nothing changes.</div>
+        <pre>How do I render my animation as MP4?
+What does the Subdivision Surface modifier do?
+Why is my character falling through the floor? (Roblox)</pre>
+        <h4>4. Your own script 📎</h4>
+        <div class="sub">Paste a whole script in the chat or attach a <code>.py</code> (Blender) / <code>.lua</code> (Roblox). It runs as is, no AI.</div>
+        <h4>5. Console 🖥</h4>
+        <div class="sub">Quick commands that run in your app. Blender examples:</div>
+        <pre>pip install requests          ← adds a Python package to Blender
+pip list                      ← what is installed
+pip uninstall requests
+len(bpy.data.objects)         ← shows the answer
+bpy.context.scene.frame_end = 240
+bpy.ops.mesh.primitive_monkey_add()</pre>
+        <div class="sub">Roblox examples:</div>
+        <pre>print(#workspace:GetChildren())
+workspace.Gravity = 50
+local p = Instance.new("Part", workspace); p.Anchored = true</pre>
+        <h4>Tips</h4>
+        <div class="sub">• Save your file often. In Roblox, <span class="kbd">Ctrl+Z</span> undoes the AI's change. In Blender use <span class="kbd">Ctrl+Z</span> too.<br>
+        • See colours: in Blender press <span class="kbd">Z</span> → <b>Rendered</b>; camera view <span class="kbd">Numpad 0</span>; play <span class="kbd">Space</span>.<br>
+        • pip install freezes Blender for a few seconds while it downloads. That is normal.<br>
+        • Error in the console? Copy it into the chat and say "fix this".</div>
+      </details>
     </div>
     <div>
       <div class="card" id="conncard" hidden style="border-color:#2f7a52;background:linear-gradient(135deg,#0f2a1c,#131825)">
@@ -87,7 +136,23 @@ var T='blender', CS='{{ csrf }}', busy=false, last='';
 function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function api(w,b){ return fetch('/watch/studio/api/'+w,{method:'POST',headers:{'Content-Type':'application/json','x-csrf':CS},body:JSON.stringify(b)}).then(function(r){return r.json();}); }
 var NAMES={blender:'Blender',roblox:'Roblox Studio'};
+var MODE='build';
+function renderCon(h){
+  var C=document.getElementById('con'), atEnd=C.scrollHeight-C.scrollTop-C.clientHeight<40, out=[];
+  out.push('<span class="d">Devinity Studio Link · '+NAMES[T]+(document.getElementById('d-'+T).className.indexOf('on')>=0?' · connected':' · not connected')+'</span>');
+  h.forEach(function(x){
+    if(x.model==='console') out.push('<span class="c">'+esc(x.ask)+'</span>');
+    else if(x.code) out.push('<span class="c">$ run '+(x.ask.indexOf('📄')===0?esc(x.ask.slice(2).trim()):'AI script #'+x.id)+'</span>');
+    else return;
+    if(x.status==='queued') out.push('<span class="w">… waiting for '+NAMES[T]+'</span>');
+    else if(x.status==='sent') out.push('<span class="w">… running</span>');
+    else if(x.status==='hold') out.push('<span class="d">(not run yet)</span>');
+    if(x.result) out.push('<span class="'+(x.status==='error'?'e':'')+'">'+esc(x.result)+'</span>');
+  });
+  C.innerHTML=out.join('\n'); if(atEnd) C.scrollTop=C.scrollHeight;
+}
 function render(h){
+  renderCon(h); h=h.filter(function(x){ return x.model!=='console'; });
   var sig=JSON.stringify(h); if(sig===last) return; last=sig;
   var L=document.getElementById('log'), atEnd=L.scrollHeight-L.scrollTop-L.clientHeight<60;
   L.innerHTML=h.length?h.map(function(x){
@@ -113,12 +178,16 @@ function load(){
 document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
   document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x===b);}); T=b.dataset.t; last='';
   document.getElementById('setup-blender').hidden=T!=='blender'; document.getElementById('setup-roblox').hidden=T!=='roblox';
-  document.getElementById('setupTitle').textContent='Connect '+NAMES[T]; load(); }; });
+  document.getElementById('setupTitle').textContent='Connect '+NAMES[T];
+  document.getElementById('conps').textContent=(T==='blender'?'blender':'roblox')+'>';
+  document.getElementById('conhint').textContent=T==='blender'?'runs in your Blender: pip install, Python lines':'runs in your Roblox Studio: Luau lines';
+  document.getElementById('conl').placeholder=T==='blender'?'pip install requests   ·   len(bpy.data.objects)   ·   bpy.ops.mesh.primitive_monkey_add()':'print(#workspace:GetChildren())   ·   workspace.Gravity = 50';
+  window.SHOWSETUP=false; load(); }; });
 document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) return;
   var i=document.getElementById('in'), t=i.value.trim(); if(!t) return; busy=true; i.value='';
   var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">Thinking…</div></div>'); L.scrollTop=L.scrollHeight;
   var m=document.getElementById('model').value; try{localStorage.setItem('stmodel',m);}catch(e2){}
-  api('send',{target:T,text:t,model:m,auto:document.getElementById('auto').checked}).then(function(d){
+  api('send',{target:T,text:t,model:m,mode:MODE,auto:document.getElementById('auto').checked}).then(function(d){
     busy=false; var w=document.getElementById('wait'); if(!d.ok){ if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">'+esc(d.message||'Error')+'</div>'; return; } last=''; load(); })
   .catch(function(){ busy=false; });
 };
@@ -133,6 +202,12 @@ document.getElementById('log').addEventListener('click',function(e){
   if(r){ var pre=document.querySelector('pre[data-id="'+r.dataset.run+'"]'); api('run',{id:+r.dataset.run,code:pre?pre.innerText:null}).then(function(){ last=''; load(); }); }
   if(c){ var p=document.querySelector('pre[data-id="'+c.dataset.copy+'"]'); if(p&&navigator.clipboard) navigator.clipboard.writeText(p.innerText); c.textContent='Copied'; }
 });
+document.querySelectorAll('#mode button').forEach(function(b){ b.onclick=function(){
+  document.querySelectorAll('#mode button').forEach(function(x){x.classList.toggle('on',x===b);}); MODE=b.dataset.m;
+  document.getElementById('in').placeholder=MODE==='ask'?'Ask anything about '+NAMES[T]+' (nothing will change in your scene)':'Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is';
+  var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; } }; });
+document.getElementById('conf').onsubmit=function(e){ e.preventDefault(); var i=document.getElementById('conl'), l=i.value.trim(); if(!l) return; i.value='';
+  api('console',{target:T,line:l}).then(function(d){ if(!d.ok){ var C=document.getElementById('con'); C.innerHTML+='\n<span class="e">'+esc(d.message||'Error')+'</span>'; C.scrollTop=C.scrollHeight; } last=''; load(); }); };
 document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
 document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
