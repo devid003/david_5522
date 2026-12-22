@@ -4235,7 +4235,7 @@ _TK_TRIES: dict = {}
 
 _TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form", "sv": "/watch/skill-video",
               "an": "/watch/animation", "st": "/watch/studio"}
-_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form"}
+_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form", "sv": "Skill video", "an": "Animation", "st": "Studio Link"}
 
 
 async def member_toolkey_redeem(request):
@@ -4294,7 +4294,7 @@ async def toolkeys_admin(request):
         wu = await run(db.get_web_user_by_discord, int(fid))
         if wu is not None:
             await run(notice_add, wu.username, f"🔑 Your {label} access code",
-                      "The owner sent you an access code. Enter it on the " + _TOOL_NAME[tool] + " page.", key)
+                      "The owner sent you an access code. Enter it on the " + _TOOL_NAME.get(tool, toolkeys.TOOLS.get(tool, tool)) + " page.", key)
         if not await run(bridge.ready):
             status = "bot offline"
             ok = False
@@ -4334,7 +4334,7 @@ async def toolkeys_admin(request):
             if _wu is not None:
                 await run(notice_add, _wu.username, f"🔑 Your {toolkeys.TOOLS[tool]} access code",
                           "The owner made an access code for you. Copy it and enter it on the "
-                          + _TOOL_NAME[tool] + " page. It only works for your account.", keys[0])
+                          + _TOOL_NAME.get(tool, toolkeys.TOOLS.get(tool, tool)) + " page. It only works for your account.", keys[0])
         if fid and keys and await run(bridge.ready):
             page = _TOOL_PAGE[tool]
             ok, msg = await run(bridge.dm, int(fid), f"🔑 Your {toolkeys.TOOLS[tool]} access code",
