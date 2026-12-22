@@ -1708,13 +1708,13 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
  const fmt=n=>{if(!n)return '0 MB';return (n/1048576).toFixed(1)+' MB';};
  form.addEventListener('submit',async function(e){
   e.preventDefault();
-  if(!form.video.files.length){status.textContent='Pumili muna ng video.';return;}
+  if(!form.video.files.length){status.textContent='Choose a video first.';return;}
   btn.disabled=true;btn.textContent='Processing video…';status.textContent='Uploading video…';
   results.innerHTML='';setProgress(2,'Uploading video…','Your video is being securely uploaded.',false);
   try{
    const res=await fetch('/watch/autoclip/create',{method:'POST',body:new FormData(form),credentials:'same-origin'});
    const started=await res.json();
-   if(!res.ok||!started.ok)throw new Error(started.message||'Hindi natuloy ang upload.');
+   if(!res.ok||!started.ok)throw new Error(started.message||'The upload did not go through.');
    setProgress(5,'Video uploaded · Processing started','Scanning the video and selecting up to 3 highlight moments.',false);
    let data;
    while(true){
@@ -1730,7 +1730,7 @@ body.page-leave{opacity:0;transform:translateY(5px);transition:opacity .14s ease
     status.textContent=label+' Please keep this page open.';
     setProgress(pct,label,'Exporting up to 3 selected highlights. Download links will appear when complete.',false);
    }
-   if(!data.ok)throw new Error(data.message||'Hindi natapos ang video processing.');
+   if(!data.ok)throw new Error(data.message||'The video processing did not finish.');
    status.textContent=data.message;
    setProgress(100,'Processing complete','Your MP4 clips are ready to download.',true);
    btn.textContent='Clips ready · Download below';

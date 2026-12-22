@@ -283,16 +283,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
     {% endif %}
     {% if mode != 'skill' %}
     <div class="fxcard" id="purpose" style="margin:0 0 14px;padding:14px">
-      <div style="font-weight:800;margin-bottom:8px">1. Para saan ang clips?</div>
-      <div class="tabs2" id="ptabs" style="margin:0"><button type="button" class="t2" data-p="whop">💸 Whop clipping</button><button type="button" class="t2" data-p="vyro">🎬 Vyro</button><button type="button" class="t2 on" data-p="own">✂️ Sariling clips</button></div>
+      <div style="font-weight:800;margin-bottom:8px">1. What are the clips for?</div>
+      <div class="tabs2" id="ptabs" style="margin:0"><button type="button" class="t2" data-p="whop">💸 Whop clipping</button><button type="button" class="t2" data-p="vyro">🎬 Vyro</button><button type="button" class="t2 on" data-p="own">✂️ My own clips</button></div>
       <div id="reqbox" hidden style="margin-top:10px">
-        <div class="s" style="margin-bottom:6px">I-paste ang <b>requirements ng campaign</b> (haba ng clip, format, captions, hashtags, bawal, dapat ipakita…). Babasahin ng AI at aayusin ang settings para pasok sa campaign.</div>
-        <textarea id="reqs" class="inp" rows="6" maxlength="6000" placeholder="Hal.: Clips 30-60 seconds, 9:16 vertical, burned-in captions, hook in the first 2 seconds, no watermark, add #brand and @creator in the caption…"></textarea>
-        <button type="button" class="btnp" id="reqgo" style="margin-top:8px">✨ Basahin ang requirements</button>
+        <div class="s" style="margin-bottom:6px">Paste the <b>campaign requirements</b> (clip length, format, captions, hashtags, what to show or avoid…). The AI reads them and sets everything up to match the campaign.</div>
+        <textarea id="reqs" class="inp" rows="6" maxlength="6000" placeholder="e.g. Clips 30-60 seconds, 9:16 vertical, burned-in captions, hook in the first 2 seconds, no watermark, add #brand and @creator in the caption…"></textarea>
+        <button type="button" class="btnp" id="reqgo" style="margin-top:8px">✨ Read the requirements</button>
         <div id="reqout" class="s" style="margin-top:8px"></div>
       </div>
     </div>
-    <div style="font-weight:800;margin:0 0 8px">2. Ang raw video</div>
+    <div style="font-weight:800;margin:0 0 8px">2. Your raw video</div>
     {% endif %}
     <div class="tabs2" {% if mode == 'skill' %}hidden{% endif %}><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
     <div id="m-file">
@@ -449,16 +449,16 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   function setCount(n){ var s=document.getElementById('count'), o=s.querySelector('option[value="'+n+'"]')||Array.from(s.options).find(function(x){return x.text==String(n);});
     if(!o){ o=document.createElement('option'); o.value=n; o.textContent=n; s.appendChild(o); } s.value=o.value; }
   document.getElementById('reqgo').onclick=function(){ var b=this, t=document.getElementById('reqs').value.trim(), out=document.getElementById('reqout');
-    if(t.length<15){ out.textContent='I-paste muna ang requirements.'; return; } b.disabled=true; out.textContent='Binabasa ng AI…';
+    if(t.length<15){ out.textContent='Paste the requirements first.'; return; } b.disabled=true; out.textContent='The AI is reading them…';
     fetch('/watch/autoclip/reqs',{method:'POST',headers:{'Content-Type':'application/json','x-csrf':'{{ csrf }}'},body:JSON.stringify({text:t,platform:window.PLATFORM})})
     .then(function(r){return r.json();}).then(function(d){ b.disabled=false; if(!d.ok){ out.textContent=d.message||'Error'; return; }
       setLen(d.min_len,d.max_len); setCount(d.count); document.getElementById('crop').checked=d.vertical; document.getElementById('caps').checked=d.captions;
       var lg=document.getElementById('lang'); if(lg) lg.value=d.language;
-      out.innerHTML='<div style="color:#7ff0ac;font-weight:700">✅ Naka-set na: '+d.count+' clips · '+d.min_len+'-'+d.max_len+' s · '+(d.vertical?'9:16':'16:9')+' · captions '+(d.captions?'on':'off')+'</div>'
+      out.innerHTML='<div style="color:#7ff0ac;font-weight:700">✅ Set: '+d.count+' clips · '+d.min_len+'-'+d.max_len+' s · '+(d.vertical?'9:16':'16:9')+' · captions '+(d.captions?'on':'off')+'</div>'
         +(d.summary.length?'<ul style="margin:6px 0 0 18px;padding:0">'+d.summary.map(function(x){return '<li>'+x.replace(/</g,'&lt;')+'</li>';}).join('')+'</ul>':'')
-        +(d.warnings.length?'<div style="color:#ffd38a;margin-top:6px">⚠️ Ikaw ang gagawa: '+d.warnings.map(function(x){return x.replace(/</g,'&lt;');}).join(' · ')+'</div>':'')
-        +'<div style="margin-top:6px">Susundin din ito ng AI habang pumipili ng clips.</div>'; })
-    .catch(function(){ b.disabled=false; out.textContent='Hindi maabot ang server. Subukan ulit.'; }); };
+        +(d.warnings.length?'<div style="color:#ffd38a;margin-top:6px">⚠️ You still need to: '+d.warnings.map(function(x){return x.replace(/</g,'&lt;');}).join(' · ')+'</div>':'')
+        +'<div style="margin-top:6px">The AI will also follow these rules while picking your clips.</div>'; })
+    .catch(function(){ b.disabled=false; out.textContent='Couldn't reach the server. Try again.'; }); };
   {% endif %}
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
@@ -501,7 +501,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     fd.append('ai',window.AIPICK||'auto');
     {% if mode != 'skill' %}fd.append('platform',window.PLATFORM||'own'); if(window.PLATFORM&&window.PLATFORM!=='own'){
-      var rq=document.getElementById('reqs').value.trim(); if(rq.length<15){ err.textContent='I-paste muna ang requirements ng campaign (o piliin ang Sariling clips).'; return; } fd.append('reqs',rq); }{% endif %}
+      var rq=document.getElementById('reqs').value.trim(); if(rq.length<15){ err.textContent='Paste the campaign requirements first (or pick My own clips).'; return; } fd.append('reqs',rq); }{% endif %}
     {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
     fd.append('fps',document.getElementById('fps').value); var pp=document.getElementById('picprov'); if(pp) fd.append('pic_provider',pp.value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);
