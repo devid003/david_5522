@@ -723,9 +723,12 @@ def accounts_on(device_hash: str, ip: str) -> list[str]:
     with db.Session() as s:
         if device_hash:
             names |= set(s.scalars(select(SignupDevice.username).where(SignupDevice.device_hash == device_hash)))
-        if ip:
-            names |= set(s.scalars(select(SignupDevice.username).where(SignupDevice.ip_address == ip)))
-            names |= set(s.scalars(select(GatewayRequest.username).where(GatewayRequest.ip_address == ip)))
+        if ip:      # same network only counts for a day (mobile data shares one IP between many people)
+            since = dt.datetime.utcnow() - dt.timedelta(hours=IP_BAN_HOURS)
+            names |= set(s.scalars(select(SignupDevice.username).where(SignupDevice.ip_address == ip,
+                                                                       SignupDevice.created_at >= since)))
+            names |= set(s.scalars(select(GatewayRequest.username).where(GatewayRequest.ip_address == ip,
+                                                                         GatewayRequest.created_at >= since)))
     return sorted(n for n in names if db.get_web_user(n) is not None)
 
 
@@ -860,11 +863,18 @@ class DeviceBan(db.Base):
 _DEVBAN_CACHE = {"at": 0.0, "dev": set(), "ip": set()}
 
 
+IP_BAN_HOURS = 24
+
+
 def _devban_sets() -> tuple[set, set]:
     if time.time() - _DEVBAN_CACHE["at"] > 15:
         with db.Session() as s:
-            rows = s.execute(select(DeviceBan.device_hash, DeviceBan.ip_address)).all()
-        _DEVBAN_CACHE.update(at=time.time(), dev={d for d, _ in rows if d}, ip={i for _, i in rows if i})
+            rows = s.execute(select(DeviceBan.device_hash, DeviceBan.ip_address, DeviceBan.created_at)).all()
+        # The phone/browser stays banned forever. The network (IP) only for a day: on mobile data thousands of
+        # people share one IP, so an old IP ban would block strangers.
+        since = dt.datetime.utcnow() - dt.timedelta(hours=IP_BAN_HOURS)
+        _DEVBAN_CACHE.update(at=time.time(), dev={d for d, _, _ in rows if d},
+                             ip={i for _, i, c in rows if i and (c is None or c >= since)})
     return _DEVBAN_CACHE["dev"], _DEVBAN_CACHE["ip"]
 
 
@@ -877,7 +887,7 @@ def device_ban_reason(device_hash: str, ip: str) -> str:
         conds = []
         if device_hash:
             conds.append(DeviceBan.device_hash == device_hash)
-        if ip:
+        if ip and ip in _devban_sets()[1]:
             conds.append(DeviceBan.ip_address == ip)
         from sqlalchemy import or_
         r = s.scalar(q.where(or_(*conds)).limit(1)) if conds else None

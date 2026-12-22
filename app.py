@@ -3512,8 +3512,11 @@ async def join_submit(request):
         _set_dev_cookie(r, new)
         return r
     existing = await run(gateway.accounts_on, dev_hash, ip)
+    if existing and not await run(gateway.accounts_on, dev_hash, ""):
+        # Only the network matches (maybe mobile data shared by many people): block, don't ban.
+        return back("Someone on this network just made an account. Try again later, or switch to another WiFi or mobile data.")
     if existing:
-        # A second account on the same phone or WiFi is a bypass: ban this device and network.
+        # A second account on the same phone is a bypass: ban this device and network.
         r = await _ban_bypass(request, str(form.get("username", ""))[:40], 0,
                               f"Tried to make a second account (this device/network already has: {', '.join(existing)[:150]})")
         _set_dev_cookie(r, new)
