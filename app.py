@@ -8387,6 +8387,15 @@ async def member_autoclip_page(request):
 
 
 async def member_autoclip_start(request):
+    try:
+        return await _member_autoclip_start(request)
+    except Exception as e:  # noqa: BLE001
+        import traceback as _tb
+        log.error("autoclip start failed: %s", _tb.format_exc()[-2000:])
+        return JSONResponse({"ok": False, "message": f"Couldn't start it ({type(e).__name__}: {str(e)[:120]}). Try again, or send this to the owner."})
+
+
+async def _member_autoclip_start(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
         return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)

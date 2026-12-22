@@ -512,7 +512,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/start');
     x.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded/e.total*100); fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; } };
     x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){} go.disabled=false; bar.style.display='none';
-      if(!d.ok){ st.textContent=''; err.textContent=d.message||'Something went wrong. Try again.'; return; }
+      if(!d.ok){ st.textContent=''; err.textContent=d.message||(x.status>=500?'The server is busy or restarting ('+x.status+'). Wait a minute and try again.':x.status===413?'That upload is too big.':'Something went wrong ('+x.status+'). Try again.'); return; }
       if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
       if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
