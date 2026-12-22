@@ -1,0 +1,14 @@
+/* One smooth open/close for every pop-up on the member site (AI picker, overload, video ready, top up, notices). */
+@keyframes popBg{from{opacity:0}to{opacity:1}}
+@keyframes popIn{from{opacity:0;transform:translateY(22px) scale(.94)}60%{opacity:1}to{opacity:1;transform:none}}
+@keyframes popBgOut{to{opacity:0}}
+@keyframes popOut{to{opacity:0;transform:translateY(12px) scale(.96)}}
+.aipk,.ldpk,.ddone,#tpbg.on,#mnotices{animation:popBg .24s ease-out both;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.aibox,.ldbox,.ddbox,#tpbg.on #tpbox,#mnotices .mnote{animation:popIn .42s cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
+.pop-closing{animation:popBgOut .2s ease-in forwards!important;pointer-events:none}
+.pop-closing>*{animation:popOut .2s ease-in forwards!important}
+body.pop-open{overflow:hidden}
+body.pop-open #verse-card,body.pop-open #sys-alert{opacity:.25!important;pointer-events:none;transition:opacity .2s}
+@media (prefers-reduced-motion:reduce){
+  .aipk,.ldpk,.ddone,#tpbg.on,#mnotices,.aibox,.ldbox,.ddbox,#tpbg.on #tpbox,#mnotices .mnote,.pop-closing,.pop-closing>*{animation:none!important}
+}

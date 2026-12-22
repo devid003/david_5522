@@ -1,4 +1,5 @@
 <!-- Top up credits: owner's QR codes, member sends a payment screenshot. Needs: topup, csrf -->
+<link rel="stylesheet" href="/static/pop.css"><script src="/static/pop.js"></script>
 <style>
 #tpbg{position:fixed;inset:0;z-index:200;background:#000b;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 12px}
 #tpbg.on{display:flex}
@@ -49,8 +50,8 @@
       return '<div><span>#'+x.id+'</span><span>'+x.method+' · '+(x.amount||'')+'</span><span style="margin-left:auto;color:'+c+'">'+x.status+(x.credits?' +'+x.credits:'')+'</span><span style="color:#7d74a3">'+x.at+'</span></div>'; }).join(''); }
   window.openTopup=function(){ bg.classList.add('on'); fetch('/watch/topup/mine',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){ mine(d.mine); }).catch(function(){}); };
   document.querySelectorAll('[data-topup]').forEach(function(b){ b.addEventListener('click',function(e){ e.preventDefault(); openTopup(); }); });
-  document.getElementById('tpclose').onclick=function(){ bg.classList.remove('on'); };
-  bg.addEventListener('click',function(e){ if(e.target===bg) bg.classList.remove('on'); });
+  document.getElementById('tpclose').onclick=function(){ popClose(bg,null,true); };
+  bg.addEventListener('click',function(e){ if(e.target===bg) popClose(bg,null,true); });
   document.querySelectorAll('#tpm button').forEach(function(b){ b.onclick=function(){
     document.querySelectorAll('#tpm button').forEach(function(x){ x.classList.toggle('on',x===b); });
     document.querySelectorAll('.tpqr').forEach(function(q){ q.hidden=q.dataset.k!==b.dataset.k; });

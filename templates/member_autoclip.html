@@ -44,9 +44,9 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 .bub.bot{background:#161d2e;align-self:flex-start}.bub.me{background:#5865f2;color:#fff;align-self:flex-end}
 .chatin{border-top:1px solid #1e2639}.chatin textarea{width:100%;box-sizing:border-box;background:transparent;border:0;color:inherit;font:inherit;padding:12px 14px;resize:vertical;outline:none}
 
-.ddone{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .3s}
+.ddone{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px;}
 .ddone.out{opacity:0;transition:opacity .3s}
-.ddbox{width:min(400px,100%);background:#141021;border:1px solid #ff2d9566;border-radius:20px;padding:28px 24px;text-align:center;color:#fff;animation:ddpop .5s cubic-bezier(.2,1.5,.4,1)}
+.ddbox{width:min(400px,100%);background:#141021;border:1px solid #ff2d9566;border-radius:20px;padding:28px 24px;text-align:center;color:#fff}
 .ddcheck{width:74px;height:74px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;font-size:38px;font-weight:900;
   background:linear-gradient(135deg,#ff2d95,#7c5cff);box-shadow:0 0 0 0 #ff2d9588;animation:ddring 1.6s ease-out infinite}
 .ddt{font-size:21px;font-weight:900;margin-bottom:6px}.dds{opacity:.8;font-size:14px;margin-bottom:18px}
@@ -55,8 +55,8 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 @keyframes ddfade{from{opacity:0}}@keyframes ddpop{0%{transform:scale(.5) translateY(40px);opacity:0}100%{transform:none;opacity:1}}
 @keyframes ddring{0%{box-shadow:0 0 0 0 #ff2d9588}100%{box-shadow:0 0 0 22px #ff2d9500}}
 
-.aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .25s}
-.aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff;animation:ddpop .45s cubic-bezier(.2,1.5,.4,1)}
+.aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px}
+.aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff}
 .airec{font-style:normal;font-size:11px;font-weight:800;background:linear-gradient(90deg,#ffd23a,#ff8a3a);color:#1a1020;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:middle}
 .ait{font-size:19px;font-weight:900}.ais{opacity:.7;font-size:13px;margin:4px 0 14px}
 .aiopt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin-bottom:8px;padding:12px 14px;border-radius:12px;
@@ -96,6 +96,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .msg{margin-top:12px;color:#ff9a9a}
 #vid{display:none!important}
 </style>
+<link rel="stylesheet" href="/static/pop.css"><script src="/static/pop.js"></script>
 </head>
 <body>
 <header class="top">
@@ -478,8 +479,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       +'<button type="button" class="aicancel">Cancel</button></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');
-      if(b){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} o.remove(); doGo(); }
-      else if(e.target===o||e.target.closest('.aicancel')) o.remove(); });
+      if(b){ window.AIPICK=b.dataset.k; try{ localStorage.setItem('aipick',b.dataset.k); }catch(e2){} popClose(o, doGo); }
+      else if(e.target===o||e.target.closest('.aicancel')) popClose(o); });
   };
   window._doGo=function(){ return doGo(); };
   function doGo(){
@@ -591,7 +592,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       +'<div class="dds">It is saved in your Google Drive, in the Devinity folder.</div>'
       +'<a class="ddgo" target="_blank" rel="noopener" href="'+(first||'https://drive.google.com/drive/my-drive')+'">Open Google Drive</a>'
       +'<button type="button" class="ddx">Done</button></div>';
-    document.body.appendChild(o); o.querySelector('.ddx').onclick=function(){ o.classList.add('out'); setTimeout(function(){ o.remove(); },300); };
+    document.body.appendChild(o); o.querySelector('.ddx').onclick=function(){ popClose(o); };
   }
   function drawSaved(){ if(!document.getElementById('savedList')) return; var q=(document.getElementById('sq').value||'').toLowerCase();
     var list=SAVED.filter(function(x){ return !q||(x.c.title+' '+(x.c.description||'')+' '+(x.c.hashtags||[]).join(' ')).toLowerCase().indexOf(q)>=0; });
@@ -882,8 +883,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
 })();
 </script>
 <style>
-.ldpk{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px;animation:ddfade .25s}
-.ldbox{width:min(420px,100%);background:#1a1208;border:1px solid #ffb34766;border-radius:20px;padding:22px;color:#fff;animation:ddpop .45s cubic-bezier(.2,1.5,.4,1)}
+.ldpk{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#000b;padding:16px}
+.ldbox{width:min(420px,100%);background:#1a1208;border:1px solid #ffb34766;border-radius:20px;padding:22px;color:#fff}
 .ldbox h3{margin:0 0 6px;font-size:19px;color:#ffc46b}.ldbox p{margin:6px 0;color:#e8dcc8;font-size:14px;line-height:1.45}
 .ldbtns{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}.ldbtns button{flex:1;border:0;border-radius:12px;padding:11px;font-weight:700;cursor:pointer}
 .ldgo{background:#ffb347;color:#1a1208}.ldno{background:#2a2216;color:#fff;border:1px solid #ffb34744!important}
@@ -904,8 +905,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       +'<div class="ldbtns">'+(start?'<button type="button" class="ldgo">Start anyway</button><button type="button" class="ldno">Wait</button>':'<button type="button" class="ldgo">OK, got it</button>')+'</div></div>';
     document.body.appendChild(o);
     o.addEventListener('click',function(e){
-      if(e.target.closest('.ldgo')){ o.remove(); if(start){ window.LOADOK=true; if(window._doGo) window._doGo(); else { var g=document.getElementById('go'); if(g) g.click(); } } }
-      else if(e.target.closest('.ldno')||e.target===o) o.remove(); });
+      if(e.target.closest('.ldgo')){ popClose(o, start?function(){ window.LOADOK=true; if(window._doGo) window._doGo(); else { var g=document.getElementById('go'); if(g) g.click(); } }:null); }
+      else if(e.target.closest('.ldno')||e.target===o) popClose(o); });
   };
   function bar(){
     var L=window.LOADINFO||{}, b=document.getElementById('ldbar');

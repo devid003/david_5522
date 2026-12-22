@@ -1,6 +1,7 @@
 {% set _ns = member_notices(request) %}{% if _ns %}
+<link rel="stylesheet" href="/static/pop.css"><script src="/static/pop.js"></script>
 <div id="mnotices" style="position:fixed;inset:0;z-index:9999;background:#000a;display:grid;place-items:center;padding:16px;transition:opacity .35s">
-{% set _codes = _ns|selectattr('c')|list + _ns|rejectattr('c')|selectattr('l')|list %}{% set _plain = _ns|rejectattr('c')|rejectattr('l')|list %}{% for n in (_codes + _plain[-1:]) %}<div class="mnote" data-id="{{ n.id }}" data-code="{{ 1 if (n.c or n.l) else 0 }}" hidden style="width:min(440px,100%);background:#151d32;border:1px solid #5865F2;border-radius:16px;padding:22px;color:#edf2ff;font:15px/1.5 system-ui,sans-serif;box-shadow:0 20px 60px #000;position:relative;overflow:hidden;animation:mnpop .45s cubic-bezier(.2,1.4,.4,1)">
+{% set _codes = _ns|selectattr('c')|list + _ns|rejectattr('c')|selectattr('l')|list %}{% set _plain = _ns|rejectattr('c')|rejectattr('l')|list %}{% for n in (_codes + _plain[-1:]) %}<div class="mnote" data-id="{{ n.id }}" data-code="{{ 1 if (n.c or n.l) else 0 }}" hidden style="width:min(440px,100%);background:#151d32;border:1px solid #5865F2;border-radius:16px;padding:22px;color:#edf2ff;font:15px/1.5 system-ui,sans-serif;box-shadow:0 20px 60px #000;position:relative;overflow:hidden;">
   <div style="font-size:19px;font-weight:800;margin-bottom:6px">{{ n.t }}</div>
   <div style="opacity:.85;word-break:break-word">{{ n.b }}</div>
   {% if n.l %}<a href="{{ n.l }}" target="_blank" rel="noopener" style="display:block;margin:14px 0 8px;padding:11px;border-radius:10px;background:linear-gradient(90deg,#ff2d95,#7c5cff);color:#fff;text-align:center;font-weight:800;text-decoration:none">{{ n.lt or 'Open campaign' }}</a>{% endif %}
@@ -20,7 +21,7 @@
   function next(){
     clearTimeout(tm);
     if(i>0){ var prev=notes[i-1]; prev.hidden=true; }
-    if(i>=notes.length){ box.style.opacity='0'; setTimeout(function(){ box.remove(); },350); return; }
+    if(i>=notes.length){ if(window.popClose) popClose(box); else box.remove(); return; }
     var n=notes[i++]; n.hidden=false; seen(n);
     if(n.dataset.code==='1'){ n.querySelector('.mnclose').onclick=next; return; }   // access codes stay until you copy them
     var bar=n.querySelector('.mnbar'); requestAnimationFrame(function(){ requestAnimationFrame(function(){ if(bar) bar.style.width='0'; }); });
