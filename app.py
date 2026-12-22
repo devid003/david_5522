@@ -8000,6 +8000,98 @@ async def terms_page(request):
     return HTMLResponse(_TERMS)
 
 
+def _up_path(user: str, uid: str) -> str:
+    if not re.match(r"^[a-f0-9]{16,40}$", uid or "") or not user:
+        return ""
+    d = os.path.join(os.path.dirname(autoclipper.src_path("x")), "_pieces")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{re.sub(r'[^A-Za-z0-9_.-]', '_', user)}_{uid}.part")
+
+
+async def member_autoclip_chunk(request):
+    """A big video arrives in 32 MB pieces (works behind Cloudflare too, and a dropped piece is just sent again)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    if request.headers.get("x-csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    user = request.session.get("member", "")
+    path = _up_path(user, request.headers.get("x-up-id", ""))
+    if not path:
+        return JSONResponse({"ok": False, "message": "Bad upload."}, status_code=400)
+    off = parse_int(request.headers.get("x-up-off")) or 0
+    total = parse_int(request.headers.get("x-up-total")) or 0
+    if total > autoclipper.MAX_UPLOAD:
+        return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 10 GB."}, status_code=413)
+    have = os.path.getsize(path) if os.path.exists(path) else 0
+    if off == 0 and have == 0:
+        free = shutil.disk_usage(os.path.dirname(path)).free
+        if free < total + 3 * 1024 ** 3:
+            return JSONResponse({"ok": False, "message": f"The server doesn't have room for this video right now "
+                                 f"({free // 1024 ** 3} GB free). Try a shorter video or try again later."}, status_code=507)
+        now = time.time()                                       # clear pieces nobody finished (older than a day)
+        for fn in os.listdir(os.path.dirname(path)):
+            fp = os.path.join(os.path.dirname(path), fn)
+            try:
+                if now - os.path.getmtime(fp) > 86400:
+                    os.remove(fp)
+            except OSError:
+                pass
+    if off != have:                                             # out of step: tell the browser where to continue
+        return JSONResponse({"ok": True, "have": have})
+    size = have
+    with open(path, "ab") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > autoclipper.MAX_UPLOAD or size - have > 64 * 1024 * 1024:
+                break
+            f.write(chunk)
+    if size > autoclipper.MAX_UPLOAD:
+        os.remove(path)
+        return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 10 GB."}, status_code=413)
+    return JSONResponse({"ok": True, "have": os.path.getsize(path)})
+
+
+REQS_PROMPT = """A member is making short clips for a {platform} clipping campaign. Read the campaign requirements they pasted
+and turn them into settings. Reply ONLY with JSON:
+{{"min_len": seconds, "max_len": seconds, "count": 3-15, "vertical": true|false, "captions": true|false,
+"language": "auto"|"tl"|"en", "summary": ["up to 6 short lines: the most important rules, in simple English"],
+"warnings": ["things the member must do themselves, e.g. add a tag or a link in the caption, or 'no watermark'"]}}
+Use sensible defaults when a rule isn't given (vertical 9:16, captions on, 20-60 s, 5 clips).
+Requirements:
+"""
+
+
+async def member_autoclip_reqs(request):
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    if request.headers.get("x-csrf") != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    data = await request.json()
+    text = str(data.get("text", "")).strip()[:6000]
+    if len(text) < 15:
+        return JSONResponse({"ok": False, "message": "Paste the campaign's requirements first."})
+    plat = "Whop" if data.get("platform") == "whop" else "Vyro"
+
+    def ask():
+        ans, _m = chatbox.call(str(data.get("model", "sandbase")), [{"role": "user", "text": text}],
+                               REQS_PROMPT.format(platform=plat) + "(see the member's message)")
+        return json.loads(ans[ans.find("{"): ans.rfind("}") + 1])
+    try:
+        res = await run_slow(ask)
+    except Exception as e:  # noqa: BLE001
+        log.warning("reqs read failed: %s", e)
+        return JSONResponse({"ok": False, "message": "The AI couldn't read that right now. Try again."})
+    out = {"min_len": max(5, min(170, int(res.get("min_len") or 20))), "max_len": max(10, min(180, int(res.get("max_len") or 60))),
+           "count": max(1, min(15, int(res.get("count") or 5))), "vertical": bool(res.get("vertical", True)),
+           "captions": bool(res.get("captions", True)), "language": res.get("language") if res.get("language") in ("auto", "tl", "en") else "auto",
+           "summary": [str(x)[:160] for x in (res.get("summary") or [])][:6], "warnings": [str(x)[:160] for x in (res.get("warnings") or [])][:5]}
+    if out["max_len"] < out["min_len"]:
+        out["max_len"] = out["min_len"] + 10
+    return JSONResponse(dict(out, ok=True))
+
+
 async def member_studio_page(request):
     ok, new = await _watch_device_ok(request)
     if not ok:
@@ -8321,7 +8413,11 @@ async def member_autoclip_start(request):
             "reframe": form.get("reframe", "0") == "1",
             "ai": form.get("ai", "auto") if form.get("ai", "auto") in ("auto", "gemini", "groq", "deepseek", "sandbase") else "auto",
             "caption_preset": str(form.get("caption_preset", "highlight")) if form.get("caption_preset") in ("highlight", "bold", "clean", "simple") else "highlight",
-            "notes": str(form.get("notes", ""))[:800],
+            "notes": (str(form.get("notes", ""))[:800] + (
+                f"\nThese clips are for a {('Whop clipping' if form.get('platform') == 'whop' else 'Vyro')} campaign. "
+                "Follow every requirement below exactly (length, format, captions, hook, what to show or avoid, hashtags, mentions):\n"
+                + str(form.get("reqs", ""))[:3000] if form.get("platform") in ("whop", "vyro") and str(form.get("reqs", "")).strip() else "")).strip(),
+            "platform": form.get("platform") if form.get("platform") in ("whop", "vyro") else "own",
             "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",
             "versions": num("versions", 1, 1, 5)}
     if opts["max_len"] < opts["min_len"] + 5:
@@ -8382,6 +8478,12 @@ async def member_autoclip_start(request):
     link = str(form.get("link", "")).strip()
     up = form.get("video")
     has_file = up is not None and hasattr(up, "file") and getattr(up, "filename", "")
+    piece_path = _up_path(user, str(form.get("upload_id", "")))      # a big file sent in pieces first
+    if piece_path and os.path.exists(piece_path):
+        has_file = True
+    else:
+        piece_path = ""
+    fname = (str(form.get("upload_name", ""))[:200] or "video.mp4") if piece_path else (up.filename if has_file else "")
     if opts.get("style") == "skillvideo" and not has_file and opts.get("voice") != "kokoro":
         return JSONResponse({"ok": False, "message": "Upload your voice-over (max 1:30)."})
     if opts.get("voice") == "kokoro":
@@ -8406,12 +8508,14 @@ async def member_autoclip_start(request):
         opts["credits_pool"] = cpool
     try:
         jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else ("script" if link == "script:" else "link"),
-                        "" if has_file else link[:500], up.filename if has_file else "", opts)
+                        "" if has_file else link[:500], fname, opts)
     except Exception as e:  # noqa: BLE001
         if opts.get("credits"):
             await run(credits.refund, user, opts.get("credits_pool", "sv"))
         return JSONResponse({"ok": False, "message": f"The clip database isn't reachable ({type(e).__name__}). Try again later."})
-    if has_file:
+    if piece_path:
+        os.replace(piece_path, autoclipper.src_path(jid))
+    elif has_file:
         written = 0
         with open(autoclipper.src_path(jid), "wb") as f:
             up.file.seek(0)
@@ -8425,10 +8529,10 @@ async def member_autoclip_start(request):
                 f.write(chunk)
         if written > autoclipper.MAX_UPLOAD:
             await run(autoclipper.drop_src, jid)
-            await run(autoclipper.set_status, jid, status="failed", message="That video is over 1 GB.")
+            await run(autoclipper.set_status, jid, status="failed", message="That video is over 10 GB.")
             if opts.get("credits"):
                 await run(credits.refund, user, opts.get("credits_pool", "sv"))
-            return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 1 GB."})
+            return JSONResponse({"ok": False, "message": "That video is too big. Use a video under 10 GB."})
     if has_ref:
         written = 0
         with open(autoclipper.src_path(jid + "_ref"), "wb") as f:
@@ -9370,6 +9474,8 @@ app = Starlette(
         Route("/member-accounts/topup", topup_admin, methods=["POST"]),
         Route("/watch/chat", member_chat_page),
         Route("/watch/studio", member_studio_page),
+        Route("/watch/autoclip/chunk", member_autoclip_chunk, methods=["POST"]),
+        Route("/watch/autoclip/reqs", member_autoclip_reqs, methods=["POST"]),
         Route("/watch/studio/api/{what}", member_studio_api, methods=["GET", "POST"]),
         Route("/bridge/studio/{what}", studio_bridge, methods=["POST"]),
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),

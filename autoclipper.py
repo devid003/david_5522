@@ -33,7 +33,7 @@ CACHE_DIR = "/tmp/clipcache"
 LOCAL = os.getenv("CLIPPER_RUNNER", "").strip().lower() in ("local", "vps")
 LOCAL_CLIPS = os.getenv("LOCAL_CLIPS_DIR", "/data/clips" if LOCAL else "/tmp/workerclips")
 DAILY = 3
-MAX_UPLOAD = 1024 * 1024 * 1024
+MAX_UPLOAD = 10 * 1024 * 1024 * 1024          # 10 GB (sent in pieces)
 WORKFLOW = "autoclip.yml"
 
 

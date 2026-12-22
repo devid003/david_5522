@@ -281,11 +281,24 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s" id="vnote" style="margin-top:6px"></div>
     </div>
     {% endif %}
+    {% if mode != 'skill' %}
+    <div class="fxcard" id="purpose" style="margin:0 0 14px;padding:14px">
+      <div style="font-weight:800;margin-bottom:8px">1. Para saan ang clips?</div>
+      <div class="tabs2" id="ptabs" style="margin:0"><button type="button" class="t2" data-p="whop">💸 Whop clipping</button><button type="button" class="t2" data-p="vyro">🎬 Vyro</button><button type="button" class="t2 on" data-p="own">✂️ Sariling clips</button></div>
+      <div id="reqbox" hidden style="margin-top:10px">
+        <div class="s" style="margin-bottom:6px">I-paste ang <b>requirements ng campaign</b> (haba ng clip, format, captions, hashtags, bawal, dapat ipakita…). Babasahin ng AI at aayusin ang settings para pasok sa campaign.</div>
+        <textarea id="reqs" class="inp" rows="6" maxlength="6000" placeholder="Hal.: Clips 30-60 seconds, 9:16 vertical, burned-in captions, hook in the first 2 seconds, no watermark, add #brand and @creator in the caption…"></textarea>
+        <button type="button" class="btnp" id="reqgo" style="margin-top:8px">✨ Basahin ang requirements</button>
+        <div id="reqout" class="s" style="margin-top:8px"></div>
+      </div>
+    </div>
+    <div style="font-weight:800;margin:0 0 8px">2. Ang raw video</div>
+    {% endif %}
     <div class="tabs2" {% if mode == 'skill' %}hidden{% endif %}><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
     <div id="m-file">
       <div class="vdrop" id="drop" role="button" tabindex="0" onclick="document.getElementById('vid').click()">
         <div style="font-size:30px">🎬</div><div style="font-weight:700;margin-top:6px" id="dropText">{{ 'Tap to choose your voice-over' if mode == 'skill' else 'Tap to choose a video' }}</div>
-        <div class="s">{{ 'MP3, WAV, M4A (or a video) · max 1:30 (longer is cut to the length you pick)' if mode == 'skill' else 'MP4, MOV or WEBM · up to 1 GB · up to 3 hours' }}</div>
+        <div class="s">{{ 'MP3, WAV, M4A (or a video) · max 1:30 (longer is cut to the length you pick)' if mode == 'skill' else 'MP4, MOV or WEBM · up to 10 GB · up to 3 hours' }}</div>
       </div>
       <input type="file" id="vid" accept="{{ 'audio/*,video/*' if mode == 'skill' else 'video/*' }}" hidden>
     </div>
@@ -417,7 +430,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     si.textContent={normal:'',whop:'Whop / Content Rewards format: hook box on top, blurred background, word-by-word captions, quiet music. Each version looks different so posts are not duplicates.',meme:'Meme edit: zoom punches and shakes on the punchlines, meme sound effects, emoji pops, word-by-word captions, progress bar and hype music. Every version is a different mix.'}[st]; }
   document.getElementById('style').addEventListener('change',styleUI);
   document.getElementById('caps').onchange=function(){ document.getElementById('stylebox').style.display=this.checked?'':'none'; };
-  function pick(x){ if(!x)return; err.textContent=''; if(x.size>1024*1048576){ err.textContent='That video is too big. Use a video under 1 GB.'; return; }
+  function pick(x){ if(!x)return; err.textContent=''; if(x.size>10*1024*1048576){ err.textContent='That video is too big. Use a video under 10 GB.'; return; }
     file=x; document.getElementById('dropText').textContent=x.name+' · '+(x.size/1048576).toFixed(1)+' MB'; }
   f.onchange=function(){ pick(f.files[0]); };
   ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('on');});});
@@ -425,6 +438,28 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   drop.addEventListener('drop',function(ev){ pick(ev.dataTransfer.files[0]); });
   (function(){ var m=document.getElementById('skmodel'); if(!m) return; var v=''; try{ v=localStorage.getItem('skmodel')||''; }catch(e){}
     if(v && m.querySelector('option[value="'+v+'"]')) m.value=v; else if(m.querySelector('option[value="sandbase"]')) m.value='sandbase'; })();
+  {% if mode != 'skill' %}
+  window.PLATFORM='own';
+  document.querySelectorAll('#ptabs .t2').forEach(function(b){ b.onclick=function(){
+    document.querySelectorAll('#ptabs .t2').forEach(function(x){x.classList.toggle('on',x===b);}); window.PLATFORM=b.dataset.p;
+    document.getElementById('reqbox').hidden=b.dataset.p==='own'; try{localStorage.setItem('cplat',b.dataset.p);}catch(e){} }; });
+  try{ var _cp=localStorage.getItem('cplat'); if(_cp){ var _b=document.querySelector('#ptabs [data-p="'+_cp+'"]'); if(_b) _b.click(); } }catch(e){}
+  function setLen(a,b){ var s=document.getElementById('len'), v=a+'-'+b, o=s.querySelector('option[value="'+v+'"]');
+    if(!o){ o=document.createElement('option'); o.value=v; o.textContent=a+'-'+b+' s (campaign)'; s.appendChild(o); } s.value=v; }
+  function setCount(n){ var s=document.getElementById('count'), o=s.querySelector('option[value="'+n+'"]')||Array.from(s.options).find(function(x){return x.text==String(n);});
+    if(!o){ o=document.createElement('option'); o.value=n; o.textContent=n; s.appendChild(o); } s.value=o.value; }
+  document.getElementById('reqgo').onclick=function(){ var b=this, t=document.getElementById('reqs').value.trim(), out=document.getElementById('reqout');
+    if(t.length<15){ out.textContent='I-paste muna ang requirements.'; return; } b.disabled=true; out.textContent='Binabasa ng AI…';
+    fetch('/watch/autoclip/reqs',{method:'POST',headers:{'Content-Type':'application/json','x-csrf':'{{ csrf }}'},body:JSON.stringify({text:t,platform:window.PLATFORM})})
+    .then(function(r){return r.json();}).then(function(d){ b.disabled=false; if(!d.ok){ out.textContent=d.message||'Error'; return; }
+      setLen(d.min_len,d.max_len); setCount(d.count); document.getElementById('crop').checked=d.vertical; document.getElementById('caps').checked=d.captions;
+      var lg=document.getElementById('lang'); if(lg) lg.value=d.language;
+      out.innerHTML='<div style="color:#7ff0ac;font-weight:700">✅ Naka-set na: '+d.count+' clips · '+d.min_len+'-'+d.max_len+' s · '+(d.vertical?'9:16':'16:9')+' · captions '+(d.captions?'on':'off')+'</div>'
+        +(d.summary.length?'<ul style="margin:6px 0 0 18px;padding:0">'+d.summary.map(function(x){return '<li>'+x.replace(/</g,'&lt;')+'</li>';}).join('')+'</ul>':'')
+        +(d.warnings.length?'<div style="color:#ffd38a;margin-top:6px">⚠️ Ikaw ang gagawa: '+d.warnings.map(function(x){return x.replace(/</g,'&lt;');}).join(' · ')+'</div>':'')
+        +'<div style="margin-top:6px">Susundin din ito ng AI habang pumipili ng clips.</div>'; })
+    .catch(function(){ b.disabled=false; out.textContent='Hindi maabot ang server. Subukan ulit.'; }); };
+  {% endif %}
   var AIS={{ ai_have|tojson }};
   go.onclick=function(){
     if(!can) return;
@@ -456,7 +491,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     if(mode==='link'&&!/^https?:\/\//.test(link)){ err.textContent='Paste a YouTube or TikTok link.'; return; }
     var len=document.getElementById('len').value.split('-');
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
-    if(mode==='file'){ if(file) fd.append('video',file); } else fd.append('link',link);
+    if(mode!=='file') fd.append('link',link);
     fd.append('count',document.getElementById('count').value); fd.append('min_len',len[0]); fd.append('max_len',len[1]);
     fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
@@ -465,6 +500,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     fd.append('ai',window.AIPICK||'auto');
+    {% if mode != 'skill' %}fd.append('platform',window.PLATFORM||'own'); if(window.PLATFORM&&window.PLATFORM!=='own'){
+      var rq=document.getElementById('reqs').value.trim(); if(rq.length<15){ err.textContent='I-paste muna ang requirements ng campaign (o piliin ang Sariling clips).'; return; } fd.append('reqs',rq); }{% endif %}
     {% if mode == 'skill' %}if(!svNoSkill()&&SKSEL){ fd.append('skill_id',SKSEL.id); }
     fd.append('skill_text',document.getElementById('skilltxt').value); fd.append('topic',document.getElementById('topic').value);
     fd.append('fps',document.getElementById('fps').value); var pp=document.getElementById('picprov'); if(pp) fd.append('pic_provider',pp.value); fd.append('max_seconds',90); fd.append('aspect',document.getElementById('aspect').value);
@@ -479,8 +516,28 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
       if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
-    x.send(fd);
+    if(mode==='file'&&file){
+      sendPieces(file,function(p){ fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; },function(id){
+        fd.append('upload_id',id); fd.append('upload_name',file.name); st.textContent='Starting…'; x.send(fd); },
+        function(msg){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent=msg; });
+    } else x.send(fd);
   };
+  // big videos go up in 32 MB pieces; a piece that fails is sent again, so a 10 GB upload survives a weak signal
+  function sendPieces(f,prog,done,fail){
+    var PIECE=32*1048576, id=Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function(b){return ('0'+b.toString(16)).slice(-2);}).join(''), off=0, tries=0;
+    function next(){
+      if(off>=f.size){ prog(100); return done(id); }
+      var x=new XMLHttpRequest(); x.open('POST','/watch/autoclip/chunk');
+      x.setRequestHeader('x-csrf','{{ csrf }}'); x.setRequestHeader('x-up-id',id); x.setRequestHeader('x-up-off',off); x.setRequestHeader('x-up-total',f.size);
+      x.upload.onprogress=function(e){ prog(Math.min(99,Math.floor((off+e.loaded)/f.size*100))); };
+      x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){}
+        if(!d.ok){ if(d.message) return fail(d.message); if(++tries>6) return fail('The upload stopped. Check your internet and try again.'); return setTimeout(next,2000*tries); }
+        tries=0; off=d.have; prog(Math.floor(off/f.size*100)); next(); };
+      x.onerror=function(){ if(++tries>6) return fail('The upload stopped. Check your internet and try again.'); setTimeout(next,2000*tries); };
+      x.send(f.slice(off,off+PIECE));
+    }
+    next();
+  }
   {% if mode == 'skill' %}
   var VOICE='upload';
   var ANIMINFO={mix:'The AI splits your voice-over into scenes and picks the best animation for each one (graphs, maps, space, line art, 3D game scenes). Drawn fully in code, free.',
