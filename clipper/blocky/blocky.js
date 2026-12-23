@@ -190,6 +190,57 @@ function house(g, x, z, c = '#f2e2b5') {
 }
 function stone(g, x, z) { const s = box(1.6, 2.4, 0.5, '#7d7d7d', x, 1.2, z); g.add(s); g.add(box(1.8, 0.4, 0.7, '#6a6a6a', x, 0.2, z)); }
 
+// ---------- Filipino countryside pieces (original, simple shapes) ----------
+function coconut(g, x, z, h = 9, lean = 0.12) {
+  const t = new THREE.Group(); t.position.set(x, 0, z); t.rotation.z = lean;
+  for (let i = 0; i < 6; i++) t.add(box(0.55 - i * 0.04, h / 6 + 0.05, 0.55 - i * 0.04, i % 2 ? '#8a6a45' : '#7a5c3a', 0, h / 12 + i * h / 6, 0));
+  for (let i = 0; i < 7; i++) { const lf = box(0.5, 0.12, 3.6, i % 2 ? '#2f9e44' : '#37b24d', 0, h + 0.1, 0);
+    lf.geometry.translate(0, 0, 1.8); lf.rotation.y = i * Math.PI * 2 / 7; lf.rotation.x = 0.45; t.add(lf); }
+  for (let i = 0; i < 3; i++) t.add(box(0.5, 0.5, 0.5, '#6b8e23', Math.cos(i * 2.1) * 0.4, h - 0.45, Math.sin(i * 2.1) * 0.4));
+  g.add(t);
+}
+function banana(g, x, z) {
+  g.add(box(0.45, 3.4, 0.45, '#9c8f4a', x, 1.7, z));
+  for (let i = 0; i < 5; i++) { const lf = box(0.9, 0.1, 2.6, '#51cf66', x, 3.5, z); lf.geometry.translate(0, 0, 1.2);
+    lf.rotation.y = i * 1.25; lf.rotation.x = 0.6; g.add(lf); }
+}
+function mountain(g, x, z, r, h, c) {
+  const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mat(c, 1)); m.position.set(x, h / 2 - 0.5, z); m.receiveShadow = true; g.add(m);
+}
+function mountains(g) { mountain(g, -30, -60, 22, 20, '#5d8f5a'); mountain(g, 2, -70, 28, 28, '#4f7f52'); mountain(g, 34, -62, 20, 18, '#6a9b63'); }
+function ricePaddy(g, x0, z0, w, d, ripe = false) {
+  g.add(box(w, 0.06, d, '#6e8f9e', x0, 0.03, z0, { cast: false, rough: 0.25 }));                    // water between the rows
+  for (let r = 0; r < Math.floor(d / 0.9); r++) for (let c = 0; c < Math.floor(w / 0.9); c++)
+    g.add(box(0.28, ripe ? 0.9 : 0.7, 0.28, ripe ? '#d4b23a' : '#7bc043', x0 - w / 2 + 0.45 + c * 0.9, 0.4, z0 - d / 2 + 0.45 + r * 0.9, { cast: false }));
+  g.add(box(w + 0.6, 0.35, 0.5, '#8d6e4a', x0, 0.17, z0 + d / 2 + 0.25, { cast: false }));          // the dike (pilapil)
+}
+function kubo(g, x, z, s = 1) {
+  const k = new THREE.Group(); k.position.set(x, 0, z); k.scale.setScalar(s);
+  for (const xx of [-2.6, 2.6]) for (const zz of [-2, 2]) k.add(box(0.35, 2, 0.35, '#c9a66b', xx, 1, zz));      // bamboo stilts
+  k.add(box(5.8, 0.3, 4.6, '#b8925a', 0, 2.1, 0));                                                     // floor
+  k.add(box(5.6, 2.6, 4.4, '#d9b77e', 0, 3.55, 0));                                                    // woven walls
+  for (let i = 0; i < 7; i++) k.add(box(5.62, 0.08, 4.42, '#c49a5c', 0, 2.4 + i * 0.38, 0, { cast: false }));
+  k.add(box(1.2, 1.9, 0.1, '#5b3d22', 0, 3.2, 2.23)); k.add(box(1.2, 0.9, 0.1, '#4a3320', 1.8, 3.9, 2.23));
+  for (const side of [-1, 1]) { const r = box(6.6, 0.35, 3.6, '#a5843d', 0, 5.9, side * 1.35, { rough: 1 }); r.rotation.x = side * 0.62; k.add(r); }   // nipa roof
+  k.add(box(6.8, 0.3, 0.4, '#8c6d2f', 0, 6.95, 0));
+  for (let i = 0; i < 4; i++) k.add(box(0.25, 0.12, 1.6, '#c9a66b', -0.6 + i * 0.4, 0.4 + i * 0.5, 3.3));    // little ladder
+  g.add(k);
+}
+function cart(g, x, z) {                                                                               // kariton
+  const c = new THREE.Group(); c.position.set(x, 0, z); c.rotation.y = 0.5;
+  c.add(box(2.6, 0.5, 1.6, '#9b6b3c', 0, 1.2, 0)); for (const zz of [-0.9, 0.9]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 14), mat('#5b3d22'));
+    w.rotation.x = Math.PI / 2; w.position.set(0, 0.75, zz); w.castShadow = true; c.add(w); }
+  c.add(box(2.4, 0.1, 0.1, '#7a5230', 2.2, 1.1, 0.5)); c.add(box(2.4, 0.1, 0.1, '#7a5230', 2.2, 1.1, -0.5)); g.add(c);
+}
+function carabao(g, x, z, ry = 0.6) {                                                                  // kalabaw
+  const a = new THREE.Group(); a.position.set(x, 0, z); a.rotation.y = ry;
+  a.add(box(3.2, 1.5, 1.5, '#4a4a52', 0, 1.9, 0)); a.add(box(1.1, 1.0, 1.0, '#45454c', 2.0, 2.2, 0));
+  for (const zz of [-0.55, 0.55]) { const h = box(1.4, 0.18, 0.18, '#d9d0bd', 2.1, 2.85, zz * 1.6); h.rotation.y = zz > 0 ? -0.5 : 0.5; a.add(h); }
+  for (const xx of [-1.2, 1.1]) for (const zz of [-0.5, 0.5]) a.add(box(0.35, 1.2, 0.35, '#3d3d44', xx, 0.6, zz));
+  g.add(a);
+}
+function ground(g, c) { g.add(box(120, 0.2, 120, c, 0, -0.1, 0, { cast: false, rough: 1 })); }
+
 const SETS = {
   living_room(g) { room(g, '#7cc06a', '#8a5a33'); door(g, -5, -5.75); shelf(g, 6.3, -5.2); sofa(g, 1, -4.2, '#f1ead8');
     windowLit(g, -8.75, 6, -1, Math.PI / 2); lamp(g, -3, -4.8); plant(g, 4.2, -5); frame(g, 1, 6.5, -5.75, '#5a8fd0'); frame(g, 3.4, 6.2, -5.75, '#d08f5a');
@@ -230,6 +281,33 @@ const SETS = {
     g.add(box(5, 0.3, 1.4, '#8b5a2b', 0, 1.2, -2)); g.add(box(5, 1.4, 0.3, '#8b5a2b', 0, 2, -2.6)); return { sky: '#8fd3ff', light: 'sun' }; },
   hospital(g) { room(g, '#dfeef0', '#cfd8dc'); bed(g, 0, -2.4, '#ffffff'); g.add(box(1.2, 4, 1.2, '#b0bec5', 3.5, 2, -3));
     return { sky: '#f0fbff', light: 'cool' }; },
+  rice_field(g) { ground(g, '#8d6e4a'); mountains(g);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) ricePaddy(g, -13 + i * 13, -6 - j * 9, 11, 7, j === 1);
+    for (const [x, z] of [[-9, 6], [8, 6]]) ricePaddy(g, x, z, 7, 4);
+    g.add(box(4, 0.1, 40, '#a1825c', 0, 0.06, 0, { cast: false }));                                   // path between the fields
+    coconut(g, -12, -2, 10, 0.15); coconut(g, 13, -3, 9, -0.12); coconut(g, 18, -14, 11, 0.08); kubo(g, -20, -20, 0.8); carabao(g, 9, -1.5);
+    return { sky: '#86cfff', light: 'sun' }; },
+  bahay_kubo(g) { ground(g, '#6fb554'); mountains(g); g.add(box(8, 0.08, 30, '#a1825c', 0, 0.03, 4, { cast: false }));
+    kubo(g, 0, -8); banana(g, -6, -5); banana(g, 6.5, -6); coconut(g, -10, -9, 10, 0.12); coconut(g, 11, -11, 11, -0.1);
+    for (let i = 0; i < 9; i++) g.add(box(0.15, 1.2, 0.15, '#c9a66b', -12 + i * 1.5, 0.6, -2.5));  g.add(box(12, 0.12, 0.12, '#c9a66b', -6, 1, -2.5));
+    g.add(box(0.9, 0.7, 0.9, '#7a5c3a', 4.5, 0.35, -3.5)); g.add(box(1.4, 1.2, 1.4, '#9c7a4a', -4.5, 0.6, -4));   // tapayan + sacks
+    return { sky: '#8fd3ff', light: 'sun' }; },
+  sari_sari(g) { ground(g, '#b59a74'); g.add(box(60, 0.1, 6, '#9e9e9e', 0, 0.05, 3, { cast: false }));
+    const st = new THREE.Group(); st.position.set(0, 0, -6);
+    st.add(box(10, 6, 5, '#f2c46d', 0, 3, 0)); st.add(box(11, 0.4, 6.5, '#2b8a3e', 0, 6.3, 0.6));
+    const aw = box(11, 0.15, 2.4, '#e03131', 0, 4.6, 3.4); aw.rotation.x = 0.35; st.add(aw);
+    st.add(box(7, 2.4, 0.1, '#3b2a1a', 0, 3.2, 2.52));                                                  // window opening
+    for (let i = 0; i < 12; i++) st.add(box(0.06, 2.4, 0.06, '#dddddd', -3.3 + i * 0.6, 3.2, 2.6));     // iron grill
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 9; i++) st.add(box(0.45, 0.55, 0.4, ['#ff6b6b', '#ffd43b', '#4dabf7', '#69db7c', '#f783ac'][(i + r) % 5], -3 + i * 0.75, 2.6 + r * 1, 2.2));
+    st.add(box(8, 1.2, 1, '#c08a4a', 0, 1.4, 3.1)); st.add(box(6, 1, 0.1, '#ffffff', 0, 5.6, 2.55));    // counter + blank sign
+    g.add(st); coconut(g, -9, -4, 9, 0.1); banana(g, 8, -3); g.add(box(3, 1, 1, '#4dabf7', 7, 0.5, 0.5));   // bench
+    house(g, -18, -10, '#d8f3dc'); house(g, 18, -10, '#ffe8cc');
+    return { sky: '#86cfff', light: 'sun' }; },
+  village(g) { ground(g, '#78b860'); mountains(g); g.add(box(7, 0.08, 80, '#b59a74', 0, 0.04, 0, { cast: false }));
+    kubo(g, -10, -6, 0.9); kubo(g, 11, -8, 0.9); kubo(g, -4, -20, 0.8); coconut(g, -6, -2, 10, 0.12); coconut(g, 6, -3, 9, -0.14);
+    coconut(g, 16, -2, 11, 0.06); banana(g, -14, -1); cart(g, 5.5, 1.5); carabao(g, -7.5, 2, -0.4);
+    for (let i = 0; i < 6; i++) g.add(box(1.2, 0.08, 1.2, '#e9d8a6', -12 + i * 4.5, 0.05, 6, { cast: false }));   // drying palay mats
+    return { sky: '#8fd3ff', light: 'sun' }; },
 };
 
 // ---------- moods (colour grade) ----------
@@ -239,6 +317,7 @@ const MOODS = {
   sad: { tint: 'rgba(80,110,170,0.22)', filter: 'saturate(0.6) contrast(1.05)', exp: 0.95 },
   fear: { tint: 'rgba(200,20,20,0.22)', filter: 'saturate(1.2) contrast(1.18)', exp: 1.0 },
   night: { tint: 'rgba(20,40,90,0.18)', filter: 'saturate(0.85) contrast(1.12) brightness(1.05)', exp: 1.15 },
+  sunset: { tint: 'rgba(255,120,60,0.18)', filter: 'saturate(1.2) contrast(1.06)', exp: 1.0 },
   mystery: { tint: 'rgba(90,40,140,0.2)', filter: 'saturate(0.9) contrast(1.15)', exp: 0.95 },
 };
 

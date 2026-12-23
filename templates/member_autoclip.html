@@ -492,11 +492,35 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       else if(e.target===o||e.target.closest('.aicancel')) popClose(o); });
   };
   window._doGo=function(){ return doGo(); };
+  {% if mode == 'skill' %}
+  // the brief asks for one look but another animation style is picked: ask before spending credits
+  function styleClash(){
+    var sel=document.getElementById('anim'); if(!sel||typeof svAnim!=='function') return false;
+    var a=svAnim(); if(window.STYLEKEEP===a) return false;
+    var t=((document.getElementById('topic')||{}).value||'')+' '+((document.getElementById('skilltxt')||{}).value||'');
+    var want=null;
+    if(a==='blocky' && /stick ?(man|men|figure)|\b2d\b/i.test(t)) want=['stick-figure','Stick figure (2D)','Blocky 3D'];
+    else if(a==='stick-figure' && /\b3d\b|roblox|blocky/i.test(t) && !/(not|no|hindi)\s+(3d|roblox|blocky)/i.test(t)) want=['blocky','Blocky 3D','Stick figure (2D)'];
+    if(!want || !sel.querySelector('option[value="'+want[0]+'"]')) return false;
+    var o=document.createElement('div'); o.className='aipk';
+    o.innerHTML='<div class="aibox"><div class="ait">Your brief asks for '+want[1]+'</div><div class="ais">But the animation style picked is '+want[2]+
+      '. The picked style decides how the video looks.</div><button type="button" class="aiopt on" data-k="switch"><b>Use '+want[1]+'</b><span>Switch the style, then make the video</span></button>'+
+      '<button type="button" class="aiopt" data-k="keep"><b>Keep '+want[2]+'</b><span>Make it in the picked style anyway</span></button><button type="button" class="aicancel">Cancel</button></div>';
+    document.body.appendChild(o);
+    o.addEventListener('click',function(e){ var b=e.target.closest('.aiopt');
+      if(b){ if(b.dataset.k==='switch'){ sel.value=want[0]; sel.dispatchEvent(new Event('change')); }
+        else window.STYLEKEEP=svAnim();
+        popClose(o, doGo); }
+      else if(e.target===o||e.target.closest('.aicancel')) popClose(o); });
+    return true;
+  }
+  {% endif %}
   function doGo(){
     if(!can)return; err.textContent='';
     if(window.LOADINFO&&window.LOADINFO.level==='overload'&&!window.LOADOK){ showLoad(true); return; }
     var link=document.getElementById('link').value.trim();
-    {% if mode == 'skill' %}if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
+    {% if mode == 'skill' %}if(styleClash()) return;
+    if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
     {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
     if(VOICE==='kokoro'&&document.getElementById('script').value.trim().split(/\s+/).length<5){ err.textContent='Write the script for the AI voice.'; return; }

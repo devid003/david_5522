@@ -8,8 +8,9 @@ import threading
 import time
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blocky")
-SETS = ["living_room", "bedroom", "kitchen", "house_outside", "street_night", "graveyard_night", "classroom", "park", "hospital"]
-MOODS = ["warm", "happy", "sad", "fear", "night", "mystery"]
+SETS = ["living_room", "bedroom", "kitchen", "house_outside", "street_night", "graveyard_night", "classroom", "park", "hospital",
+        "rice_field", "bahay_kubo", "sari_sari", "village"]
+MOODS = ["warm", "happy", "sad", "fear", "night", "mystery", "sunset"]
 CAMS = ["close", "extreme_close", "medium", "low", "high", "top", "wide", "over"]
 ACTS = ["idle", "walk", "run", "talk", "wave", "point", "hug", "scared", "cry", "sit", "lie", "fall", "jump",
         "look_around", "angry", "dance"]
@@ -31,6 +32,11 @@ Return ONLY JSON:
    "chars": [{{"id": "<cast id>", "pos": [x, z], "from": [x, z], "to": [x, z], "action": one of {acts},
               "face": one of {faces}, "on_bed": true|false}}],
    "caption": {{"text": "2-4 words being said now, lowercase", "key": "the 1-2 strongest words, shown big", "color": "#39ff6a|#ff2b2b|#ffd23a|#b56bff|#ffffff"}}}}]}}
+Places: rice_field (palay fields, dikes, mountains, coconut trees, a kalabaw), bahay_kubo (nipa hut yard, banana and
+coconut trees), sari_sari (a small neighborhood store with a counter), village (a Philippine baryo road with kubo houses, a
+kariton and a kalabaw) - use these for farm, province, barrio or Filipino countryside stories; use sunset mood for dusk.
+Skin must be a real human skin tone (light to deep brown, never black, grey or a cartoon colour) so the face shows -
+this is a 3D blocky style, so ignore notes about 2D, flat, stick figures or black outlines.
 Rules: 1-3 characters per shot, positions x -4..4, z -1..3 (use from/to only with walk or run). Mostly close and medium
 shots, a low or extreme_close for drama, top for someone lying down. Faces and mood must match the feeling (fear = red,
 night scenes for funerals and secrets). Keep the same look for each character in every shot. Keyword colours: green good,
@@ -38,6 +44,62 @@ red danger, yellow surprise, purple love or mystery.
 
 VOICE-OVER:
 {lines}"""
+
+
+def _hex(c):
+    c = str(c or "").strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(x * 2 for x in c)
+    try:
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) if len(c) == 6 else None
+    except ValueError:
+        return None
+
+
+def _skin(c):
+    """A real skin tone, never so dark (or grey) that the face disappears."""
+    rgb = _hex(c)
+    if not rgb:
+        return "#e0a46b"
+    r, g, b = rgb
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    if lum < 0.22 or max(rgb) - min(rgb) < 18 or not (r >= g >= b - 10):
+        return "#8d5a3b" if lum < 0.45 else "#e0a46b"         # deep brown / medium, not black, grey or blue
+    return "#%02x%02x%02x" % rgb
+
+
+def _num(v, lo, hi, d):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return d
+    return d if f != f else max(lo, min(hi, f))           # NaN -> default
+
+
+def _xz(p, d=(0.0, 0.5), z_lo=-1.0):
+    p = p if isinstance(p, (list, tuple)) and len(p) >= 2 else d
+    return [_num(p[0], -3.5, 3.5, d[0]), _num(p[1], z_lo, 3.0, d[1])]
+
+
+def _place(chars, set_name):
+    """Keep everyone inside the open floor of the set (never inside furniture) and apart from each other."""
+    z_lo = 0.0 if set_name in ("kitchen", "sari_sari") else -1.0
+    for c in chars:
+        c["pos"] = _xz(c.get("pos"), z_lo=z_lo)
+        if "from" in c:
+            c["from"], c["to"] = _xz(c.get("from"), c["pos"], z_lo), _xz(c.get("to"), c["pos"], z_lo)
+            c["pos"] = list(c["from"])
+        if set_name == "kitchen":                         # the kitchen island stands at the right
+            for k in ("pos", "from", "to"):
+                if k in c and c[k][0] > 2.0:
+                    c[k][1] = max(c[k][1], 0.6)
+    still = [c for c in chars if "from" not in c and not c.get("on_bed")]
+    close = lambda a, b: abs(a["pos"][0] - b["pos"][0]) < 1.8 and abs(a["pos"][1] - b["pos"][1]) < 1.4
+    if any(close(a, b) for i, a in enumerate(still) for b in still[i + 1:]):
+        still.sort(key=lambda c: c["pos"][0])             # two people never stand in the same spot: line them up
+        n, z = len(still), sum(c["pos"][1] for c in still) / len(still)
+        for i, c in enumerate(still):
+            c["pos"] = [round(-1.9 * (n - 1) / 2 + 1.9 * i, 2), round(z, 2)]
 
 
 def plan(ask_json, segs, total, opts):
@@ -67,6 +129,7 @@ def plan(ask_json, segs, total, opts):
                 chars[-1].pop("to")
         if not chars:
             chars = [{"id": next(iter(cast)), "pos": [0, 0.5], "action": "talk", "face": "neutral"}]
+        _place(chars, sh.get("set") if sh.get("set") in SETS else "living_room")
         cam = sh.get("cam") or {}
         shots.append({"dur": round(b - t, 3), "set": sh.get("set") if sh.get("set") in SETS else "living_room",
                       "mood": sh.get("mood") if sh.get("mood") in MOODS else "warm",
@@ -80,6 +143,7 @@ def plan(ask_json, segs, total, opts):
         shots[-1]["dur"] = round(shots[-1]["dur"] + total - t, 3)
     for v in cast.values():
         v["hair"] = v.get("hair") if v.get("hair") in HAIR else "short"
+        v["skin"] = _skin(v.get("skin"))
     return {"cast": cast, "shots": shots, "captions": captions(segs, shots), "showCaptions": bool(opts.get("captions"))}
 
 
