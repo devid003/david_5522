@@ -8821,7 +8821,7 @@ async def _member_autoclip_start(request):
         if opts.get("credits"):
             await run(credits.refund, user, opts.get("credits_pool", "sv"))
         return JSONResponse({"ok": False, "message": "The clip server didn't start. Tell the owner (" + why + ")."})
-    await _gen_log("auto-clip", user, "github", up.filename if has_file else link[:80], True, "started")
+    await _gen_log("auto-clip", user, "github", fname if has_file else link[:80], True, "started")
     def _startlog():
         L = autoclipper.log_line
         L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Long Form"}.get(opts.get("style"), "Auto clip"))

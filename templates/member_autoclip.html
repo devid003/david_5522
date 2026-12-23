@@ -537,8 +537,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       err.textContent='The server is taking long to answer. Check "Your videos" below: if it is there, it started. If not, try again in a minute.';
       try{ load(); }catch(e){} };
     if(mode==='file'&&file){
-      sendPieces(file,function(p){ fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; },function(id){
-        fd.append('upload_id',id); fd.append('upload_name',file.name); st.textContent='Starting…'; x.send(fd); },
+      var upf=file;      // keep our own copy: the AI-voice flow clears "file" while the pieces are still going up
+      sendPieces(upf,function(p){ fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; },function(id){
+        fd.append('upload_id',id); fd.append('upload_name',upf.name); st.textContent='Starting your video…'; x.send(fd); },
         function(msg){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent=msg; });
     } else x.send(fd);
   };
