@@ -531,6 +531,11 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
       if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
+    x.upload.onload=function(){ st.textContent='Starting your video…'; };
+    x.timeout=150000;      // never stay stuck: after 2.5 min, show what happened from the job list
+    x.ontimeout=function(){ go.disabled=false; bar.style.display='none'; st.textContent='';
+      err.textContent='The server is taking long to answer. Check "Your videos" below: if it is there, it started. If not, try again in a minute.';
+      try{ load(); }catch(e){} };
     if(mode==='file'&&file){
       sendPieces(file,function(p){ fill.style.width=p+'%'; st.textContent='Uploading… '+p+'%'; },function(id){
         fd.append('upload_id',id); fd.append('upload_name',file.name); st.textContent='Starting…'; x.send(fd); },
