@@ -441,6 +441,39 @@ def vps_push(item) -> None:
     db.set_setting("vps_queue", json.dumps([item] + q))
 
 
+# ---- Light helper (the website's own small VPS, e.g. InterServer) ------------------------------------
+# It never takes whole videos: only one small share of the clip editing of an Auto clip / Auto edit /
+# Long Form video at a time, so the website stays fast. Anything it doesn't send back in 10 minutes
+# is made by the main server instead.
+def lite_next() -> str:
+    db.set_setting("lite_seen", str(time.time()))
+    q = _q("lite_queue")
+    if not q:
+        db.set_setting("lite_busy", "")
+        return ""
+    item = q.pop(0)
+    db.set_setting("lite_queue", json.dumps(q))
+    db.set_setting("lite_busy", str(time.time()))
+    return item
+
+
+def lite_free_for(jid) -> bool:
+    try:
+        if time.time() - float(db.get_setting("lite_seen", "0") or 0) > 60:
+            return False
+        b = db.get_setting("lite_busy", "")
+        if (b and time.time() - float(b) < 1500) or _q("lite_queue"):
+            return False
+        j = get(jid)
+        return json.loads((j.options if j else "") or "{}").get("style", "normal") not in ("skillvideo", "megaeditzz")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def lite_push(item) -> None:
+    db.set_setting("lite_queue", json.dumps([item]))
+
+
 def vps_cancelled(jid) -> bool:
     return jid in _q("vps_cancel")
 

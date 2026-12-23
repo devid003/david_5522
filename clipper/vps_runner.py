@@ -20,6 +20,9 @@ SECRET = os.environ.get("CLIPPER_SECRET", "")
 WORK = os.environ.get("WORK_DIR", "/work")
 CLIPS = os.environ.get("LOCAL_CLIPS_DIR", "/data/clips")
 WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
+LITE = os.environ.get("LITE") == "1"       # the website's own small VPS: only small shares of a video, one at a time
+if LITE:
+    WORKERS = 1
 KEEP_DAYS = 3
 JOB_LIMIT = 170 * 60
 HAND_OVER = int(os.environ.get("HAND_OVER_AFTER", "0") or 0)   # helper mode: not done by then -> GitHub takes over
@@ -139,7 +142,8 @@ def run_part(item):
     os.makedirs(d, exist_ok=True)
     print(f"[{jid}] helping with part {part}", flush=True)
     try:
-        subprocess.run([sys.executable, os.path.join(HERE, "worker.py"), "part", jid, part], cwd=d, timeout=3600)
+        subprocess.run(([ "nice", "-n", "15"] if LITE else []) + [sys.executable, os.path.join(HERE, "worker.py"), "part", jid, part], cwd=d,
+                       timeout=900 if LITE else 3600)
     except Exception as e:  # noqa: BLE001
         print(f"[{jid}] part {part} failed: {e}", flush=True)
     shutil.rmtree(d, ignore_errors=True)
@@ -256,8 +260,10 @@ def main():
     os.makedirs(CLIPS, exist_ok=True)
     if PORT:
         threading.Thread(target=serve_health, daemon=True).start()
-    print(f"VPS clip worker: {WORKERS} at a time, site {SITE}", flush=True)
+    print(f"VPS clip worker: {WORKERS} at a time, site {SITE}" + (" (light helper: small shares only)" if LITE else ""), flush=True)
     try:                                   # get the animation tools ready once, before the first job
+        if LITE:
+            raise RuntimeError("not needed on the light helper")
         sys.path.insert(0, HERE)
         import animskills
         animskills.setup(kokoro=True)
@@ -285,7 +291,7 @@ def main():
             last_clean = time.time()
         if len(busy) < WORKERS:
             try:
-                jid = ask("/bridge/clipper/vps-next").get("job", "")
+                jid = ask("/bridge/clipper/vps-next" + ("?lite=1" if LITE else "")).get("job", "")
                 if linked is not True:
                     print("✅ connected to the website, waiting for videos", flush=True)
                     linked = True

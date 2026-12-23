@@ -11,7 +11,7 @@ services:
     volumes:
       - clips:/data/clips
   worker:
-    profiles: ["video"]          # started when VIDEO_WORKER=1 or help
+    profiles: ["video"]          # started when VIDEO_WORKER=1, help or lite
     build: { context: .., dockerfile: deploy/Dockerfile.worker }
     restart: unless-stopped
     mem_limit: ${WORKER_MEM:-1300m}   # the video maker can never use up the website's memory
@@ -24,6 +24,8 @@ services:
       WORKERS: ${WORKERS:-2}
       HAND_OVER_AFTER: ${HAND_OVER_AFTER:-1200}   # helper mode: a video not done in 20 min goes to GitHub
       YT_COOKIES: ${YT_COOKIES:-}
+      LITE: ${LITE:-0}                  # 1 = only small shares of a video (the website keeps its speed)
+      ENC_PRESET: ${ENC_PRESET:-medium}
     volumes:
       - clips:/data/clips
       - kit:/root/cas

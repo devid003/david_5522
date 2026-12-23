@@ -1801,7 +1801,16 @@ def _servers_health() -> list:
             out.append(("Server · " + key[4:], st, f"{work} · {d.get('cores', 0)} CPU · RAM {d.get('ram', 0)}% of "
                         f"{round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
             continue
-        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
+        extra = ""
+        if key[4:] == SERVER_LABEL:
+            try:
+                if time.time() - float(db.get_setting("lite_seen", "0") or 0) < 90:
+                    b = db.get_setting("lite_busy", "")
+                    extra = (" · Video help: ON, " + ("editing part of a video now" if b and time.time() - float(b) < 1500
+                                                      else "waiting for a video to help with"))
+            except ValueError:
+                pass
+        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%" + extra))
     out.extend(_github_health())
     return out
 
@@ -7727,6 +7736,8 @@ async def clipper_vps_next(request):
     """VPS worker: next job to make (empty when none)."""
     if not await run(_clip_ok, request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
+    if request.query_params.get("lite") == "1":          # the website's own small VPS: small shares only
+        return JSONResponse({"job": await run(autoclipper.lite_next)}, headers={"Cache-Control": "no-store"})
     return JSONResponse({"job": await run(autoclipper.vps_next)}, headers={"Cache-Control": "no-store"})
 
 
@@ -7898,6 +7909,9 @@ async def clipper_helpers(request):
     if vok and await run(autoclipper.worker_alive):        # the VPS helps too, as one of the helpers
         await run(autoclipper.vps_push, f"{jid}#1/{n + 1}")
         started, k0 = 1, 2
+    if k0 <= n and await run(autoclipper.lite_free_for, jid):   # the website's small VPS takes one share too
+        await run(autoclipper.lite_push, f"{jid}#{k0}/{n + 1}")
+        started, k0 = started + 1, k0 + 1
     for k in range(k0, n + 1):
         ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n + 1}")
         started += 1 if ok else 0
