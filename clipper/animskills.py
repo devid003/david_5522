@@ -32,7 +32,20 @@ ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anim_assets")
 KOKORO_VOICES = ("am_michael", "af_heart", "am_adam", "af_bella", "bf_emma", "bm_george")
 
 
+def _busy():
+    """How many videos (or video parts) this server is making right now (written by the VPS worker)."""
+    try:
+        return max(1, int(open(os.environ.get("BUSY_FILE", "/work/_busy")).read().strip() or 1))
+    except Exception:  # noqa: BLE001
+        return 1
+
+
 def _cpus():
+    """CPUs for THIS video: all of them when it's alone, an even share when others are being made too."""
+    return max(1, _all_cpus() // _busy())
+
+
+def _all_cpus():
     try:
         q, p = open("/sys/fs/cgroup/cpu.max").read().split()
         if q != "max":
@@ -43,6 +56,11 @@ def _cpus():
 
 
 def _mem_mb():
+    """RAM for THIS video: the container's limit, shared evenly with the other videos being made."""
+    return _all_mem_mb() / _busy()
+
+
+def _all_mem_mb():
     """RAM this container may use (its limit, not the whole machine's), so Chrome isn't killed for memory."""
     try:
         v = open("/sys/fs/cgroup/memory.max").read().strip()
@@ -443,7 +461,7 @@ Return ONLY the JavaScript code."""
     code = _review_stick(job, d, eng, total, ask_text, base, code, update)
     shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(web, "shots.js")]).strip())
-    n = max(1, min(4, _cpus(), int(_mem_mb() // 900)))   # one renderer per core, ~900 MB RAM each
+    n = max(1, min(_cpus(), int(_mem_mb() // 900)))   # one renderer per core, ~900 MB RAM each
     update(job, status="cutting", progress=40, message=f"Rendering {shots} animated shots…")
     _render_shots(job, d, eng, shots, n, update)
     segs_mp4 = sorted(glob.glob(os.path.join(d, "seg", "shot_??.mp4")))
@@ -579,7 +597,7 @@ def help_part(jid, part):
     shots = int(_sh(["node", "-e", "const s=require('fs').readFileSync(process.argv[1],'utf8');"
                      "console.log((s.match(/SHOTS\\.push/g)||[]).length)", os.path.join(d, "web", "shots.js")]).strip())
     mine = list(range(shots))[k::of]
-    n = max(1, min(4, _cpus(), int(_mem_mb() // 900)))
+    n = max(1, min(_cpus(), int(_mem_mb() // 900)))
     print(f"helper {k}/{of}: shots {mine}")
     _render_ids(d, eng, mine, n)
     for i in mine:
@@ -895,7 +913,7 @@ def help_blocky(jid, part):
     sf = blockyvid.save_story(story, work, fps)
     cuts = _cuts(blockyvid.frames_of(story, fps), of)
     out = os.path.join(work, f"blk_part_{k:02d}.mp4")
-    procs = max(1, min(4, _cpus(), int(_mem_mb() // 700)))
+    procs = max(1, min(_cpus(), int(_mem_mb() // 700)))
     print(f"blocky helper {k}/{of}: frames {cuts[k]}-{cuts[k + 1]}")
     blockyvid.film_range(sf, cuts[k], cuts[k + 1], fps, out, work, procs, None, f"h{k:02d}")
     _site_req(f"/bridge/clipper/part/{jid}/blk_part_{k:02d}.mp4", open(out, "rb").read(), timeout=300)
@@ -907,7 +925,7 @@ def blocky_video(job, opts, segs, total, ask_json, update, work, fps):
     update(job, status="picking", progress=32, message="The AI is directing the 3D scenes…")
     story = blockyvid.plan(ask_json, segs, total, opts)
     update(job, status="cutting", progress=40, message=f"Filming {len(story['shots'])} 3D shots in 1080p 60 fps…")
-    procs = max(1, min(4, _cpus(), int(_mem_mb() // 700)))
+    procs = max(1, min(_cpus(), int(_mem_mb() // 700)))
     msg = (lambda a, n: update(job, status="cutting", progress=40 + int(45 * a / max(1, n)),
                                message=f"Filming the 3D scenes… {int(100 * a / max(1, n))}%"))
     silent = _blocky_split(job, story, work, fps, procs, update) if SPLIT["on"] and SPLIT["site"] else None

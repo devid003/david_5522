@@ -286,6 +286,11 @@ def main():
     while True:
         busy = [t for t in busy if t.is_alive()]
         BUSY_NOW["n"] = len(busy)
+        try:                               # every video here reads this to take its fair share of CPU / RAM
+            with open(os.path.join(WORK, "_busy"), "w") as f:
+                f.write(str(max(1, len(busy))))
+        except OSError:
+            pass
         if time.time() - last_clean > 3600:
             cleanup()
             last_clean = time.time()

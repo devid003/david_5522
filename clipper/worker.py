@@ -285,6 +285,14 @@ ENHANCE = "hqdn3d=1.2:1.2:4:4,unsharp=5:5:0.45:3:3:0,eq=saturation=1.06:contrast
 QUAL = {"h": 1080}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
 
 
+def _threads():
+    try:
+        from animskills import _cpus
+        return max(2, _cpus())
+    except Exception:  # noqa: BLE001
+        return os.cpu_count() or 2
+
+
 def qset(opts):
     try:
         q = int(opts.get("quality") or 1080)
@@ -446,7 +454,7 @@ def _whisper(src_or_audio, lang, offset=0.0):
     else:
         audio = src_or_audio
     from faster_whisper import WhisperModel
-    model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=_threads())
     segs, info = model.transcribe(audio, language=None if lang in ("", "auto") else lang, word_timestamps=True, vad_filter=True)
     out = [{"s": round(s.start + offset, 2), "e": round(s.end + offset, 2), "t": s.text.strip(),
             "w": [(round(w.start + offset, 2), round(w.end + offset, 2), w.word.strip()) for w in (s.words or [])]} for s in segs]
@@ -1193,7 +1201,12 @@ def run(job):
            (f" on {parts} servers at once…" if parts > 1 else " at the same time…"))
     from concurrent.futures import ThreadPoolExecutor
     cores = os.cpu_count() or 1
-    par = max(1, min(3, cores // 2 + 1)) if os.environ.get("GITHUB_RUN_ID") else max(1, min(4, cores))   # a 4-CPU helper edits 4 at once
+    try:
+        from animskills import _cpus as _share         # alone: every CPU; with other videos: an even share
+        mine = _share()
+    except Exception:  # noqa: BLE001
+        mine = cores
+    par = max(1, min(3, cores // 2 + 1)) if os.environ.get("GITHUB_RUN_ID") else max(1, mine)
     with ThreadPoolExecutor(par) as ex:
         res = dict(ex.map(lambda ic: edit(*ic), [x for x in items if (x[0] - 1) % parts == 0]))
     t0 = time.time()
