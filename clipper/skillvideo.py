@@ -302,18 +302,34 @@ def _monid(cfg, prompt, w, h, out):
     size = "1024x1536" if h > w else ("1536x1024" if w > h else "1024x1024")
     try:
         fields = _monid_inputs(key, ep)
-        inp = {"prompt": prompt[:3800]}
-        if not fields or "size" in fields:
-            inp["size"] = size
-        if fields and "n" in fields:
-            inp["n"] = 1
-        try:
-            res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1], "input": inp}, timeout=150)
-        except MonidError as e:
-            if e.code != 400 or len(inp) == 1:
-                raise
-            print("monid image: refused extras (" + e.why + "), trying with the prompt only")
-            res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1], "input": {"prompt": prompt[:3800]}}, timeout=150)
+        # what each GPT Image setting should be when the tool needs it
+        defaults = {"size": size, "quality": "medium", "n": 1, "background": "auto", "output_format": "png",
+                    "moderation": "auto", "output_compression": 90, "style": "vivid", "response_format": "b64_json"}
+        inp = {"prompt": prompt[:3800], "size": size, "quality": "medium"}
+        if fields:                                        # the tool listed its settings: send only those it knows
+            for k in [k for k in inp if k != "prompt" and k not in fields and len(fields) > 2]:
+                inp.pop(k)
+        for _try in range(3):
+            try:
+                res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1], "input": inp}, timeout=150)
+                break
+            except MonidError as e:
+                if e.code != 400 or _try == 2:
+                    raise
+                need = re.findall(r"body\.(\w+): Invalid input: expected \w+, received undefined", e.why)
+                bad = re.findall(r"body\.(\w+): (?:Unrecognized|Invalid option|Invalid enum|Invalid input: expected (?!\w+, received undefined))", e.why)
+                changed = False
+                for k in need:                            # a setting the tool requires: add it
+                    if k in defaults and k not in inp:
+                        inp[k], changed = defaults[k], True
+                for k in bad:                             # a setting it refuses: drop it
+                    if k in inp and k != "prompt":
+                        inp.pop(k)
+                        changed = True
+                if not changed:
+                    raise
+                print("monid image: adjusted the settings (" + e.why[:120] + ")")
+                _MONID["fields"] = set(inp)
         for _ in range(30):                               # async tools: wait for the result
             if str(res.get("status", "")).upper() in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
                 break
