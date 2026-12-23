@@ -110,7 +110,7 @@ grep -qE '^VIDEO_WORKER=(1|help)' .env && export COMPOSE_PROFILES=video
 docker compose up -d --build >> /var/log/devinity-update.log 2>&1
 UP
 chmod +x /usr/local/bin/devinity-update
-( crontab -l 2>/dev/null | grep -v devinity-update; echo "*/5 * * * * /usr/local/bin/devinity-update" ) | crontab -
+{ crontab -l 2>/dev/null | grep -v devinity-update || true; echo "*/5 * * * * /usr/local/bin/devinity-update"; } | crontab -
 docker image prune -f >/dev/null || true
 systemctl restart devinity-shield >/dev/null 2>&1 || /usr/local/bin/devinity-shield || true
 echo

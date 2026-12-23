@@ -43,7 +43,7 @@ docker compose -p devinity-helper -f helper-compose.yml --env-file helper.env up
 docker image prune -f >/dev/null 2>&1 || true
 UP
 chmod +x /usr/local/bin/devinity-helper-update
-( crontab -l 2>/dev/null | grep -v devinity-helper-update; echo "*/5 * * * * /usr/local/bin/devinity-helper-update" ) | crontab -
+{ crontab -l 2>/dev/null | grep -v devinity-helper-update || true; echo "*/5 * * * * /usr/local/bin/devinity-helper-update"; } | crontab -
 docker image prune -f >/dev/null < /dev/null || true
 echo
 echo "✅ Video helper is running. It updates itself every 5 minutes."
