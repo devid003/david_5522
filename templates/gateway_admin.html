@@ -38,7 +38,7 @@
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 6px">
     <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="signup">
       <button class="btn {{ 'primary' if signup_closed else 'bad' }}">{{ '✅ Open account creation' if signup_closed else '⛔ Close account creation' }}</button></form>
-    <span class="hint">{% if signup_closed %}New people see: <i>"Account creation is not available right now. Please contact the admin."</i>{% else %}Anyone with an invite can make an account.{% endif %}</span>
+    <span class="hint">{% if signup_closed %}New people see: <i>"Account creation is not available right now. Please contact the owner, David_5522."</i>{% else %}Anyone with an invite can make an account.{% endif %}</span>
   </div>
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
     <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="videoai">

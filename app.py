@@ -3617,7 +3617,7 @@ async def join_page(request):
     dev_hash, new, ip, _label = await _signup_device(request)
     blocked = ""
     if (await run(feature_switches, True))["signup_closed"]:
-        blocked = "Account creation is not available right now. Please contact the admin."
+        blocked = "Account creation is not available right now. Please contact the owner, David_5522."
     elif await run(gateway.accounts_on, dev_hash, ip):
         blocked = ("This phone or network already has an account. Only one account is allowed per device "
                    "and network. Log in to that account instead.")
@@ -3626,6 +3626,7 @@ async def join_page(request):
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
         "blocked": blocked, "cooldown": _hours(left) if left else "", "cooldown_s": int(left or 0),
+        "closed": blocked.startswith("Account creation is not available"),
     })
     _set_dev_cookie(resp, new)
     return resp
@@ -3648,7 +3649,7 @@ async def join_submit(request):
         _set_dev_cookie(r, new)
         return r
     if (await run(feature_switches, True))["signup_closed"]:
-        return back("Account creation is not available right now. Please contact the admin.")
+        return back("Account creation is not available right now. Please contact the owner, David_5522.")
     existing = sorted(set(await run(gateway.accounts_on, dev_hash, ip)) | set(await run(gateway.hw_accounts, _hwid(request), ip)))
     if existing:
         # A second account on the same phone or WiFi is a bypass: ban this device and network.

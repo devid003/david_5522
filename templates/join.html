@@ -1,6 +1,23 @@
 {% extends "_auth_base.html" %}
 {% block title %}Create account - {{ public_name }}{% endblock %}
 {% block body %}
+{% if closed %}
+<div class="closedbox">
+  <div class="lock" aria-hidden="true">🔒</div>
+  <h1>Sign-ups are closed</h1>
+  <p class="sub">Account creation is not available right now.</p>
+  <div class="ownerline">Please contact the owner<br><b>David_5522</b></div>
+  <a class="btn" href="/members/login" style="display:block;text-align:center;margin-top:18px;text-decoration:none">Already a member? Log in</a>
+</div>
+<style>
+.closedbox{text-align:center;animation:cbin .5s cubic-bezier(.16,1,.3,1) both}
+.closedbox .lock{font-size:46px;margin:2px 0 6px;filter:drop-shadow(0 6px 18px #ff2d9555)}
+.closedbox .ownerline{margin:16px 0 0;padding:14px;border-radius:14px;border:1px solid #ff2d9555;background:linear-gradient(90deg,#ff2d9518,#7c5cff18);font-size:14px;line-height:1.6}
+.closedbox .ownerline b{font-size:18px;background:linear-gradient(90deg,#ff2d95,#7c5cff);-webkit-background-clip:text;background-clip:text;color:transparent}
+@keyframes cbin{from{opacity:0;transform:translateY(14px) scale(.97)}}
+@media (prefers-reduced-motion:reduce){.closedbox{animation:none}}
+</style>
+{% else %}
 <h1>Create your account</h1>
 <p class="sub">This is the gateway to the {{ public_name }} Discord server.</p>
 <ol class="steps">
@@ -27,4 +44,5 @@ if(l>0){e.textContent=f(l);setInterval(function(){l--;if(l<=0){location.reload()
 <p class="sub" style="font-size:12.5px;margin-top:10px">One account per phone and network. The person who invited you must already be an approved member; if not, you'll have to wait 24 hours to try again.</p>
 {% endif %}
 <p class="alt">Already have an account? <a href="/members/login">Log in</a></p>
+{% endif %}
 {% endblock %}
