@@ -126,7 +126,6 @@ FEATURES = [
     ("prompts", "🧠 Prompts", ("/watch/prompts",)),
     ("voiceover", "🎙 Voice-over", ("/voiceover", "/watch/voiceover")),
     ("prompt-creator", "✍️ Prompt creator", ("/prompt-creator",)),
-    ("image", "🖼 Image AI", ("/image-studio",)),
     ("video-ai", "🎥 Video AI", ("/video-studio",)),
     ("clips", "🎞 Clips", ("/watch/clips",)),
     ("sfx", "🔊 SFX", ("/watch/sfx",)),
@@ -2855,7 +2854,7 @@ def _is_member_path(p: str) -> bool:
 
 _MNAV = [("/watch", "📚 Lessons"), ("/watch/chat", "💬 AI Chat"), ("/watch/prompts", "🧠 Prompts"),
          ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/studio", "🧩 Studio Link"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
-         ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
+         ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
 
@@ -9767,7 +9766,7 @@ app = Starlette(
         Route("/video-studio", video_studio_page),
         Route("/watch/video/create", video_studio_create, methods=["POST"]),
         Route("/watch/video/status", video_studio_status),
-        Route("/image-studio", image_studio_page),
+        Route("/image-studio", lambda request: redirect("/watch")),     # Image AI removed by the owner
         Route("/watch/image/create", image_studio_create, methods=["POST"]),
         Route("/watch/image/{iid:int}", image_studio_file),
         Route("/prompt-creator", prompt_creator_page),
