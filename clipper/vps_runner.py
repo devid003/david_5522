@@ -225,7 +225,7 @@ def main():
         hand_over("stopping")
         os._exit(0)
     signal.signal(signal.SIGTERM, _stop)
-    busy, last_clean = [], 0
+    busy, last_clean, linked = [], 0, None
     while True:
         busy = [t for t in busy if t.is_alive()]
         if time.time() - last_clean > 3600:
@@ -234,11 +234,16 @@ def main():
         if len(busy) < WORKERS:
             try:
                 jid = ask("/bridge/clipper/vps-next").get("job", "")
+                if linked is not True:
+                    print("✅ connected to the website, waiting for videos", flush=True)
+                    linked = True
             except Exception as e:  # noqa: BLE001
                 print("website not reachable:", e, flush=True)
+                linked = False
                 jid = ""
                 time.sleep(10)
             if jid:
+                print(f"🎬 new video: {jid}", flush=True)
                 t = threading.Thread(target=run_job, args=(jid,), daemon=True)
                 t.start()
                 busy.append(t)
