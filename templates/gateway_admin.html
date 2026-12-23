@@ -45,6 +45,11 @@
       <button class="btn {{ 'bad' if videoai_on else 'primary' }}">{{ '🎥 Disable Video AI' if videoai_on else '🎥 Enable Video AI' }}</button></form>
     <span class="hint">Video AI is <b>{{ 'ENABLED' if videoai_on else 'DISABLED' }}</b>{% if not videoai_on %} · hidden from the member menu{% endif %}</span>
   </div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
+    <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="imageai">
+      <button class="btn {{ 'bad' if imageai_on else 'primary' }}">{{ '🖼 Disable Image AI' if imageai_on else '🖼 Enable Image AI' }}</button></form>
+    <span class="hint">Image AI is <b>{{ 'ENABLED' if imageai_on else 'DISABLED' }}</b>{% if not imageai_on %} · hidden from the member menu{% endif %}</span>
+  </div>
   <label style="margin-top:14px">Maintenance per feature <span class="hint">members see "under maintenance" on that page only</span></label>
   <div style="display:flex;flex-wrap:wrap;gap:8px">
     {% for k, n, down in features %}

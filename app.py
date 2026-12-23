@@ -127,7 +127,7 @@ FEATURES = [
     ("prompts", "🧠 Prompts", ("/watch/prompts",)),
     ("voiceover", "🎙 Voice-over", ("/voiceover", "/watch/voiceover")),
     ("prompt-creator", "✍️ Prompt creator", ("/prompt-creator",)),
-    ("image", "🖼 Image AI", ("/image-studio",)),
+    ("image", "🖼 Image AI", ("/image-studio", "/watch/image")),
     ("video-ai", "🎥 Video AI", ("/video-studio",)),
     ("clips", "🎞 Clips", ("/watch/clips",)),
     ("sfx", "🔊 SFX", ("/watch/sfx",)),
@@ -2897,9 +2897,17 @@ def _mnav_html(path: str) -> str:
         except Exception:  # noqa: BLE001
             _FSW_v = True
         _FSW["vgen"], _FSW["vgen_at"] = _FSW_v, time.time()
+    _FSW_i = _FSW.get("igen")
+    if _FSW_i is None or time.time() - _FSW.get("igen_at", 0) > 5:
+        try:
+            _FSW_i = db.get_setting("istudio_on", "1") == "1"
+        except Exception:  # noqa: BLE001
+            _FSW_i = True
+        _FSW["igen"], _FSW["igen_at"] = _FSW_i, time.time()
     tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}'
                    + (' <small style="color:#ffc46b">🛠</small>' if feature_of_path(p) in down else '') + '</a>'
-                   for p, t in _MNAV if not (p == "/video-studio" and not _FSW_v))       # Video AI disabled: not in the menu
+                   for p, t in _MNAV if not (p == "/video-studio" and not _FSW_v)       # Video AI disabled: not in the menu
+                   and not (p == "/image-studio" and not _FSW_i))
     return (f'<button id="mnavbtn" type="button" aria-label="Menu" title="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
             f'<div id="mnavshade" onclick="document.body.classList.remove(\'mnav-open\')"></div>'
             f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch" title="Devinity">D</a>{tabs}'
@@ -5422,6 +5430,17 @@ def auth_bg() -> str:
 
 templates.env.globals["auth_bg"] = auth_bg
 
+
+def tool_on(which: str) -> bool:
+    """Video AI / Image AI switched on by the owner (Gateway → Switches)."""
+    try:
+        return db.get_setting({"video": "vgen_on", "image": "istudio_on"}[which], "1") == "1"
+    except Exception:  # noqa: BLE001
+        return True
+
+
+templates.env.globals["tool_on"] = tool_on
+
 # ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
 def notice_add(username: str, title: str, body: str, code: str = "", about: str = "", link: str = "", label: str = "") -> None:
     if not username:
@@ -6440,6 +6459,7 @@ async def gateway_admin_page(request):
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "signup_closed": _sw["signup_closed"], "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
         "videoai_on": (await run(db.get_setting, "vgen_on", "1")) == "1",
+        "imageai_on": (await run(db.get_setting, "istudio_on", "1")) == "1",
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
         "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
         "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
@@ -9645,6 +9665,11 @@ async def gateway_admin_switch(request):
         await run(db.set_setting, "vgen_on", "1" if on else "0")
         _FSW["vgen_at"] = 0
         flash(request, "🎥 Video AI is now ENABLED for members." if on else "🎥 Video AI is now DISABLED (hidden from the menu).")
+    elif what == "imageai":
+        on = db.get_setting("istudio_on", "1") != "1"
+        await run(db.set_setting, "istudio_on", "1" if on else "0")
+        _FSW["igen_at"] = 0
+        flash(request, "🖼 Image AI is now ENABLED for members." if on else "🖼 Image AI is now DISABLED (hidden from the menu).")
     elif what.startswith("feature:") and what[8:] in FEATURE_NAME:
         key = what[8:]
         off = set(feature_switches(True)["off"])

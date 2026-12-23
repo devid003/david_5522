@@ -61,7 +61,7 @@ h2{font-size:18px;margin:34px 0 12px}
   <p class="sub">Describe the scene, the people and the mood. Most images are ready in 5 to 30 seconds.</p>
 
   {% if not ready %}
-  <div class="off">The image studio isn't switched on yet. Ask the owner.</div>
+  <div class="off">{{ "Image AI is turned off right now. Please check back later." if not cfg.on else "The image studio isn't set up yet. Ask the owner." }}</div>
   {% else %}
   <div class="bar">
     <div class="row" style="margin:0 0 6px">
