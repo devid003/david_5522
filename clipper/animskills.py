@@ -464,7 +464,9 @@ Return ONLY the JavaScript code."""
 
 
 SPLIT = {"site": "", "secret": "", "on": False}   # set by worker.py on the main GitHub server
-HELPERS = 59                                        # most extra GitHub servers for one video (the site gives fewer on GitHub Free)
+HELPERS = 59                    # most extra GitHub servers for one video (the site gives fewer on GitHub Free)
+# On a VPS (Contabo) the main server only joins: GitHub servers film every part, so a busy VPS never holds a video up.
+ALL_GH = not os.environ.get("GITHUB_RUN_ID")
 
 
 def _site_req(path, data=None, method=None, timeout=120):
@@ -513,17 +515,25 @@ def _render_shots(job, d, eng, shots, n, update):
         with tarfile.open(tgz, "w:gz") as t:
             t.add(d, arcname="reel", filter=lambda ti: None if "/seg" in ti.name else ti)
         _site_req(f"/bridge/clipper/part/{jid}/bundle.tgz", open(tgz, "rb").read(), timeout=300)
-        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, shots // 2)}).encode(), timeout=60) or b"{}")
-        if not got.get("started"):
-            raise RuntimeError("no helpers")
-        parts = int(got.get("started")) + 1          # the helpers were told k/parts
-        print(f"split rendering: {got.get('started')} helper servers")
-        update(job, status="cutting", progress=42, message=f"Rendering {shots} shots on {got.get('started') + 1} servers at once…")
+        if ALL_GH:                                    # a VPS main: GitHub renders every share
+            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(
+                {"job": jid, "n": min(HELPERS, max(2, shots // 2)), "all": True}).encode(), timeout=120) or b"{}")
+            if not got.get("started"):
+                raise RuntimeError("no helpers")
+            parts, mine = int(got["parts"]), [int(k) for k in got.get("missing") or []]
+        else:
+            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, shots // 2)}).encode(), timeout=60) or b"{}")
+            if not got.get("started"):
+                raise RuntimeError("no helpers")
+            parts, mine = int(got.get("started")) + 1, [0]          # the helpers were told k/parts
+        print(f"split rendering: {parts} parts, this server renders {mine or 'none'}")
+        update(job, status="cutting", progress=42, message=f"Rendering {shots} shots on {parts - len(mine) + (1 if mine else 0)} servers at once…")
     except Exception as e:  # noqa: BLE001
         print("split rendering off:", str(e)[:200])
         _render_ids(d, eng, ids, n)
         return
-    _render_ids(d, eng, ids[0::parts], n)            # my share
+    for k in mine:                                   # my share(s)
+        _render_ids(d, eng, ids[k::parts], n)
     want = [i for i in ids if not os.path.exists(_shot_file(d, i))]
     t0 = time.time()
     while want and time.time() - t0 < 420:         # wait for the helpers' shots (they start ~2 min later)
@@ -828,19 +838,27 @@ def _blocky_split(job, story, work, fps, procs, update):
     try:
         sf = blockyvid.save_story(story, work, fps)
         _site_req(f"/bridge/clipper/part/{jid}/blocky_story.json", open(sf, "rb").read(), timeout=120)
-        got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, frames // 300)}).encode(), timeout=60) or b"{}")
-        if not got.get("started"):
-            raise RuntimeError("no helpers")
-        parts = int(got["started"]) + 1
+        if ALL_GH:                                        # a VPS main: GitHub films every stretch
+            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(
+                {"job": jid, "n": min(HELPERS, max(2, frames // 300)), "all": True}).encode(), timeout=120) or b"{}")
+            if not got.get("started"):
+                raise RuntimeError("no helpers")
+            parts, mine = int(got["parts"]), [int(k) for k in got.get("missing") or []]
+        else:
+            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, frames // 300)}).encode(), timeout=60) or b"{}")
+            if not got.get("started"):
+                raise RuntimeError("no helpers")
+            parts, mine = int(got["started"]) + 1, [0]
     except Exception as e:  # noqa: BLE001
         print("blocky split off:", str(e)[:200])
         return None
-    print(f"blocky split: {parts} servers")
-    update(job, status="cutting", progress=42, message=f"Filming the 3D scenes on {parts} servers at once…")
+    print(f"blocky split: {parts} parts, this server films {mine or 'none (only joins)'}")
+    update(job, status="cutting", progress=42, message=f"Filming the 3D scenes on {parts - len(mine) + (1 if mine else 0)} servers at once…")
     cuts = _cuts(frames, parts)
     outs = [os.path.join(work, f"blk_part_{k:02d}.mp4") for k in range(parts)]
-    blockyvid.film_range(sf, cuts[0], cuts[1], fps, outs[0], work, procs, None, "p00")      # my stretch
-    want = list(range(1, parts))
+    for k in mine:                                        # my stretch(es)
+        blockyvid.film_range(sf, cuts[k], cuts[k + 1], fps, outs[k], work, procs, None, f"p{k:02d}")
+    want = [k for k in range(parts) if k not in mine]
     t0 = time.time()
     while want and time.time() - t0 < 900:
         for k in list(want):

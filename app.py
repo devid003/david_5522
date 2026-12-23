@@ -7907,6 +7907,17 @@ async def clipper_helpers(request):
     # share the GitHub servers evenly: alone = up to 15 on one video, 2 members = half each, and so on
     slots = await run(_gh_slots)
     per = slots // max(1, busy)          # full power: alone = every server on one video (20 of 20, 40 of 40)
+    if data.get("all"):
+        # The main server is a VPS (e.g. Contabo): GitHub films EVERY part (0 … n-1) and the VPS only joins them,
+        # so a busy VPS never slows the whole video down. Parts that couldn't start are listed so the VPS does them.
+        n = min(n, max(1, per))
+        missing = []
+        for k in range(n):
+            ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n}")
+            if not ok:
+                missing.append(k)
+        started = n - len(missing)
+        return JSONResponse({"ok": started > 0, "started": started, "parts": n, "missing": missing})
     n = min(n, max(0, per - 1))
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
