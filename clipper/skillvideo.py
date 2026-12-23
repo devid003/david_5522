@@ -198,8 +198,49 @@ def _monid_call(key, path, body, timeout=120):
                                  method="POST" if body is not None else "GET",
                                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
                                           "User-Agent": "devinity-worker"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read() or b"{}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:            # Monid says why in {code, message}: keep it, not just "400"
+        body = e.read(2000).decode("utf-8", "replace")
+        try:
+            j = json.loads(body)
+            why = str(j.get("message") or j.get("error") or j.get("code") or body)[:200]
+        except Exception:  # noqa: BLE001
+            why = body[:200]
+        raise MonidError(e.code, why) from None
+
+
+class MonidError(Exception):
+    def __init__(self, code, why):
+        super().__init__(f"HTTP {code}: {why}")
+        self.code, self.why = code, why
+
+
+def _monid_inputs(key, ep):
+    """Which input fields this image tool accepts (asked once), so we never send one it refuses."""
+    if "fields" in _MONID:
+        return _MONID["fields"]
+    names = set()
+    try:
+        res = _monid_call(key, "/v1/inspect", {"provider": ep[0], "endpoint": ep[1]}, timeout=60)
+
+        def keys(x):
+            if isinstance(x, dict):
+                props = x.get("properties")
+                if isinstance(props, dict):
+                    names.update(props.keys())
+                for v in x.values():
+                    keys(v)
+            elif isinstance(x, list):
+                for v in x:
+                    keys(v)
+        keys(res)
+        print("monid image inputs:", sorted(names)[:20])
+    except Exception as e:  # noqa: BLE001
+        print("monid inspect:", str(e)[:200])
+    _MONID["fields"] = names
+    return names
 
 
 def _walk(x):
@@ -260,8 +301,19 @@ def _monid(cfg, prompt, w, h, out):
         return False
     size = "1024x1536" if h > w else ("1536x1024" if w > h else "1024x1024")
     try:
-        res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1],
-                                           "input": {"prompt": prompt[:3800], "size": size, "n": 1}}, timeout=150)
+        fields = _monid_inputs(key, ep)
+        inp = {"prompt": prompt[:3800]}
+        if not fields or "size" in fields:
+            inp["size"] = size
+        if fields and "n" in fields:
+            inp["n"] = 1
+        try:
+            res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1], "input": inp}, timeout=150)
+        except MonidError as e:
+            if e.code != 400 or len(inp) == 1:
+                raise
+            print("monid image: refused extras (" + e.why + "), trying with the prompt only")
+            res = _monid_call(key, "/v1/run", {"provider": ep[0], "endpoint": ep[1], "input": {"prompt": prompt[:3800]}}, timeout=150)
         for _ in range(30):                               # async tools: wait for the result
             if str(res.get("status", "")).upper() in ("COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
                 break
