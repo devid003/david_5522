@@ -487,7 +487,7 @@ def race_drop(jid, who) -> list:
     return left
 
 
-VPS_STYLES_SKIP = ("megaeditzz",)   # the VPS only helps with the video tabs (Skill video, Long Form, Auto clip, Auto edit, Video AI, Clips)
+VPS_STYLES_SKIP = ()   # a strong helper (Contabo) makes every kind of video, Long Form included
 
 
 def _vps_helps(jid) -> bool:
@@ -522,7 +522,31 @@ def _vps_mem_mb() -> int:
     return 0
 
 
+def helper_status() -> tuple:
+    """Strong video helper servers (Contabo …) from their heartbeats: (alive, videos being made, video slots)."""
+    alive, jobs, slots = False, 0, 0
+    try:
+        for n in json.loads(db.get_setting("srv_list", "[]") or "[]"):
+            st = json.loads(db.get_setting("srv:" + n, "") or "{}")
+            if st.get("helper") and time.time() - float(st.get("at", 0)) < 180:
+                alive = True
+                jobs += int(st.get("jobs", 0))
+                slots += max(1, int(st.get("slots", 1)))
+    except Exception:  # noqa: BLE001
+        pass
+    return alive, jobs, slots
+
+
+def _queued_videos() -> int:
+    return len([x for x in _q("vps_queue") if "#" not in x])      # whole videos waiting (not helper parts)
+
+
 def vps_free_for(jid) -> tuple:
+    alive, jobs, slots = helper_status()
+    if alive:                                    # a strong helper makes everything while it has a free slot
+        if jobs + _queued_videos() >= slots:
+            return False, f"video helper full ({jobs} of {slots}) → GitHub"
+        return True, ""
     """Share the work: the VPS takes a light video only when it's free and its RAM is under the limit;
     heavy videos, busy times and a full VPS go to GitHub. When the VPS cools down it helps again."""
     if not _vps_helps(jid):
@@ -546,7 +570,7 @@ def start_worker(jid) -> tuple[bool, str]:
     db.set_setting(f"cb_end:{jid}", "")                       # a retry is a fresh start
     if jid in _q("vps_cancel"):
         db.set_setting("vps_cancel", json.dumps([x for x in _q("vps_cancel") if x != jid]))
-    if not LOCAL and not hf and worker_alive():
+    if not LOCAL and not hf and worker_alive() and not helper_status()[0]:
         # Teamwork: the VPS and GitHub both make this video at the same time; the first one done wins,
         # the other stops. If one fails, the other still finishes it.
         _set_opt(jid, "race", True)
