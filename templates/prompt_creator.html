@@ -145,7 +145,7 @@ details.h summary{cursor:pointer;font-weight:600}
       if(!d.ok){ show(d.message||'Something went wrong. Try again.'); return; }
       var h='<p class="note" style="margin:0 0 4px"><b style="color:var(--ink)">'+esc(d.title)+'</b> · made '+esc(d.when)+' ('+esc(tz)+')</p>';
       if(d.video_prompt) h+='<div class="pbox"><h3>Video prompt</h3><p>'+esc(d.video_prompt)+'</p><div class="acts"><button type="button" class="cpy" data-p="'+esc(d.video_prompt)+'">Copy</button><a href="/video-studio">Open AI Video</a></div></div>';
-      if(d.image_prompt) h+='<div class="pbox"><h3>Image prompt</h3><p>'+esc(d.image_prompt)+'</p><div class="acts"><button type="button" class="cpy" data-p="'+esc(d.image_prompt)+'">Copy</button></div></div>';
+      if(d.image_prompt) h+='<div class="pbox"><h3>Image prompt</h3><p>'+esc(d.image_prompt)+'</p><div class="acts"><button type="button" class="cpy" data-p="'+esc(d.image_prompt)+'">Copy</button><a href="/image-studio">Open AI Image</a></div></div>';
       if(d.negative_prompt) h+='<div class="pbox"><h3>Avoid (negative prompt)</h3><p>'+esc(d.negative_prompt)+'</p></div>';
       var res=document.getElementById('res'); res.innerHTML=h; res.style.display='block'; wire(res);
       show('Done. Also saved under Your prompts.',true);
