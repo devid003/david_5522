@@ -22,6 +22,9 @@ SITE = (os.environ.get("SITE_URL") or "https://david-05522.onrender.com").rstrip
 SECRET = os.environ.get("CLIPPER_SECRET", "")
 OUT = "out"
 RACER = os.environ.get("GITHUB_RUN_ID") or os.environ.get("RACER", "vps")   # who is making the video (race mode)
+# Can this server hand pieces of a video to helper servers? GitHub runs can, and so can a remote helper (Contabo):
+# both reach the website, which passes the pieces around.
+SHARE = bool(os.environ.get("GITHUB_RUN_ID") or os.environ.get("UPLOAD_RESULTS") == "1")
 RACE = {"on": False}
 MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"]
 
@@ -519,7 +522,7 @@ def transcribe(src, lang, job=None):
     except Exception as e:  # noqa: BLE001
         print("Groq transcription failed, using the server's Whisper:", str(e)[:200])
     total = duration(src) or 0
-    if job and os.environ.get("GITHUB_RUN_ID") and total > 600:
+    if job and SHARE and total > 600:
         try:
             got = _split_transcribe(job, src, lang, total)
             if got:
@@ -1162,7 +1165,7 @@ def run(job):
         return i, c
     items = list(enumerate(clips, 1))
     parts = 1
-    if os.environ.get("GITHUB_RUN_ID") and len(clips) >= 4:     # few members busy: more GitHub servers on this video
+    if SHARE and len(clips) >= 4:     # few members busy: more GitHub servers on this video
         try:
             part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_}).encode())
             if TR_PARTS["n"] > 1:                           # the listening helpers are already waiting
@@ -1175,7 +1178,8 @@ def run(job):
     update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips" +
            (f" on {parts} servers at once…" if parts > 1 else " at the same time…"))
     from concurrent.futures import ThreadPoolExecutor
-    par = max(1, min(3, (os.cpu_count() or 1) // 2 + (1 if os.environ.get("GITHUB_RUN_ID") else 0)))
+    cores = os.cpu_count() or 1
+    par = max(1, min(3, cores // 2 + 1)) if os.environ.get("GITHUB_RUN_ID") else max(1, min(4, cores))   # a 4-CPU helper edits 4 at once
     with ThreadPoolExecutor(par) as ex:
         res = dict(ex.map(lambda ic: edit(*ic), [x for x in items if (x[0] - 1) % parts == 0]))
     t0 = time.time()
@@ -1376,7 +1380,7 @@ def main():
             time.sleep(10)
         print("nothing to help with")
         return
-    if os.environ.get("GITHUB_RUN_ID"):    # the main GitHub server may split a long animation over helper servers
+    if SHARE:    # the main server (GitHub or Contabo) may split a long animation over helper servers
         import animskills
         animskills.SPLIT.update(site=SITE, secret=SECRET, on=True)
     if action == "run":

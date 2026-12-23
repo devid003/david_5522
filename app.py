@@ -8131,7 +8131,8 @@ def _save_to_drive(jid: str) -> None:
                 data = clip_bytes = autoclipper.clip_file(jid, name)
                 if not clip_bytes:
                     continue
-                f = gdrive.upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]} - {name}".replace("/", "-"),
+                tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
+                f = gdrive.upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"),
                                   data, folder_name=_drive_title(j))
                 c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", "")})
                 saved += 1
@@ -9077,7 +9078,17 @@ def _public_clips(j, clips: list) -> list:
 
 
 def _drive_title(j) -> str:
-    t = (autoclipper.as_dict(j)["source"] or "Devinity video").replace("/", "-").strip()[:70]
+    """A readable folder name for one video: the file's name, not a long link."""
+    t = (j.filename or "").strip() or (autoclipper.as_dict(j)["source"] or "").strip()
+    if t.startswith(("http://", "https://")):
+        u = urllib.parse.urlparse(t)
+        last = urllib.parse.unquote(u.path.rstrip("/").rsplit("/", 1)[-1])
+        if "youtube." in u.netloc or "youtu.be" in u.netloc:
+            t = "YouTube " + (urllib.parse.parse_qs(u.query).get("v", [last])[0] or last)
+        else:
+            t = last or u.netloc
+    t = re.sub(r"\.(mp4|mov|webm|mkv|m4v|avi)$", "", t, flags=re.I)
+    t = re.sub(r"[\\/:*?\"<>|#]+", " ", t).strip()[:60] or "Devinity video"
     return f"{t} · {str(j.created_at)[:10]} · {j.id[:6]}"
 
 
