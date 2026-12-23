@@ -369,6 +369,8 @@ def _monid(cfg, prompt, w, h, out):
 def image(cfg, prompt, w, h, out, seed, ref=None, card_text="", cards=True):
     """Gemini (keeps characters the same using the first picture), then Cloudflare, then Pollinations,
     then a plain card, so a scene is never missing."""
+    if cfg.get("pic_first") == "pollinations" and cfg.get("pollinations_key") and _pollinations(cfg, prompt, w, h, out, seed):
+        return "ai"                                  # the member picked Pollinations (owner's key: no watermark)
     if (cfg.get("monid_key") and _monid(cfg, prompt, w, h, out)) or _gemini(cfg, prompt, w, h, out, ref) \
             or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"

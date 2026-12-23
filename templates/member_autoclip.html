@@ -320,7 +320,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
-      <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option><option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
+      <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option>{% if poll_ready %}<option value="pollinations"{% if not monid_tail %} selected{% endif %}>🌸 Pollinations — AI pictures, no watermark</option>{% endif %}<option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option></select></label>
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>

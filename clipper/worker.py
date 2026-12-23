@@ -1096,6 +1096,9 @@ def run(job):
         if opts.get("pic_provider") == "monid" and anim != "blocky":  # the member pays for pictures with their own Monid key
             anim = opts["anim"] = "ai"
             update(job, status="picking", progress=31, message="Drawing the pictures with your Monid key…")
+        elif opts.get("pic_provider") == "pollinations" and anim != "blocky":
+            anim = opts["anim"] = "ai"
+            update(job, status="picking", progress=31, message="Drawing the pictures with Pollinations (no watermark)…")
         if anim == "skill":                     # Dedicated: the skill decides the look
             anim = pick_renderer(opts.get("skill", ""))
             opts["anim"] = anim
@@ -1110,7 +1113,8 @@ def run(job):
                 update(job, status="picking", progress=35, message="Animation failed, drawing AI pictures instead…")
         if done is None and anim == "ai":
             try:
-                done = skillvideo.build(job, src, opts, segs, total, ask_gemini, config(), update, OUT)
+                pcfg = dict(config(), pic_first=opts.get("pic_provider", ""))
+                done = skillvideo.build(job, src, opts, segs, total, ask_gemini, pcfg, update, OUT)
             except skillvideo.PicturesDown:
                 print("AI pictures unavailable, animating in code instead")
                 note = (" (" + skillvideo.MONID_NOTE[0][:140] + ")") if skillvideo.MONID_NOTE else ""

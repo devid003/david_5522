@@ -8628,6 +8628,7 @@ async def member_autoclip_page(request):
         else (await run(credits.status, user, "ac")) if request.url.path.rstrip("/") == "/watch/autoclip" and not owner else None,
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
+        "poll_ready": bool(await run(apikeys.get, "pollinations")),
         "chat_models": await run(chatbox.available),
         "ai_have": [k for k, v in (("gemini", await run(apikeys.get, "gemini")), ("groq", await run(apikeys.env, "GROQ_API_KEY")),
                                    ("deepseek", await run(apikeys.get, "tokenharbor")),
@@ -8750,7 +8751,9 @@ async def _member_autoclip_start(request):
         opts["anim"] = anim if anim in ("skill", "ai", "mix", "stick-figure", "zach-d-films", "graph", "map-route", "kurzgesagt",
                                         "minimalistic-graphics", "dan-koe", "breakdown", "low-poly", "minecraft", "roblox",
                                         "sims", "ps2", "vox", "anthropic", "blocky") else "ai"
-        opts["pic_provider"] = "monid" if form.get("pic_provider") == "monid" and await run(_monid_get, user) else "website"
+        pp = str(form.get("pic_provider", ""))
+        opts["pic_provider"] = ("monid" if pp == "monid" and await run(_monid_get, user) else
+                                "pollinations" if pp == "pollinations" and await run(apikeys.get, "pollinations") else "website")
         opts["voice"] = "kokoro" if form.get("voice") == "kokoro" else "upload"
         if opts["voice"] == "kokoro":
             opts["script"] = str(form.get("script", ""))[:2500]
