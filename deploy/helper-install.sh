@@ -31,6 +31,12 @@ if [ ! -f helper.env ]; then
   umask 077
   printf 'SITE_URL=%s\nCLIPPER_SECRET=%s\nWORKERS=%s\nWORKER_MEM=%sm\n' "$SITE" "$SECRET" "$W" "$WM" > helper.env
 fi
+[ -e .env ] || ln -s helper.env .env          # so plain "docker compose ..." commands know the settings (no warnings)
+cat > /usr/local/bin/devinity-logs <<'LG'
+#!/usr/bin/env bash
+cd /opt/devinity/deploy && docker compose -p devinity-helper -f helper-compose.yml logs --tail="${1:-30}" worker
+LG
+chmod +x /usr/local/bin/devinity-logs
 echo "==> Starting the video worker (first build takes a few minutes)"
 docker compose -p devinity-helper -f helper-compose.yml --env-file helper.env up -d --build < /dev/null
 cat > /usr/local/bin/devinity-helper-update <<'UP'
@@ -47,4 +53,4 @@ chmod +x /usr/local/bin/devinity-helper-update
 docker image prune -f >/dev/null < /dev/null || true
 echo
 echo "✅ Video helper is running. It updates itself every 5 minutes."
-echo "   Check it:  cd $DIR/deploy && docker compose -p devinity-helper -f helper-compose.yml logs --tail=30 worker"
+echo "   Check it:  devinity-logs"
