@@ -7824,7 +7824,7 @@ async def clipper_helpers(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     data = await request.json()
     jid = str(data.get("job", ""))[:32]
-    n = max(1, min(40, int(data.get("n", 0) or 0)))
+    n = max(1, min(60, int(data.get("n", 0) or 0)))
     j = await run(autoclipper.get, jid)
     if j is None or j.status in ("done", "failed"):
         return JSONResponse({"ok": False, "started": 0})
@@ -7834,7 +7834,7 @@ async def clipper_helpers(request):
     # one member alone: pour the servers into their video; more members: share them
     # share the GitHub servers evenly: alone = up to 15 on one video, 2 members = half each, and so on
     slots = await run(_gh_slots)
-    per = min(max(15, slots * 3 // 4), slots // max(1, busy))     # alone: 15 of 20 (Free) or 30 of 40 (Pro)
+    per = slots // max(1, busy)          # full power: alone = every server on one video (20 of 20, 40 of 40)
     n = min(n, max(0, per - 1))
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
