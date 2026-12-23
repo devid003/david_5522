@@ -5395,6 +5395,17 @@ async def prompt_cooldown_save(request):
 
 templates.env.globals["now_ts"] = time.time
 
+def auth_bg() -> str:
+    """The owner's background picture for the login / sign-up pages (static/auth-bg.*), if there is one."""
+    for ext in ("webp", "jpg", "jpeg", "png", "gif"):
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", f"auth-bg.{ext}")
+        if os.path.exists(p):
+            return f"/static/auth-bg.{ext}?v={int(os.path.getmtime(p))}"
+    return ""
+
+
+templates.env.globals["auth_bg"] = auth_bg
+
 # ---------- member notices: messages shown on the website when a Discord DM can't reach them ----------
 def notice_add(username: str, title: str, body: str, code: str = "", about: str = "", link: str = "", label: str = "") -> None:
     if not username:

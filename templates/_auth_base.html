@@ -67,11 +67,33 @@ input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(88,101,242,.22)
 @media (max-width:440px){.card{padding:26px 20px 22px;border-radius:16px}h1{font-size:23px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 *{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{display:none;width:0;height:0}
+
+/* animated background: the owner's picture slowly drifting and zooming, with soft moving light on top */
+html{background:#07060d!important}
+body{background:transparent!important;background-image:none!important}
+.abg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+body>.brand,body>.card,body>.foot{position:relative;z-index:1}
+.abg-img{position:absolute;inset:-6%;background-size:cover;background-position:center;animation:kenburns 38s ease-in-out infinite alternate;will-change:transform}
+.blob{position:absolute;width:62vmax;height:62vmax;border-radius:50%;filter:blur(70px);opacity:.42;mix-blend-mode:screen;will-change:transform}
+.b1{background:#ff2d95;left:-22vmax;top:-26vmax;animation:drift1 26s ease-in-out infinite alternate}
+.b2{background:#7c5cff;right:-24vmax;top:10vh;animation:drift2 31s ease-in-out infinite alternate}
+.b3{background:#00d4ff;left:12vw;bottom:-32vmax;opacity:.26;animation:drift3 36s ease-in-out infinite alternate}
+.abg-shade{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(7,6,13,.35),rgba(7,6,13,.82))}
+@keyframes kenburns{0%{transform:scale(1.02) translate(0,0)}50%{transform:scale(1.12) translate(-2%,1.5%)}100%{transform:scale(1.07) translate(2%,-1.5%)}}
+@keyframes drift1{to{transform:translate(18vw,14vh) scale(1.15)}}
+@keyframes drift2{to{transform:translate(-16vw,18vh) scale(.9)}}
+@keyframes drift3{to{transform:translate(14vw,-16vh) scale(1.1)}}
+@media (prefers-reduced-motion:reduce){.abg-img,.blob{animation:none}}
+.brand b{font-size:22px;letter-spacing:.02em;text-shadow:0 2px 18px rgba(124,92,255,.6)}
+.foot{text-shadow:0 1px 8px rgba(0,0,0,.9)}
+.card{background:rgba(19,24,36,.78)!important;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 </style>
 <script src="/static/hw.js" defer></script>
 </head>
 <body>
-<a class="brand" href="/"><span class="mark">{{ public_name[:1]|upper }}</span><b>{{ public_name }}</b></a>
+<div class="abg" aria-hidden="true">{% set _bg = auth_bg() %}{% if _bg %}<div class="abg-img" style="background-image:url('{{ _bg }}')"></div>{% endif %}
+  <i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="abg-shade"></div></div>
+<a class="brand" href="/"><b>{{ public_name }}</b></a>
 <main class="card">
 {% if flash %}<div class="flash" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg><span>{{ flash }}</span></div>{% endif %}
 {% block body %}{% endblock %}
