@@ -6,8 +6,8 @@ DIR=/opt/devinity
 SITE_DEFAULT="https://davedevid.duckdns.org"
 echo "==> Installing Docker, git and the SSH guard"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq git curl ca-certificates cron fail2ban > /dev/null
-command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+apt-get update -qq < /dev/null && apt-get install -y -qq git curl ca-certificates cron fail2ban > /dev/null < /dev/null
+command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh < /dev/null
 if ! swapon --show | grep -q .; then
   echo "==> Adding 4 GB swap"
   fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
@@ -32,7 +32,7 @@ if [ ! -f helper.env ]; then
   printf 'SITE_URL=%s\nCLIPPER_SECRET=%s\nWORKERS=%s\nWORKER_MEM=%sm\n' "$SITE" "$SECRET" "$W" "$WM" > helper.env
 fi
 echo "==> Starting the video worker (first build takes a few minutes)"
-docker compose -p devinity-helper -f helper-compose.yml --env-file helper.env up -d --build
+docker compose -p devinity-helper -f helper-compose.yml --env-file helper.env up -d --build < /dev/null
 cat > /usr/local/bin/devinity-helper-update <<'UP'
 #!/usr/bin/env bash
 cd /opt/devinity || exit 0
@@ -44,7 +44,7 @@ docker image prune -f >/dev/null 2>&1 || true
 UP
 chmod +x /usr/local/bin/devinity-helper-update
 ( crontab -l 2>/dev/null | grep -v devinity-helper-update; echo "*/5 * * * * /usr/local/bin/devinity-helper-update" ) | crontab -
-docker image prune -f >/dev/null || true
+docker image prune -f >/dev/null < /dev/null || true
 echo
 echo "✅ Video helper is running. It updates itself every 5 minutes."
 echo "   Check it:  cd $DIR/deploy && docker compose -p devinity-helper -f helper-compose.yml logs --tail=30 worker"
