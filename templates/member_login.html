@@ -13,8 +13,14 @@
     <input id="p" type="password" name="password" autocomplete="current-password" placeholder="Your password" required>
     <button class="show" type="button" aria-pressed="false">Show</button>
   </div>
+  <label class="remember"><input type="checkbox" name="remember" value="1" checked> Remember me <span>stay logged in for 30 days on this device</span></label>
   <button class="btn">Log in</button>
 </form>
+<style>
+.remember{display:flex!important;align-items:center;gap:8px;margin:12px 0 4px;font-weight:600;cursor:pointer;flex-wrap:wrap}
+.remember input{width:18px!important;height:18px;margin:0;accent-color:#ff2d95;flex:none}
+.remember span{font-weight:400;font-size:12px;opacity:.65}
+</style>
 <p class="alt">Forgot your password? <a href="/members/reset-password">Reset it with a key from the admin</a>.</p>
 <p class="alt">New here? <a href="/join">Create an account</a> to join the Discord server.</p>
 {% endblock %}

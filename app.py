@@ -192,6 +192,35 @@ class FeatureMaintGate(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+_REMEMBER = 30 * 86400          # "Remember me": stay logged in 30 days (renewed while they keep using the site)
+_NO_REMEMBER = 12 * 3600        # not ticked: logged out after 12 hours
+_ADMIN_MAX = 14 * 86400         # admin logins keep their old 14-day limit
+
+
+class SessionLimits(BaseHTTPMiddleware):
+    """Members who tick "Remember me" stay logged in (sliding 30 days); others are logged out after 12 hours."""
+
+    async def dispatch(self, request, call_next):
+        s = request.scope.get("session")
+        if s is not None:
+            now = time.time()
+            if s.get("member"):
+                exp = s.get("mexp")
+                if exp is None:                                   # logged in before this existed: treat as remembered
+                    s["mexp"], s["mrem"] = now + _REMEMBER, True
+                elif now > float(exp):
+                    for k in ("member", "mexp", "mrem"):
+                        s.pop(k, None)
+                elif s.get("mrem") and float(exp) < now + _REMEMBER - 86400:
+                    s["mexp"] = now + _REMEMBER                    # renew at most once a day
+            if s.get("authed"):
+                since = s.setdefault("a_since", now)
+                if now - float(since) > _ADMIN_MAX:
+                    s.pop("authed", None)
+                    s.pop("a_since", None)
+        return await call_next(request)
+
+
 class MaintenanceGate(BaseHTTPMiddleware):
     """Block member-facing tools during maintenance; authenticated admins retain access."""
     async def dispatch(self, request, call_next):
@@ -3706,6 +3735,9 @@ async def member_login_submit(request):
     if u is not None and u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_success")
         request.session["member"] = username
+        remember = form.get("remember") == "1"
+        request.session["mrem"] = remember
+        request.session["mexp"] = time.time() + (_REMEMBER if remember else _NO_REMEMBER)
         return redirect("/watch")
     if u is not None and not u.active and _check_pw(u.password_hash, password):
         await _record_member_login(request, username, "login_failed")
@@ -9791,7 +9823,8 @@ app = Starlette(
         Route("/watch/owner-enter", owner_enter),
     ],
     # Session first (outermost) so the gates below can see who is logged in.
-    middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY),
+    middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=_REMEMBER),
+                Middleware(SessionLimits),            # Remember me (30 days) / 12 hours otherwise
                 Middleware(OwnerDevice),              # the owner's remembered phone / PC log in by themselves
                 Middleware(PrimarySiteRedirect),      # Render: members go to the main site (VPS)
                 Middleware(MaintenanceGate),          # maintenance mode: members see the notice
