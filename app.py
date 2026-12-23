@@ -2865,8 +2865,16 @@ def _mnav_html(path: str) -> str:
         down = feature_switches()["off"]
     except Exception:  # noqa: BLE001
         down = set()
+    _FSW_v = _FSW.get("vgen")
+    if _FSW_v is None or time.time() - _FSW.get("vgen_at", 0) > 5:
+        try:
+            _FSW_v = db.get_setting("vgen_on", "1") == "1"
+        except Exception:  # noqa: BLE001
+            _FSW_v = True
+        _FSW["vgen"], _FSW["vgen_at"] = _FSW_v, time.time()
     tabs = "".join(f'<a class="mt{" on" if p == best else ""}" href="{p}">{html_escape(t)}'
-                   + (' <small style="color:#ffc46b">🛠</small>' if feature_of_path(p) in down else '') + '</a>' for p, t in _MNAV)
+                   + (' <small style="color:#ffc46b">🛠</small>' if feature_of_path(p) in down else '') + '</a>'
+                   for p, t in _MNAV if not (p == "/video-studio" and not _FSW_v))       # Video AI disabled: not in the menu
     return (f'<button id="mnavbtn" type="button" aria-label="Menu" title="Menu" onclick="document.body.classList.toggle(\'mnav-open\')">☰</button>'
             f'<div id="mnavshade" onclick="document.body.classList.remove(\'mnav-open\')"></div>'
             f'<nav id="mnav" aria-label="Features"><a class="mlogo" href="/watch" title="Devinity">D</a>{tabs}'
@@ -5219,7 +5227,7 @@ async def video_studio_page(request):
     cfg = await run(video_ai.settings)
     resp = templates.TemplateResponse(request=request, name="video_ai.html", context={
         "csrf": csrf_token(request), "username": user, "cfg": cfg,
-        "ready": bool(await run(apikeys.get, "agnes")) and cfg["on"],
+        "ready": bool(await run(apikeys.get, "agnes")) and cfg["on"], "disabled": not cfg["on"],
         "left": max(0, cfg["limit"] - await run(video_ai.used_today, user)),
         "history": await run(video_ai.history, user), "sizes": video_ai.SIZES,
         "seconds": video_ai.SECONDS, "ratios": video_ai.RATIOS,
@@ -6394,6 +6402,7 @@ async def gateway_admin_page(request):
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "signup_closed": _sw["signup_closed"], "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
+        "videoai_on": (await run(db.get_setting, "vgen_on", "1")) == "1",
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
         "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
         "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
@@ -9298,6 +9307,11 @@ async def gateway_admin_switch(request):
         closed = db.get_setting("signup_closed", "0") != "1"
         await run(db.set_setting, "signup_closed", "1" if closed else "0")
         flash(request, "Account creation is now CLOSED. New people see: contact the admin." if closed else "Account creation is open again.")
+    elif what == "videoai":
+        on = db.get_setting("vgen_on", "1") != "1"
+        await run(db.set_setting, "vgen_on", "1" if on else "0")
+        _FSW["vgen_at"] = 0
+        flash(request, "🎥 Video AI is now ENABLED for members." if on else "🎥 Video AI is now DISABLED (hidden from the menu).")
     elif what.startswith("feature:") and what[8:] in FEATURE_NAME:
         key = what[8:]
         off = set(feature_switches(True)["off"])

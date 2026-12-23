@@ -51,7 +51,7 @@ h2{font-size:18px;margin:34px 0 12px}
   <p class="sub">Describe the scene, the action and the camera. It takes about 1 to 5 minutes; you can leave this page open or come back later.</p>
 
   {% if not ready %}
-  <div class="off">The video studio isn't switched on yet. Ask the owner.</div>
+  <div class="off">{% if disabled %}🎥 Video AI is turned off right now. Please check back later.{% else %}The video studio isn't switched on yet. Ask the owner.{% endif %}</div>
   {% else %}
   <div class="bar">
     <textarea id="prompt" maxlength="2000" placeholder="Describe your video..." aria-label="Describe your video"></textarea>
