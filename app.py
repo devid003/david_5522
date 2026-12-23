@@ -15,6 +15,7 @@ import urllib.request
 from html import escape as html_escape
 import secrets
 import shutil
+import subprocess
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -1049,7 +1050,8 @@ async def member_accounts_page(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
         "chat_daily": await run(chatbox.daily_limit),
-        "credits_cfg": await run(credits.cfg), "credits_cfg_lf": await run(credits.cfg, "lf"),
+        "credits_cfg": await run(credits.cfg), "credits_cfg_lf": await run(credits.cfg, "lf"), "credits_cfg_ac": await run(credits.cfg, "ac"),
+        "crmap_ac": await run(lambda: {u.username: credits.status(u.username, "ac") for u in db.list_web_users()}),
         "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
         "crmap_lf": await run(lambda: {u.username: credits.status(u.username, "lf") for u in db.list_web_users()}),
         "gdmap": await run(lambda: {u.username: gdrive.status(u.username) for u in db.list_web_users()}),
@@ -6639,7 +6641,7 @@ async def member_credits_admin(request):
     if resp:
         return resp
     if form.get("action") == "cfg":
-        pool = "lf" if form.get("pool") == "lf" else "sv"
+        pool = form.get("pool") if form.get("pool") in credits.POOLS else "sv"
         await run(credits.save_cfg, parse_int(form.get("daily")) or 0, parse_int(form.get("cost")) or 30, str(form.get("contact", "")), pool)
         if form.get("chat_daily") is not None and str(form.get("chat_daily")).strip().isdigit():
             await run(db.set_setting, "chat_daily", str(min(10000, int(form.get("chat_daily")))))
@@ -6653,7 +6655,7 @@ async def member_credits_admin(request):
         flash(request, f"No website account '{who}'. Use the website username or Discord ID.")
         return redirect("/member-accounts#credits")
     d = str(form.get("daily", "")).strip()
-    pool = "lf" if form.get("pool") == "lf" else "sv"
+    pool = form.get("pool") if form.get("pool") in credits.POOLS else "sv"
     pn = credits.POOLS[pool]
     st = await run(credits.set_member, wu.username, "default" if d.lower() == "default" else (int(d) if d.isdigit() else None),
                    parse_int(form.get("bonus")) or 0, form.get("reset") == "1", pool)
@@ -7945,7 +7947,10 @@ async def clipper_callback(request):
             L(jid, "==> RESULT: ❌ failed · " + (j.message or "something went wrong")
               + (" · credits given back" if sv else ""), "ERROR")
     await run(_result)
-    if done and (await run(gdrive.status, j.username))["linked"]:
+    if done and _paywalled(j):
+        if all(apikeys.env(k) for k in ("R2_BUCKET", "R2_ENDPOINT", "R2_KEY_ID", "R2_SECRET", "R2_PUBLIC_URL")):
+            _bg(_save_to_r2, jid)                     # kept 3 days; only the clips they unlock go to their Drive
+    elif done and (await run(gdrive.status, j.username))["linked"]:
         _bg(_save_to_drive, jid)
     elif done and all(apikeys.env(k) for k in ("R2_BUCKET", "R2_ENDPOINT", "R2_KEY_ID", "R2_SECRET", "R2_PUBLIC_URL")):
         _bg(_save_to_r2, jid)
@@ -8046,6 +8051,14 @@ def _save_to_r2(jid: str) -> None:
                 c["r2"][name] = f"{base}/{key}"
                 done += 1
         if done:
+            try:                                    # keep what changed meanwhile (a clip unlocked during the upload)
+                cur = json.loads(autoclipper.get(jid).clips or "[]")
+                for i, c in enumerate(clips):
+                    if i < len(cur):
+                        cur[i]["r2"] = c.get("r2", {})
+                clips = cur
+            except Exception:  # noqa: BLE001
+                pass
             autoclipper.set_status(jid, clips=json.dumps(clips))
             shutil.rmtree(os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(jid)), ignore_errors=True)
             try:
@@ -8077,13 +8090,14 @@ def _save_to_drive(jid: str) -> None:
                 data = clip_bytes = autoclipper.clip_file(jid, name)
                 if not clip_bytes:
                     continue
-                f = gdrive.upload(j.username, f"{title}{' ' + str(n + 1) if len(clips) > 1 else ''} - {name}", data)
-                c["drive"].append({"name": name, "link": f["link"]})
+                f = gdrive.upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]} - {name}".replace("/", "-"),
+                                  data, folder_name=_drive_title(j))
+                c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", "")})
                 saved += 1
         autoclipper.set_status(jid, clips=json.dumps(clips))
-        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity)", "DONE")
+        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity / {_drive_title(j)})", "DONE")
         if saved:
-            first = next((d["link"] for c in clips for d in (c.get("drive") or [])), "")
+            first = next((d.get("folder") or d["link"] for c in clips for d in (c.get("drive") or [])), "")
             notice_add(j.username, "✅ Your video is ready",
                        f"{saved} file{'s' if saved != 1 else ''} saved to your Google Drive, in the Devinity folder.",
                        about="job:" + jid, link=first or "https://drive.google.com/drive/my-drive", label="Open Google Drive")
@@ -8190,7 +8204,7 @@ async def member_autoclip_chunk(request):
 
 REQS_PROMPT = """A member is making short clips for a {platform} clipping campaign. Read the campaign requirements they pasted
 and turn them into settings. Reply ONLY with JSON:
-{{"min_len": seconds, "max_len": seconds, "count": 3-15, "vertical": true|false, "captions": true|false,
+{{"min_len": seconds, "max_len": seconds, "count": 3-30, "vertical": true|false, "captions": true|false,
 "language": "auto"|"tl"|"en", "summary": ["up to 6 short lines: the most important rules, in simple English"],
 "warnings": ["things the member must do themselves, e.g. add a tag or a link in the caption, or 'no watermark'"]}}
 Use sensible defaults when a rule isn't given (vertical 9:16, captions on, 20-60 s, 5 clips).
@@ -8220,7 +8234,7 @@ async def member_autoclip_reqs(request):
         log.warning("reqs read failed: %s", e)
         return JSONResponse({"ok": False, "message": "The AI couldn't read that right now. Try again."})
     out = {"min_len": max(5, min(170, int(res.get("min_len") or 20))), "max_len": max(10, min(180, int(res.get("max_len") or 60))),
-           "count": max(1, min(15, int(res.get("count") or 5))), "vertical": bool(res.get("vertical", True)),
+           "count": max(1, min(30, int(res.get("count") or 5))), "vertical": bool(res.get("vertical", True)),
            "captions": bool(res.get("captions", True)), "language": res.get("language") if res.get("language") in ("auto", "tl", "en") else "auto",
            "summary": [str(x)[:160] for x in (res.get("summary") or [])][:6], "warnings": [str(x)[:160] for x in (res.get("warnings") or [])][:5]}
     if out["max_len"] < out["min_len"]:
@@ -8433,7 +8447,7 @@ async def topup_admin(request):
         if r is None:
             flash(request, "That top-up was already handled.")
         elif act == "approve":
-            pool = "lf" if form.get("pool") == "lf" else "sv"
+            pool = form.get("pool") if form.get("pool") in credits.POOLS else "sv"
             st = await run(credits.set_member, r.username, None, add, False, pool)
             await run(notice_add, r.username, "✅ Top-up approved", f"+{add} {credits.POOLS[pool]} credits were added to your top-up credits (they never expire). Top-up credits: {st['bonus']}. Your daily credits did not change.")
             wu = await run(db.get_web_user, r.username)
@@ -8504,7 +8518,8 @@ async def member_autoclip_page(request):
         "mode": "skill" if request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else ("edit" if request.url.path.startswith("/watch/autoedit") else "clip"),
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
-        "cr": None if not request.url.path.startswith(("/watch/skill-video", "/watch/animation")) else await run(credits.status, user),
+        "cr": (await run(credits.status, user)) if request.url.path.startswith(("/watch/skill-video", "/watch/animation"))
+        else (await run(credits.status, user, "ac")) if request.url.path.rstrip("/") == "/watch/autoclip" and not owner else None,
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
         "chat_models": await run(chatbox.available),
@@ -8587,7 +8602,7 @@ async def _member_autoclip_start(request):
             return max(lo, min(hi, int(form.get(k) or d)))
         except ValueError:
             return d
-    opts = {"count": num("count", 5, 1, 15), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
+    opts = {"count": num("count", 5, 1, 30), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
             "reframe": form.get("reframe", "0") == "1",
@@ -8979,6 +8994,184 @@ async def member_speedtest(request):
                     headers={"Cache-Control": "no-store", "Content-Encoding": "identity"})
 
 
+# ---------- Auto clip: members pay per clip they keep ----------
+def _paywalled(j) -> bool:
+    """Auto clip jobs (not Skill video / Long Form / Auto edit) charge per clip; the owner never pays."""
+    try:
+        st = json.loads(j.options or "{}").get("style", "normal")
+    except ValueError:
+        st = "normal"
+    return st in ("", "normal", None) and str(j.discord_id or "") not in {str(x) for x in OWNER_IDS}
+
+
+def _clip_names(c: dict) -> list:
+    return list(dict.fromkeys(x for x in [c.get("file")] + list(c.get("versions") or []) + [c.get("raw")] if x))
+
+
+def _clip_bytes(c: dict, jid: str, name: str):
+    """A clip's bytes: from the R2 bucket when it lives there, else from the website / GitHub copy."""
+    url = (c.get("r2") or {}).get(name)
+    if url:
+        try:
+            with urllib.request.urlopen(url, timeout=300) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            log.warning("r2 read %s: %s", name, e)
+    return autoclipper.clip_file(jid, name)
+
+
+def _public_clips(j, clips: list) -> list:
+    """What the member's page may see: locked clips lose their direct links (R2 / Drive)."""
+    if not _paywalled(j):
+        return clips
+    out = []
+    for c in clips:
+        c = dict(c)
+        c["locked"] = not c.get("paid")
+        if c["locked"]:
+            c.pop("r2", None)
+            c.pop("drive", None)
+        out.append(c)
+    return out
+
+
+def _drive_title(j) -> str:
+    t = (autoclipper.as_dict(j)["source"] or "Devinity video").replace("/", "-").strip()[:70]
+    return f"{t} · {str(j.created_at)[:10]} · {j.id[:6]}"
+
+
+def _save_clip_to_drive(jid: str, idx: int) -> None:
+    """One unlocked Auto clip → the member's Drive, in this video's own folder."""
+    j = autoclipper.get(jid)
+    if j is None:
+        return
+    try:
+        clips = json.loads(j.clips or "[]")
+        c = clips[idx]
+    except (ValueError, IndexError):
+        return
+    folder, saved = _drive_title(j), []
+    try:
+        for name in _clip_names(c):
+            data = _clip_bytes(c, jid, name)
+            if not data:
+                continue
+            nice = f"{idx + 1:02d} - {(c.get('title') or 'clip')[:60]}".replace("/", "-")
+            tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
+            f = gdrive.upload(j.username, f"{nice}{tag}.mp4", data, folder_name=folder)
+            saved.append({"name": name, "link": f["link"], "folder": f.get("folder", "")})
+        j = autoclipper.get(jid)                     # re-read: another unlock may have changed the list
+        clips = json.loads(j.clips or "[]")
+        clips[idx]["drive"] = saved
+        autoclipper.set_status(jid, clips=json.dumps(clips))
+        if saved:
+            autoclipper.log_line(jid, f"==> ✅ Clip {idx + 1} saved to Google Drive (folder: Devinity / {folder})", "DONE")
+    except Exception as e:  # noqa: BLE001
+        log.warning("drive clip save %s/%s failed: %s", jid, idx, e)
+        autoclipper.log_line(jid, f"==> Google Drive save failed: {str(e)[:120]}. Download it here within 3 days.", "ERROR")
+
+
+async def member_autoclip_unlock(request):
+    """Member keeps one Auto clip: costs Auto clip credits once, then it downloads (and goes to Drive) freely."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Your session ended. Log in again."}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if str(body.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."}, status_code=403)
+    user = request.session.get("member", "")
+    jid = str(body.get("job", ""))[:32]
+    try:
+        idx = int(body.get("i"))
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "message": "Pick a clip."})
+    j = await run(autoclipper.get, jid)
+    if not j or j.username != user or j.status != "done":
+        return JSONResponse({"ok": False, "message": "That video isn't ready."}, status_code=404)
+    async with _unlock_lock(user):
+        j = await run(autoclipper.get, jid)
+        try:
+            clips = json.loads(j.clips or "[]")
+            c = clips[idx]
+        except (ValueError, IndexError):
+            return JSONResponse({"ok": False, "message": "That clip wasn't found."}, status_code=404)
+        if _paywalled(j) and not c.get("paid"):
+            okc, st = await run(credits.spend, user, "ac")
+            if not okc:
+                h, m = st["reset_in"] // 3600, (st["reset_in"] % 3600) // 60
+                return JSONResponse({"ok": False, "left": st["left"], "message":
+                                     f"Not enough Auto clip credits: you have {st['left']}, one clip costs {st['cost']}."
+                                     + (f" They come back in {h}h {m}m." if st["reset_in"] else "") + " You can top up for more."})
+            clips[idx]["paid"] = True
+            await run(autoclipper.set_status, jid, clips=json.dumps(clips))
+            await run(autoclipper.log_line, jid, f"==> 🔓 Clip {idx + 1} unlocked · -{st['cost']} credits · {st['left']} left")
+    drive = (await run(gdrive.status, user))["linked"]
+    if drive and not clips[idx].get("drive"):
+        _bg(_save_clip_to_drive, jid, idx)
+    st = await run(credits.status, user, "ac")
+    return JSONResponse({"ok": True, "left": st["left"], "drive": drive,
+                         "files": [f"/watch/autoclip/clip/{jid}/{n}?dl=1" for n in _clip_names(clips[idx])]})
+
+
+_UNLOCKS: dict = {}
+
+
+def _unlock_lock(user: str) -> asyncio.Lock:
+    """One unlock at a time per member, so a double tap can't charge twice."""
+    return _UNLOCKS.setdefault(user, asyncio.Lock())
+
+
+async def member_autoclip_preview(request):
+    """A short, small preview of a locked Auto clip (8 s, 360p), so members can choose before they pay."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return Response(status_code=401)
+    jid = request.path_params["jid"]
+    try:
+        idx = int(request.path_params["i"])
+    except ValueError:
+        return Response(status_code=404)
+    j = await run(autoclipper.get, jid)
+    if not j or j.username != request.session.get("member", "") or j.status != "done":
+        return Response(status_code=404)
+    os.makedirs(os.path.join(autoclipper.CACHE_DIR, "prev"), exist_ok=True)
+    out = os.path.join(autoclipper.CACHE_DIR, "prev", f"{os.path.basename(jid)}_{idx}.mp4")
+    if not os.path.exists(out):
+        def make():
+            clips = json.loads(j.clips or "[]")
+            c = clips[idx]
+            data = _clip_bytes(c, jid, c.get("file"))
+            if not data:
+                return False
+            src = out + ".src.mp4"
+            with open(src, "wb") as f:
+                f.write(data)
+            try:
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-t", "8", "-vf", "scale=-2:360,fps=30",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-c:a", "aac", "-b:a", "64k",
+                                "-movflags", "+faststart", out + ".tmp.mp4"], check=True, timeout=120)
+                os.replace(out + ".tmp.mp4", out)
+            finally:
+                for x in (src, out + ".tmp.mp4"):
+                    try:
+                        os.remove(x)
+                    except OSError:
+                        pass
+            return True
+        try:
+            if not await run_slow(make):
+                return HTMLResponse("This clip expired (clips are kept for 3 days).", status_code=404)
+        except Exception as e:  # noqa: BLE001
+            log.warning("preview %s/%s: %s", jid, idx, e)
+            return HTMLResponse("Preview isn't available right now.", status_code=503)
+    with open(out, "rb") as f:
+        data = f.read()
+    return Response(data, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
+
+
 async def member_autoclip_jobs(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -9002,6 +9195,8 @@ async def member_autoclip_jobs(request):
             await run(_refund_credits, j)
             await run(notice_add, j.username, "⚠️ Video stopped", msg)
             d["message"] = msg
+        d["clips"] = _public_clips(j, d["clips"])
+        d["paywall"] = _paywalled(j)
         out.append(d)
     return JSONResponse({"jobs": out}, headers={"Cache-Control": "no-store"})
 
@@ -9016,6 +9211,14 @@ async def member_autoclip_clip(request):
     j = await run(autoclipper.get, jid)
     if not j or j.username != request.session.get("member", "") or j.status != "done":
         return Response("Not found", status_code=404)
+    if _paywalled(j):
+        try:
+            cl = json.loads(j.clips or "[]")
+        except ValueError:
+            cl = []
+        mine = next((c for c in cl if name in _clip_names(c)), None)
+        if mine is None or not mine.get("paid"):
+            return HTMLResponse("Unlock this clip first (it uses Auto clip credits), then download it.", status_code=402)
     try:                                           # kept in the R2 bucket: send the member there
         r2 = next((c.get("r2", {}).get(name) for c in json.loads(j.clips or "[]") if (c.get("r2") or {}).get(name)), "")
     except ValueError:
@@ -9068,7 +9271,7 @@ async def member_autoclip_feed(request):
         d = autoclipper.as_dict(j)
         items.append({"user": j.username, "me": j.username == me, "when": d["created"], "status": d["status"],
                       "progress": d["progress"], "message": d["message"], "source": (d["source"] or "")[:90],
-                      "clips": [{"title": c.get("title", ""), "score": c.get("score", 0)} for c in d["clips"]][:15]})
+                      "clips": [{"title": c.get("title", ""), "score": c.get("score", 0)} for c in d["clips"]][:30]})
     return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
 
 
@@ -9728,6 +9931,8 @@ app = Starlette(
         Route("/watch/skills/{what}", member_skills_api, methods=["GET", "POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
         Route("/watch/autoclip/clip/{jid}/{name}", member_autoclip_clip),
+        Route("/watch/autoclip/unlock", member_autoclip_unlock, methods=["POST"]),
+        Route("/watch/autoclip/preview/{jid}/{i}", member_autoclip_preview),
         Route("/bridge/clipper/config", clipper_config),
         Route("/bridge/clipper/vps-next", clipper_vps_next),
         Route("/bridge/clipper/vps-requeue", clipper_vps_requeue),

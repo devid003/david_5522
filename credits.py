@@ -11,15 +11,15 @@ import time
 import db
 
 DAY = 24 * 3600
-POOLS = {"sv": "Skill video", "lf": "Long Form"}      # separate credits for each tool
+POOLS = {"sv": "Skill video", "lf": "Long Form", "ac": "Auto clip"}      # separate credits for each tool
 
 
 def _ck(pool: str) -> str:
-    return "credits_cfg" if pool != "lf" else "credits_cfg_lf"
+    return {"sv": "credits_cfg", "lf": "credits_cfg_lf"}.get(pool, f"credits_cfg_{pool}")
 
 
 def _uk(user: str, pool: str) -> str:
-    return f"cr:{user}" if pool != "lf" else f"crlf:{user}"
+    return {"sv": f"cr:{user}", "lf": f"crlf:{user}"}.get(pool, f"cr{pool}:{user}")
 
 
 def cfg(pool: str = "sv") -> dict:

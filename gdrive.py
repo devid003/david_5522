@@ -152,17 +152,43 @@ def _folder(user: str, token: str) -> str:
     return fid
 
 
-def upload(user: str, name: str, data: bytes, mime: str = "video/mp4") -> dict:
-    """Put one file in the member's Devinity folder. Returns {id, link}."""
+def _subfolder(user: str, token: str, parent: str, title: str) -> str:
+    """A folder for one video inside the Devinity folder (made once, then reused)."""
+    d = _get(user)
+    subs = d.get("subs") or {}
+    fid = subs.get(title)
+    if fid:
+        try:
+            _h, raw = _api("GET", f"https://www.googleapis.com/drive/v3/files/{fid}?fields=id,trashed", token)
+            if not json.loads(raw).get("trashed"):
+                return fid
+        except Exception:  # noqa: BLE001
+            pass
+    _h, raw = _api("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
+                   {"name": title[:120], "mimeType": "application/vnd.google-apps.folder", "parents": [parent]})
+    fid = json.loads(raw)["id"]
+    d = _get(user)
+    subs = d.get("subs") or {}
+    subs[title] = fid
+    d["subs"] = dict(list(subs.items())[-60:])       # remember the newest 60 video folders
+    _put(user, d)
+    return fid
+
+
+def upload(user: str, name: str, data: bytes, mime: str = "video/mp4", folder_name: str = "") -> dict:
+    """Put one file in the member's Devinity folder (or in a folder for this video inside it). Returns {id, link, folder}."""
     token = _access(user)
     folder = _folder(user, token)
+    if folder_name:
+        folder = _subfolder(user, token, folder, folder_name)
     meta = {"name": name, "parents": [folder]}
     hdrs, _r = _api("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink",
                     token, meta, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(len(data))})
     loc = hdrs.get("Location")
     _h, raw = _api("PUT", loc, token, data, {"Content-Type": mime}, timeout=900)
     f = json.loads(raw)
-    return {"id": f["id"], "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view"}
+    return {"id": f["id"], "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view",
+            "folder": f"https://drive.google.com/drive/folders/{folder}"}
 
 
 def folder_link(user: str) -> str:

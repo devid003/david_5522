@@ -56,6 +56,10 @@ h1{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.045em;margin
 @keyframes ddring{0%{box-shadow:0 0 0 0 #ff2d9588}100%{box-shadow:0 0 0 22px #ff2d9500}}
 
 .aipk{position:fixed;inset:0;z-index:9998;display:grid;place-items:center;background:#000b;padding:16px}
+.paynote{margin:4px 0 10px;padding:10px 12px;border-radius:12px;background:#2a1d0a;border:1px solid #ffb34755;color:#ffe2b0;font-size:13px}
+.clip.locked video{filter:saturate(.85)}.prevtag{display:inline-block;font-size:11px;font-weight:800;color:#ffb347;background:#ffb34722;border-radius:999px;padding:1px 8px;margin-bottom:4px}
+.unlock{display:block;width:100%;margin-top:10px;border:0;border-radius:12px;padding:11px;font-weight:800;cursor:pointer;color:#1a1208;background:linear-gradient(90deg,#ffb347,#ffd66b)}
+.unlock:disabled{opacity:.6;cursor:wait}
 .aiopt.off{opacity:.45;cursor:not-allowed}.aisoon{font-style:normal;font-size:11px;font-weight:700;color:#ffb347;background:#ffb34722;border-radius:999px;padding:1px 7px;margin-left:4px}
 .aibox{width:min(420px,100%);background:#141021;border:1px solid #7c5cff66;border-radius:20px;padding:22px;color:#fff}
 .airec{font-style:normal;font-size:11px;font-weight:800;background:linear-gradient(90deg,#ffd23a,#ff8a3a);color:#1a1020;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:middle}
@@ -101,7 +105,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 </head>
 <body>
 <header class="top">
-  <div class="topright">{% if drive.linked %}<span class="gdok" title="{{ drive.email }}"><svg width="18" height="16" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg> Drive verified ✓</span>{% endif %}{% if mode == 'skill' %}<a id="crpill" href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
+  <div class="topright">{% if drive.linked %}<span class="gdok" title="{{ drive.email }}"><svg width="18" height="16" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg> Drive verified ✓</span>{% endif %}{% if mode == 'skill' or (mode == 'clip' and cr) %}<a id="crpill" href="#crbar" style="background:#1d2333;border:1px solid #7785ff77;border-radius:99px;padding:5px 12px;color:#ffd66b;font-weight:800;text-decoration:none;white-space:nowrap">⚡ {% if cr %}{{ cr.left }}{% else %}∞{% endif %} credits</a>{% endif %}<span>{{ username }}</span><a class="back" href="/watch">Back</a></div>
 </header>
 <main class="wrap">
 <style>
@@ -168,11 +172,11 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 @media (prefers-reduced-motion:reduce){.crani,.crani::after,.crbolt,.crfill,.chase .run span{animation:none}}
 </style>
 
-  {% if mode == 'skill' and cr %}
+  {% if (mode == 'skill' or mode == 'clip') and cr %}
   <div id="crbar" class="crani" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #7785ff55;border-radius:14px;background:linear-gradient(90deg,#2a2f6b55,#1a1f3a55)">
     <div class="crbolt" style="font-size:22px">⚡</div>
     <div style="flex:1;min-width:200px"><div id="crleft" style="font-weight:800;font-size:16px">{{ cr.left }} credits</div>
-      <div class="s">Each video costs {{ cr.cost }} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
+      <div class="s">{% if mode == 'clip' %}Auto clip credits · each clip you keep costs {{ cr.cost }}{% else %}Each video costs {{ cr.cost }}{% endif %} · daily {{ cr.daily }}{% if cr.bonus %} + {{ cr.bonus }} bonus{% endif %}
       {% if cr.reset_in %} · back to {{ cr.daily }} in <b id="crt" data-s="{{ cr.reset_in }}">…</b>{% endif %}</div>
       <div style="height:6px;border-radius:9px;background:#ffffff1a;margin-top:6px;overflow:hidden"><i class="crfill" style="display:block;height:100%;width:{{ [100, (cr.left * 100 // (cr.daily or 1))]|min }}%"></i></div></div>
     <a href="#" class="tpbtn" data-topup>💳 Top up credits</a>
@@ -336,7 +340,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label>Style<select id="style"><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
       <label id="verbox">Versions<select id="versions"><option>1</option><option selected>3</option><option>5</option></select></label>
       {% else %}<input type="hidden" id="style" value="normal"><input type="hidden" id="versions" value="1">{% endif %}
-      <label>Clips<select id="count">{% for n in [3,5,8,10,15] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
+      <label>Clips<select id="count">{% for n in [3,5,8,10,15,20,25,30] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
       <label>Length<select id="len"><option value="15-30">15-30 s</option><option value="20-60" selected>20-60 s</option><option value="30-90">30-90 s</option><option value="60-180">1-3 min</option></select></label>
       <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
@@ -608,6 +612,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       :'<div class="s">'+(SAVED.length?'Nothing matches.':'Your generated titles, captions and hashtags are saved here.')+'</div>'; }
   if(document.getElementById('sq')) document.getElementById('sq').addEventListener('input',drawSaved);
   var timer=null;
+  window.loadJobs=function(){ load(); };
   function load(){
     fetch('/watch/autoclip/jobs?kind={{ mode }}',{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
       if(d.error) throw new Error(d.error);
@@ -616,7 +621,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   }
   function draw(d){ (function(){
       var box=document.getElementById('jobs'), running=false;
-      var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
+      var ALLJ=d.jobs||[]; SAVED=[]; ALLJ.forEach(function(j){ if(j.status==='done') (j.clips||[]).forEach(function(c){ if(!c.locked) SAVED.push({j:j.id,c:c,src:j.source,at:j.created}); }); }); drawSaved();
       function _saved(j){ return j.status==='done' && (j.clips||[]).some(function(c){ return c.drive&&c.drive.length; }); }
       window.JRUN=window.JRUN||{};
       ALLJ.forEach(function(j){                       // a video just finished and is in Google Drive: say so, then hide it
@@ -628,7 +633,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       if(!d.jobs.length){ var _b0=document.getElementById('blog'); if(_b0){ document.getElementById('blogpark').appendChild(_b0); _b0.hidden=true; } box.innerHTML=''; document.getElementById('jobsec').hidden=true; BLOG.id=null; return; }
       if(!d.jobs.some(function(x){return x.id===BLOG.id;})) BLOG.pinned=false;
       if(!BLOG.pinned && BLOG.id!==d.jobs[0].id) setTimeout(function(){ showLog(d.jobs[0].id,false); },0);
-      var _sig=JSON.stringify(d.jobs.map(function(j){ return [j.id,j.status,j.progress,j.message,(j.clips||[]).length]; }));
+      var _sig=JSON.stringify(d.jobs.map(function(j){ return [j.id,j.status,j.progress,j.message,(j.clips||[]).length,(j.clips||[]).filter(function(c){return c.locked;}).length,(j.clips||[]).filter(function(c){return c.drive&&c.drive.length;}).length]; }));
       if(_sig===window.JSIG && box.children.length){ clearTimeout(timer); if(d.jobs.some(function(x){ return x.status!=='failed'; }) && window.JWAIT<200) timer=setTimeout(load,5000); return; } window.JSIG=_sig;   // nothing changed: don't redraw (no jumping)
       box.style.minHeight=box.offsetHeight+'px'; setTimeout(function(){ box.style.minHeight=''; },400);
       var _cs={}; box.querySelectorAll('.job').forEach(function(c){ _cs[c.dataset.job]=c.scrollTop; });
@@ -648,7 +653,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
           else h+='<div class="chase" aria-label="'+pg+'%"><div class="trk"><i style="width:'+pg+'%"></i></div><div class="run" style="left:max(76px,'+pg+'%)"><span class="ct">🐈</span><span class="ms">🐁</span></div></div>';
           h+='<div class="s" style="margin-top:6px">'+esc(j.message)+(failed?'':' <b class="eta" data-id="'+j.id+'"></b>')+'</div>';
           if(!failed) etaNote(j); }
-        if(done){ var op=(window.JOPEN&&j.id in JOPEN)?JOPEN[j.id]:ji===0; h+='<div class="jbody"'+(op?'':' hidden')+'><div class="cgrid">'+j.clips.map(function(c){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+        if(done){ var op=(window.JOPEN&&j.id in JOPEN)?JOPEN[j.id]:ji===0; var nlock=j.clips.filter(function(c){return c.locked;}).length;
+          h+='<div class="jbody"'+(op?'':' hidden')+'>'+(j.paywall?'<div class="paynote">🔓 Pick the clips you want to keep. Each one uses <b>'+CLIPCOST+' Auto clip credits</b>, once. Watch the free 8-second preview first.'+(nlock?' <b>'+nlock+'</b> still locked.':' All unlocked.')+'</div>':'')+'<div class="cgrid">'+j.clips.map(function(c,ci){ var u='/watch/autoclip/clip/'+j.id+'/'+c.file;
+          if(c.locked) return '<div class="clip locked"><video src="/watch/autoclip/preview/'+j.id+'/'+ci+'" controls preload="none" playsinline></video><div class="ci"><span class="prevtag">8-second preview</span><b>'+(ci+1)+'. '+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+'<button type="button" class="unlock" data-j="'+j.id+'" data-i="'+ci+'">🔓 Unlock &amp; download · '+CLIPCOST+' credits</button></div></div>';
           return '<div class="clip"><video src="'+u+'" controls preload="none" playsinline></video><div class="ci"><b>'+esc(c.title)+'</b><div class="s">'+c.dur+' s'+(c.score?' · <span class="sc">'+c.score+'/100</span>':'')+'</div>'+(c.hook?'<div class="s" style="margin-top:4px">“'+esc(c.hook)+'”</div>':'')+(c.description?'<div style="margin-top:6px;font-size:12.5px">'+esc(c.description)+'</div>':'')+((c.hashtags||[]).length?'<div class="tags">'+esc(c.hashtags.join(' '))+'</div>':'')+((c.drive||[]).length?'<div>'+c.drive.map(function(f){return '<a class="gdlink" target="_blank" rel="noopener" href="'+esc(f.link)+'"><svg width=\"18\" height=\"16\" viewBox=\"0 0 87.3 78\" aria-hidden=\"true\"><path d=\"m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z\" fill=\"#0066da\"/><path d=\"m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z\" fill=\"#00ac47\"/><path d=\"m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z\" fill=\"#ea4335\"/><path d=\"m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z\" fill=\"#00832d\"/><path d=\"m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z\" fill=\"#2684fc\"/><path d=\"m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z\" fill=\"#ffba00\"/></svg> Open in Google Drive</a>';}).join('')+'</div>':'')+'<div>'+copyBtns(c)+'</div><div class="dls">'+((c.versions&&c.versions.length>1)?c.versions.map(function(f,n){return '<a href="/watch/autoclip/clip/'+j.id+'/'+f+'?dl=1">⬇ Version '+(n+1)+'</a>';}).join(''):('<a href="'+u+'?dl=1">⬇ '+(c.raw?'With captions':'Download')+'</a>'+(c.raw?'<a href="/watch/autoclip/clip/'+j.id+'/'+c.raw+'?dl=1">⬇ No captions</a>':'')))+'</div></div></div>'; }).join('')+'</div><div class="s" style="margin-top:8px">Clips are kept for 3 days, then deleted.</div></div>'; }
         return h+'</div>'; }).join('');
       setTimeout(placeLog,0);
@@ -927,6 +934,22 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   }
   check(); setInterval(check,60000);
 })();
+</script>
+<script>
+var CLIPCOST={{ cr.cost if cr else 30 }};
+document.addEventListener('click',function(e){
+  var b=e.target.closest('.unlock'); if(!b) return;
+  b.disabled=true; var t=b.textContent; b.textContent='Unlocking…';
+  fetch('/watch/autoclip/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({csrf:'{{ csrf }}',job:b.dataset.j,i:+b.dataset.i})}).then(function(r){return r.json();}).then(function(d){
+    if(!d.ok){ b.disabled=false; b.textContent=t; alert(d.message||'Could not unlock it. Try again.'); return; }
+    var p=document.getElementById('crleft'); if(p&&d.left!=null) p.textContent=d.left+' credits';
+    var q=document.getElementById('crpill'); if(q&&d.left!=null) q.textContent='⚡ '+d.left+' credits';
+    if(d.files&&d.files[0]){ var a=document.createElement('a'); a.href=d.files[0]; a.download=''; document.body.appendChild(a); a.click(); a.remove(); }
+    b.textContent=d.drive?'✅ Unlocked · downloading + saving to Drive':'✅ Unlocked · downloading';
+    if(window.loadJobs) setTimeout(loadJobs,800); else setTimeout(function(){location.reload();},2500);
+  }).catch(function(){ b.disabled=false; b.textContent=t; alert('Network problem. Try again.'); });
+});
 </script>
 {% include "_notices.html" %}
 {% if mode == 'skill' %}{% include "_topup.html" %}{% endif %}

@@ -18,7 +18,7 @@
 <div class="head"><div><h1>Member accounts</h1><p>Website accounts of your members: their device, password and reset keys.</p></div></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 <section class="panel" id="credits"><div class="panel-body">
-  <b>⚡ Credits</b> <span class="muted small">(Skill video and Long Form have separate credits)</span>
+  <b>⚡ Credits</b> <span class="muted small">(Skill video, Long Form and Auto clip have separate credits)</span>
   <p class="muted small" style="margin:2px 0 8px">Every member gets the daily credits. Each video takes the cost. Their 24 hours start at their first video, then the daily credits come back. Bonus credits (what they buy from you) don't expire. Failed videos give the credits back.</p>
   <form method="post" action="/member-accounts/credits" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg"><input type="hidden" name="pool" value="sv"><b style="width:100%">🎬 Skill video</b>
@@ -35,9 +35,16 @@
     <label class="muted small" style="flex:1;min-width:220px" hidden>"Buy credits" link (your Discord DM / FB page)<br><input name="contact" value="{{ credits_cfg_lf.contact }}" placeholder="https://discord.com/users/YOUR_ID"></label>
     <button class="btn sm">Save</button>
   </form>
+  <form method="post" action="/member-accounts/credits" class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cfg"><input type="hidden" name="pool" value="ac"><b style="width:100%">✂️ Auto clip <span class="muted small" style="font-weight:400">(members pay per clip they keep)</span></b>
+    <label class="muted small">Daily credits (everyone)<br><input name="daily" type="number" min="0" value="{{ credits_cfg_ac.daily }}" style="width:110px"></label>
+    <label class="muted small">Cost per clip<br><input name="cost" type="number" min="1" value="{{ credits_cfg_ac.cost }}" style="width:100px"></label>
+    <input type="hidden" name="contact" value="{{ credits_cfg_ac.contact }}">
+    <button class="btn sm">Save</button>
+  </form>
   <form method="post" action="/member-accounts/credits" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="member">
-    <label class="muted small">Credits for<br><select name="pool"><option value="sv">🎬 Skill video</option><option value="lf">🎞 Long Form</option></select></label>
+    <label class="muted small">Credits for<br><select name="pool"><option value="sv">🎬 Skill video</option><option value="lf">🎞 Long Form</option><option value="ac">✂️ Auto clip</option></select></label>
     <label class="muted small">Member (username or Discord ID)<br><input name="user" required placeholder="juan" style="width:180px"></label>
     <label class="muted small">Their own daily credits<br><input name="daily" placeholder="blank = keep, default = reset" style="width:190px"></label>
     <label class="muted small">Add bonus credits<br><input name="bonus" type="number" min="0" placeholder="e.g. 90" style="width:120px"></label>
@@ -58,7 +65,7 @@
       {% if r.proof %}<a href="{{ r.proof }}" target="_blank" rel="noopener"><img src="{{ r.proof }}" alt="Payment screenshot from {{ r.username }}" style="width:100%;max-height:260px;object-fit:contain;border-radius:8px;margin-top:6px;background:#000"></a>{% endif %}
       <form method="post" action="/member-accounts/topup" class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
         <input name="credits" type="number" min="1" placeholder="credits" style="width:90px" aria-label="Credits to add">
-        <select name="pool" aria-label="Which credits"><option value="sv">🎬 Skill video</option><option value="lf">🎞 Long Form</option></select>
+        <select name="pool" aria-label="Which credits"><option value="sv">🎬 Skill video</option><option value="lf"{% if r.note and "Long Form" in r.note %} selected{% endif %}>🎞 Long Form</option><option value="ac"{% if r.note and "Auto clip" in r.note %} selected{% endif %}>✂️ Auto clip</option></select>
         <button class="btn sm primary" name="action" value="approve">✅ Approve</button>
         <input name="reason" placeholder="reason (if rejecting)" style="flex:1;min-width:120px" aria-label="Reason">
         <button class="btn sm" name="action" value="reject" onclick="return confirm('Reject this top-up?')">❌ Reject</button></form>
@@ -136,12 +143,12 @@
           {% elif d %}<span class="muted">Reset, waiting for next login</span>{% else %}<span class="muted">Not linked yet</span>{% endif %}</td>
       <td>{% if d and d.blocked %}<b style="color:var(--warn)">{{ d.blocked }}</b><div class="muted small nowrap">last: {{ d.blocked_label }}{% if d.blocked_at %}, {{ (d.blocked_at|local)[:16] }}{% endif %}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="nowrap">{% set g = days.get(m.username) %}{% if g == 'approved' %}<b style="color:#3ccf7a">Approved</b>{% elif g == 'rejected' %}<b style="color:#ff8080">Rejected</b>{% elif g == 'pending' %}<b style="color:var(--warn)">Waiting</b>{% else %}<span class="muted small">Discord not linked</span>{% endif %}</td>
-      <td class="nowrap">{% set c2 = crmap_lf.get(m.username) %}{% if c2 %}<div class="small">🎞 Long Form: <b style="color:#ffd66b">{{ c2.left }}</b>{% if c2.bonus %} <span class="muted">(+{{ c2.bonus }})</span>{% endif %}</div>{% endif %}
+      <td class="nowrap">{% set c3 = crmap_ac.get(m.username) %}{% if c3 %}<div class="small">✂️ Auto clip: <b style="color:#ffd66b">{{ c3.left }}</b>{% if c3.bonus %} <span class="muted">(+{{ c3.bonus }})</span>{% endif %}</div>{% endif %}{% set c2 = crmap_lf.get(m.username) %}{% if c2 %}<div class="small">🎞 Long Form: <b style="color:#ffd66b">{{ c2.left }}</b>{% if c2.bonus %} <span class="muted">(+{{ c2.bonus }})</span>{% endif %}</div>{% endif %}
         {% set c = crmap.get(m.username) %}{% if c %}<span class="small">🎬 Skill:</span> <b style="color:#ffd66b">{{ c.left }}</b> left
         <div class="muted small">daily {{ c.daily }}{% if c.own_daily %} (own){% endif %}{% if c.bonus %} · +{{ c.bonus }} bonus{% endif %}</div>
         {% if c.reset_in %}<div class="muted small">refills in {{ c.reset_in // 3600 }}h {{ (c.reset_in % 3600) // 60 }}m</div>{% endif %}
         <form method="post" action="/member-accounts/credits" style="display:flex;gap:4px;margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="member"><input type="hidden" name="user" value="{{ m.username }}">
-          <input name="daily" type="number" min="0" placeholder="daily" style="width:64px" aria-label="Daily credits for {{ m.username }}"><input name="bonus" type="number" min="0" placeholder="+bonus" style="width:64px" aria-label="Bonus for {{ m.username }}"><select name="pool" aria-label="Which credits"><option value="sv">🎬</option><option value="lf">🎞</option></select><button class="btn sm">Save</button></form>{% endif %}</td>
+          <input name="daily" type="number" min="0" placeholder="daily" style="width:64px" aria-label="Daily credits for {{ m.username }}"><input name="bonus" type="number" min="0" placeholder="+bonus" style="width:64px" aria-label="Bonus for {{ m.username }}"><select name="pool" aria-label="Which credits"><option value="sv">🎬</option><option value="lf">🎞</option><option value="ac">✂️</option></select><button class="btn sm">Save</button></form>{% endif %}</td>
       <td class="nowrap">{% set g = gdmap.get(m.username) %}{% if g and g.linked %}<b style="color:#3ccf7a">✓ Linked</b>
         <div class="muted small">{{ g.email }}</div>
         <form method="post" action="/member-accounts/drive-unlink" style="margin-top:4px" onsubmit="return confirm('Unlink {{ m.username }}\'s Google Drive? They must link it again before making a video.')">

@@ -791,7 +791,7 @@ def _gemini_only(prompt, as_json, images=None):
 
 
 def pick(segs, total, opts):
-    n = max(1, min(15, int(opts.get("count") or 5)))
+    n = max(1, min(30, int(opts.get("count") or 5)))
     lo, hi = int(opts.get("min_len") or 20), int(opts.get("max_len") or 60)
     lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in segs)[:180000]
     prompt = f"""You are a viral short-form video editor (like Opus Clip). Below is a timestamped transcript of a
