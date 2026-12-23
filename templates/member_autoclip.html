@@ -345,7 +345,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="crop" checked> 9:16 vertical</label>
-      <label class="chk" title="The 9:16 frame follows the speaker's face"><input type="checkbox" id="reframe"> 🎯 AI reframe (follow face)</label>
+      <label title="How a wide video becomes 9:16">9:16 style<select id="fit"><option value="fit" selected>🖼 Fit · nothing cut (blur fill)</option><option value="face">🎯 Follow face (AI reframe)</option><option value="fill">✂️ Fill · crop the sides</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Auto captions</label>
       <label id="presetbox">Caption style<select id="cpreset"><option value="highlight">✨ Word highlight</option><option value="bold">💥 Bold pop</option><option value="clean">🤍 Clean white</option><option value="simple">📝 Simple</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option><option value="white">White</option><option value="green">Green</option></select></label>
@@ -509,8 +509,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
     fd.append('notes',document.getElementById('notes').value);
-    var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset');
+    var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset'), _ft=document.getElementById('fit');
     if(_rf) fd.append('reframe',_rf.checked?'1':'0'); if(_cp) fd.append('caption_preset',_cp.value);
+    if(_ft){ fd.append('fit',_ft.value); if(_ft.value==='face') fd.set('reframe','1'); }
     fd.append('style',document.getElementById('style').value); fd.append('versions',document.getElementById('versions').value);
     fd.append('ai',window.AIPICK||'auto'); var _q=document.getElementById('quality'); if(_q) fd.append('quality',_q.value);
     {% if mode != 'skill' %}fd.append('platform',window.PLATFORM||'own'); if(window.PLATFORM&&window.PLATFORM!=='own'){
@@ -885,7 +886,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   setInterval(function(){ document.querySelectorAll('.eta').forEach(function(b){ var e=ETA[b.dataset.id]; if(!e||e.left==null)return;
     var s=Math.max(1,e.left-Math.round((Date.now()-e.set)/1000)); b.textContent='· ⏱ about '+fmt(s)+' left'; }); },1000);
   // remember the settings and notes
-  var KEEP=['style','versions','count','len','lang','crop','caps','cpreset','cstyle','notes','quality'];
+  var KEEP=['style','versions','count','len','lang','crop','caps','cpreset','cstyle','notes','quality','fit'];
   try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
   styleUI();

@@ -944,7 +944,15 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     else:
         w, h = (1920, 1080) if sw >= sh_ else (1080, 1920)
     W, H = qdim(w), qdim(h)
-    if vertical and sw / sh_ > 9 / 16 + 0.01:
+    wide = vertical and sw / sh_ > 9 / 16 + 0.01
+    if wide and opts.get("fit") and not opts.get("reframe"):
+        # Fit: the whole picture stays (nothing cut off), on a soft blurred copy of itself that fills 9:16.
+        # The blur is made at quarter size, so it stays quick even at 4K.
+        qw, qh = max(2, W // 4 // 2 * 2), max(2, H // 4 // 2 * 2)
+        vf = (f"split[a][b];[a]scale={qw}:{qh}:force_original_aspect_ratio=increase,crop={qw}:{qh},boxblur=12:2,"
+              f"scale={W}:{H}:flags=bilinear,eq=brightness=-0.08[bg];[b]scale={W}:-2:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    elif wide:
         vf = f"crop=ih*9/16:ih,scale={W}:{H}:flags=lanczos"
     else:
         vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
