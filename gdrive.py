@@ -191,6 +191,14 @@ def upload(user: str, name: str, data: bytes, mime: str = "video/mp4", folder_na
             "folder": f"https://drive.google.com/drive/folders/{folder}"}
 
 
+def download(user: str, file_id: str) -> bytes:
+    """Read back a file the website saved in the member's Drive (the website can only see its own files)."""
+    token = _access(user)
+    _h, raw = _api("GET", f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?alt=media", token,
+                   timeout=600)
+    return raw
+
+
 def folder_link(user: str) -> str:
     d = _get(user)
     return f"https://drive.google.com/drive/folders/{d['folder']}" if d.get("folder") else "https://drive.google.com/drive/my-drive"

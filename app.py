@@ -8177,7 +8177,7 @@ def _save_to_drive(jid: str) -> None:
                 tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
                 f = gdrive.upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"),
                                   data, folder_name=_drive_title(j))
-                c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", "")})
+                c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
                 saved += 1
         autoclipper.set_status(jid, clips=json.dumps(clips))
         L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity / {_drive_title(j)})", "DONE")
@@ -9155,7 +9155,7 @@ def _save_clip_to_drive(jid: str, idx: int) -> None:
             nice = f"{idx + 1:02d} - {(c.get('title') or 'clip')[:60]}".replace("/", "-")
             tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
             f = gdrive.upload(j.username, f"{nice}{tag}.mp4", data, folder_name=folder)
-            saved.append({"name": name, "link": f["link"], "folder": f.get("folder", "")})
+            saved.append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
         j = autoclipper.get(jid)                     # re-read: another unlock may have changed the list
         clips = json.loads(j.clips or "[]")
         clips[idx]["drive"] = saved
@@ -9297,6 +9297,37 @@ async def member_autoclip_jobs(request):
     return JSONResponse({"jobs": out}, headers={"Cache-Control": "no-store"})
 
 
+def _clip_from_drive(j, name: str):
+    """A finished video lives in the member's Google Drive: fetch it (kept on disk for a while so watching is quick)."""
+    try:
+        fid = ""
+        for c in json.loads(j.clips or "[]"):
+            for d in c.get("drive") or []:
+                if d.get("name") == name:
+                    m = re.search(r"/d/([\w-]{10,})", d.get("link", "")) or re.search(r"[?&]id=([\w-]{10,})", d.get("link", ""))
+                    fid = d.get("id") or (m.group(1) if m else "")
+        if not fid:
+            return None
+        cdir = os.path.join(autoclipper.CACHE_DIR, "drive")
+        os.makedirs(cdir, exist_ok=True)
+        path = os.path.join(cdir, f"{os.path.basename(j.id)}_{os.path.basename(name)}")
+        if os.path.exists(path) and time.time() - os.path.getmtime(path) < 3 * 3600:
+            with open(path, "rb") as f:
+                return f.read()
+        for old in os.listdir(cdir):               # keep this cache small
+            op = os.path.join(cdir, old)
+            if time.time() - os.path.getmtime(op) > 3 * 3600:
+                os.remove(op)
+        data = gdrive.download(j.username, fid)
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+        return data
+    except Exception as e:  # noqa: BLE001
+        log.warning("drive read-back %s/%s: %s", getattr(j, "id", "?"), name, str(e)[:200])
+        return None
+
+
 async def member_autoclip_clip(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -9326,6 +9357,8 @@ async def member_autoclip_clip(request):
     except Exception as e:  # noqa: BLE001
         log.warning("clip download failed: %s", e)
         data = None
+    if not data:                                   # the website's copy was dropped after it went to Drive: read it back
+        data = await run_slow(_clip_from_drive, j, name)
     if not data:
         return HTMLResponse("This clip expired (clips are kept for 3 days) or isn't ready. Make it again.", status_code=404)
     dl = "attachment" if request.query_params.get("dl") else "inline"
