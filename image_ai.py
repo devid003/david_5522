@@ -145,7 +145,7 @@ def get_image(user: str, image_id: int, owner: bool = False):
         return row.mime, row.data
 
 
-def _prune(user: str, keep: int = 40) -> None:
+def _prune(user: str, keep: int = 12) -> None:     # small: the images also go to the member's Drive
     with db.Session.begin() as s:
         ids = s.scalars(select(GenImage.id).where(GenImage.username == user).order_by(GenImage.id.desc())
                         .offset(keep)).all()

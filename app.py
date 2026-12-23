@@ -5211,6 +5211,17 @@ async def image_studio_create(request):
         got = await run(image_ai.get_image, user, res["id"], True)
         _bg_task(_gen_log("image", user, image_ai.label(str(body.get("model", ""))), res["prompt"], True,
                                      image=got[1] if got else None, mime=got[0] if got else ""))
+        if got and (await run(gdrive.status, user))["linked"]:      # straight to the member's Google Drive too
+            def _to_drive():
+                ext = "png" if got[0].endswith("png") else "jpg"
+                name = f"{dt.datetime.now(TZ):%Y-%m-%d %H%M} - {re.sub(r'[^\w ,.-]', '', res['prompt'])[:60].strip() or 'image'}.{ext}"
+                return gdrive.upload(user, name, got[1], got[0], folder_name="Images")
+            try:
+                f = await run_slow(_to_drive)
+                res["drive"], res["drive_folder"] = f.get("link", ""), f.get("folder", "")
+            except Exception as e:  # noqa: BLE001
+                log.warning("image to drive %s: %s", user, str(e)[:200])
+                res["drive_error"] = "Couldn't save it to your Google Drive this time (it is still under Your images)."
     else:
         _bg_task(_gen_log("image", user, image_ai.label(str(body.get("model", ""))), prompt, False,
                                      res.get("message", "")))

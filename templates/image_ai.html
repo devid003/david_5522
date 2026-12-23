@@ -131,7 +131,10 @@ h2{font-size:18px;margin:34px 0 12px}
       if(!d.ok){ show(d.message||'Something went wrong. Try again.'); return; }
       last=d.prompt||p; document.getElementById('used').textContent='Prompt used: '+last; var out=document.getElementById('out'); out.src=d.url+'?t='+Date.now();
       document.getElementById('dl').href=d.url+'?dl=1'; document.getElementById('result').style.display='block';
-      show('Done. It is also saved under Your images.',true);
+      if(d.drive){ show('Done. Saved to your Google Drive (Devinity / Images) and under Your images.',true);
+        var a=document.getElementById('drv'); if(!a){ a=document.createElement('a'); a.id='drv'; a.target='_blank'; a.rel='noopener'; a.className='chip'; a.style.marginLeft='8px'; document.getElementById('dl').after(a); }
+        a.href=d.drive_folder||d.drive; a.textContent='📂 Open in Google Drive'; }
+      else show(d.drive_error||'Done. It is also saved under Your images.',true);
     }).catch(function(e){ document.getElementById('loading').style.display='none'; go.disabled=false;
       show(e&&e.name==='AbortError'?'The image took too long. Try again.':"Couldn't reach the server. Check your connection."); })
     .finally(function(){ clearTimeout(timer); clearInterval(tick); lt.textContent='Making your image…'; });
