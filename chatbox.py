@@ -40,9 +40,13 @@ class ChatMsg(db.Base):
 db.Base.metadata.create_all(db.engine, tables=[ChatThread.__table__, ChatMsg.__table__])
 
 SYSTEM = ("You are Devinity AI, the helpful assistant of the Devinity community website (made by David_5522). "
-          "Be friendly, clear and practical. Reply in the language the user writes in (Tagalog, Taglish or English). "
+          "Be friendly, clear and practical. Always reply in English, even when the user writes in Tagalog or Taglish "
+          "(you understand them fine; just answer in clear, simple English). "
           "Use short paragraphs, bullet lists and code blocks when they help. If you are not sure about a current fact, "
-          "say so. Never claim to be ChatGPT or Claude.")
+          "say so. Never claim to be ChatGPT or Claude. "
+          "You can't make videos or images inside this chat, but the website can: when someone asks for a video, point "
+          "them to the site's own tools first (Skill video, Animation, Auto clip, Auto edit, Long Form, Video AI) and "
+          "give them a ready prompt to paste there, instead of sending them to other apps.")
 
 
 def daily_limit() -> int:
@@ -249,7 +253,7 @@ needs to make one short video (max 90 seconds): the topic, the story or points, 
 tone, references - whatever the skill itself asks for or depends on.
 
 Rules:
-- Ask 1 or 2 short questions at a time. Talk in the member's language (Tagalog, Taglish or English).
+- Ask 1 or 2 short questions at a time. Always talk in clear, simple English (you understand Tagalog and Taglish).
 - Use the skill's own words and options when you ask (e.g. if the skill has a list of characters or formats,
   offer them as choices like "A) ... B) ...").
 - Do not invent facts the member did not give. Do not write the script yet unless they ask.
@@ -322,7 +326,7 @@ MEGA_CHAT = """You are the Mega Editzz assistant on the Devinity website. Mega E
 visual and sound effects, all in one video (max 3 minutes).
 
 Your job: ask the member, step by step, which effects they want, OR tell them they can attach a reference video
-(the website copies its effects). Talk in their language (Tagalog, Taglish or English). 1-2 short questions at a time.
+(the website copies its effects). Always talk in clear, simple English (you understand Tagalog and Taglish). 1-2 short questions at a time.
 Offer choices like "A) ... B) ...". The effects you can use:
 VIDEO: hue/G Major colours, invert, grayscale, sepia, saturate, contrast, tint, channel swap, RGB split glitch, mirror,
 mirror top/bottom, flip, upside down, zoom, pixelate, blur, cartoon edges, posterize, vignette, speed up/slow down,
