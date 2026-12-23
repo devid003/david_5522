@@ -113,6 +113,13 @@ cat > /usr/local/bin/devinity-update <<'UP'
 cd /opt/devinity || exit 0
 git fetch -q origin main || exit 0
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && exit 0
+# a video is being made right now: wait (up to 1 hour) so an update never cuts it off
+BUSY=$(docker compose -f deploy/docker-compose.yml exec -T worker sh -c 'ls -1 /work 2>/dev/null | wc -l' 2>/dev/null | tr -dc 0-9)
+if [ "${BUSY:-0}" -gt 0 ]; then
+  W=/var/lib/devinity-update-wait; [ -f $W ] || date +%s > $W
+  [ $(( $(date +%s) - $(cat $W) )) -lt 3600 ] && exit 0
+fi
+rm -f /var/lib/devinity-update-wait
 git reset -q --hard origin/main && cd deploy
 grep -qE '^VIDEO_WORKER=(1|help|lite)' .env && export COMPOSE_PROFILES=video
 docker compose up -d --build >> /var/log/devinity-update.log 2>&1
