@@ -324,7 +324,7 @@ def scene_clip(img, sc, w, h, fps, out):
           f"zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={w}x{h}:fps={fps},"
           f"fade=t=in:st=0:d=0.18,fade=t=out:st={max(0, d - 0.18):.2f}:d=0.18,format=yuv420p")
     _sh(["ffmpeg", "-y", "-loop", "1", "-i", img, "-vf", vf, "-frames:v", str(n), "-r", str(fps),
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", out])
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", out])
 
 
 class PicturesDown(RuntimeError):
@@ -407,7 +407,7 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
     cmd = ["ffmpeg", "-y", "-i", "video.mp4", "-i", audio]
     if vf:
         cmd += ["-vf", ",".join(vf)]
-    cmd += ["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-r", str(fps),
+    cmd += ["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "17", "-r", str(fps),
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
             os.path.join(outdir, name)]
     _sh(cmd)

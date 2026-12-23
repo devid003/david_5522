@@ -320,7 +320,7 @@ def build(job, src, ref, opts, gemini_json, update, outdir):
         graph = ",".join(vf)
         try:
             _sh(["ffmpeg", "-y", "-v", "error", "-i", clip, "-filter_complex", f"[0:v]{graph}[v];[0:a]{','.join(af)}[a]",
-                 "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+                 "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "18", "-c:a", "aac", "-b:a", "192k",
                  "-ar", "44100", out], timeout=600)
         except Exception as e:  # noqa: BLE001  (one odd mix shouldn't sink the whole video)
             print(f"variation {i} failed, skipped: {str(e)[-300:]}")

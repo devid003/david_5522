@@ -276,6 +276,12 @@ def _sniff(url, out):
     return False
 
 
+# Encode quality. "medium" is about 2x slower than "veryfast" but clearly sharper at the same size.
+# A server can set ENC_PRESET=fast (quicker) or slow (best) in its settings.
+PRESET = os.environ.get("ENC_PRESET", "medium")
+# Light clean-up on every finished clip: soft noise removal, gentle sharpening, a touch more colour.
+ENHANCE = "hqdn3d=1.2:1.2:4:4,unsharp=5:5:0.45:3:3:0,eq=saturation=1.06:contrast=1.02"
+
 QUAL = {"h": 1080}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
 
 
@@ -301,8 +307,8 @@ def upscale(path, q=None):
         return
     k = q / 1080
     tmp = path + ".q.mp4"
-    sh("ffmpeg", "-y", "-v", "error", "-i", path, "-vf", f"scale=trunc(iw*{k}/2)*2:trunc(ih*{k}/2)*2:flags=lanczos",
-       "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp)
+    sh("ffmpeg", "-y", "-v", "error", "-i", path, "-vf", f"scale=trunc(iw*{k}/2)*2:trunc(ih*{k}/2)*2:flags=lanczos,unsharp=5:5:0.5:3:3:0",
+       "-c:v", "libx264", "-preset", PRESET, "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp)
     os.replace(tmp, path)
 
 
@@ -956,7 +962,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
         vf = f"crop=ih*9/16:ih,scale={W}:{H}:flags=lanczos"
     else:
         vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
-    vf += ",fps=60"                              # every clip is locked to 60 fps
+    vf += "," + ENHANCE + ",fps=60"                              # every clip is locked to 60 fps
     track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", False)
 
     def enc(filters, out):
@@ -969,8 +975,8 @@ def cut(src, clip, i, segs, opts, sw, sh_):
                 return
             except Exception as e:  # noqa: BLE001
                 print("reframe failed, using center crop:", str(e)[-300:])
-        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", "veryfast",
-           "-crf", "20", "-r", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", os.path.join(OUT, out))
+        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", PRESET,
+           "-crf", "18", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", os.path.join(OUT, out))
     name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:

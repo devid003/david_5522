@@ -4,6 +4,7 @@ Faces are found a few times per second with OpenCV, the crop window glides smoot
 and the frames are piped straight into ffmpeg (which adds the audio and captions). If no face is ever found,
 the crop stays in the middle.
 """
+import os
 import subprocess
 
 import cv2
@@ -62,7 +63,7 @@ def render(src, a, b, out_w, out_h, vf_after, out_path, fps_out=30):
            "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-map", "0:v", "-map", "1:a?"]
     if vf_after:
         cmd += ["-vf", vf_after]
-    cmd += ["-r", str(fps_out), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+    cmd += ["-r", str(fps_out), "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out_path]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     n = int((b - a) * fps)

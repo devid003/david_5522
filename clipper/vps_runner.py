@@ -149,7 +149,6 @@ DONE = []          # (finished at, minutes) of videos this helper finished, for 
 
 
 def run_job(jid):
-    _t0 = time.time()
     if "#" in jid:
         return run_part(jid)
     _running(add=jid)
@@ -160,6 +159,7 @@ def run_job(jid):
 
 
 def _run_job(jid):
+    _t0 = time.time()
     d = os.path.join(WORK, jid)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d, exist_ok=True)

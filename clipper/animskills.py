@@ -229,7 +229,7 @@ def _fit(src, dur, out, fps):
         pre = ["-ss", f"{d - dur * 1.5:.3f}"]            # keep the payoff at the end
         vf = f"setpts=PTS*{dur / (dur * 1.5):.4f}," + vf
     _sh(["ffmpeg", "-y", "-v", "error", *pre, "-i", src, "-an", "-vf", vf, "-t", f"{dur:.3f}", "-c:v", "libx264",
-         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", out])
+         "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", out])
 
 
 def render_quick(sc, i, work, fps):
@@ -454,7 +454,7 @@ Return ONLY the JavaScript code."""
         f.writelines(f"file '{p}'\n" for p in segs_mp4)
     silent = os.path.join(work, "silent.mp4")
     _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps), "-c:v", "libx264",
-         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
+         "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", silent])
     audio = None
     try:
         audio = _stick_sound(d, segs, total, ask_gemini_json(ask_text), work)
@@ -809,7 +809,7 @@ Return ONLY the JavaScript code."""
         f.writelines(f"file '{p}'\n" for p in parts)
     silent = os.path.join(work, "silent.mp4")
     _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-vf", f"scale={W}:{H}:flags=lanczos,fps={fps}",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", silent])
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", silent])
     return silent, {}, "3D cartoon animation", True, None
 
 
@@ -966,7 +966,7 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
         fc += f",subtitles={ass}"
     name = "skill_video.mp4"
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", mixed or audio, "-filter_complex", fc + "[v]",
-           "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+           "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "17",
            "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
            os.path.join(outdir, name)]
     _sh(cmd, timeout=1800)
