@@ -59,7 +59,9 @@ def beat_loop():
         return
     while True:
         try:
-            body = dict(_stats(), label=label, jobs=BUSY_NOW["n"], slots=WORKERS)
+            day = [m for t, m in DONE if time.time() - t < 86400]
+            body = dict(_stats(), label=label, jobs=BUSY_NOW["n"], slots=WORKERS, done_today=len(day),
+                        avg_min=round(sum(day) / len(day), 1) if day else 0, done_total=len(DONE))
             req = urllib.request.Request(SITE + "/bridge/clipper/server-beat", data=json.dumps(body).encode(), method="POST",
                                          headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json",
                                                   "User-Agent": "vps-worker"})
@@ -143,7 +145,11 @@ def run_part(item):
     shutil.rmtree(d, ignore_errors=True)
 
 
+DONE = []          # (finished at, minutes) of videos this helper finished, for the Overview "is it worth it" line
+
+
 def run_job(jid):
+    _t0 = time.time()
     if "#" in jid:
         return run_part(jid)
     _running(add=jid)
@@ -224,6 +230,8 @@ def _run_job(jid):
             return
         worker("finish", jid, cwd=d, timeout=120)
         print(f"[{jid}] done", flush=True)
+        DONE.append((time.time(), (time.time() - _t0) / 60))
+        del DONE[:-500]
     elif not stopped:
         rc = p.returncode
         why = ("ran out of memory (the system stopped it)" if rc in (-9, 137) else

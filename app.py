@@ -1794,11 +1794,14 @@ def _servers_health() -> list:
         # a busy CPU is not a dead server: CPU alone can only make it WARNING
         st = "down" if peak >= 98 else "warn" if (peak >= 85 or cpu >= 95) else "fine" if max(peak, cpu) >= 60 else "ok"
         d["cpu"] = cpu
-        extra = ""
         if d.get("helper"):
-            name = "🎬 " + key[4:]
-            extra = f" · {d.get('cores', 0)} CPU · making {d.get('jobs', 0)} of {d.get('slots', 0)} videos"
-        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%" + extra))
+            jobs, slots, made = d.get("jobs", 0), d.get("slots", 0), d.get("done_today", 0)
+            work = (f"{jobs} of {slots} videos working" + ("" if jobs else ". Idle, it starts when a member makes a video") +
+                    f" · {made} made in the last 24 h" + (f", about {d.get('avg_min', 0)} min each" if made else ""))
+            out.append(("Server · " + key[4:], st, f"{work} · {d.get('cores', 0)} CPU · RAM {d.get('ram', 0)}% of "
+                        f"{round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
+            continue
+        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
     out.extend(_github_health())
     return out
 
@@ -7727,11 +7730,15 @@ async def clipper_server_beat(request):
     if label.upper().startswith("VPS"):
         label = "Helper · " + label                # "VPS…" names mean the website's own server
     st = {"at": time.time(), "helper": True}
-    for k in ("ram", "cpu", "disk", "ram_mb", "cores", "jobs", "slots"):
+    for k in ("ram", "cpu", "disk", "ram_mb", "cores", "jobs", "slots", "done_today", "done_total"):
         try:
             st[k] = int(d.get(k, 0) or 0)
         except (TypeError, ValueError):
             st[k] = 0
+    try:
+        st["avg_min"] = round(float(d.get("avg_min", 0) or 0), 1)
+    except (TypeError, ValueError):
+        st["avg_min"] = 0
 
     def save():
         db.set_setting("srv:" + label, json.dumps(st))
