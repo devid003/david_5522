@@ -1,0 +1,26 @@
+# Video helper server (e.g. Contabo): only the video worker, no website.
+# It asks the main website for jobs, makes the videos here and sends the finished files back.
+services:
+  worker:
+    build: { context: .., dockerfile: deploy/Dockerfile.worker }
+    restart: unless-stopped
+    mem_limit: ${WORKER_MEM:-7000m}
+    stop_grace_period: 40s
+    environment:
+      SITE_URL: ${SITE_URL}
+      CLIPPER_SECRET: ${CLIPPER_SECRET}
+      UPLOAD_RESULTS: "1"                 # no shared disk with the website: send the videos back over HTTPS
+      LOCAL_CLIPS_DIR: /data/clips
+      WORKERS: ${WORKERS:-2}
+      HAND_OVER_AFTER: ${HAND_OVER_AFTER:-1800}
+      YT_COOKIES: ${YT_COOKIES:-}
+    volumes:
+      - clips:/data/clips
+      - kit:/root/cas
+      - caches:/root/.cache
+      - npm:/root/.npm
+volumes:
+  clips:
+  kit:
+  caches:
+  npm:
