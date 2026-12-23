@@ -1794,7 +1794,11 @@ def _servers_health() -> list:
         # a busy CPU is not a dead server: CPU alone can only make it WARNING
         st = "down" if peak >= 98 else "warn" if (peak >= 85 or cpu >= 95) else "fine" if max(peak, cpu) >= 60 else "ok"
         d["cpu"] = cpu
-        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
+        extra = ""
+        if d.get("helper"):
+            name = "🎬 " + key[4:]
+            extra = f" · {d.get('cores', 0)} CPU · making {d.get('jobs', 0)} of {d.get('slots', 0)} videos"
+        out.append((name, st, f"RAM {d.get('ram', 0)}% of {round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%" + extra))
     out.extend(_github_health())
     return out
 
@@ -7711,6 +7715,36 @@ async def clipper_vps_next(request):
     return JSONResponse({"job": await run(autoclipper.vps_next)}, headers={"Cache-Control": "no-store"})
 
 
+async def clipper_server_beat(request):
+    """A video helper server (e.g. Contabo) says it's alive, with its CPU / RAM / disk and how many videos it's making."""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "bad"}, status_code=400)
+    label = re.sub(r"[^\w ·().-]", "", str(d.get("label", "Video helper")))[:40] or "Video helper"
+    if label.upper().startswith("VPS"):
+        label = "Helper · " + label                # "VPS…" names mean the website's own server
+    st = {"at": time.time(), "helper": True}
+    for k in ("ram", "cpu", "disk", "ram_mb", "cores", "jobs", "slots"):
+        try:
+            st[k] = int(d.get(k, 0) or 0)
+        except (TypeError, ValueError):
+            st[k] = 0
+
+    def save():
+        db.set_setting("srv:" + label, json.dumps(st))
+        try:
+            lst = json.loads(db.get_setting("srv_list", "[]") or "[]")
+        except ValueError:
+            lst = []
+        if label not in lst:
+            db.set_setting("srv_list", json.dumps((lst + [label])[-8:]))
+    await run(save)
+    return JSONResponse({"ok": True})
+
+
 async def clipper_upload(request):
     """A Hugging Face / remote worker sends a finished video here (kept until it's saved to the member's Drive)."""
     if not await run(_clip_ok, request):
@@ -9938,6 +9972,7 @@ app = Starlette(
         Route("/bridge/clipper/vps-requeue", clipper_vps_requeue),
         Route("/bridge/clipper/vps-cancelled", clipper_vps_cancelled),
         Route("/bridge/clipper/upload/{jid}/{name}", clipper_upload, methods=["POST"]),
+        Route("/bridge/clipper/server-beat", clipper_server_beat, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/part/{jid}/{name}", clipper_part, methods=["GET", "POST"]),
         Route("/bridge/clipper/helpers", clipper_helpers, methods=["POST"]),

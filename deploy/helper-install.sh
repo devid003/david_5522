@@ -31,6 +31,10 @@ if [ ! -f helper.env ]; then
   umask 077
   printf 'SITE_URL=%s\nCLIPPER_SECRET=%s\nWORKERS=%s\nWORKER_MEM=%sm\n' "$SITE" "$SECRET" "$W" "$WM" > helper.env
 fi
+if ! grep -q '^HELPER_NAME=' helper.env; then                  # the name shown on the Overview page
+  case "$(hostname)" in vmi*) HN="Contabo";; *) HN="$(hostname | cut -c1-20)";; esac
+  echo "HELPER_NAME=$HN video helper" >> helper.env
+fi
 [ -e .env ] || ln -s helper.env .env          # so plain "docker compose ..." commands know the settings (no warnings)
 cat > /usr/local/bin/devinity-logs <<'LG'
 #!/usr/bin/env bash

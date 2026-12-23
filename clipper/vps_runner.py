@@ -27,6 +27,48 @@ UPLOAD = os.environ.get("UPLOAD_RESULTS", "") == "1"     # Hugging Face: no shar
 PORT = int(os.environ.get("PORT", "0") or 0)              # Hugging Face needs a web page to stay "running"
 
 
+def _stats() -> dict:
+    mem = {}
+    try:
+        for ln in open("/proc/meminfo"):
+            k, v = ln.split(":", 1)
+            mem[k] = int(v.split()[0])
+    except Exception:  # noqa: BLE001
+        pass
+    tot = mem.get("MemTotal", 0)
+    ram = round(100 * (tot - mem.get("MemAvailable", tot)) / tot) if tot else 0
+    try:
+        cpu = min(100, round(100 * os.getloadavg()[0] / (os.cpu_count() or 1)))
+    except OSError:
+        cpu = 0
+    try:
+        du = shutil.disk_usage("/")
+        disk = round(100 * du.used / du.total)
+    except OSError:
+        disk = 0
+    return {"ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024, "cores": os.cpu_count() or 1}
+
+
+BUSY_NOW = {"n": 0}
+
+
+def beat_loop():
+    """Tell the website this helper is alive (shown on the owner's Overview). Only a helper with its own name does this."""
+    label = os.environ.get("HELPER_NAME", "").strip()
+    if not label:
+        return
+    while True:
+        try:
+            body = dict(_stats(), label=label, jobs=BUSY_NOW["n"], slots=WORKERS)
+            req = urllib.request.Request(SITE + "/bridge/clipper/server-beat", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json",
+                                                  "User-Agent": "vps-worker"})
+            urllib.request.urlopen(req, timeout=20).read()
+        except Exception as e:  # noqa: BLE001
+            print("status beat failed:", str(e)[:80], flush=True)
+        time.sleep(60)
+
+
 def serve_health():
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -226,8 +268,10 @@ def main():
         os._exit(0)
     signal.signal(signal.SIGTERM, _stop)
     busy, last_clean, linked = [], 0, None
+    threading.Thread(target=beat_loop, daemon=True).start()
     while True:
         busy = [t for t in busy if t.is_alive()]
+        BUSY_NOW["n"] = len(busy)
         if time.time() - last_clean > 3600:
             cleanup()
             last_clean = time.time()

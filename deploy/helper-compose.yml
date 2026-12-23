@@ -9,6 +9,7 @@ services:
     environment:
       SITE_URL: ${SITE_URL}
       CLIPPER_SECRET: ${CLIPPER_SECRET}
+      HELPER_NAME: ${HELPER_NAME:-Video helper}
       UPLOAD_RESULTS: "1"                 # no shared disk with the website: send the videos back over HTTPS
       LOCAL_CLIPS_DIR: /data/clips
       WORKERS: ${WORKERS:-2}
