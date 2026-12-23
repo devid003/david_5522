@@ -1789,6 +1789,12 @@ def _servers_health() -> list:
         if not d or age > 300:
             out.append((name, "down", "No heartbeat for " + (f"{int(age // 60)} min" if d else "ever") + ". The server may be off."))
             continue
+        if key[4:].startswith("Render"):
+            # Render runs on a big shared machine: its RAM / CPU / disk are the whole machine's, not the admin app's,
+            # so they can't make the admin look busy. Alive = OKAY.
+            out.append((name, "ok", "Running · admin pages only, no videos. (Render shares one big machine, "
+                                    "so its RAM / CPU numbers aren't yours.)"))
+            continue
         cpu = min(100, d.get("cpu", 0))
         peak = max(d.get("ram", 0), d.get("disk", 0))
         # a busy CPU is not a dead server: CPU alone can only make it WARNING
@@ -1802,7 +1808,7 @@ def _servers_health() -> list:
                         f"{round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
             continue
         extra = ""
-        if key[4:] == SERVER_LABEL:
+        if key[4:].startswith("VPS ·"):            # the website's own VPS (InterServer), wherever this page runs
             try:
                 if time.time() - float(db.get_setting("lite_seen", "0") or 0) < 90:
                     b = db.get_setting("lite_busy", "")
