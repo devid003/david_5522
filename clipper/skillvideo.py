@@ -163,7 +163,7 @@ def _cloudflare(cfg, prompt, w, h, out):
 
 def _pollinations(cfg, prompt, w, h, out, seed):
     key = cfg.get("pollinations_key")
-    q = urllib.parse.urlencode({"width": w, "height": h, "seed": seed, "model": "flux", "nologo": "true"})
+    q = urllib.parse.urlencode({"width": w, "height": h, "seed": seed, "model": "flux", "nologo": "true", "private": "true"})
     url = "https://gen.pollinations.ai/image/" + urllib.parse.quote(prompt[:900], safe="") + "?" + q
     req = urllib.request.Request(url, headers={"Accept": "image/*", **({"Authorization": f"Bearer {key}"} if key else {})})
     try:

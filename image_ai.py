@@ -34,8 +34,8 @@ SIZES = {"1:1": (1024, 1024), "16:9": (1344, 768), "9:16": (768, 1344), "4:3": (
 
 # Pollinations (gen.pollinations.ai). Model IDs come from Pollinations' live list; the owner can edit them.
 POLL_BASE = "https://gen.pollinations.ai"
-POLL_DEFAULT = ("black-forest-labs/flux.1-schnell, tongyi-mai/z-image-turbo, bytedance/seedream-4.0, "
-                "google/gemini-2.5-flash-image")
+POLL_DEFAULT = "flux, gptimage-large, seedream, kontext, turbo"
+_POLL_OLD = ("black-forest-labs/", "tongyi-mai/", "bytedance/", "google/")      # old IDs Pollinations doesn't know
 
 # Filipino drama presets: a full starting prompt members can edit freely.
 PRESETS = {
@@ -86,7 +86,10 @@ def ensure() -> None:
 def settings() -> dict:
     v = db.get_setting("istudio_limit", "20")
     on = [m.strip() for m in (db.get_setting("istudio_models", "") or ",".join(MODELS)).split(",") if m.strip() in MODELS]
-    poll = [m.strip() for m in (db.get_setting("istudio_poll_models", "") or POLL_DEFAULT).split(",") if m.strip()][:12]
+    raw = db.get_setting("istudio_poll_models", "") or POLL_DEFAULT
+    if any(o in raw for o in _POLL_OLD):            # saved before the model names were fixed: use the real ones
+        raw = POLL_DEFAULT
+    poll = [m.strip() for m in raw.split(",") if m.strip()][:12]
     return {"on": db.get_setting("istudio_on", "1") == "1", "limit": int(v) if str(v).isdigit() else 20,
             "models": on or list(MODELS), "poll_models": poll}
 
@@ -261,7 +264,9 @@ def _poll_image(model: str, prompt: str, ratio: str) -> dict:
     import random
     import urllib.parse
     w, h = SIZES[ratio]
-    q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "seed": random.randint(1, 2_000_000_000)})
+    # nologo: no watermark (works with the owner's key); private: never shown in Pollinations' public feed
+    q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "seed": random.randint(1, 2_000_000_000),
+                                "nologo": "true", "private": "true"})
     url = f"{POLL_BASE}/image/{urllib.parse.quote(prompt[:1500], safe='')}?{q}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {apikeys.get('pollinations')}",
                                                "Accept": "image/*"})
