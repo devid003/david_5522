@@ -1011,5 +1011,6 @@ document.addEventListener('click',function(e){
 {% include "_notices.html" %}
 {% if mode in ('skill', 'clip') %}{% include "_topup.html" %}{% endif %}
 {% if request.session.get("member") %}{% include "_popups.html" %}{% endif %}
+{% if mode in ("skill", "clip") and not need_key %}{% include "_guide_core.html" %}{% include "_guide_video.html" %}{% endif %}
 </body>
 </html>

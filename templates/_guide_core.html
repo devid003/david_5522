@@ -1,0 +1,85 @@
+{# Animated "How to use" pop-up. A page includes this once, then calls Guide({...}) with its steps (see _guide_studio.html, _guide_video.html). #}
+<style>
+#howbtn{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:60;writing-mode:vertical-rl;border:1px solid #ff2d95;border-right:0;border-radius:14px 0 0 14px;padding:16px 9px;
+  background:linear-gradient(180deg,#ff2d95,#7c6cff);color:#fff;font:800 14px/1 Inter,system-ui,sans-serif;letter-spacing:.02em;cursor:pointer;box-shadow:0 6px 24px #ff2d9544;display:flex;align-items:center;gap:8px}
+#howbtn:hover{padding-right:14px}#howbtn:focus-visible{outline:3px solid #8ea2ff;outline-offset:2px}
+#howbtn.new{animation:howp 1.6s ease-in-out infinite}@keyframes howp{50%{box-shadow:0 0 0 9px #ff2d9526,0 6px 24px #ff2d9566}}
+#how{width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid #ff2d9588;border-radius:20px;background:#100e1c;color:#ececf1;overflow:auto;box-shadow:0 24px 80px #000b}
+#how::backdrop{background:#05030bcc}#how[open]{animation:howin .28s ease-out}@keyframes howin{from{opacity:0;transform:translateY(14px) scale(.98)}}
+#how .top{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}#how .top b{font-size:14px;color:#ffb3d8}#how .top button{margin-left:auto;width:38px;height:38px;border-radius:10px;border:1px solid #ffffff1f;background:#1b1830;color:#fff;font:700 17px/1 system-ui;cursor:pointer}
+#how .stage{display:block;width:100%;height:auto;background:#0a0814;border-top:1px solid #ffffff12;border-bottom:1px solid #ffffff12}
+#how .txt{padding:16px 20px 4px;min-height:128px}#how h2{margin:0 0 6px;font-size:21px;line-height:1.25;text-transform:none;letter-spacing:0}
+#how p{margin:0;color:#c3c8d8;font-size:15px;line-height:1.55}#how p+p{margin-top:8px}#how .live{display:inline-block;margin-top:10px;padding:5px 12px;border-radius:999px;font-size:13px;font-weight:700;background:#f5b54a1f;color:#ffd38a;border:1px solid #f5b54a66}
+#how .live.on{background:#3ccf7a1f;color:#7ff0ac;border-color:#3ccf7a66}
+#how .bot{display:flex;align-items:center;gap:10px;padding:12px 16px 16px}#how .dots{display:flex;gap:2px;margin:0 auto;justify-content:center}#how .hb{display:inline-flex;align-items:center;justify-content:center;min-height:42px;min-width:84px;padding:9px 16px;border-radius:11px;border:1px solid #ffffff24;background:#1b1830;color:#fff;font:700 14.5px/1.2 Inter,system-ui,sans-serif;cursor:pointer;text-decoration:none}#how .hb.p{background:linear-gradient(90deg,#ff2d95,#7c6cff);border-color:transparent}#how .hb[disabled]{visibility:hidden}#how .txt .hb{margin-top:10px}
+#how .kbd{background:#0a0d14;border:1px solid #273149;border-radius:6px;padding:1px 6px;font:12.5px ui-monospace,Consolas,monospace;color:#d6ffe0}
+#how .dots button{width:22px;height:26px;border:0;background:none;padding:0;cursor:pointer;display:grid;place-items:center}#how .dots i{width:9px;height:9px;border-radius:9px;background:#ffffff2e;transition:width .25s,background .25s}
+#how .dots button.done i{background:#7c6cff}#how .dots button.on i{width:20px;background:#ff2d95}#how .dots button:focus-visible,#how .hb:focus-visible,#how .top button:focus-visible{outline:3px solid #8ea2ff;outline-offset:1px;border-radius:8px}
+@media(max-width:560px){ #howbtn{padding:12px 7px;font-size:12.5px}#how h2{font-size:18.5px}#how p{font-size:14.5px}#how .txt{padding:14px 16px 2px;min-height:150px}#how .dots{gap:0}#how .dots button{width:15px}#how .dots i{width:7px;height:7px}#how .dots button.on i{width:14px}#how .bot{padding:12px}#how .bot .hb{min-width:74px}}
+@media(prefers-reduced-motion:reduce){ #howbtn.new,#how[open]{animation:none}}
+</style>
+<button type="button" id="howbtn" aria-haspopup="dialog">❔ How to use</button>
+<dialog id="how" aria-labelledby="howt">
+  <div class="top"><b id="hown"></b><button type="button" id="howx" aria-label="Close the guide">✕</button></div>
+  <svg class="stage" id="hows" viewBox="0 0 520 250" aria-hidden="true"></svg>
+  <div class="txt" aria-live="polite"><h2 id="howt"></h2><div id="howp"></div></div>
+  <div class="bot"><button type="button" class="hb" id="howb">Back</button><div class="dots" id="howd"></div><button type="button" class="hb p" id="howg">Next</button></div>
+</dialog>
+<script>
+var Guide=(function(){
+var D=document, q=function(i){ return D.getElementById(i); }, dlg=q('how'), S=q('hows'), still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// ---- small drawing helpers (SVG text) ----
+function R(x,y,w,h,r,f,a){ return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+f+'" '+(a||'')+'/>'; }
+function X(x,y,t,s,f,w,a){ return '<text x="'+x+'" y="'+y+'" font-size="'+(s||12)+'" fill="'+(f||'#ececf1')+'" font-weight="'+(w||600)+'" font-family="Inter,system-ui,sans-serif" '+(a||'')+'>'+t+'</text>'; }
+function G(id,s,a){ return '<g class="'+id+'" '+(a||'')+'>'+s+'</g>'; }
+function B(id,x,y,w,t,on){ return G(id,R(x,y,w,28,9,on?'url(#pk)':'#1d1a33','stroke="'+(on?'none':'#ffffff2b')+'"')+X(x+w/2,y+18.5,t,12,'#fff',700,'text-anchor="middle"')); }
+var DEF='<defs><linearGradient id="pk"><stop stop-color="#ff2d95"/><stop offset="1" stop-color="#7c6cff"/></linearGradient><linearGradient id="sk" x2="0" y2="1"><stop stop-color="#4c9fe0"/><stop offset="1" stop-color="#cfe8f7"/></linearGradient><clipPath id="vp"><rect x="268" y="32" width="228" height="186" rx="12"/></clipPath></defs>';
+var CUR='<g class="cur"><path d="M0 0 0 17 4.4 13.2 7.2 19.6 10.2 18.3 7.4 12 13 11.6Z" fill="#fff" stroke="#111" stroke-width="1.2"/></g><circle class="tap" r="13" fill="none" stroke="#ff7ac0" stroke-width="3" opacity="0"/>';
+var WIN=R(12,18,232,214,14,'#17142a','stroke="#ffffff1f"')+'<circle cx="28" cy="33" r="4" fill="#ff5f57"/><circle cx="41" cy="33" r="4" fill="#febc2e"/><circle cx="54" cy="33" r="4" fill="#28c840"/>';
+var WIDE=R(12,14,496,222,14,'#17142a','stroke="#ffffff1f"')+'<circle cx="28" cy="29" r="4" fill="#ff5f57"/><circle cx="41" cy="29" r="4" fill="#febc2e"/><circle cx="54" cy="29" r="4" fill="#28c840"/>';
+function house(x,y,k){ return '<g transform="translate('+x+' '+y+') scale('+(k||1)+')"><path d="M-34 0V-34H34V0Z" fill="#f3dfb6"/><path d="M34 0V-34L56 -42V-9Z" fill="#d6bd8d"/><path class="roof" d="M-42 -32 0 -64 42 -32Z" fill="#e5483a"/><path d="M0 -64 24 -70 64 -42 42 -32Z" fill="#c43a2e"/><path d="M-8 0V-22H8V0Z" fill="#8a5a3a"/><path d="M-28 -26h12v11h-12zM16 -26h12v11H16z" fill="#8cc9f0"/></g>'; }
+function treeS(x,y,k){ return '<g transform="translate('+x+' '+y+') scale('+(k||1)+')"><path d="M-3 0V-18H3V0Z" fill="#8a5a3a"/><circle cy="-30" r="17" fill="#6db552"/><circle cx="-11" cy="-22" r="11" fill="#5a9f43"/><circle cx="11" cy="-23" r="12" fill="#7cc261"/></g>'; }
+function world(x,y,w,h,inner){ return '<g><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="12" fill="url(#sk)"/><path d="M'+x+' '+(y+h*.68)+'h'+w+'v'+(h*.32-12)+'a12 12 0 0 1-12 12h-'+(w-24)+'a12 12 0 0 1-12-12Z" fill="#8cc063"/>'+inner+'</g>'; }
+var ARROW='<g class="go"><path d="M248 125h12m-5-5 5 5-5 5" stroke="#ff7ac0" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>';
+// ---- movement: k(selector, seconds of the loop, [[second, style], ...]) ----
+var L=6.5;
+function k(sel,keys,ease){ S.querySelectorAll(sel).forEach(function(e){ e.style.transformBox='fill-box'; if(!e.style.transformOrigin) e.style.transformOrigin='center';
+  var f=keys.map(function(x){ return Object.assign({offset:Math.min(1,x[0]/L),easing:ease||'ease-in-out'},x[1]); });
+  if(f[0].offset>0) f.unshift(Object.assign({},f[0],{offset:0})); if(f[f.length-1].offset<1) f.push(Object.assign({},f[f.length-1],{offset:1}));
+  var a=e.animate(f,{duration:L*1000,iterations:Infinity}); if(still){ a.pause(); a.currentTime=(L-.6)*1000; } }); }
+function pop(sel,t){ k(sel,[[0,{opacity:0,transform:'scale(.4)'}],[t,{opacity:0,transform:'scale(.4)'}],[t+.28,{opacity:1,transform:'scale(1.09)'}],[t+.42,{opacity:1,transform:'scale(1)'}]]); }
+function fade(sel,t,out){ var a=[[0,{opacity:0}],[t,{opacity:0}],[t+.3,{opacity:1}]]; if(out) a.push([out,{opacity:1}],[out+.25,{opacity:0}]); k(sel,a); }
+function press(sel,t){ k(sel,[[0,{transform:'scale(1)',filter:'brightness(1)'}],[t-.05,{transform:'scale(1)',filter:'brightness(1)'}],[t+.08,{transform:'scale(.93)',filter:'brightness(1.5)'}],[t+.3,{transform:'scale(1)',filter:'brightness(1)'}]]); }
+function cursor(path,taps){ var c=S.querySelector('.cur'), p=S.querySelector('.tap'); c.style.transformOrigin='0 0';
+  k('.cur',path.map(function(x){ return [x[0],{transform:'translate('+x[1]+'px,'+x[2]+'px)'}]; }));
+  var f=[[0,{opacity:0,transform:'translate(0,0) scale(.3)'}]]; taps.forEach(function(x){ var m='translate('+x[1]+'px,'+x[2]+'px) '; f.push([x[0]-.01,{opacity:0,transform:m+'scale(.3)'}],[x[0]+.06,{opacity:1,transform:m+'scale(.6)'}],[x[0]+.42,{opacity:0,transform:m+'scale(1.5)'}]); }); k('.tap',f,'linear'); }
+function type(sel,t0,t1){ k(sel,[[0,{clipPath:'inset(-20% 100% -20% 0)'}],[t0,{clipPath:'inset(-20% 100% -20% 0)'}],[t1,{clipPath:'inset(-20% 0% -20% 0)'}]],'steps(18)'); }
+
+var C=null;       // {store, sets:{name:{label, steps}}, set(): which set now, live(set): true / false}
+// ---- the pop-up ----
+var n=0, tgt='';
+function mem(v){ try{ if(v===undefined) return JSON.parse(localStorage.getItem(C.store)||'{}'); localStorage.setItem(C.store,JSON.stringify(v)); }catch(e){} return {}; }
+function live(){ var e=dlg.querySelector('.live'); if(!e) return; var ok=C.live(tgt), w=C.sets[tgt].wait||['',''];  e.textContent=ok?w[1]:w[0]; e.className='live'+(ok?' on':''); }
+function draw(){ var st=C.sets[tgt].steps, s=st[n]; L=s.len||6.5;
+  S.querySelectorAll('*').forEach(function(e){ if(e.getAnimations) e.getAnimations().forEach(function(a){ a.cancel(); }); });
+  S.innerHTML=DEF+s.d(); s.a();
+  q('hown').textContent='How to use · '+C.sets[tgt].label+' · '+(n+1)+' of '+st.length; q('howt').textContent=s.t;
+  q('howp').innerHTML=s.p.split('|').map(function(x){ return '<p>'+x+'</p>'; }).join('')+(s.live?'<span class="live" role="status"></span>':'')+(s.b?'<button type="button" class="hb'+(n===st.length-1?'':' p')+'" id="howa">'+s.b[0]+'</button>':'');
+  if(s.b) q('howa').onclick=s.b[1]; live();
+  q('howd').innerHTML=st.map(function(x,i){ return '<button type="button" data-i="'+i+'" class="'+(i===n?'on':i<n?'done':'')+'" aria-label="Step '+(i+1)+': '+x.t.replace(/"/g,'')+'"'+(i===n?' aria-current="step"':'')+'><i></i></button>'; }).join('');
+  q('howb').disabled=n===0; q('howg').textContent=n===st.length-1?'Done':'Next'; dlg.scrollTop=0;
+  var m=mem(); m['n_'+tgt]=n; m.seen=1; mem(m); }
+function open(at){ tgt=C.set(); var m=mem(); n=at!=null?at:Math.min(m['n_'+tgt]||0,C.sets[tgt].steps.length-1); q('howbtn').classList.remove('new'); if(!dlg.open) dlg.showModal(); draw(); q('howg').focus(); }
+function close(){ dlg.close(); }
+function go(i){ var st=C.sets[tgt].steps; if(i>=st.length){ var m=mem(); m['n_'+tgt]=0; mem(m); return close(); } n=Math.max(0,i); draw(); }
+q('howbtn').onclick=function(){ open(); }; q('howx').onclick=close; q('howb').onclick=function(){ go(n-1); }; q('howg').onclick=function(){ go(n+1); };
+q('howd').onclick=function(e){ var b=e.target.closest('button'); if(b) go(+b.dataset.i); };
+dlg.addEventListener('close',function(){ S.innerHTML=''; q('howbtn').focus({preventScroll:true}); });
+dlg.addEventListener('click',function(e){ if(e.target===dlg){ var r=dlg.getBoundingClientRect(); if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) close(); } });
+dlg.addEventListener('keydown',function(e){ if(e.key==='ArrowRight'){ e.preventDefault(); if(n<C.sets[tgt].steps.length-1) go(n+1); } else if(e.key==='ArrowLeft'){ e.preventDefault(); go(n-1); } });
+var x0=null; S.addEventListener('touchstart',function(e){ x0=e.touches[0].clientX; },{passive:true}); S.addEventListener('touchend',function(e){ if(x0===null) return; var d=e.changedTouches[0].clientX-x0; x0=null; if(d<-45&&n<C.sets[tgt].steps.length-1) go(n+1); else if(d>45) go(n-1); });
+function start(cfg){ C=cfg; if(!mem().seen){ q('howbtn').classList.add('new'); setTimeout(function(){ if(!D.querySelector('dialog[open]')&&!D.querySelector('.aipk')) open(0); },900); } }      // first time on this device
+start.kit={R:R,X:X,G:G,B:B,k:k,pop:pop,fade:fade,press:press,cursor:cursor,type:type,house:house,tree:treeS,world:world,all:function(x){ return S.querySelectorAll(x); },still:still,WIN:WIN,WIDE:WIDE,CUR:CUR,ARROW:ARROW};
+start.open=open; start.close=close; start.live=live; return start;
+})();
+</script>

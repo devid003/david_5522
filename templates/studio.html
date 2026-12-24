@@ -49,6 +49,7 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
 #cdlg{background:var(--card);color:var(--t);border:1px solid #ff2d95;border-radius:16px;padding:18px;width:min(400px,calc(100vw - 32px))}#cdlg::backdrop{background:#000a}#cdlg .btn{justify-content:center}
 .gd.drag{border-color:#ff2d95;background:#241430}
 .grid>*{min-width:0}#log pre,.res,.con{max-width:100%}.res{overflow-wrap:anywhere}
+html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important;border-color:transparent!important;color:#fff!important}
 .pc-only{display:inline-block;vertical-align:middle;font-size:12.5px;font-weight:700;letter-spacing:0;text-transform:none;padding:4px 11px;border-radius:999px;border:1px solid #4aa8f588;background:#4aa8f51c;color:#9fd2ff;margin-left:6px}
 .phone-note{display:none;border:1px solid #f5b54a88;background:#2a1d0c;color:#ffe2b0;border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:14px}
 @media (pointer:coarse) and (max-width:1100px){.phone-note{display:block}}
@@ -395,5 +396,5 @@ function live(){
     if(d.v!==V){ V=d.v; load(); } live(); }).catch(function(){ setTimeout(live,5000); });
 }
 load(); live(); setInterval(function(){ if(!document.hidden) load(); },60000);
-</script>{% include '_studio_guide.html' %}{% endif %}
+</script>{% include '_guide_core.html' %}{% include '_guide_studio.html' %}{% endif %}
 </body></html>
