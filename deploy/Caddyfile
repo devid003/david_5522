@@ -8,6 +8,11 @@
 	}
 }
 
+# Port 80 written out by hand: the one Caddy adds by itself does not get the time limits above.
+http://{$DOMAIN} {
+	redir https://{host}{uri} 308
+}
+
 {$DOMAIN} {
 	encode gzip
 	request_body {

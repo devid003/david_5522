@@ -1672,27 +1672,36 @@ def _server_stats() -> dict:
 
 
 # ---- anti-DDoS guards: every one is really checked, and the result travels with the heartbeat to the Overview ----
-_GUARD = {"test": {}, "slow": None, "slow_at": 0.0, "last": (0.0, 0, 0), "rpm": 0, "saved": 0, "day": {}}
+_GUARD = {"test": {}, "slow": None, "slow_at": time.time() - 3600 + 90, "last": (0.0, 0, 0), "rpm": 0, "saved": 0, "day": {}}
 GUARD_FILE = "/guard/status.json"          # written every minute by the VPS itself (/usr/local/bin/devinity-guard)
 
 
-def _slow_guard_works():
+def _hangs_up(port: int):
     """Open a connection to our own web server and never finish the request: the guard has to hang up. None = can't tell."""
     import socket
+    import ssl
     try:
-        with socket.create_connection(("caddy", 80), timeout=5) as c:
+        with socket.create_connection(("caddy", port), timeout=5) as c:
+            if port == 443:
+                x = ssl.create_default_context()           # our own server on the inside network: only the timing is tested
+                x.check_hostname, x.verify_mode = False, ssl.CERT_NONE
+                c = x.wrap_socket(c, server_hostname=os.getenv("DOMAIN") or "localhost")
             c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")
             c.settimeout(25)
-            t0 = time.time()
             while c.recv(1024):
                 pass
-            return time.time() - t0 < 24
+            return True
     except socket.timeout:
         return False
     except ConnectionResetError:
         return True
     except OSError:
         return None
+
+
+def _slow_guard_works():
+    r = [_hangs_up(80), _hangs_up(443)]
+    return False if False in r else None if None in r else True
 
 
 async def _guard_tick():
@@ -1703,6 +1712,8 @@ async def _guard_tick():
     if now - g["slow_at"] > 3600:
         g["slow_at"] = now
         g["slow"] = await run_slow(_slow_guard_works)
+        if g["slow"] is not True:                    # an update may be going on: look again in 5 minutes, not in an hour
+            g["slow_at"] = now - 3300
     t0, seen0, _b = g["last"]
     seen, blocked = shield.STATS["seen"], shield.STATS["blocked"]
     if t0 and now - t0 >= 5:
@@ -1773,12 +1784,12 @@ def _guard_card() -> dict:
         ("Server firewall", st(h.get("firewall") if h else None), "Drops floods from one address before they reach the website.",
          f"{num('dropped')} packets dropped" if h else need),
         ("Kernel flood guard", st(h.get("syncookies") if h else None), "Keeps the server answering during a fake-connection (SYN) flood.",
-         "Active" if h else need),
+         ("Active" if h.get("syncookies") else "Not active") if h else need),
         ("SSH guard", st(h.get("ssh") if h else None), "Blocks people who guess the server password.",
          f"{num('ssh_now')} blocked now, {num('ssh_total')} in total" if h else need)]
     on = sum(1 for r in rows if r[1] == "on")
-    state = "none" if not fresh else "attack" if best.get("attack") else "max" if best.get("force") else \
-        "weak" if any(r[1] == "off" for r in rows) else "partial" if on < len(rows) else "ok"
+    state = "none" if not fresh else "attack" if best.get("attack") else \
+        "weak" if any(r[1] == "off" for r in rows) else "max" if best.get("force") else "partial" if on < len(rows) else "ok"
     last = log_[-1] if log_ else {}
     return {"state": state, "on": on, "total": len(rows), "rows": rows, "rpm": int(g.get("rpm") or 0) if fresh else 0,
             "today": int(g.get("today") or 0), "week": int(g.get("week") or 0), "attacks": len(log_),

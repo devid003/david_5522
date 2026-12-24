@@ -82,6 +82,7 @@ SYS
 sysctl -q --system >/dev/null 2>&1 || true
 cat > /usr/local/bin/devinity-shield <<'SH'
 #!/usr/bin/env bash
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Per-visitor limits on the website ports (Docker sends them through DOCKER-USER):
 # at most 80 open connections and 40 new ones a second (burst 120) from one address.
 iptables -N DEVSHIELD 2>/dev/null || iptables -F DEVSHIELD
@@ -121,6 +122,7 @@ UNIT
 systemctl daemon-reload && systemctl enable devinity-shield >/dev/null 2>&1 || true
 cat > /usr/local/bin/devinity-guard <<'GD'
 #!/usr/bin/env bash
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin      # cron does not look in sbin by itself
 # Every minute: are the server's own guards still there? Numbers only, never an address. Puts the firewall back if it is gone.
 num() { echo "${1:-0}" | tr -dc 0-9 | sed 's/^$/0/'; }
 rules() { [ "$(iptables -S DEVSHIELD 2>/dev/null | grep -c -- '-j DROP')" -ge 2 ] && [ "$(iptables -S DOCKER-USER 2>/dev/null | grep -c -- '-j DEVSHIELD')" -ge 2 ]; }
