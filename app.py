@@ -1666,7 +1666,7 @@ def _server_stats() -> dict:
     except OSError:
         disk = 0
     return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024,
-            "shield": shield.STATS["blocked"], "attack": time.time() < shield.STATS["attack_until"]}
+            "shield": shield.STATS["blocked"], "attack": time.time() < shield.STATS["attack_until"], "force": shield.STATS["force"]}
 
 
 _VYRO_URL = "https://vyro.com/campaigns"
@@ -1758,8 +1758,44 @@ async def _vyro_announce(new: list) -> None:
         await asyncio.sleep(1.5)
 
 
+_SHIELD_MSG = {"on": False, "at": 0.0, "blocked": 0}
+
+
+async def _shield_tick():
+    """Follow the owner's switch, and tell the owner on Discord when a flood starts and when it's over (never any address)."""
+    if os.getenv("RENDER"):
+        return
+    shield.STATS["force"] = (await run(db.get_setting, "shield_force", "0")) == "1"
+    now, m = time.time(), _SHIELD_MSG
+    attack = now < shield.STATS["attack_until"]
+    if attack == m["on"]:
+        return
+    m["on"] = attack
+    if attack:
+        m["blocked"] = shield.STATS["blocked"]
+        if now - m["at"] < 1800:                    # on and off again: one message per half hour is enough
+            m["told"] = False
+            return
+        m["at"], m["told"] = now, True
+        title, text = "🛡 The website is under attack", ("Too many visitors at once. The Shield turned on by itself and is blocking them. "
+                                                        "Members who are logged in can keep using the website.")
+    else:
+        if not m.get("told"):
+            return
+        title, text = "✅ The attack is over", f"The Shield blocked {shield.STATS['blocked'] - m['blocked']:,} requests. The website is back to normal."
+    for uid in sorted(OWNER_IDS):
+        try:
+            await run(bridge.dm, int(uid), title, text)
+        except Exception as e:  # noqa: BLE001
+            log.warning("shield alert: %s", str(e)[:150])
+
+
 async def _server_beat_loop():
     while True:
+        try:
+            await _shield_tick()
+        except Exception as e:  # noqa: BLE001
+            log.warning("shield: %s", str(e)[:150])
         try:
             await run(db.set_setting, "srv:" + SERVER_LABEL, json.dumps(_server_stats()))
             if not os.getenv("RENDER") and gateway.PUBLIC_URL.startswith("https://"):
@@ -1812,7 +1848,7 @@ def _servers_health() -> list:
             continue
         extra = ""
         if "shield" in d:
-            extra = " · 🛡 Shield: " + ("UNDER ATTACK, blocking" if d.get("attack") else "on") + f" · {d['shield']} blocked"
+            extra = " · 🛡 Shield: " + ("UNDER ATTACK, blocking" if d.get("attack") else "MAX (your switch)" if d.get("force") else "on") + f" · {d['shield']} blocked"
         if key[4:].startswith("VPS ·"):            # the website's own VPS (InterServer), wherever this page runs
             try:
                 if time.time() - float(db.get_setting("lite_seen", "0") or 0) < 90:
@@ -6474,6 +6510,7 @@ async def gateway_admin_page(request):
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "signup_closed": _sw["signup_closed"], "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
         "videoai_on": (await run(db.get_setting, "vgen_on", "1")) == "1",
+        "shield_max": (await run(db.get_setting, "shield_force", "0")) == "1",
         "imageai_on": (await run(db.get_setting, "istudio_on", "1")) == "1",
         "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
         "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
@@ -9683,6 +9720,11 @@ async def gateway_admin_switch(request):
         await run(db.set_setting, "vgen_on", "1" if on else "0")
         _FSW["vgen_at"] = 0
         flash(request, "🎥 Video AI is now ENABLED for members." if on else "🎥 Video AI is now DISABLED (hidden from the menu).")
+    elif what == "shield":
+        on = db.get_setting("shield_force", "0") != "1"
+        await run(db.set_setting, "shield_force", "1" if on else "0")
+        flash(request, "🛡 Shield is at MAX: every new visitor gets a 1-second browser check. It takes up to a minute to start." if on
+              else "🛡 Shield is back to automatic: it goes to MAX by itself during an attack.")
     elif what == "imageai":
         on = db.get_setting("istudio_on", "1") != "1"
         await run(db.set_setting, "istudio_on", "1" if on else "0")

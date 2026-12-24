@@ -1,7 +1,7 @@
 """Flood shield for the website, in front of everything else (no database, no session work for blocked requests).
 
 1. Every address has a budget: BURST requests at once, then RATE a second. Way above what a person (or a whole house
-   on one connection) uses. Past it: 429. Keeps hammering: ignored for BLOCK seconds.
+   on one connection) uses. Past it: 429. Keeps hammering: ignored for BLOCK seconds, then 2x, 4x … up to BLOCK_MAX.
 2. "Under attack": when too many requests come from visitors with no valid cookie at once, new visitors get a tiny page
    that sets a cookie and reloads by itself (about a second). Simple flood bots don't pass it; members already logged in
    don't see it. It switches itself off when the flood stops.
@@ -17,12 +17,12 @@ from http.cookies import SimpleCookie
 import itsdangerous
 
 RATE, BURST = 30.0, 300.0
-BLOCK_AFTER, BLOCK = 300, 120
+BLOCK_AFTER, BLOCK, BLOCK_MAX = 300, 120, 1800                # each new block of the same address is twice as long
 ATTACK_RPS, ATTACK_WINDOW, ATTACK_HOLD = 60, 10, 300
 MAX_ADDR = 20000
 CHEAP = ("/static/", "/bridge/", "/bot/")                       # small files and the site's own servers
 OPEN = CHEAP + ("/health", "/api/", "/oauth", "/auth/")         # never asked for the cookie page
-STATS = {"blocked": 0, "attack_until": 0.0, "last_attack": 0.0}
+STATS = {"blocked": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False}         # force: the owner's switch
 
 
 def _addr(scope) -> str:
@@ -46,7 +46,7 @@ class Shield:
         self.app, self.clock = app, clock
         self.key = secret.encode()
         self.signer = itsdangerous.TimestampSigner(str(secret))
-        self.addr = {}                       # address -> [budget, last time, refused, blocked until]
+        self.addr = {}                       # address -> [budget, last time, refused, blocked until, blocks so far]
         self.win, self.strangers = 0, 0
 
     def _token(self, ip: str, day: int) -> str:
@@ -76,25 +76,28 @@ class Shield:
         a = self.addr.get(ip)
         if a is None:
             if len(self.addr) >= MAX_ADDR:                       # forget the quiet ones, keep the blocked ones
-                self.addr = {k: v for k, v in self.addr.items() if v[3] > now or now - v[1] < 15}
+                self.addr = {k: v for k, v in self.addr.items() if v[3] > now or now - v[1] < 15 or (v[4] and now - v[3] < 3600)}
                 if len(self.addr) >= MAX_ADDR:
                     self.addr = {k: v for k, v in self.addr.items() if v[3] > now}
                 if len(self.addr) >= MAX_ADDR:
                     self.addr = {}
-            a = self.addr[ip] = [BURST, now, 0, 0.0]
+            a = self.addr[ip] = [BURST, now, 0, 0.0, 0]
         if a[3] > now:
             return False
         a[0] = min(BURST, a[0] + max(0.0, now - a[1]) * RATE)
         a[1] = now
         if a[0] >= BURST:
             a[2] = 0
+            if a[4] and now - a[3] > 3600:                      # behaved for an hour: clean slate
+                a[4] = 0
         cost = 0.2 if path.startswith(CHEAP) else 1.0
         if a[0] >= cost:
             a[0] -= cost
             return True
         a[2] += 1
         if a[2] >= BLOCK_AFTER:
-            a[2], a[3] = 0, now + BLOCK
+            a[2], a[3] = 0, now + min(BLOCK_MAX, BLOCK * 2 ** min(a[4], 8))
+            a[4] += 1
         return False
 
     async def __call__(self, scope, receive, send):
@@ -112,7 +115,7 @@ class Shield:
         self.strangers += 1
         if self.strangers >= ATTACK_RPS * ATTACK_WINDOW:
             STATS["attack_until"], STATS["last_attack"] = now + ATTACK_HOLD, now
-        if now >= STATS["attack_until"]:
+        if now >= STATS["attack_until"] and not STATS["force"]:
             return await self.app(scope, receive, send)
         STATS["blocked"] += 1
         if scope["method"] not in ("GET", "HEAD"):
