@@ -8,6 +8,13 @@
 	}
 }
 
+# During an update a website restarts for some seconds: hold the request until it is back, instead of an error.
+(wait) {
+	lb_try_duration 60s
+	lb_try_interval 500ms
+	request_buffers 1MiB      # a form is kept while waiting, so it arrives whole
+}
+
 # Port 80 written out by hand: the one Caddy adds by itself does not get the time limits above.
 http://{$DOMAIN} {
 	redir https://{host}{uri} 308
@@ -21,21 +28,31 @@ http://{$DOMAIN} {
 		request_body {
 			max_size 101MB
 		}
-		reverse_proxy editors:8000
+		reverse_proxy editors:8000 {
+			import wait
+		}
 	}
 	handle /editors/* {
 		request_body {
 			max_size 1MB
 		}
-		reverse_proxy editors:8000
+		reverse_proxy editors:8000 {
+			import wait
+		}
 	}
 	request_body {
 		max_size 1100MB
 	}
 	reverse_proxy web:8000 {
+		import wait
 		transport http {
 			read_timeout 30m
 			write_timeout 30m
 		}
+	}
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control no-store
+		respond `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="6"><title>Updating</title><body style="margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;background:#10131c;color:#eef1f8;font:16px/1.6 system-ui,sans-serif;padding:20px"><h1 style="margin:0">Updating the website</h1><p style="color:#a3aec7">This page opens again by itself in a moment. If you were sending something, check if it was saved.</p>` 503
 	}
 }

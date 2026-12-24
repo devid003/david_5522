@@ -49,7 +49,7 @@ services:
     ports: ["80:80", "443:443"]
     environment:
       DOMAIN: ${DOMAIN}
-      CADDYFILE_VERSION: "4"      # raise this when Caddyfile changes: Caddy then restarts and reads it on the next auto-update
+      CADDYFILE_VERSION: "5"      # raise this when Caddyfile changes: Caddy then restarts and reads it on the next auto-update
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -566,25 +566,25 @@ def standings(month: str = "") -> list[dict]:
 
 
 def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
-    q = select(EdPost, Editor.username, Editor.pages).join(Editor, Editor.id == EdPost.user_id)
+    q = select(EdPost, Editor.username, Editor.pages, Editor.full_name, Editor.discord).join(Editor, Editor.id == EdPost.user_id)
     if uid:
         q = q.where(EdPost.user_id == uid)
     if status == "whop":        # links the owner still has to submit on Whop, oldest first
         q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
     if status == "proof":
-        q = q.where(EdPost.proof_new == 1, EdPost.status != "rejected").order_by(EdPost.proof_at)
+        q = q.where(EdPost.proof_new == 1, (EdPost.status == "approved") | (EdPost.status == "pending") & EdPost.whop_at.is_not(None)).order_by(EdPost.proof_at)
     if status == "check":       # submitted posts, and new numbers typed for approved ones
         q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
     linked: dict = {}
     for a in accounts(uid, "ok"):
         linked[a["uid"]] = linked.get(a["uid"], "") + f" {a['plat']}:{a['name']}"
     with db.Session() as s:
-        return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
+        return [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
                  "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
-                 "at": p.created_at} for p, n, pg in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+                 "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
 
 def kind_of_file(head: bytes) -> str:
@@ -604,6 +604,30 @@ def drop_file(name: str) -> None:
     if re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
         with contextlib.suppress(OSError):
             os.remove(os.path.join(FILES, name))
+
+
+def last_proof(uid: int, plat: str):
+    """This editor's newest demographics for the platform, when they are at most 7 days old: (file or link, percent), or None."""
+    with db.Session() as s:
+        p = s.scalars(select(EdPost).where(EdPost.user_id == uid, EdPost.platform == plat, EdPost.proof != "", EdPost.proof_at > db.utcnow() - dt.timedelta(days=7))
+                      .order_by(EdPost.proof_at.desc()).limit(1)).first()
+        return (p.proof, p.tier if p.tier >= 0 else p.tier_said) if p is not None else None
+
+
+def reuse_proof(uid: int, pid: int, old: tuple[str, int]) -> None:
+    """The same recording for another post, as its own file, so deleting one never breaks the other. Its age stays."""
+    name, tier = old
+    new = name
+    if not name.startswith("https://"):
+        new = f"{secrets.token_hex(16)}.{name.rsplit('.', 1)[-1]}"
+        try:
+            os.link(os.path.join(FILES, name), os.path.join(FILES, new))
+        except OSError:
+            shutil.copyfile(os.path.join(FILES, name), os.path.join(FILES, new))
+    with db.Session.begin() as s:
+        at = s.scalar(select(EdPost.proof_at).where(EdPost.user_id == uid, EdPost.proof == name))
+        p = s.get(EdPost, pid)
+        p.proof, p.proof_at, p.proof_new, p.tier_said, p.tier = new, at or db.utcnow(), 1, tier, -1
 
 
 def keep_proof(uid: int, pid: int, src, link: str, tier: int) -> str:
@@ -731,7 +755,7 @@ def tell_owner(title: str, text: str) -> None:
     if OWNER_IDS and bridge.ready():
         t = asyncio.create_task(run(send))
         _BG.add(t)
-        t.add_done_callback(lambda t: (_BG.discard(t), t.exception()))
+        t.add_done_callback(lambda t: (_BG.discard(t), t.cancelled() or t.exception()))
 
 
 # ---------------- web ----------------
@@ -1002,7 +1026,7 @@ async def posts_page(request: Request, u, f):
         pid = str(f.get("id", ""))
         if said is None:
             flash(request, "Type the views as a number, like 12400 or 12.4K.")
-        elif pid.isdigit():           # a new number for a post already sent
+        elif pid.isdigit():           # a new number for a post already sent (new posts go to send_post)
             def up():
                 with db.Session.begin() as s:
                     p = s.get(EdPost, int(pid))
@@ -1012,28 +1036,21 @@ async def posts_page(request: Request, u, f):
                     return True
             ok = await run(up)
             flash(request, "Sent. The new views count after the owner checks them." if ok else "That post can't be changed.", ok)
-        else:
-            cid = str(f.get("clip", ""))
-            why = await run(add_post, u.id, str(f.get("url", ""))[:600], int(cid) if cid.isdigit() else 0, said)
-            if not why:
-                far = await run(lambda: posts(u.id, "", 1)[0]["wrong"])
-                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner" + ("\n⚠️ Not on a page or account of this editor." if far else ""))
-                if far:
-                    flash(request, "Link sent, but it isn't on your page or an account you linked. Check that you posted on the right account.")
-                    return go("/posts")
-            flash(request, why or "Link sent. The owner submits it on Whop, then checks the views.", not why)
         return go("/posts")
 
     def load():
         with db.Session() as s:
             return [(c.id, c.title or "Raw clip") for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
-    return await page(request, "posts.html", me=u, posts=await run(posts, u.id), clips=await run(load),
+    have = {k: v[1] for k in PLATFORMS if (v := await run(last_proof, u.id, k))}
+    return await page(request, "posts.html", me=u, have=have, posts=await run(posts, u.id), clips=await run(load),
                       pick=request.query_params.get("clip", ""))
 
 
 async def analytics(request: Request):
     """One post's analytics. The size is checked before the file is read."""
+    if request.method == "GET":        # the "Updating" page opened the address again
+        return go("/posts")
     size = request.headers.get("content-length", "")
     if not size.isdigit() or int(size) > FILE_MAX:
         flash(request, "That file is over 100 MB. Record a shorter video, or paste a Google Drive link.")
@@ -1047,6 +1064,8 @@ async def _analytics(request: Request, u, f):
         return go("/posts")
     up, link, tier = f.get("file"), web_link(f.get("link")), whole(f.get("tier"), 0, 100, -1)
     has = hasattr(up, "file") and bool(up.filename) and bool(up.size)
+    if not request.path_params["pid"]:
+        return await send_post(request, u, f, up if has else None, link, tier)
     if tier < 0:
         why = "Type the Tier 1 share as a number from 0 to 100."
     elif not has and not link:
@@ -1058,6 +1077,45 @@ async def _analytics(request: Request, u, f):
         if not why:
             tell_owner("📊 Analytics to check", f"From {u.username}: Tier 1 is {tier}%.\nCheck it: {PUBLIC_URL}{B}/owner")
     flash(request, why or "Analytics sent. The owner checks it.", not why)
+    return go("/posts")
+
+
+async def send_post(request: Request, u, f, up, link: str, tier: int):
+    """A new post: its link, and the demographics Whop asks for in the same 30 minutes."""
+    said = count_of(f.get("views")) if str(f.get("views", "")).strip() else 0
+    url, cid, need = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), (await run(cfg))["tier"]
+    plat = clipfinder.parse_link(url)[0]
+    fresh, old = bool(up or link), None
+    if said is None:
+        why = "Type the views as a number, like 12400 or 12.4K."
+    elif limited(f"post:{u.id}", 60, 3600):
+        why = "That's a lot of posts in one hour. Try again later."
+    elif need and fresh and tier < 0:
+        why = "Type the Tier 1 share as a number from 0 to 100."
+    elif need and not fresh and plat in PLATFORMS and not (old := await run(last_proof, u.id, plat)):
+        why = f"Add your {PLATFORMS[plat]} demographics: a screen recording, a picture or a link. You can use it again for 7 days."
+    else:
+        why = await run(add_post, u.id, url, int(cid) if cid.isdigit() else 0, said)
+    if why:
+        flash(request, why)
+        return go("/posts")
+    new = (await run(posts, u.id, "", 1))[0]
+    bad = ""
+    if fresh:
+        bad = await run(keep_proof, u.id, new["id"], up.file if up else None, link, max(tier, 0))
+    elif old:
+        await run(reuse_proof, u.id, new["id"], old)
+        tier = old[1]
+    on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
+    tell_owner("🔗 New clip link: submit it on Whop", f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+               + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
+               + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + f"\nMark it as submitted: {PUBLIC_URL}{B}/owner")
+    if bad:
+        flash(request, "The link was sent, but not the demographics. " + bad)
+    elif new["wrong"]:
+        flash(request, "Link sent, but it isn't on your page or an account you linked. Check that you posted on the right account.")
+    else:
+        flash(request, "Link sent. The owner submits it on Whop, then checks the views.", True)
     return go("/posts")
 
 
@@ -1332,6 +1390,8 @@ async def owner_editor(request: Request, f):
 
 @owner_page
 async def owner_post(request: Request, f):
+    if f is None:
+        return go("/owner")
     pid, do = request.path_params["pid"], f.get("do")
     n = count_of(f.get("views")) if str(f.get("views", "")).strip() else None
 
@@ -1499,10 +1559,10 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=["POST"]), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
-            Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),
+            Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
