@@ -582,11 +582,11 @@ async def logout(request: Request):
 
 def read_info(f) -> tuple[dict, str]:
     """The details an editor gives about themself."""
-    d = {"full_name": clean(f.get("full_name"), 80), "country": clean(f.get("country"), 60),
+    d = {"full_name": clean(f.get("full_name"), 30), "country": clean(f.get("country"), 60),
          "discord": clean(f.get("discord"), 60).lstrip("@"), "about": clean(f.get("about"), 600),
          **{p: handle(f.get(p)) for p in PLATFORMS}}
     if len(d["full_name"]) < 2 or not d["country"] or not d["discord"]:
-        return d, "Fill in your name, country and Discord username."
+        return d, "Fill in your nickname, country and Discord username."
     if not any(d[p] for p in PLATFORMS):
         return d, "Add at least one account you post on: Instagram, TikTok or YouTube."
     return d, ""
