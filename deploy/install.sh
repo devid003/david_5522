@@ -52,6 +52,7 @@ else
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env
 fi
 docker compose up -d --build
+docker compose restart caddy >/dev/null 2>&1 || true      # read the latest Caddyfile
 echo "==> Shield: SSH guard, flood limits and kernel protection"
 apt-get install -y -qq fail2ban iptables > /dev/null 2>&1 || true
 mkdir -p /etc/fail2ban/jail.d
@@ -92,6 +93,16 @@ for p in 80 443; do
   iptables -C DOCKER-USER -p tcp -m conntrack --ctorigdstport $p -j DEVSHIELD 2>/dev/null || \
     iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport $p -j DEVSHIELD
 done
+# the same limits for IPv6 visitors (those arrive on INPUT)
+if ip6tables -S INPUT >/dev/null 2>&1; then
+  ip6tables -N DEVSHIELD 2>/dev/null || ip6tables -F DEVSHIELD
+  ip6tables -A DEVSHIELD -p tcp -m connlimit --connlimit-above 80 --connlimit-mask 64 -j DROP
+  ip6tables -A DEVSHIELD -p tcp -m conntrack --ctstate NEW -m hashlimit --hashlimit-name devweb6 --hashlimit-mode srcip \
+    --hashlimit-srcmask 64 --hashlimit-above 40/second --hashlimit-burst 120 -j DROP
+  ip6tables -A DEVSHIELD -j RETURN
+  ip6tables -C INPUT -p tcp -m multiport --dports 80,443 -j DEVSHIELD 2>/dev/null || \
+    ip6tables -I INPUT -p tcp -m multiport --dports 80,443 -j DEVSHIELD
+fi
 SH
 chmod +x /usr/local/bin/devinity-shield
 cat > /etc/systemd/system/devinity-shield.service <<'UNIT'

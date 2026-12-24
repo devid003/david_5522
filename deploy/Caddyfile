@@ -1,3 +1,13 @@
+{
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+		max_header_size 64KB
+	}
+}
+
 {$DOMAIN} {
 	encode gzip
 	request_body {

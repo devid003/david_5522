@@ -43,6 +43,7 @@ import bridge  # noqa: E402  (talks to the Discord bot on Vercel)
 import videoskill  # noqa: E402  (raw video -> Claude skill)
 import dbimport  # copy an old database into the current one
 import databases  # the owner's databases (Neon, Supabase, ...) with how full each one is
+import shield
 import autoclipper  # free auto clipper: Render + Neon + GitHub Actions worker + Discord DM
 import namehist  # Discord name history per member (catches name-changers)
 import promptmeta  # noqa: E402  (prompt origin: original / leaked from someone)
@@ -1664,7 +1665,8 @@ def _server_stats() -> dict:
         disk = round(100 * du.used / du.total)
     except OSError:
         disk = 0
-    return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024}
+    return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024,
+            "shield": shield.STATS["blocked"], "attack": time.time() < shield.STATS["attack_until"]}
 
 
 _VYRO_URL = "https://vyro.com/campaigns"
@@ -1809,11 +1811,13 @@ def _servers_health() -> list:
                         f"{round(d.get('ram_mb', 0) / 1024, 1)} GB · CPU {d.get('cpu', 0)}% · Disk {d.get('disk', 0)}%"))
             continue
         extra = ""
+        if "shield" in d:
+            extra = " · 🛡 Shield: " + ("UNDER ATTACK, blocking" if d.get("attack") else "on") + f" · {d['shield']} blocked"
         if key[4:].startswith("VPS ·"):            # the website's own VPS (InterServer), wherever this page runs
             try:
                 if time.time() - float(db.get_setting("lite_seen", "0") or 0) < 90:
                     b = db.get_setting("lite_busy", "")
-                    extra = (" · Video help: ON, " + ("editing part of a video now" if b and time.time() - float(b) < 1500
+                    extra += (" · Video help: ON, " + ("editing part of a video now" if b and time.time() - float(b) < 1500
                                                       else "waiting for a video to help with"))
             except ValueError:
                 pass
@@ -10211,7 +10215,8 @@ app = Starlette(
         Route("/watch/owner-enter", owner_enter),
     ],
     # Session first (outermost) so the gates below can see who is logged in.
-    middleware=[Middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=_REMEMBER),
+    middleware=[Middleware(shield.Shield, secret=SECRET_KEY),       # floods stop here, before any session / database work
+                Middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=_REMEMBER),
                 Middleware(SessionLimits),            # Remember me (30 days) / 12 hours otherwise
                 Middleware(OwnerDevice),              # the owner's remembered phone / PC log in by themselves
                 Middleware(PrimarySiteRedirect),      # Render: members go to the main site (VPS)
