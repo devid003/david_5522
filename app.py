@@ -8629,15 +8629,15 @@ async def member_studio_api(request):
         text = raw
         if not text:
             return JSONResponse({"ok": False, "message": "Type what you want."})
-        if len(text) > 4000:
-            return JSONResponse({"ok": False, "message": "That message is too long. Open ✍️ Prompt above the chat, paste it there, then press Make it."})
+        if len(text) > studio.GUIDE_MAX:
+            return JSONResponse({"ok": False, "message": f"That is too long ({len(text):,} characters, the limit is {studio.GUIDE_MAX:,}). Shorten it, or split it into files."})
         acct = await run(db.get_web_user, user)
         owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
         if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
             return JSONResponse({"ok": False, "message": "You used all your AI messages for today. Come back tomorrow."})
         try:
             res = await run_slow(studio.ask_ai, user, target, text, str(data.get("model", ""))[:20], bool(data.get("auto")),
-                                 "ask" if data.get("mode") == "ask" else "build")
+                                 str(data.get("mode")) if data.get("mode") in ("ask", "talk", "write") else "build")
         except Exception as e:  # noqa: BLE001
             log.warning("studio ai failed: %s", e)
             if "cut off" in str(e):

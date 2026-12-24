@@ -200,6 +200,29 @@ _RISKY = {"blender": re.compile(r"\b(subprocess|shutil|socket|urllib|requests|ct
           "roblox": re.compile(r"\b(HttpService|loadstring|getfenv|setfenv)\b|\brequire\s*\(\s*\d")}
 
 
+TALK_RULES = """You are the member's partner for making something in {app}, inside the Devinity website. TALK FIRST: understand exactly
+what they want before any script is written. Always answer in the language the member writes in (Tagalog, Taglish or English).
+
+How to talk:
+- Short answers. Ask ONE question at a time, the most important one first, with 2 or 3 choices when that helps.
+- If their instructions have steps or rules for you (for example "ask me this first", "one question at a time"), follow them in order, one
+  step per message, and say which step you are on. Never skip a step where they want to approve something.
+- Never repeat a question they already answered. Never invent facts, numbers or names: ask.
+- When you know enough, write the plan as a short list (each shot: seconds, what is seen, camera), then ask if it is okay.
+- Do NOT write a script until the member clearly says yes to the plan ("okay na", "sige", "gawin mo na", "go", "write the script").
+  A yes to one question is not a yes to the whole plan. After their yes, write the script. They press Run themselves.
+- After a script ran, look at its result and the scene list, then ask what to change.
+
+What you can really do here, so be honest about it:
+- You can talk, and write one script at a time that runs in their open {app}. Nothing else.
+- You can't see pictures or the screen, hear sound, make a voice-over, run their tool files, render or send a video, or save files.
+- When a step in their instructions needs one of those, tell them once, in one line, what they do instead (for example: play the
+  animation with Space, or render with Ctrl+F12 in Blender, then tell you what they saw), and go on. Never claim you did it.
+
+When (and only when) the plan is approved, these rules are for the script:
+"""
+
+
 def _guide_key(user: str, target: str) -> str:
     return f"stguide:{target if target in TARGETS else 'blender'}:{user}"
 
@@ -339,11 +362,19 @@ def _whole_script(model: str, hist: list, rules: str) -> tuple:
 def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str = "build") -> dict:
     target = target if target in TARGETS else "blender"
     st = status(user)[target]
-    past = history(user, target, 8)
+    talk = mode in ("talk", "write")                     # talk first; the member presses Run themselves
+    auto = auto and not talk
+    shown = text
+    if len(text) > 4000:                                 # a whole prompt pasted in the chat: keep it, and follow it from now on
+        guide_add(user, target, "PROMPT.md", text.encode())
+        shown = text[:500].rstrip() + f"…\n\n📄 Full prompt saved ({len(text):,} characters). The AI follows it from now on."
+        text = "I just gave you my full prompt (PROMPT.md in my instructions). Read it all, then begin with its first step."
+    past = [h for h in history(user, target, 40 if talk else 8) if h["model"] != "console"][-(24 if talk else 8):]
     hist = []
-    for h in past:
+    for i, h in enumerate(past):
+        old = talk and i < len(past) - 3                 # older scripts are only mentioned, so there is room for the talk
         hist.append({"role": "user", "text": h["ask"]})
-        hist.append({"role": "ai", "text": (h["reply"] + ("\n```\n" + h["code"][:6000] + "\n```" if h["code"] else "")
+        hist.append({"role": "ai", "text": (h["reply"] + (("\n[I wrote a script here]" if old else "\n```\n" + h["code"][:6000] + "\n```") if h["code"] else "")
                                             + (f"\n[Result in {TARGETS[target]}: {h['result'][:800]}]" if h["result"] else ""))})
     scene = st["scene"] or "(unknown: the add-on has not sent the scene yet)"
     hist.append({"role": "user", "text": f"What is in my {TARGETS[target]} right now:\n{scene[:3000]}\n\nMy request: {text}"})
@@ -352,12 +383,16 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     if mode == "ask":
         answer, used = chatbox.call(model, hist, ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang) + notes)
         with db.Session() as s:
-            row = StudioCmd(username=user, target=target, ask="💬 " + text[:4000], reply=answer[:8000], code="",
+            row = StudioCmd(username=user, target=target, ask="💬 " + shown[:4000], reply=answer[:8000], code="",
                             status="done", model=used)
             s.add(row)
             s.commit()
             return {"id": row.id, "reply": answer, "code": "", "status": "done", "model": used}
     rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang)
+    if mode == "talk":
+        rules = TALK_RULES.replace("{app}", TARGETS[target]) + rules
+    elif mode == "write":
+        rules += "\nThe member approved the plan in the talk above. Write the full script for it now, nothing left out."
     answer, used, whole = _whole_script(model, hist, rules + notes)
     if not whole:
         raise RuntimeError("the script was cut off")
@@ -377,7 +412,7 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     if "so it was not run" in reply or "It was not run." in reply:
         reply = reply.removeprefix(ready).strip()
     with db.Session() as s:
-        row = StudioCmd(username=user, target=target, ask=text[:4000], reply=reply[:4000], code=code[:60000],
+        row = StudioCmd(username=user, target=target, ask=shown[:4000], reply=reply[:4000], code=code[:60000],
                         status=("queued" if auto else "hold") if code else "done", model=used)
         s.add(row)
         s.commit()
@@ -391,7 +426,15 @@ def looks_like_code(text: str, target: str) -> bool:
     if t.count("\n") < 3:
         return False
     if target == "blender":
-        return "import bpy" in t or t.count("bpy.") >= 3
+        if "import bpy" not in t and t.count("bpy.") < 3:
+            return False
+        if t.startswith(("import ", "from ")):
+            return True
+        try:                                             # a prompt that only talks about bpy is not a script
+            compile(t, "script", "exec", dont_inherit=True)
+            return True
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return False
     return bool(re.search(r"\b(Instance\.new|game:GetService|workspace\.|local\s+\w+\s*=)", t))
 
 
