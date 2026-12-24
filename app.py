@@ -242,7 +242,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
             return HTMLResponse(_DB_DOWN_PAGE, status_code=503)
         # Keep only the admin control panel available to authenticated admins.
         admin_paths = {
-            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/switch", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
+            "/", "/dashboard", "/activity/new-link", "/gateway-admin", "/gateway-admin/settings", "/gateway-admin/decide", "/gateway-admin/unlinked", "/gateway-admin/linked-role", "/gateway-admin/ban", "/gateway-admin/unban", "/gateway-admin/unban-device", "/gateway-admin/switch", "/gateway-admin/nick", "/gateway-admin/bot", "/bot-token/save", "/commands/resync", "/commands/toggle", "/admin-home", "/login", "/logout", "/bot-config", "/bot-config/save","/usage", "/usage.csv", "/servers/add", "/servers/remove",
                      "/tickets", "/tickets/save", "/tickets/ai/save", "/tickets/panel", "/security/devices/reset-all", "/security/pending/clear", "/security/strip-ids", "/security/restore-ids", "/security/rejoin-limit", "/security/dupe-block", "/security/lock-device", "/security/unlock-device", "/security/rejoin-reset", "/security/inviters", "/helpers", "/helpers/save", "/ai-voice", "/ai-voice/save", "/top-channels", "/top-channels/action", "/clip-finder", "/clip-finder/topic", "/clip-finder/clip", "/clip-finder/rank", "/sfx", "/sfx/upload", "/sfx/edit", "/sfx/categories", "/files", "/files/upload", "/files/categories", "/files/repost", "/files/delete", "/files/history/clear", "/security/verifier/approve", "/security/notify", "/members/set",
                      "/codes", "/codes/new", "/codes/delete", "/codes/panel", "/codes/panel/remove",
                      "/codes/log/save", "/codes/whop-access/save", "/redeem-logcat",
@@ -3770,8 +3770,9 @@ async def join_submit(request):
               f"Website account created: {username} (invited by {(inviter.discord_name or inviter.username) if inviter else 'nobody: first member'})",
               "/join", ua, ip)
     if inviter is not None:
-        _bg(bridge.log_line, "invites", f"🆕 **{username}** made an account · invited by "
-                                        f"**{inviter.discord_name or inviter.username}** · {label}")
+        _bg(bridge.log_line, "invites", f"🆕 **{username}** made an account · says they were invited by "
+                                        f"**{inviter.discord_name or inviter.username}** · {label}\n"
+                                        "🔒 Step 1 of 2: Discord not linked yet, so nothing on the website opens for them.")
     request.session["member"] = username
     r = redirect("/gateway")
     _set_dev_cookie(r, new)
@@ -6465,7 +6466,7 @@ async def gateway_admin_page(request):
     if not authed(request):
         return redirect("/login")
     tab = request.query_params.get("s", "pending")
-    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server", "tags", "kicks"):
+    if tab not in ("pending", "approved", "rejected", "banned", "bot", "server", "tags", "kicks", "unlinked"):
         tab = "pending"
     cid = await run(gateway.client_id)
     rows = await run(gateway.list_requests, tab, 500) if tab in ("pending", "approved", "rejected") else []
@@ -6475,6 +6476,8 @@ async def gateway_admin_page(request):
     bans = await run(gateway.list_bans)
     device_bans = await run(gateway.list_device_bans)
     counts["banned"] = len(bans) + len(device_bans)
+    unlinked = await run(gateway.unlinked)
+    counts["unlinked"] = len(unlinked)
     counts["linked"] = await run(gateway.linked_count)
     extra = {}
     _tags = await run(namehist.tags_by_member)
@@ -6536,7 +6539,7 @@ async def gateway_admin_page(request):
         "videoai_on": (await run(db.get_setting, "vgen_on", "1")) == "1",
         "shield_max": (await run(db.get_setting, "shield_force", "0")) == "1",
         "imageai_on": (await run(db.get_setting, "istudio_on", "1")) == "1",
-        "tab": tab, "rows": rows, "counts": counts, "server": server, "own_guild": _own_guild,
+        "tab": tab, "rows": rows, "unlinked": unlinked, "counts": counts, "server": server, "own_guild": _own_guild,
         "kick_log": await run(namehist.kick_history) if tab == "kicks" else [],
         "ban_nets": {b.id: await run(gateway.known_networks, b.username, int(b.discord_user_id or 0)) for b in bans} if tab == "banned" else {},
         "tag_log": [(t.discord_id, t.username, t.tag, t.tag_guild, t.first_seen.strftime("%Y-%m-%d %H:%M") if t.first_seen else "", t.source)
@@ -6622,6 +6625,27 @@ async def gateway_admin_decide(request):
                     "rejected": f"Rejected {row.discord_name or username}.",
                     "pending": f"Moved {row.discord_name or username} back to waiting."}[status] + " " + " · ".join(notes))
     return redirect("/gateway-admin?s=" + {"approved": "approved", "rejected": "rejected"}.get(status, "pending"))
+
+
+async def gateway_admin_unlinked(request):
+    """Remove an account that never linked Discord. A linked account is never touched here."""
+    form, resp = await guarded_post(request)
+    if resp:
+        return resp
+    username = str(form.get("username", "")).strip()
+    u = await run(db.get_web_user, username)
+    row = await run(gateway.get, username)
+    if u is None:
+        flash(request, "That account is already gone.")
+    elif int(u.discord_user_id or 0) or (row is not None and int(row.discord_user_id or 0)):
+        flash(request, f"{username} just linked Discord, so it was not removed. Look in Waiting.")
+    else:
+        await run(gateway.forget_signup, username)
+        await run(gateway.delete, username)
+        await run(db.delete_web_user, u.id)
+        _ACCESS_CACHE.pop(username, None)
+        flash(request, f"Removed {username}. That person can sign up again.")
+    return redirect("/gateway-admin?s=unlinked")
 
 
 async def gateway_slot_redeem(request):
@@ -10309,6 +10333,7 @@ app = Starlette(
         Route("/gateway/discord/callback", gateway_discord_callback),
         Route("/gateway-admin", gateway_admin_page),
         Route("/gateway-admin/settings", gateway_admin_settings, methods=["POST"]),
+        Route("/gateway-admin/unlinked", gateway_admin_unlinked, methods=["POST"]),
         Route("/gateway-admin/decide", gateway_admin_decide, methods=["POST"]),
         Route("/gateway-admin/linked-role", gateway_admin_linked_role, methods=["POST"]),
         Route("/gateway-admin/ban", gateway_admin_ban, methods=["POST"]),

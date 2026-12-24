@@ -207,6 +207,7 @@
   {% for key, label in [('pending','Waiting'),('approved','Approved'),('rejected','Rejected'),('banned','Banned')] %}
   <a href="/gateway-admin?s={{ key }}" class="{{ 'on' if tab == key }}">{{ label }} ({{ counts[key] }})</a>
   {% endfor %}
+  <a href="/gateway-admin?s=unlinked" class="{{ 'on' if tab == 'unlinked' }}">🔗 Not linked yet ({{ counts.unlinked }})</a>
   <a href="/gateway-admin?s=server" class="{{ 'on' if tab == 'server' }}">👥 Server members ({{ counts.server }})</a>
   <a href="/gateway-admin?s=kicks" class="{{ 'on' if tab == 'kicks' }}">👢 Kick history</a>
   <a href="/gateway-admin?s=tags" class="{{ 'on' if tab == 'tags' }}">🏷️ Tag history</a>
@@ -236,6 +237,19 @@
     </tr>{% endfor %}
   </table>
   {% else %}<p class="hint">Nobody was kicked yet.</p>{% endif %}
+</div>
+{% elif tab == 'unlinked' %}
+<div class="card" style="padding:14px">
+  <p class="hint" style="margin:0 0 10px">They made a website account but did not link Discord. <b>Nothing opens for them</b>: every page sends them back to the link step. After they link, they move to <b>Waiting</b> for your approval. "Invited by" is only what they typed. Ask that member if it is true.</p>
+  {% for u in unlinked %}
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px 0;border-top:1px solid #ffffff14">
+    <div style="flex:1;min-width:230px"><b>{{ u.username }}</b> {% if not u.active %}<span class="pill rejected">disabled</span>{% endif %}
+      <div class="hint">🕒 {{ when(u.at) }} · says invited by <b>{{ u.inviter or 'nobody' }}</b></div>
+      <div class="hint">📱 {{ u.device or 'unknown device' }} · IP <code>{{ u.ip or '—' }}</code></div></div>
+    <form method="post" action="/gateway-admin/unlinked" onsubmit="return confirm('Remove this account? The person can sign up again.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ u.username }}"><button class="btn">Remove account</button></form>
+    <form method="post" action="/gateway-admin/ban" onsubmit="return confirm('Ban this account, its device AND its internet connection? Anyone else on the same WiFi is blocked too.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ u.username }}"><input type="hidden" name="reason" value="Fake sign-up"><button class="btn" style="color:#ff8a8a">🔨 Ban + device</button></form>
+  </div>
+  {% else %}<p class="hint">Everyone who made an account has linked Discord.</p>{% endfor %}
 </div>
 {% elif tab == 'tags' %}
 <div class="card" style="padding:14px">

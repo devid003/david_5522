@@ -833,6 +833,24 @@ def search_linked(text: str):
         return s.scalars(select(GatewayRequest).where(func.lower(GatewayRequest.discord_name).contains(t))).first()
 
 
+def unlinked() -> list:
+    """Website accounts that were made but never linked to Discord (they can't open anything yet), newest first."""
+    hide = db.get_setting("owner_member", "")
+    with db.Session() as s:
+        have = set(s.scalars(select(GatewayRequest.username).where(GatewayRequest.discord_user_id != 0)))
+        users = [u for u in s.scalars(select(db.WebUser).where(func.coalesce(db.WebUser.discord_user_id, 0) == 0)
+                                      .order_by(db.WebUser.created_at.desc())) if u.username not in have and u.username != hide]
+        dev = {}
+        for d in s.scalars(select(SignupDevice).order_by(SignupDevice.id)):
+            dev[d.username] = d
+        out = []
+        for u in users:
+            inv, d = s.get(GatewayInvite, u.username), dev.get(u.username)
+            out.append({"username": u.username, "at": u.created_at, "active": u.active, "device": d.device if d else "",
+                        "ip": d.ip_address if d else "", "inviter": (inv.inviter_name or inv.inviter_username) if inv else ""})
+        return out
+
+
 def forget_signup(username: str) -> None:
     """Remove the device/network record of an account that was deleted, so that person can sign up again."""
     with db.Session.begin() as s:
