@@ -92,6 +92,8 @@ class Editor(db.Base):
     hwid: Mapped[str] = mapped_column(String(64), default="")
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
+    split: Mapped[int] = mapped_column(Integer, default=-1)         # the editor's share in % they agreed to; asked again when it changes
+    split_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
     gcash_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     pages: Mapped[str] = mapped_column(String(400), default="")     # "tiktok:funnyph instagram:funny.ph": where the owner wants the posts
@@ -198,7 +200,7 @@ def make_tables() -> None:
                              ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
                              ("ed_posts", "proof_new", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "tier_said", "INTEGER NOT NULL DEFAULT -1"),
                              ("ed_posts", "tier", "INTEGER NOT NULL DEFAULT -1"),
-                             ("ed_users", "dc_id", "VARCHAR(22) NULL"), ("ed_users", "dc_joined", "TIMESTAMP NULL"),
+                             ("ed_users", "dc_id", "VARCHAR(22) NULL"), ("ed_users", "split", "INTEGER NOT NULL DEFAULT -1"), ("ed_users", "split_at", "TIMESTAMP NULL"), ("ed_users", "dc_joined", "TIMESTAMP NULL"),
                              *(("ed_users", c, f"VARCHAR({n}) NOT NULL DEFAULT ''") for c, n in (("dc_pic", 300), ("ip", 64), ("place", 300),
                                ("isp", 200), ("device", 200), ("dev", 64), ("hwid", 64)))):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
@@ -315,7 +317,9 @@ def cfg() -> dict:
         c = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
     except ValueError:
         c = {}
-    return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
+    share = whole(c.get("share"), 0, 100, 40)
+    return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
+            "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
@@ -886,7 +890,7 @@ async def page(request: Request, name: str, status: int = 200, **kw):
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
               money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B), nonce=request.scope.get("nonce", ""))
     u = kw.get("me")
-    kw["guide"] = "" if name in ("terms.html", "banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
+    kw["guide"] = "" if name in ("terms.html", "split.html", "banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
     return templates.TemplateResponse(request, name, kw, status_code=status)
 
 
@@ -921,6 +925,8 @@ def editor_page(fn):
             return go("/link")
         if u.status != "approved":
             return go("/waiting")
+        if u.split != (await run(cfg))["share"]:
+            return go("/split")
         f = None
         if request.method == "POST":
             if (f := await form_of(request)) is None:
@@ -1287,6 +1293,8 @@ async def apply(request: Request):
         why = "Check your birth date."
     elif not f.get("agree"):
         why = "Read the Terms and FAQ, then tick the box to agree."
+    elif not f.get("aware") or str(f.get("share")) != str((await run(cfg))["share"]):
+        why = "Tick the box about how the earnings are split."
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
@@ -1303,7 +1311,7 @@ async def apply(request: Request):
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")),
+                u = Editor(split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")),
                            ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
@@ -1319,6 +1327,25 @@ async def apply(request: Request):
     request.session.update(ed=uid, ver=0)
     await run(seen, dv, "poster_signup", f"Poster account made: {name}")
     return keep_device(go("/link"), dv)
+
+
+async def split_page(request: Request):
+    """Every editor says yes to the split before working, and again if the owner changes it."""
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    if not u.dc_id or u.status != "approved":
+        return go("/waiting")
+    share = (await run(cfg))["share"]
+    if request.method == "POST":
+        if (f := await form_of(request)) is None:
+            return go("/split")
+        if f.get("aware") and str(f.get("share")) == str(share):        # the number they saw, not one changed meanwhile
+            await run(change, u.id, split=share, split_at=db.utcnow())
+            return go("/")
+        flash(request, "Tick the box to continue.")
+        return go("/split")
+    return go("/") if u.split == share else await page(request, "split.html", me=u)
 
 
 async def terms(request: Request):
@@ -1944,7 +1971,9 @@ async def owner_banned(request: Request, f):
 @owner_page
 async def owner_settings(request: Request, f):
     if f is not None:
-        rate, whop = cents_of(f.get("rate") or "0"), clean(f.get("whop"), 80)
+        # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
+        gross, share, whop = cents_of(f.get("gross") or "0"), whole(f.get("share"), 1, 100, 40), clean(f.get("whop"), 80)
+        rate = None if gross is None else round(gross * share / 100)
         role = clean(f.get("role"), 22)
         if role and not re.fullmatch(r"\d{15,22}", role):
             flash(request, "The poster role must be a role ID (17 to 20 digits). In Discord: Developer Mode on, right-click the role, Copy Role ID.")
@@ -1953,7 +1982,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", whop=whop, news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
@@ -2010,7 +2039,7 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/terms", terms), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),

@@ -23,3 +23,4 @@ if(document.body.hasAttribute('data-wait')){var touched=0;document.addEventListe
   fresh.hidden=!m;fresh.textContent=m+(m==1?' new clip':' new clips')+'. Show';draw(d.took)}).catch(function(){}).then(function(){busy=0})}
  fresh.addEventListener('click',function(){location.reload()});document.addEventListener('visibilitychange',look);look();setInterval(look,2500)})();
 document.addEventListener('click',function(e){var o=e.target.closest('[data-open]'),c=e.target.closest('[data-close]');if(o)document.getElementById(o.dataset.open).showModal();if(c)c.closest('dialog').close()});
+(function(){function o(){var d=location.hash&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==='DETAILS'){d.open=true;d.scrollIntoView()}}o();addEventListener('hashchange',o)})();
