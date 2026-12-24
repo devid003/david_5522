@@ -2964,6 +2964,17 @@ _NEON_TAG = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?fam
              '<style id="neon-theme">' + _NEON_CSS + '</style>')
 
 
+class CachedStatic(StaticFiles):
+    """Pictures, fonts and versioned files (?v=) stay in the browser for a week, so pages open faster."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        if r.status_code in (200, 304) and (b"v=" in scope.get("query_string", b"")
+                                            or path.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".woff2", ".ico"))):
+            r.headers["cache-control"] = "public, max-age=604800"
+        return r
+
+
 class NeonTheme:
     """Gives every HTML page the Neon theme, and member pages the top feature menu."""
 
@@ -2995,6 +3006,9 @@ class NeonTheme:
                 if "</head>" in text and 'id="neon-theme"' not in text:
                     text = text.replace("</head>", _NEON_TAG + "</head>", 1)
                     sess = scope.get("session") or {}
+                    if sess.get("member") and _is_member_path(path) and "studio-skin" not in text \
+                            and path not in ("/members/login", "/members/reset-password", "/gateway", "/join"):
+                        text = text.replace("</head>", '<link rel="stylesheet" href="/static/studio-skin.css?v=4"></head>', 1)
                     if sess.get("member") and _is_member_path(path) and not path.startswith(_MNAV_SKIP) \
                             and path not in ("/members/login", "/members/reset-password", "/gateway", "/join") \
                             and not path.startswith("/gateway/") and "<body" in text:
@@ -10179,7 +10193,7 @@ app = Starlette(
         Route("/activity/new-link", activity_new_link, methods=["POST"]),
         Route("/manifest-admin.webmanifest", manifest_admin),
         Route("/manifest.webmanifest", manifest_site),
-        Mount("/static", app=StaticFiles(directory=str(Path(__file__).parent / "static")), name="static"),
+        Mount("/static", app=CachedStatic(directory=str(Path(__file__).parent / "static")), name="static"),
         Route("/api/public/stats", public_stats_api),
         Route("/site", site_page),
         Route("/site/contact", site_contact_save, methods=["POST"]),

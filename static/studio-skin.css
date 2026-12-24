@@ -3,7 +3,7 @@
 html{background:#07060d!important}
 html body{background:transparent!important;background-image:none!important;position:relative}
 html body::before{content:"";position:fixed;inset:-6%;z-index:-2;pointer-events:none;
-  background:url(/static/auth-bg.jpg) center/cover no-repeat;filter:grayscale(1) contrast(1.05) brightness(.95);
+  background:url(/static/auth-bg.webp?v=3) center/cover no-repeat;filter:grayscale(1) contrast(1.05) brightness(.95);
   animation:skKen 42s ease-in-out infinite alternate;will-change:transform}
 html body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
@@ -44,9 +44,9 @@ html .inp,html .wrap select,html .wrap textarea,html .wrap input[type=text],html
 html .inp:focus,html .wrap select:focus,html .wrap textarea:focus,html .wrap input:focus{outline:none;border-color:#ff2d95!important;box-shadow:0 0 0 4px rgba(255,45,149,.18)}
 
 /* tabs and chips */
-html .t2,html .chip,html .vmode{background:rgba(255,255,255,.04)!important;border:1px solid rgba(255,255,255,.10)!important;transition:all .2s}
+html .t2,html .chip{background:rgba(255,255,255,.04)!important;border:1px solid rgba(255,255,255,.10)!important;transition:all .2s}
 html .t2:hover,html .chip:hover{border-color:rgba(255,45,149,.45)!important}
-html .t2.on,html .chip.on,html .vmode.on{background:linear-gradient(90deg,#ff2d95,#7c5cff)!important;border-color:transparent!important;color:#fff!important;
+html .t2.on,html .chip.on{background:linear-gradient(90deg,#ff2d95,#7c5cff)!important;border-color:transparent!important;color:#fff!important;
   box-shadow:0 6px 18px rgba(255,45,149,.3)}
 
 /* buttons */
@@ -67,4 +67,32 @@ html .clip video{border-bottom:1px solid rgba(255,255,255,.06)}
 
 @keyframes skUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){body::before,body::after,.eyebrow,.wrap h1,.lead,.wrap>*{animation:none!important}}
-@media (max-width:700px){body::before{inset:-12%}}
+
+/* phones: smaller picture, nothing moving behind the page and no blur, so scrolling stays smooth and the battery lasts */
+@media (max-width:820px){
+  html body::before{inset:0;background-image:url(/static/auth-bg-m.webp?v=3);animation:none}
+  html body::after{animation:none}
+  html .fxcard,html .job,html .card,html .panel,html .box,html .result,html .chatbox,html .skpanel{-webkit-backdrop-filter:none;backdrop-filter:none;
+    background:linear-gradient(150deg,rgba(28,24,44,.90),rgba(14,12,24,.93))!important}
+  html button.t2,html .btn,html .btnp,html .back,html .cp{min-height:40px}
+  html .tabs2,html .chips{flex-wrap:wrap!important;max-width:100%}
+  html .wrap,html .grid>*,html .card{min-width:0;max-width:100%}
+}
+
+/* lessons, prompts, clips, sounds and files pages */
+html .bar{background:rgba(9,8,16,.55)!important;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-bottom:1px solid rgba(255,255,255,.06)!important}
+html .mark{background:linear-gradient(135deg,#ff2d95,#7c5cff)!important;box-shadow:0 8px 24px rgba(255,45,149,.3)!important}
+html .stat,html .empty,html .file,html .row2,html .tile{background:rgba(20,17,33,.72)!important;border-color:rgba(255,255,255,.09)!important}
+html .search{background:rgba(8,7,15,.72)!important}
+html .wrap form>button:not([class]),html .wrap form>button[type=submit]:not(.ghost):not(.sm):not(.t2):not(.btn){min-height:42px;padding:0 20px;border:0!important;border-radius:12px!important;
+  background:linear-gradient(90deg,#ff2d95,#7c5cff)!important;color:#fff!important;font-weight:800;cursor:pointer;box-shadow:0 10px 26px rgba(255,45,149,.28);transition:transform .15s,filter .2s}
+html .wrap form>button:not([class]):hover{transform:translateY(-2px);filter:brightness(1.06)}
+
+/* lessons: same colours as the tools */
+html .course,html .fb{background:linear-gradient(150deg,rgba(28,24,44,.80),rgba(14,12,24,.86))!important;border-color:rgba(255,255,255,.09)!important}
+html .btn.go{background:linear-gradient(90deg,#ff2d95,#7c5cff)!important;color:#fff!important;border:0!important;box-shadow:0 10px 26px rgba(255,45,149,.28)}
+@media (max-width:560px){
+  html .bar-in{padding:0 12px;gap:8px} html .bar-in .brand b,html .bar-in a[href="/watch/chat"]{display:none}
+  html select{max-width:100%} html .fxcard label{max-width:100%;min-width:0}
+  html #vmode,html #skmode{min-width:0} html #vmode button,html #skmode button{min-width:0;overflow-wrap:anywhere}
+}

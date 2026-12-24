@@ -23,7 +23,15 @@ body.mnav-open #verse-card,body.mnav-open #sys-alert{left:238px;z-index:97!impor
 @media (max-width:640px){ #verse-card{bottom:84px;padding:11px 13px 14px} #verse-card .vtxt{font-size:13px} }
 @media (prefers-reduced-motion:reduce){ #verse-card,#verse-card .vic,#verse-card .vttl i,#verse-card .vscan{animation:none;opacity:1;transform:none} }
 </style>
-<div id="verse-card" role="note">
+<style>
+/* after a few seconds the verse folds into a small button, so it never covers the page; tap to open it again */
+#verse-card{cursor:pointer}
+html #verse-card.mini{width:46px!important;height:46px;min-width:0;padding:0!important;border-radius:50%!important;display:grid!important;place-items:center;gap:0}
+#verse-card.mini>div:not(.vscan),#verse-card.mini .vbar{display:none!important}
+#verse-card.mini .vic{margin:0;font-size:20px}
+@media (max-width:820px){ html body.has-mnav #verse-card{left:12px;bottom:14px} html body.has-mnav #verse-card.mini{left:68px} }
+</style>
+<div id="verse-card" role="button" tabindex="0" aria-label="Bible verse, tap to open or close">
   <div class="vscan" aria-hidden="true"></div>
   <span class="vic" aria-hidden="true">✝️</span>
   <div style="flex:1;min-width:0">
@@ -43,6 +51,12 @@ body.mnav-open #verse-card,body.mnav-open #sys-alert{left:238px;z-index:97!impor
     var d=new Date(), left=60-d.getMinutes();
     document.getElementById('verse-bar').style.transform='scaleX('+(1-(d.getMinutes()*60+d.getSeconds())/3600)+')'; }
   show(); setInterval(show,30000);
+  (function(){ var c=document.getElementById('verse-card'), k='verse_seen', hour=String(Math.floor(Date.now()/3600000)), seen='', t;
+    function mini(on){ c.classList.toggle('mini',on); }
+    try{ seen=sessionStorage.getItem(k)||''; sessionStorage.setItem(k,hour); }catch(e){}
+    if(seen===hour) mini(true); else t=setTimeout(function(){ mini(true); },9000);
+    function flip(){ clearTimeout(t); mini(!c.classList.contains('mini')); if(!c.classList.contains('mini')) t=setTimeout(function(){ mini(true); },15000); }
+    c.addEventListener('click',flip); c.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); flip(); } }); })();
   function lift(){ var c=document.getElementById('verse-card'), a=document.getElementById('sys-alert'); if(!c||!a) return;
     a.style.bottom=(parseInt(getComputedStyle(c).bottom)||18)+c.offsetHeight+12+'px'; }
   lift(); window.addEventListener('resize',lift); setInterval(lift,2000);

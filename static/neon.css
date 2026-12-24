@@ -106,3 +106,12 @@ body.has-mnav a[href="/members/logout"]:not(.mout){display:none!important}
 body.has-mnav header.top,body.has-mnav header.bar{position:relative!important;top:auto!important}
 /* the main button of the login / reset / sign-up forms */
 form button.btn:only-of-type:not(.sm),.auth .btn,form > .btn:last-child{background:var(--nx-grad)!important;color:#fff!important;border:0!important;font-weight:800!important;box-shadow:0 0 18px #ff2d9540!important}
+
+/* phones: the menu button is a round button in the corner, so it never sits on top of the text */
+@media (max-width:820px){
+  #mnavbtn{top:auto;bottom:14px;left:12px;margin:0;width:46px;height:46px;border:0;border-radius:50%;font-size:18px}
+  #mnavbtn:hover{width:46px}
+  body.mnav-open #mnavbtn{left:232px}
+  body.has-mnav{padding-bottom:74px!important}
+  .back,.topright{white-space:nowrap}
+}
