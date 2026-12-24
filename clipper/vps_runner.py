@@ -176,8 +176,12 @@ def _run_job(jid):
         print(f"[{jid}] starting callback failed: {e}", flush=True)
     p = subprocess.Popen([sys.executable, os.path.join(HERE, "worker.py"), "run", jid], cwd=d, start_new_session=True)
     t0, stopped, prog = time.time(), False, 0
+    asked = time.time()
     while p.poll() is None:
-        time.sleep(8)
+        time.sleep(1)                      # notice right away when the video is ready
+        if time.time() - asked < 8:
+            continue
+        asked = time.time()
         try:
             st = ask(f"/bridge/clipper/vps-cancelled?job={jid}")
             stopped = stopped or bool(st.get("stop"))
@@ -210,7 +214,7 @@ def _run_job(jid):
         files = [f for f in (os.listdir(out) if os.path.isdir(out) else []) if f.endswith(".mp4")]
         ok = True
         if UPLOAD:                        # remote worker (Hugging Face): send the videos to the website
-            for f in files:
+            def send(f):
                 try:
                     with open(os.path.join(out, f), "rb") as fh:
                         req = urllib.request.Request(f"{SITE}/bridge/clipper/upload/{jid}/{f}", data=fh.read(), method="POST",
@@ -220,9 +224,13 @@ def _run_job(jid):
                         except Exception:  # noqa: BLE001
                             site_open = None
                         (site_open(req, timeout=900) if site_open else urllib.request.urlopen(req, timeout=900)).read()
+                    return True
                 except Exception as e:  # noqa: BLE001
                     print(f"[{jid}] upload of {f} failed: {e}", flush=True)
-                    ok = False
+                    return False
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(3) as ex:                  # three files at a time: the ocean is far, the line is wide
+                ok = all(list(ex.map(send, files)))
         else:
             dest = os.path.join(CLIPS, jid)
             os.makedirs(dest, exist_ok=True)

@@ -138,11 +138,24 @@ def _setup(kokoro=False):
         _sh(["npm", "install", "--silent", "--no-save", "--no-audit", "--no-fund", "gsap@3.12.5"], cwd=KIT, timeout=600)
         os.makedirs(os.path.dirname(gsap), exist_ok=True)
         shutil.copy(os.path.join(KIT, "node_modules", "gsap", "dist", "gsap.min.js"), gsap)
+    ready = "/var/tmp/devinity-anim-ready"          # this container already has Chrome and its libraries: skip the slow check
+    try:
+        chrome = open(ready).read().strip()
+        if chrome and os.path.exists(chrome) and not kokoro:
+            os.environ["CHROME"] = os.environ["HYPERFRAMES_BROWSER_PATH"] = chrome
+            os.environ["NODE_PATH"] = os.path.join(KIT, "node_modules")
+            return
+    except OSError:
+        pass
     # --with-deps needs root (GitHub, VPS). On Hugging Face the system libraries are already in the image.
     _sh(["npx", "--yes", "playwright", "install"] + (["--with-deps"] if os.geteuid() == 0 else []) + ["chromium"], cwd=KIT, timeout=1200)
     chrome = _sh(["node", "-e", "console.log(require('playwright').chromium.executablePath())"], cwd=KIT).strip()
     os.environ["CHROME"] = os.environ["HYPERFRAMES_BROWSER_PATH"] = chrome
     os.environ["NODE_PATH"] = os.path.join(KIT, "node_modules")
+    try:
+        open(ready, "w").write(chrome)
+    except OSError:
+        pass
     if kokoro:
         _sh(["pip", "install", "-q", "kokoro-onnx", "soundfile"], timeout=900)
         m = os.path.join(KIT, "models")
@@ -471,14 +484,32 @@ Return ONLY the JavaScript code."""
     with open(lst, "w") as f:
         f.writelines(f"file '{p}'\n" for p in segs_mp4)
     silent = os.path.join(work, "silent.mp4")
-    _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps), "-c:v", "libx264",
-         "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", silent])
+    _join_shots(lst, silent, fps, segs_mp4)
     audio = None
     try:
         audio = _stick_sound(d, segs, total, ask_gemini_json(ask_text), work)
     except Exception as e:  # noqa: BLE001
         print("sound mix failed, voice only:", str(e)[-400:])
     return silent, {}, f"stick-figure animation · {shots} shots" + (" · music + sound effects" if audio else ""), True, audio
+
+
+def _frames(p):
+    r = _sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets",
+             "-of", "csv=p=0", p]).strip().strip(",")
+    return int(r)
+
+
+def _join_shots(lst, silent, fps, files):
+    """Join the shots as they are (instant, no quality lost). Checked: every frame must be there, else encode again."""
+    try:
+        _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent])
+        if _frames(silent) == sum(_frames(p) for p in files):
+            return
+        print("quick join lost frames, encoding instead")
+    except Exception as e:  # noqa: BLE001
+        print("quick join off:", str(e)[-200:])
+    _sh(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps), "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", silent])
 
 
 SPLIT = {"site": "", "secret": "", "on": False}   # set by worker.py on the main GitHub server
@@ -498,6 +529,57 @@ def _site_req(path, data=None, method=None, timeout=120):
         site_open = None
     with (site_open(req, timeout=timeout) if site_open else urllib.request.urlopen(req, timeout=timeout)) as r:
         return r.read()
+
+
+PRE = {}
+
+
+def prewarm(job, n):
+    """Wake the GitHub servers while the AI is still writing: they need about a minute to start."""
+    if not (SPLIT["on"] and SPLIT["site"]) or PRE.get("t"):
+        return
+    import threading
+    jid = job if isinstance(job, str) else str(getattr(job, "id", job))
+
+    def go():
+        try:
+            PRE["got"] = _request_helpers(jid, n)
+        except Exception as e:  # noqa: BLE001
+            print("early helpers off:", str(e)[:150])
+    PRE["t"] = threading.Thread(target=go, daemon=True)
+    PRE["t"].start()
+
+
+def _request_helpers(jid, n):
+    """-> (how many parts, which parts this server makes itself)"""
+    import json as _j
+    body = {"job": jid, "n": n, "all": True} if ALL_GH else {"job": jid, "n": n}
+    got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(body).encode(), timeout=120) or b"{}")
+    if not got.get("started"):
+        raise RuntimeError("no helpers")
+    if ALL_GH:                                    # a VPS main: GitHub makes every part
+        return int(got["parts"]), [int(k) for k in got.get("missing") or []]
+    return int(got["started"]) + 1, [0]
+
+
+def _helpers(jid, n):
+    """The servers already woken by prewarm(), or new ones."""
+    t = PRE.pop("t", None)
+    if t:
+        t.join(120)
+        got = PRE.pop("got", None)
+        if got:
+            return got
+    return _request_helpers(jid, n)
+
+
+def _here(jid):
+    """Names of the files waiting for this video (one small question instead of one per file), None = ask for each."""
+    try:
+        from worker import parts_here
+        return parts_here(jid)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _render_ids(d, eng, ids, n):
@@ -525,7 +607,6 @@ def _render_shots(job, d, eng, shots, n, update):
     if not (SPLIT["on"] and SPLIT["site"] and shots >= 6):
         _render_ids(d, eng, ids, n)
         return
-    import json as _j
     import tarfile
     jid = job if isinstance(job, str) else str(getattr(job, "id", job))
     try:
@@ -533,17 +614,7 @@ def _render_shots(job, d, eng, shots, n, update):
         with tarfile.open(tgz, "w:gz") as t:
             t.add(d, arcname="reel", filter=lambda ti: None if "/seg" in ti.name else ti)
         _site_req(f"/bridge/clipper/part/{jid}/bundle.tgz", open(tgz, "rb").read(), timeout=300)
-        if ALL_GH:                                    # a VPS main: GitHub renders every share
-            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(
-                {"job": jid, "n": min(HELPERS, max(2, shots // 2)), "all": True}).encode(), timeout=120) or b"{}")
-            if not got.get("started"):
-                raise RuntimeError("no helpers")
-            parts, mine = int(got["parts"]), [int(k) for k in got.get("missing") or []]
-        else:
-            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, shots // 2)}).encode(), timeout=60) or b"{}")
-            if not got.get("started"):
-                raise RuntimeError("no helpers")
-            parts, mine = int(got.get("started")) + 1, [0]          # the helpers were told k/parts
+        parts, mine = _helpers(jid, min(HELPERS, max(2, shots)))      # one shot per server when there are enough
         print(f"split rendering: {parts} parts, this server renders {mine or 'none'}")
         update(job, status="cutting", progress=42, message=f"Rendering {shots} shots on {parts - len(mine) + (1 if mine else 0)} servers at once…")
     except Exception as e:  # noqa: BLE001
@@ -555,7 +626,10 @@ def _render_shots(job, d, eng, shots, n, update):
     want = [i for i in ids if not os.path.exists(_shot_file(d, i))]
     t0 = time.time()
     while want and time.time() - t0 < 420:         # wait for the helpers' shots (they start ~2 min later)
+        here = _here(jid)
         for i in list(want):
+            if here is not None and f"shot_{i:02d}.mp4" not in here:
+                continue
             try:
                 data = _site_req(f"/bridge/clipper/part/{jid}/shot_{i:02d}.mp4", timeout=120)
                 with open(_shot_file(d, i), "wb") as f:
@@ -566,7 +640,7 @@ def _render_shots(job, d, eng, shots, n, update):
         if want:
             update(job, status="cutting", progress=40 + int(45 * (shots - len(want)) / shots),
                    message=f"Rendering on several servers… {shots - len(want)} of {shots} shots done")
-            time.sleep(8)
+            time.sleep(3)
     if want:
         print("helpers missed shots", want, "- rendering them here")
         _render_ids(d, eng, want, n)
@@ -599,11 +673,13 @@ def help_part(jid, part):
     mine = list(range(shots))[k::of]
     n = max(1, min(_cpus(), int(_mem_mb() // 900)))
     print(f"helper {k}/{of}: shots {mine}")
-    _render_ids(d, eng, mine, n)
-    for i in mine:
-        f = _shot_file(d, i)
-        if os.path.exists(f):
-            _site_req(f"/bridge/clipper/part/{jid}/shot_{i:02d}.mp4", open(f, "rb").read(), timeout=300)
+    for j in range(0, len(mine), max(1, n)):           # send each shot as soon as it's ready
+        now = mine[j:j + max(1, n)]
+        _render_ids(d, eng, now, n)
+        for i in now:
+            f = _shot_file(d, i)
+            if os.path.exists(f):
+                _site_req(f"/bridge/clipper/part/{jid}/shot_{i:02d}.mp4", open(f, "rb").read(), timeout=300)
 
 
 def ask_gemini_json(ask_text):
@@ -678,6 +754,9 @@ def _review_stick(job, d, eng, total, ask_text, base, code, update):
     """Gemini looks at frames of its own animation and improves it once (empty scenes, bad framing)."""
     try:
         update(job, status="picking", progress=36, message="AI is checking how the animation looks…")
+        n_shots = len(re.findall(r"SHOTS\.push", code))
+        if n_shots >= 6:
+            prewarm(job, min(HELPERS, n_shots))
         imgs = _stills(d, eng, [total * k for k in (.06, .22, .38, .55, .72, .9)])
         small = []
         for i, im in enumerate(imgs):
@@ -847,7 +926,6 @@ def _cuts(frames, parts):
 
 def _blocky_split(job, story, work, fps, procs, update):
     """Share the 3D filming with other GitHub servers: each films one stretch of frames, this server joins them."""
-    import json as _j
     import blockyvid
     frames = blockyvid.frames_of(story, fps)
     if frames < 600:                                      # under 10 s: not worth it
@@ -856,17 +934,7 @@ def _blocky_split(job, story, work, fps, procs, update):
     try:
         sf = blockyvid.save_story(story, work, fps)
         _site_req(f"/bridge/clipper/part/{jid}/blocky_story.json", open(sf, "rb").read(), timeout=120)
-        if ALL_GH:                                        # a VPS main: GitHub films every stretch
-            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(
-                {"job": jid, "n": min(HELPERS, max(2, frames // 300)), "all": True}).encode(), timeout=120) or b"{}")
-            if not got.get("started"):
-                raise RuntimeError("no helpers")
-            parts, mine = int(got["parts"]), [int(k) for k in got.get("missing") or []]
-        else:
-            got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps({"job": jid, "n": min(HELPERS, frames // 300)}).encode(), timeout=60) or b"{}")
-            if not got.get("started"):
-                raise RuntimeError("no helpers")
-            parts, mine = int(got["started"]) + 1, [0]
+        parts, mine = _helpers(jid, min(HELPERS, max(2, frames // 180)))
     except Exception as e:  # noqa: BLE001
         print("blocky split off:", str(e)[:200])
         return None
@@ -879,7 +947,10 @@ def _blocky_split(job, story, work, fps, procs, update):
     want = [k for k in range(parts) if k not in mine]
     t0 = time.time()
     while want and time.time() - t0 < 900:
+        here = _here(jid)
         for k in list(want):
+            if here is not None and f"blk_part_{k:02d}.mp4" not in here:
+                continue
             try:
                 data = _site_req(f"/bridge/clipper/part/{jid}/blk_part_{k:02d}.mp4", timeout=120)
                 with open(outs[k], "wb") as f:
@@ -890,7 +961,7 @@ def _blocky_split(job, story, work, fps, procs, update):
         if want:
             update(job, status="cutting", progress=45 + int(40 * (parts - len(want)) / parts),
                    message=f"Filming on {parts} servers… {parts - len(want)} of {parts} parts done")
-            time.sleep(8)
+            time.sleep(3)
     for k in want:                                        # a helper never came back: film that part here
         print("blocky helper missed part", k)
         blockyvid.film_range(sf, cuts[k], cuts[k + 1], fps, outs[k], work, procs, None, f"p{k:02d}")
@@ -923,6 +994,8 @@ def blocky_video(job, opts, segs, total, ask_json, update, work, fps):
     """Animation tab: blocky 3D story (the AI directs the shots, the blocky engine films them)."""
     import blockyvid
     update(job, status="picking", progress=32, message="The AI is directing the 3D scenes…")
+    if total >= 10:
+        prewarm(job, min(HELPERS, max(2, int(total * fps) // 180)))
     story = blockyvid.plan(ask_json, segs, total, opts)
     update(job, status="cutting", progress=40, message=f"Filming {len(story['shots'])} 3D shots in 1080p 60 fps…")
     procs = max(1, min(_cpus(), int(_mem_mb() // 700)))

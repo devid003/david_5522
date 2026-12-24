@@ -445,6 +445,9 @@ def _groq_transcribe(src, lang):
 TR_PARTS = {"n": 1}        # helper servers already started for the speech-to-text (they stay to edit clips too)
 
 
+_WMODEL = {}
+
+
 def _whisper(src_or_audio, lang, offset=0.0):
     import numpy as np
     if isinstance(src_or_audio, str):
@@ -454,8 +457,9 @@ def _whisper(src_or_audio, lang, offset=0.0):
     else:
         audio = src_or_audio
     from faster_whisper import WhisperModel
-    model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=_threads())
-    segs, info = model.transcribe(audio, language=None if lang in ("", "auto") else lang, word_timestamps=True, vad_filter=True)
+    if "m" not in _WMODEL:                            # load the model once, not for every piece
+        _WMODEL["m"] = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=_threads())
+    segs, info = _WMODEL["m"].transcribe(audio, language=None if lang in ("", "auto") else lang, word_timestamps=True, vad_filter=True)
     out = [{"s": round(s.start + offset, 2), "e": round(s.end + offset, 2), "t": s.text.strip(),
             "w": [(round(w.start + offset, 2), round(w.end + offset, 2), w.word.strip()) for w in (s.words or [])]} for s in segs]
     return out, info.language
@@ -466,36 +470,44 @@ def _split_transcribe(job, src, lang, total):
     want = max(1, min(59, int(total // 120)))     # the site trims this to what GitHub allows
     if want < 2:
         return None
-    pieces = want + 1
-    L = total / pieces
-    for k in range(1, pieces):
-        mp3 = f"_tr_{k:02d}.mp3"
-        sh("ffmpeg", "-v", "error", "-y", "-ss", str(k * L), "-t", str(L + 1), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", mp3)
-        part_put(job, f"aud_{k:02d}.mp3", open(mp3, "rb").read())
-    part_put(job, "tr_plan.json", json.dumps({"of": pieces, "piece": L, "lang": lang}).encode())
+    # Ask for the servers first: they need about a minute to start, and the sound is cut up meanwhile.
     got = site("/bridge/clipper/helpers", {"job": job, "n": want})
     started = int(got.get("started") or 0)
     if started < 1:
         return None
-    if started + 1 != pieces:                     # fewer servers than pieces: they share the pieces k, k+of, …
-        part_put(job, "tr_plan.json", json.dumps({"of": started + 1, "pieces": pieces, "piece": L, "lang": lang}).encode())
-    TR_PARTS["n"] = started + 1
+    TR_PARTS["n"], t_ask = started + 1, time.time()
+    pieces = want + 1                             # fewer servers than pieces: they share the pieces k, k+of, …
+    L = total / pieces
+    from concurrent.futures import ThreadPoolExecutor
+
+    def piece(k):
+        mp3 = f"_tr_{k:02d}.mp3"
+        sh("ffmpeg", "-v", "error", "-y", "-ss", str(k * L), "-t", str(L + 1), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", mp3)
+        part_put(job, f"aud_{k:02d}.mp3", open(mp3, "rb").read())
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(piece, range(1, pieces)))
+    part_put(job, "tr_plan.json", json.dumps({"of": started + 1, "pieces": pieces, "piece": L, "lang": lang}).encode())
     update(job, status="transcribing", progress=22, message=f"Listening to the video on {started + 1} servers at once…")
     sh("ffmpeg", "-v", "error", "-y", "-t", str(L + 1), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", "_tr_00.mp3")
     out, language = _whisper("_tr_00.mp3", lang)
     res = {0: out}
     t0 = time.time()
     while len(res) < pieces and time.time() - t0 < 1200:
+        here = parts_here(job)
         for k in range(1, pieces):
-            if k in res:
+            if k in res or (here is not None and f"tr_{k:02d}.json" not in here):
                 continue
             d = part_get(job, f"tr_{k:02d}.json")
             if d is not None:
                 res[k] = json.loads(d)["segs"]
+        left = [k for k in range(1, pieces) if k not in res]
+        # don't sit idle while the helpers start, and share the work when there are fewer servers than pieces
+        if left and (time.time() - t_ask < 60 or len(left) > started):
+            res[left[-1]], _l = _whisper(f"_tr_{left[-1]:02d}.mp3", lang, offset=left[-1] * L)
         update(job, status="transcribing", progress=22 + int(30 * len(res) / pieces),
                message=f"Listening on {started + 1} servers… {len(res)} of {pieces} parts done")
         if len(res) < pieces:
-            time.sleep(8)
+            time.sleep(3)
     for k in range(1, pieces):                      # a helper didn't answer: do that piece here
         if k not in res:
             res[k], _l = _whisper(f"_tr_{k:02d}.mp3", lang, offset=k * L)
@@ -512,6 +524,9 @@ def help_transcribe(job, part, plan):
     pieces = int(plan.get("pieces", of))
     L = float(plan["piece"])
     for p in range(k, pieces, of):
+        here = parts_here(job)
+        if here is not None and f"tr_{p:02d}.json" in here:      # somebody already did this one
+            continue
         data = part_get(job, f"aud_{p:02d}.mp3")
         if data is None:
             continue
@@ -519,12 +534,8 @@ def help_transcribe(job, part, plan):
         segs, _l = _whisper("_tr_in.mp3", plan.get("lang", "auto"), offset=p * L)
         part_put(job, f"tr_{p:02d}.json", json.dumps({"segs": segs}).encode())
         print(f"helper {part}: listened to piece {p}")
-    for _ in range(120):                              # stay to help edit the clips too
-        plan2 = part_get(job, "plan.json")
-        if plan2:
-            help_clips(job, part, json.loads(plan2))
-            return
-        time.sleep(10)
+    if wait_part(job, ("plan.json",), 1200):          # stay to help edit the clips too
+        help_clips(job, part, json.loads(part_get(job, "plan.json")))
 
 
 def transcribe(src, lang, job=None):
@@ -550,7 +561,7 @@ def transcribe(src, lang, job=None):
                          capture_output=True, check=True).stdout
     audio = np.frombuffer(raw, dtype=np.float32).copy()
     from faster_whisper import WhisperModel
-    model = WhisperModel("small", device="cpu", compute_type="int8")
+    model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=_threads())
     segs, info = model.transcribe(audio, language=None if lang in ("", "auto") else lang,
                                   word_timestamps=True, vad_filter=True)
     out = []
@@ -989,9 +1000,17 @@ def cut(src, clip, i, segs, opts, sw, sh_):
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:
             f.write(_captions(segs, a, b, w, h, opts))
-        enc(vf + f",subtitles=c{i}.ass", name)
         raw = f"clip_{i:02d}_raw.mp4"          # same clip without captions, for members who add their own
-        enc(vf, raw)
+        if track_face:
+            enc(vf + f",subtitles=c{i}.ass", name)
+            enc(vf, raw)
+        else:                                  # both versions in one go: read, resize and clean the picture only once
+            v = ["-c:v", "libx264", "-preset", PRESET, "-crf", "18", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+            sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src,
+               "-filter_complex", f"[0:v:0]{vf},split=2[vcap][vraw];[vcap]subtitles=c{i}.ass[vout]",
+               "-map", "[vout]", "-map", "0:a:0?", *v, os.path.join(OUT, name),
+               "-map", "[vraw]", "-map", "0:a:0?", *v, os.path.join(OUT, raw))
     else:
         enc(vf, name)
     return name, raw
@@ -1172,6 +1191,17 @@ def run(job):
     update(job, status="transcribing", progress=20, message="Listening to the video (speech to text)…")
     segs, lang = transcribe(src, opts.get("lang", "auto"), job)
     update(job, status="picking", progress=55, message="AI is choosing the best moments…")
+    pre = {}
+    n_ask = max(1, min(30, int(opts.get("count") or 5)))
+    if SHARE and TR_PARTS["n"] == 1 and n_ask >= 4:   # wake the helpers while the AI chooses: they need about a minute to start
+        def ask():
+            try:
+                pre["n"] = int(site("/bridge/clipper/helpers", {"job": job, "n": min(59, n_ask - 1)}).get("started") or 0)
+            except Exception as e:  # noqa: BLE001
+                print("early helpers off:", str(e)[:150])
+        import threading
+        pre["t"], pre["at"] = threading.Thread(target=ask, daemon=True), time.time()
+        pre["t"].start()
     clips = pick(segs, total, opts)
     if not clips:
         raise RuntimeError("No good moments were found in that video.")
@@ -1190,13 +1220,18 @@ def run(job):
                message=f"Edited {nd[0]} of {len(clips)} clips" + (f" ({versions} versions each)" if style != "normal" else "") + "…")
         return i, c
     items = list(enumerate(clips, 1))
-    parts = 1
+    parts, ready_at = 1, 0.0
     if SHARE and len(clips) >= 4:     # few members busy: more GitHub servers on this video
         try:
-            part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_}).encode())
+            part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_, "pieces": True}).encode())
+            if pre.get("t"):
+                pre["t"].join(90)
             if TR_PARTS["n"] > 1:                           # the listening helpers are already waiting
                 parts = TR_PARTS["n"]
+            elif pre.get("n"):
+                parts, ready_at = 1 + pre["n"], pre["at"] + 75
             else:
+                ready_at = time.time() + 75
                 got = site("/bridge/clipper/helpers", {"job": job, "n": min(59, len(clips) - 1)})
                 parts = 1 + int(got.get("started") or 0)
         except Exception as e:  # noqa: BLE001
@@ -1211,12 +1246,48 @@ def run(job):
     except Exception:  # noqa: BLE001
         mine = cores
     par = max(1, min(3, cores // 2 + 1)) if os.environ.get("GITHUB_RUN_ID") else max(1, mine)
+    own = [x for x in items if (x[0] - 1) % parts == 0]
+    theirs = [x for x in items if (x[0] - 1) % parts]
+    if parts > 1:
+        # While the helpers are still starting (about 75 s) this server doesn't wait: its free CPUs make some of their clips.
+        spare = max(0, par - len(own))
+        if spare and ready_at - time.time() > 20:
+            grab = theirs[-spare:]
+            theirs = theirs[:-spare] if spare < len(theirs) else []
+            for i, _c in grab:
+                part_put(job, f"skip_{i:02d}.json", b"{}")
+            own += grab
+
+        def send_piece(ic):                          # each helper gets only the seconds it needs, not the whole video
+            i, c = ic
+            pc = f"send_{i:02d}.mkv"
+            try:
+                cut_piece(src, c["start"], c["end"], pc)
+                if not 1000 < os.path.getsize(pc) < 380 << 20:
+                    raise RuntimeError("piece size")
+                part_put(job, f"src_{i:02d}.mkv", open(pc, "rb").read())
+            except Exception as e:  # noqa: BLE001
+                print(f"piece {i} not sent:", str(e)[-150:])
+                try:
+                    part_put(job, f"nosrc_{i:02d}.json", b"{}")
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                if os.path.exists(pc):
+                    os.remove(pc)
+        sender = ThreadPoolExecutor(3)
+        for x in theirs:
+            sender.submit(send_piece, x)
+        sender.shutdown(wait=False)
     with ThreadPoolExecutor(par) as ex:
-        res = dict(ex.map(lambda ic: edit(*ic), [x for x in items if (x[0] - 1) % parts == 0]))
+        res = dict(ex.map(lambda ic: edit(*ic), own))
     t0 = time.time()
     want = [x for x in items if x[0] not in res]
     while want and time.time() - t0 < 600:          # the helpers' clips
+        here = parts_here(job)
         for i, c in list(want):
+            if here is not None and f"res_{i:02d}.json" not in here:
+                continue
             got = part_get(job, f"res_{i:02d}.json")
             if got is None:
                 continue
@@ -1235,7 +1306,7 @@ def run(job):
             except Exception as e:  # noqa: BLE001
                 print("helper clip fetch:", e)
         if want:
-            time.sleep(6)
+            time.sleep(3)
     if want:                                          # anything the helpers didn't send: do it here
         with ThreadPoolExecutor(par) as ex:
             res.update(dict(ex.map(lambda ic: edit(*ic), want)))
@@ -1317,6 +1388,57 @@ def part_get(job, name):
         raise
 
 
+def parts_here(job):
+    """Names of the files waiting for this video, or None when the website can't tell (older version)."""
+    try:
+        r = site(f"/bridge/clipper/parts/{job}", timeout=30)
+        if r.get("over"):
+            OVER["on"] = True
+        return set(r.get("parts") or [])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+OVER = {"on": False}
+
+
+def wait_part(job, names, seconds=900):
+    """Wait until one of these files is here (asks every 3 s). Stops early when the video is already over."""
+    end = time.time() + seconds
+    while time.time() < end:
+        here = parts_here(job)
+        if here is None:
+            here = {n for n in names if part_get(job, n) is not None}
+        for n in names:
+            if n in here:
+                return n
+        if OVER["on"]:
+            return None
+        time.sleep(3)
+    return None
+
+
+def cut_piece(src, a, b, out):
+    """The few seconds around one clip, copied as they are (fast, no quality loss) for a helper server.
+    Timestamps are kept, so the helper cuts at exactly the same frame."""
+    sh("ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, a - 3):.2f}", "-to", f"{b + 3:.2f}", "-copyts", "-i", src,
+       "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", out)
+
+
+def _start_of(path) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", path],
+                       capture_output=True, text=True, check=True).stdout.strip()
+    return float(r)
+
+
+def _shifted(c, segs, d):
+    """The same clip and words, on the clock of a small piece that starts at second d of the video."""
+    c = dict(c, start=c["start"] - d, end=c["end"] - d)
+    near = [dict(s, s=s["s"] - d, e=s["e"] - d, w=[[w[0] - d, w[1] - d, *w[2:]] for w in s["w"]])
+            for s in segs if s["e"] - d > c["start"] - 5 and s["s"] - d < c["end"] + 5]
+    return c, near
+
+
 def _clip_files(c):
     return [x for x in [c.get("file"), c.get("raw")] + list(c.get("versions") or []) if x]
 
@@ -1328,7 +1450,7 @@ def help_clips(job, part, plan):
     kind, url, opts = load(job)
     qset(opts)
     os.makedirs(OUT, exist_ok=True)
-    src = download(job, kind, url)
+    full = []                                       # the whole video, only when a small piece can't be used
     clips, segs, sw, sh_ = plan["clips"], plan["segs"], plan["sw"], plan["sh"]
     style = opts.get("style", "normal")
     if style != "normal":
@@ -1339,7 +1461,31 @@ def help_clips(job, part, plan):
         if (i - 1) % of != k:
             continue
         try:
-            c = edit_clip(job, src, c, i, segs, opts, sw, sh_)
+            here = parts_here(job)
+            if OVER["on"]:
+                break
+            if here is not None and f"skip_{i:02d}.json" in here:      # the main server already made this one
+                continue
+            ok = None
+            if plan.get("pieces"):
+                got = wait_part(job, (f"src_{i:02d}.mkv", f"nosrc_{i:02d}.json"), 240)
+                if got and got.endswith(".mkv"):
+                    try:
+                        pc = f"piece_{i:02d}.mkv"
+                        with open(pc, "wb") as f:
+                            f.write(part_get(job, got))
+                        d = _start_of(pc)
+                        c1, near = _shifted(c, segs, d)
+                        ok = edit_clip(job, pc, c1, i, near, opts, sw, sh_)
+                        ok["start"], ok["end"], ok["dur"] = c["start"], c["end"], round(c["end"] - c["start"], 1)
+                    except Exception as e:  # noqa: BLE001
+                        print(f"piece of clip {i} not usable, getting the whole video:", str(e)[-200:])
+                        ok = None
+            if ok is None:
+                if not full:
+                    full.append(download(job, kind, url))
+                ok = edit_clip(job, full[0], c, i, segs, opts, sw, sh_)
+            c = ok
             for fn in _clip_files(c):
                 part_put(job, fn, open(os.path.join(OUT, fn), "rb").read())
             res[str(i)] = c
@@ -1393,23 +1539,22 @@ def main():
     if action == "part":                   # a helper GitHub server: clips or animation shots of the same video
         import animskills
         animskills.SPLIT.update(site=SITE, secret=SECRET)
-        for _ in range(90):
-            trp = part_get(job, "tr_plan.json")
-            if trp and part_get(job, "plan.json") is None:
-                help_transcribe(job, sys.argv[3], json.loads(trp))
-                return
-            plan = part_get(job, "plan.json")
-            if plan:
-                help_clips(job, sys.argv[3], json.loads(plan))
-                return
-            if part_get(job, "blocky_story.json") is not None:
-                animskills.help_blocky(job, sys.argv[3])
-                return
-            if part_get(job, "bundle.tgz") is not None:
-                animskills.help_part(job, sys.argv[3])
-                return
-            time.sleep(10)
-        print("nothing to help with")
+        try:                               # animation: get the tools ready before the work arrives
+            if (load(job)[2] or {}).get("style") == "skillvideo":
+                animskills.setup()
+        except Exception as e:  # noqa: BLE001
+            print("early setup:", str(e)[:200])
+        got = wait_part(job, ("plan.json", "tr_plan.json", "blocky_story.json", "bundle.tgz"), 1200)
+        if got == "plan.json":
+            help_clips(job, sys.argv[3], json.loads(part_get(job, got)))
+        elif got == "tr_plan.json":
+            help_transcribe(job, sys.argv[3], json.loads(part_get(job, got)))
+        elif got == "blocky_story.json":
+            animskills.help_blocky(job, sys.argv[3])
+        elif got == "bundle.tgz":
+            animskills.help_part(job, sys.argv[3])
+        else:
+            print("nothing to help with")
         return
     if SHARE:    # the main server (GitHub or Contabo) may split a long animation over helper servers
         import animskills

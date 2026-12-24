@@ -39,10 +39,22 @@ jobs:
         with:
           sparse-checkout: clipper
       - uses: actions/setup-python@v5
+        id: py
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: clipper/requirements.txt
+      - name: Names for the tool caches
+        id: k
+        run: |
+          echo "img=${ImageOS:-u}-${ImageVersion:-0}" >> "$GITHUB_OUTPUT"
+          echo "week=$(date +%G%V)" >> "$GITHUB_OUTPUT"
+      - name: Cache installed tools          # ready-made: seconds instead of a full install on every server
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/venv
+            ~/debs
+          key: tools-${{ steps.k.outputs.img }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('clipper/requirements.txt') }}-${{ steps.k.outputs.week }}
       - uses: denoland/setup-deno@v2   # yt-dlp needs a JavaScript runtime for YouTube
         with:
           deno-version: v2.x
@@ -63,9 +75,24 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo rm -f /var/lib/man-db/auto-update   # skip the slow man-page rebuild after apt
-          sudo -E apt-get update -qq && sudo -E apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core > /dev/null
-          pip install -q -r clipper/requirements.txt
-          pip install -q -U --pre "yt-dlp[default]"   # newest yt-dlp: YouTube changes often
+          PK="ffmpeg fonts-dejavu-core"
+          if ls ~/debs/*.deb >/dev/null 2>&1 && sudo -E dpkg -i --force-unsafe-io ~/debs/*.deb >/dev/null 2>&1 && ffmpeg -version >/dev/null 2>&1; then
+            echo "tools from the cache"
+          else
+            sudo -E apt-get update -qq
+            mkdir -p ~/debs && sudo -E apt-get install -y -qq --no-install-recommends --download-only -o Dir::Cache::archives="$HOME/debs" $PK > /dev/null || true
+            sudo -E apt-get install -y -qq --no-install-recommends $PK > /dev/null
+            sudo rm -rf ~/debs/partial ~/debs/lock; sudo chown -R "$USER" ~/debs || true
+          fi
+          if ! ~/venv/bin/python -c "import yt_dlp, cv2, faster_whisper, psycopg2" 2>/dev/null; then
+            rm -rf ~/venv && python -m venv ~/venv
+            ~/venv/bin/pip install -q -r clipper/requirements.txt
+            ~/venv/bin/pip install -q -U --pre "yt-dlp[default]"
+          fi
+          echo "$HOME/venv/bin" >> "$GITHUB_PATH"
+      - name: Newest yt-dlp                       # YouTube changes often; helpers get their piece from the main server
+        if: inputs.part == ''
+        run: pip install -q -U --pre "yt-dlp[default]"
       - name: Cache speech model
         uses: actions/cache@v4
         with:

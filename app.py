@@ -7947,7 +7947,8 @@ async def clipper_sfx_file(request):
     return _FR(p, media_type=sfx.media_type(s.filename)) if p.is_file() else Response("missing", status_code=404)
 
 
-_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(tgz|mp4|json)$")
+_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(tgz|mp4|json|mp3|mkv)$")
+_PART_STOP = {}          # job -> (checked at, is it over?) so waiting helpers don't ask the database every time
 
 
 async def clipper_part(request):
@@ -7977,6 +7978,38 @@ async def clipper_part(request):
     return JSONResponse({"ok": True, "bytes": total})
 
 
+async def clipper_parts(request):
+    """One small answer for a waiting server: which files are here for this video, and is the video already over?"""
+    if not await run(_clip_ok, request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    jid = os.path.basename(request.path_params["jid"])[:32]
+
+    def look():
+        now, hit = time.time(), _PART_STOP.get(jid)
+        if not hit or now - hit[0] > 12:
+            j = autoclipper.get(jid)
+            hit = (now, j is None or j.status in ("done", "failed"))
+            if len(_PART_STOP) > 300:
+                _PART_STOP.clear()
+            _PART_STOP[jid] = hit
+        try:
+            names = [x for x in os.listdir(os.path.join(autoclipper.LOCAL_CLIPS, jid, "_parts")) if not x.endswith(".part")]
+        except OSError:
+            names = []
+        return {"parts": names, "over": hit[1]}
+    return JSONResponse(await run(look), headers={"Cache-Control": "no-store"})
+
+
+async def _dispatch_many(jid, parts) -> list:
+    """Start several GitHub helpers together (5 calls at a time). Returns True/False for each part."""
+    sem = asyncio.Semaphore(5)
+
+    async def one(p):
+        async with sem:
+            return (await run(autoclipper._dispatch, jid, p))[0]
+    return list(await asyncio.gather(*(one(p) for p in parts)))
+
+
 async def clipper_helpers(request):
     """The main GitHub server asks for N extra GitHub servers to render part of the same video."""
     if not await run(_clip_ok, request):
@@ -7998,11 +8031,8 @@ async def clipper_helpers(request):
         # The main server is a VPS (e.g. Contabo): GitHub films EVERY part (0 … n-1) and the VPS only joins them,
         # so a busy VPS never slows the whole video down. Parts that couldn't start are listed so the VPS does them.
         n = min(n, max(1, per))
-        missing = []
-        for k in range(n):
-            ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n}")
-            if not ok:
-                missing.append(k)
+        oks = await _dispatch_many(jid, [f"{k}/{n}" for k in range(n)])
+        missing = [k for k, ok in enumerate(oks) if not ok]
         started = n - len(missing)
         return JSONResponse({"ok": started > 0, "started": started, "parts": n, "missing": missing})
     n = min(n, max(0, per - 1))
@@ -8016,9 +8046,7 @@ async def clipper_helpers(request):
     if k0 <= n and await run(autoclipper.lite_free_for, jid):   # the website's small VPS takes one share too
         await run(autoclipper.lite_push, f"{jid}#{k0}/{n + 1}")
         started, k0 = started + 1, k0 + 1
-    for k in range(k0, n + 1):
-        ok, _why = await run(autoclipper._dispatch, jid, f"{k}/{n + 1}")
-        started += 1 if ok else 0
+    started += sum(await _dispatch_many(jid, [f"{k}/{n + 1}" for k in range(k0, n + 1)]))
     return JSONResponse({"ok": started > 0, "started": started})
 
 
@@ -10170,6 +10198,7 @@ app = Starlette(
         Route("/bridge/clipper/server-beat", clipper_server_beat, methods=["POST"]),
         Route("/bridge/clipper/src/{jid}", clipper_src),
         Route("/bridge/clipper/part/{jid}/{name}", clipper_part, methods=["GET", "POST"]),
+        Route("/bridge/clipper/parts/{jid}", clipper_parts),
         Route("/bridge/clipper/helpers", clipper_helpers, methods=["POST"]),
         Route("/bridge/clipper/beat", clipper_beat, methods=["POST"]),
         Route("/bridge/clipper/sfx", clipper_sfx_list),
