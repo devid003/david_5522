@@ -45,7 +45,7 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
 #gdtxt{width:100%;min-height:150px;resize:vertical;margin-top:10px;display:block}
 .gf{display:flex;gap:8px;align-items:center;font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line)}.gf span{overflow-wrap:anywhere}
 .gf i{font-style:normal;color:var(--mut);margin-left:auto;white-space:nowrap}.gf button{background:none;border:0;color:#ff9aa6;cursor:pointer;font:inherit;font-weight:700;padding:4px 8px}
-.gn{color:var(--mut);font-size:12.5px;margin-top:8px}.gn.bad{color:#ff9aa6}
+#gdlist{max-height:230px;overflow:auto}.gn{color:var(--mut);font-size:12.5px;margin-top:8px}.gn.bad{color:#ff9aa6}
 #cdlg{background:var(--card);color:var(--t);border:1px solid #ff2d95;border-radius:16px;padding:18px;width:min(400px,calc(100vw - 32px))}#cdlg::backdrop{background:#000a}#cdlg .btn{justify-content:center}
 .gd.drag{border-color:#ff2d95;background:#241430}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
@@ -77,7 +77,7 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
           <button type="button" class="gp" id="gpz">📦 ZIP</button></div>
         <input type="file" id="gfr" accept=".md,.markdown,.txt,.json,.yaml,.yml,.csv,.toml,.srt,.py,.lua,.luau" multiple hidden>
         <input type="file" id="gfz" accept=".zip,.skill,application/zip" hidden>
-        <div id="gpbox" hidden><textarea id="gdtxt" maxlength="40000" aria-label="Your full prompt" placeholder="Write or paste the whole prompt: the story, each shot and how many seconds it lasts, characters, colours, camera, style…"></textarea>
+        <div id="gpbox" hidden><textarea id="gdtxt" maxlength="80000" aria-label="Your full prompt" placeholder="Write or paste the whole prompt: the story, each shot and how many seconds it lasts, characters, colours, camera, style…"></textarea>
           <div style="margin-top:8px"><button type="button" class="btn btnp" id="gdsave">Save prompt</button></div></div>
         <div id="gdlist"></div>
         <div class="gn" id="gdnote" role="status"></div>
@@ -240,11 +240,13 @@ function kb(n){ return n<1000?n+' characters':(n/1000).toFixed(n<10000?1:0)+'k c
 function gnote(t,bad){ $('gdnote').textContent=t||''; $('gdnote').className='gn'+(bad?' bad':''); }
 var gsig='';
 function guide(g){ if(!g) return; var sig=T+JSON.stringify(g); if(sig===gsig) return; gsig=sig;
-  var cut=g.files.some(function(f){ return f.used<f.size; });
-  $('gdlist').innerHTML=g.files.map(function(f){ return '<div class="gf"><span>'+(f.used?'✅ ':'⚠️ ')+esc(f.n)+'</span><i>'+(f.used<f.size?(f.used?'first '+kb(f.used)+' used':'not used, no room'):kb(f.size))+'</i><button type="button" data-rm="'+esc(f.n)+'" aria-label="Remove '+esc(f.n)+'">✕</button></div>'; }).join('');
+  var used=g.files.filter(function(f){ return f.used; }), rest=g.files.length-used.length;
+  $('gdlist').innerHTML=used.map(function(f){ return '<div class="gf"><span>✅ '+esc(f.n)+'</span><i>'+(f.used<f.size?'first '+kb(f.used)+' of '+kb(f.size):kb(f.size))+'</i><button type="button" data-rm="'+esc(f.n)+'" aria-label="Remove '+esc(f.n)+'">✕</button></div>'; }).join('');
   $('gdgo').style.display=g.files.length?'flex':'none';
   gnote(!g.files.length?'Optional. Add your full instructions and the AI follows them. You can also just chat below.':
-    (cut?'The AI reads '+kb(g.max)+' at most. Remove files it does not need. ':'')+(g.other.length?'Not used (not text): '+g.other.slice(0,6).join(', ')+(g.other.length>6?' and '+(g.other.length-6)+' more':'')+'.':''),cut); }
+    'The AI reads '+(used.length===1?'this file':'these '+used.length+' files')+', most important first.'
+    +(rest?' '+rest+' more did not fit (limit: '+kb(g.max)+'). That is OK if the main instructions are in the list. To make room, remove files with ✕.':'')
+    +(g.other.length?' '+g.other.length+(g.other.length===60?'+':'')+' picture, sound or model file'+(g.other.length===1?' is':'s are')+' not used.':'')); }
 function gup(fd){ fd.append('target',T); gnote('Reading your file…');
   return fetch('/watch/studio/api/guide',{method:'POST',headers:{'x-csrf':CS},body:fd}).then(function(r){ if(r.status===413) return {ok:false,message:'That file is too big (max 25 MB). Leave out videos and pictures.'}; return r.json(); })
     .then(function(d){ if(!d.ok){ gnote(d.message||'Could not read that file.',true); return false; } gsig=''; guide(d.guide); return true; })

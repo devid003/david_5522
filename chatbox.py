@@ -189,7 +189,8 @@ def _onemin(hist, system=None):
     except Exception:  # noqa: BLE001
         pass
     talk = "\n\n".join(("User: " if m["role"] == "user" else "Assistant: ") + m["text"][:8000] for m in hist[-16:])
-    prompt = (system or SYSTEM) + "\n\n" + talk + "\n\nAssistant:"
+    talk = talk[-30000:]                     # long instructions must never push out what the member just asked
+    prompt = (system or SYSTEM)[:60000 - len(talk) - 40] + "\n\n" + talk + "\n\nAssistant:"
     res = _post("https://api.1min.ai/api/features", {"type": "CHAT_WITH_AI", "model": model,
                 "promptObject": {"prompt": prompt[:60000], "isMixed": False, "webSearch": False}},
                 {"API-KEY": key}, timeout=150)
