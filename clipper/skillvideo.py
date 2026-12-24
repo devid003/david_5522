@@ -191,6 +191,7 @@ _MONID = {"ep": None, "tried": False}
 
 
 MONID_NOTE = []
+MONID_DONE = []           # one entry per picture really drawn with the member's own key
 
 
 def _monid_call(key, path, body, timeout=120):
@@ -371,7 +372,10 @@ def image(cfg, prompt, w, h, out, seed, ref=None, card_text="", cards=True):
     then a plain card, so a scene is never missing."""
     if cfg.get("pic_first") == "pollinations" and cfg.get("pollinations_key") and _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"                                  # the member picked Pollinations (owner's key: no watermark)
-    if (cfg.get("monid_key") and _monid(cfg, prompt, w, h, out)) or _gemini(cfg, prompt, w, h, out, ref) \
+    if cfg.get("monid_key") and _monid(cfg, prompt, w, h, out):
+        MONID_DONE.append(out)
+        return "ai"
+    if _gemini(cfg, prompt, w, h, out, ref) \
             or _cloudflare(cfg, prompt, w, h, out) or _pollinations(cfg, prompt, w, h, out, seed):
         return "ai"
     if not cards:
@@ -457,6 +461,12 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
         part = f"part_{i:03d}.mp4"
         scene_clip(imgs[i], sc, w, h, fps, part)
         parts.append(part)
+    mon = ""
+    if cfg.get("monid_key"):                         # tell the member what their own key really paid for
+        mon = f" · {len(MONID_DONE)} of {len(scenes)} drawn with your Monid key"
+        if len(MONID_DONE) < len(scenes):
+            update(job, status="cutting", progress=87, message=f"⚠️ {len(MONID_DONE)} of {len(scenes)} pictures came from your Monid key, "
+                   "the rest are free pictures" + (f" ({MONID_NOTE[0][:140]})" if MONID_NOTE else ""))
     update(job, status="cutting", progress=88, message="Putting it together with your voice…")
     with open("parts.txt", "w") as f:
         f.writelines(f"file '{p}'\n" for p in parts)
@@ -483,5 +493,5 @@ def build(job, audio, opts, segs, total, ask_gemini, cfg, update, outdir, allow_
     _sh(cmd)
     return [{"file": name, "raw": "", "title": opts.get("topic", "")[:80] or "Skill video", "score": 0,
              "dur": round(total, 1), "hook": "", "description": f"{len(scenes)} scenes · {made['ai']} AI pictures"
-             + (f" · {made['card']} text cards (image service was busy)" if made["card"] else ""), "hashtags": [],
+             + mon + (f" · {made['card']} text cards (image service was busy)" if made["card"] else ""), "hashtags": [],
              "start": 0, "end": total}]

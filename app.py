@@ -7811,13 +7811,20 @@ async def member_monid_key(request):
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
     key = str(form.get("key", "")).strip()
+    if form.get("check"):                             # the linked key: does it still work, and how much is left
+        saved = await run(_monid_get, user)
+        r = await autoedit.monid_check(saved) if saved else {"ok": False, "msg": "No Monid key linked."}
+        return JSONResponse({"ok": bool(r.get("ok")), "balance": r.get("balance", ""), "message": r.get("msg", "")})
     if form.get("remove"):
         await run(db.set_setting, f"monid:{user}", "")
         return JSONResponse({"ok": True, "has": False})
     if not key.startswith("monid_") or len(key) < 20 or len(key) > 300:
         return JSONResponse({"ok": False, "message": "That doesn't look like a Monid key (it starts with monid_)."})
+    r = await autoedit.monid_check(key)                # a wrong key is refused here, not halfway through a video
+    if not r.get("ok"):
+        return JSONResponse({"ok": False, "message": r.get("msg") or "Monid didn't accept that key."})
     await run(db.set_setting, f"monid:{user}", apikeys._enc(key))
-    return JSONResponse({"ok": True, "has": True, "tail": key[-4:]})
+    return JSONResponse({"ok": True, "has": True, "tail": key[-4:], "balance": r.get("balance", "")})
 
 
 async def clipper_config(request):
@@ -8891,6 +8898,18 @@ async def _member_autoclip_start(request):
     if not rdy:
         return JSONResponse({"ok": False, "message": "The auto clipper isn't set up yet. Tell the owner."})
     user = request.session.get("member", "")
+    if form.get("style") == "skillvideo" and form.get("anim") != "blocky" and form.get("pic_provider") == "monid":
+        mk = await run(_monid_get, user)               # their own key: never swap to other pictures without telling them
+        if not mk:
+            return JSONResponse({"ok": False, "message": "Link your Monid key first, or pick the free pictures."})
+        try:
+            mr = await asyncio.wait_for(autoedit.monid_check(mk), 25)
+        except Exception:  # noqa: BLE001  (Monid is slow: let the video start)
+            mr = {"ok": True}
+        if not mr.get("ok") and "doesn't work" in mr.get("msg", ""):
+            return JSONResponse({"ok": False, "message": "Your Monid key doesn't work anymore. Link a new one, or pick the free pictures."})
+        if re.fullmatch(r"\$0\.0[0-3]", mr.get("balance") or ""):
+            return JSONResponse({"ok": False, "message": f"Your Monid balance is {mr['balance']}. Top up at monid.ai, or pick the free pictures."})
     acct = await run(db.get_web_user, user)
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
     is_mega = form.get("style") == "megaeditzz"

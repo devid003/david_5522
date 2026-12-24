@@ -320,19 +320,28 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
       <label class="chk"><input type="checkbox" id="caps" checked> Captions</label>
-      <label>Pictures<select id="picprov"><option value="website">Free (website AI)</option>{% if poll_ready %}<option value="pollinations"{% if not monid_tail %} selected{% endif %}>🌸 Pollinations — AI pictures, no watermark</option>{% endif %}<option value="monid"{% if monid_tail %} selected{% endif %}>⭐ My Monid key — better pictures (recommended){% if monid_tail %} …{{ monid_tail }}{% endif %}</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option></select></label>
       <input type="hidden" id="style" value="skillvideo"><input type="hidden" id="versions" value="1">
       <input type="hidden" id="count" value="1"><input type="hidden" id="len" value="20-60"><input type="checkbox" id="crop" checked hidden>
     </div>
-    <div id="monidbox" class="fxcard" style="margin:8px 0;padding:6px 12px" hidden>
-      <div id="monidon" style="display:flex;align-items:center;gap:8px;font-size:13px"{% if not monid_tail %} hidden{% endif %}>✅ <b>Monid linked</b> <span class="s" id="monidtail">{% if monid_tail %}…{{ monid_tail }}{% endif %}</span>
-        <a href="#" id="monidrm" style="margin-left:auto;color:#ff9b9b;font-size:12px;text-decoration:none">Unlink</a></div>
-      <div id="monidoff"{% if monid_tail %} hidden{% endif %}>
-      <div class="s" style="margin-bottom:6px">Paste your own <b>Monid</b> API key (starts with <code>monid_</code>). Saved encrypted, only for your videos' pictures (ChatGPT images). Get one at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a>.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="monidkey" class="inp" type="password" autocomplete="off" placeholder="monid_live_…" style="flex:1;min-width:200px">
-        <button type="button" class="btnp" id="monidsave">Link</button></div></div>
-      <div class="s" id="monidmsg" style="margin-top:6px"></div>
+    <div id="picbox">
+      <div style="font-weight:800;margin:18px 0 8px">Pictures</div>
+      <select id="picprov" hidden aria-hidden="true"><option value="website">Free</option>{% if poll_ready %}<option value="pollinations">Pollinations</option>{% endif %}<option value="monid">Monid</option></select>
+      <div class="picks" role="radiogroup" aria-label="Pictures">
+        <button type="button" class="pick" role="radio" data-p="website"><b>🎨 Free</b><span>Animated in the style you picked</span><i>$0</i></button>
+        {% if poll_ready %}<button type="button" class="pick" role="radio" data-p="pollinations"><b>🌸 Pollinations</b><span>AI pictures with camera moves, no watermark</span><i>$0</i></button>{% endif %}
+        <button type="button" class="pick" role="radio" data-p="monid"><b>⭐ Better pictures</b><span>ChatGPT pictures with camera moves, using your own Monid key</span><i id="monidcost">about $0.04 each</i></button>
+      </div>
+      <div id="monidbox" class="fxcard" style="margin:10px 0 0;padding:12px 14px" hidden>
+        <div id="monidon" style="display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap"{% if not monid_tail %} hidden{% endif %}>✅ <b>Monid linked</b> <span class="s" id="monidtail">{% if monid_tail %}…{{ monid_tail }}{% endif %}</span><span class="s" id="monidbal"></span>
+          <a href="#" id="monidrm" style="margin-left:auto;color:#ff9b9b;font-size:12px;text-decoration:none">Unlink</a></div>
+        <div id="monidoff"{% if monid_tail %} hidden{% endif %}>
+          <div class="s" style="margin-bottom:8px">Get a key at <a href="https://monid.ai" target="_blank" rel="noopener">monid.ai</a> and paste it here. It is saved encrypted and used only for your own videos' pictures.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="monidkey" class="inp" type="password" autocomplete="off" spellcheck="false" aria-label="Monid key" placeholder="monid_live_…" style="flex:1;min-width:200px">
+          <button type="button" class="btnp" id="monidsave">Link key</button></div></div>
+        <div class="s" style="margin-top:8px">A new picture every 3 to 4 seconds: a 30-second video needs about 9, a 60-second video about 17. Monid charges your own balance, not your credits here.</div>
+        <div class="s" id="monidmsg" role="status" style="margin-top:6px;color:#ffb3d1"></div>
+      </div>
     </div>
     <textarea id="notes" hidden></textarea>
     {% else %}
@@ -390,6 +399,10 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 <style>
 .tabs2{display:flex;gap:6px;margin-bottom:12px}.t2{background:#171e2e;border:1px solid #273149;color:#cdd5e6;border-radius:99px;padding:7px 14px;font:inherit;font-weight:700;cursor:pointer}.t2.on{background:#5865f2;border-color:#5865f2;color:#fff}
 .inp{width:100%;box-sizing:border-box;background:#0b101b;border:1px solid #273149;border-radius:10px;color:inherit;font:inherit;padding:11px 12px;margin-top:10px}
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.pick{display:flex;flex-direction:column;gap:3px;text-align:left;padding:13px 14px;border:1.5px solid var(--line);border-radius:14px;background:#121826;color:var(--ink);font:inherit;cursor:pointer}
+.pick b{font-size:14.5px}.pick span{font-size:12.5px;color:#9aa6bc;line-height:1.4}.pick i{font-style:normal;font-weight:700;font-size:12px;color:#7ee2a8;margin-top:3px}
+.pick:hover{border-color:#5b6b92}.pick.on{border-color:#ff2d95;background:#241430}.pick:focus-visible{outline:3px solid #8ea2ff;outline-offset:2px}
 .opts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.opts label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#9aa6bc;font-weight:600}
 .opts select{background:#0b101b;border:1px solid #273149;border-radius:9px;color:#f4f6fc;font:inherit;padding:8px 10px}
 .opts .chk{flex-direction:row;align-items:center;gap:7px;align-self:flex-end;padding-bottom:9px;color:#f4f6fc;font-size:14px}
@@ -519,7 +532,8 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     if(!can)return; err.textContent='';
     if(window.LOADINFO&&window.LOADINFO.level==='overload'&&!window.LOADOK){ showLoad(true); return; }
     var link=document.getElementById('link').value.trim();
-    {% if mode == 'skill' %}if(styleClash()) return;
+    {% if mode == 'skill' %}if(window.monidMissing&&window.monidMissing()){ err.textContent='Link your Monid key first, or pick the free pictures.'; document.getElementById('picbox').scrollIntoView({block:'center'}); return; }
+    if(styleClash()) return;
     if((VOICE==='site'||VOICE==='eleven')&&!file){ if(VOICE==='eleven'&&!document.getElementById('evoice').value){ err.textContent='Pick an ElevenLabs voice.'; return; } makeSiteVoice(); return; }{% endif %}
     if(mode==='file'&&!file{% if mode == 'skill' %}&&VOICE!=='kokoro'{% endif %}){ err.textContent='{{ "Upload your voice-over first." if mode == "skill" else "Choose a video first." }}'; return; }
     {% if mode == 'skill' %}if(file && file.size>60*1048576){ err.textContent='That voice-over is too big. Use a shorter one.'; return; }
@@ -867,18 +881,29 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
         var s=Math.min(90,Math.round(d)); o.textContent='Auto · '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+(d>90?' (cut to 1:30)':''); };
       a.src=URL.createObjectURL(x); }); })();
 
-  (function(){ var pp=document.getElementById('picprov'), box=document.getElementById('monidbox'); if(!pp||!box) return;
-    var has={{ 'true' if monid_tail else 'false' }};
-    function sync(){ box.hidden = pp.value!=='monid'; }
-    pp.addEventListener('change',sync); sync();
+  (function(){ var pp=document.getElementById('picprov'), box=document.getElementById('monidbox'), $=function(i){return document.getElementById(i);}; if(!pp||!box) return;
+    var has={{ 'true' if monid_tail else 'false' }}, asked=false, P=[].slice.call(document.querySelectorAll('.pick'));
+    window.monidMissing=function(){ return pp.value==='monid' && !has && !$('picbox').hidden; };
+    function bal(b){ $('monidbal').textContent=b?'· '+b+' left':''; }
+    function pick(v,save){ pp.value=v; if(pp.value!==v) pp.value='website';
+      P.forEach(function(b){ var on=b.dataset.p===pp.value; b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false'); });
+      box.hidden=pp.value!=='monid'; if(save){ try{localStorage.setItem('svPics',pp.value);}catch(e){} }
+      if(pp.value==='monid'&&has&&!asked){ asked=true; send({check:1}).then(function(d){ if(d.ok) bal(d.balance); else $('monidmsg').textContent=d.message||''; }).catch(function(){}); } }
     function send(extra){ var fd=new FormData(); fd.append('csrf','{{ csrf }}'); for(var k in extra) fd.append(k,extra[k]);
       return fetch('/watch/monid-key',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json();}); }
-    document.getElementById('monidsave').onclick=function(){ var k=document.getElementById('monidkey').value.trim(), m=document.getElementById('monidmsg');
-      send({key:k}).then(function(d){ if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; document.getElementById('monidkey').value='';
-        m.textContent=''; document.getElementById('monidtail').textContent='…'+d.tail;
-        document.getElementById('monidon').hidden=false; document.getElementById('monidoff').hidden=true; }).catch(function(){ m.textContent='Network error. Try again.'; }); };
-    document.getElementById('monidrm').onclick=function(ev){ ev.preventDefault(); send({remove:1}).then(function(){ has=false;
-        document.getElementById('monidon').hidden=true; document.getElementById('monidoff').hidden=false; }); };
+    P.forEach(function(b){ b.onclick=function(){ pick(b.dataset.p,true); }; });
+    var an=$('anim'); function blk(){ $('picbox').hidden=!!an&&an.value==='blocky'; }     // Blocky 3D is built in code: no pictures
+    if(an){ an.addEventListener('change',blk); blk(); }
+    var last=''; try{ last=localStorage.getItem('svPics')||''; }catch(e){}
+    if(last==='monid'&&!has) last='';                       // Monid costs them money: only when they picked it themselves
+    pick(last||'{{ 'pollinations' if poll_ready else 'website' }}',false);
+    $('monidsave').onclick=function(){ var k=$('monidkey').value.trim(), m=$('monidmsg'), b=this; if(!k){ m.textContent='Paste your Monid key first.'; return; }
+      b.disabled=true; m.textContent='Checking your key…';
+      send({key:k}).then(function(d){ b.disabled=false; if(!d.ok){ m.textContent=d.message||'Could not save.'; return; } has=true; asked=true; $('monidkey').value='';
+        m.textContent=''; $('monidtail').textContent='…'+d.tail; bal(d.balance);
+        $('monidon').hidden=false; $('monidoff').hidden=true; }).catch(function(){ b.disabled=false; m.textContent='Network error. Try again.'; }); };
+    $('monidrm').onclick=function(ev){ ev.preventDefault(); send({remove:1}).then(function(){ has=false; bal('');
+        $('monidon').hidden=true; $('monidoff').hidden=false; }); };
   })();
 
   (function(){ var b=document.getElementById('jobs'); if(!b) return;
