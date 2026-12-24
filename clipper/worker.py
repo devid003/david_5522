@@ -280,9 +280,11 @@ def _sniff(url, out):
 # A server can set ENC_PRESET=fast (quicker) or slow (best) in its settings.
 PRESET = os.environ.get("ENC_PRESET", "medium")
 # Light clean-up on every finished clip: soft noise removal, gentle sharpening, a touch more colour.
-ENHANCE = "hqdn3d=1.2:1.2:4:4,unsharp=5:5:0.45:3:3:0,eq=saturation=1.06:contrast=1.02"
+ENHANCE = "hqdn3d=0.6:0.6:2:2,unsharp=5:5:0.4:3:3:0,eq=saturation=1.05:contrast=1.02"
+# CRF 16 is near-lossless. Measured: a better source and CRF 16 help; a bitrate limit or x264's other knobs only made it slower.
+HQ = ["-c:v", "libx264", "-preset", PRESET, "-crf", "16", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high"]
 
-QUAL = {"h": 1080}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
+QUAL = {"h": 1080, "zoom": False}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
 
 
 def _threads():
@@ -299,6 +301,10 @@ def qset(opts):
     except (TypeError, ValueError):
         q = 1080
     QUAL["h"] = q if q in (1080, 1440, 2160) else 1080
+    # a clip cut out of the middle of a wide video uses only a third of its width: a 1080p source would be stretched and soft
+    style, shape = opts.get("style", "normal"), opts.get("aspect") or ("9:16" if opts.get("crop", True) else "original")
+    QUAL["zoom"] = style in ("whop", "meme") or (style == "normal" and shape not in ("16:9", "21:9", "original")
+                                                 and (bool(opts.get("reframe")) or not opts.get("fit")))
     return QUAL["h"]
 
 
@@ -345,7 +351,10 @@ def download(job, kind, url):
                 time.sleep(10)
     else:
         qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
-        base = ["yt-dlp", "--no-playlist", "-f", f"bv*[height<={qh}]+ba/b[height<={qh}]/b", "--merge-output-format", "mp4",
+        want = f"bv*[height<={qh}]+ba/b[height<={qh}]/b"
+        if QUAL["zoom"]:                                # the sharpest source that is still a normal size, else 1080p as before
+            want = "".join(f"bv*[height<={h}][height>{qh}][filesize_approx<1300M]+ba/" for h in (2160, 1440) if h > qh) + want
+        base = ["yt-dlp", "--no-playlist", "-f", want, "--merge-output-format", "mp4",
                 "--max-filesize", "2G", "--retries", "3"]
         if os.environ.get("YT_COOKIES", "").strip():
             with open("cookies.txt", "w") as f:
@@ -1042,8 +1051,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
                 return
             except Exception as e:  # noqa: BLE001
                 print("reframe failed, using center crop:", str(e)[-300:])
-        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, "-c:v", "libx264", "-preset", PRESET,
-           "-crf", "18", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", os.path.join(OUT, out))
+        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, *HQ, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", os.path.join(OUT, out))
     name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:
@@ -1053,8 +1061,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
             enc(vf + f",subtitles=c{i}.ass", name)
             enc(vf, raw)
         else:                                  # both versions in one go: read, resize and clean the picture only once
-            v = ["-c:v", "libx264", "-preset", PRESET, "-crf", "18", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high",
-                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+            v = [*HQ, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
             sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src,
                "-filter_complex", f"[0:v:0]{vf},split=2[vcap][vraw];[vcap]subtitles=c{i}.ass[vout]",
                "-map", "[vout]", "-map", "0:a:0?", *v, os.path.join(OUT, name),

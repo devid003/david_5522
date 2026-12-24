@@ -63,8 +63,8 @@ def render(src, a, b, out_w, out_h, vf_after, out_path, fps_out=30):
            "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-map", "0:v", "-map", "1:a?"]
     if vf_after:
         cmd += ["-vf", vf_after]
-    cmd += ["-r", str(fps_out), "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "18", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out_path]
+    cmd += ["-r", str(fps_out), "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "16", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", out_path]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     n = int((b - a) * fps)
     try:
@@ -74,7 +74,7 @@ def render(src, a, b, out_w, out_h, vf_after, out_path, fps_out=30):
                 break
             cx = float(np.interp(k / fps, ts, xs)) * sw
             x0 = int(min(max(cx - cw / 2, 0), sw - cw))
-            p.stdin.write(cv2.resize(fr[:, x0:x0 + cw], (out_w, out_h), interpolation=cv2.INTER_AREA).tobytes())
+            p.stdin.write(cv2.resize(fr[:, x0:x0 + cw], (out_w, out_h), interpolation=cv2.INTER_AREA if cw > out_w else cv2.INTER_LANCZOS4).tobytes())
     finally:
         cap.release()
         p.stdin.close()

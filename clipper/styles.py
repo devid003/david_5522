@@ -150,9 +150,9 @@ def render(src, clip, segs, opts, sw, sh, out, version, seed):
     if layout == "blur":
         yoff = rng.choice([0, 60, -60])
         fc.append(f"[0:v]split[b0][f0];[b0]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=28:2,"
-                  f"eq=brightness=-0.12[bg];[f0]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2+{yoff}[v0]")
+                  f"eq=brightness=-0.12[bg];[f0]scale={W}:-2:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2+{yoff}[v0]")
     elif layout == "crop":
-        fc.append(f"[0:v]crop=ih*9/16:ih,scale={W}:{H}[v0]")
+        fc.append(f"[0:v]crop=ih*9/16:ih,scale={W}:{H}:flags=lanczos[v0]")
     else:
         fc.append(f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2[v0]")
     # 2. zoom punches and shakes on the beats
@@ -167,7 +167,7 @@ def render(src, clip, segs, opts, sw, sh, out, version, seed):
             sy += f"+14*cos(t*65)*between(t,{t0:.2f},{t0 + 0.4:.2f})"
     fc.append(f"[v0]scale=w='{W}*({zexpr}+0.03)':h='{H}*({zexpr}+0.03)':eval=frame,"
               f"crop={W}:{H}:x='(iw-{W})/2+{sx}':y='(ih-{H})/2+{sy}',"
-              f"eq=contrast={grade[0]:.3f}:saturation={grade[1]:.3f}:brightness={grade[2]:.3f}:gamma={grade[3]:.3f}[v1]")
+              f"eq=contrast={grade[0]:.3f}:saturation={grade[1]:.3f}:brightness={grade[2]:.3f}:gamma={grade[3]:.3f},unsharp=5:5:0.4:3:3:0[v1]")
     last = "v1"
     # 3. hook text box (Whop: on top the whole clip; meme: first 3 seconds)
     hook = wrap(clip.get("hook_text") or clip.get("title") or "", 18)
@@ -232,8 +232,8 @@ def render(src, clip, segs, opts, sw, sh, out, version, seed):
         mix = ["[0:a]anull[aout]"]
     fc += mix
     cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", f"[{last}]", "-map", "[aout]",
-           "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(rng.choice([20, 21, 22])),
-           "-r", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]
+           "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "17",
+           "-r", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out]
     _run(cmd)
     return {"layout": layout, "music": bool(mus), "sfx": len(labels) - 1 - (1 if mus else 0)}
 
