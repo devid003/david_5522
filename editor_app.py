@@ -897,6 +897,9 @@ def is_owner(request: Request) -> bool:
 async def me(request: Request):
     uid = request.session.get("ed")
     u = await run(get_editor, uid) if uid else None
+    tok = request.cookies.get(DEV_COOKIE, "")
+    if u is not None and (not await run(still_welcome, u) or await run(gateway.is_device_banned, hashlib.sha256(tok.encode()).hexdigest() if tok else "", who(request))):
+        u = None
     if u is None or u.ver != request.session.get("ver") or u.status not in ("approved", "pending"):
         for k in ("ed", "ver"):
             request.session.pop(k, None)
@@ -1029,6 +1032,11 @@ def link_discord(uid: int, me: dict, d: dict) -> str:
     return ""
 
 
+def owner_of_discord(uid: int) -> str:
+    with db.Session() as s:
+        return s.scalar(select(Editor.username).where(Editor.dc_id == str(uid))) or ""
+
+
 def dc_banned(uid: int) -> bool:
     if uid in OWNER_IDS:
         return False
@@ -1038,6 +1046,40 @@ def dc_banned(uid: int) -> bool:
         ok, got = bridge.call("ban_check", 8, guild_id=bridge.setting(bridge.GUILD_KEY), user_id=str(uid))
         return bool(ok and isinstance(got, dict) and got.get("banned"))
     return False
+
+
+def ban_poster(username: str, dc_id: int, dc_name: str, d: dict, reason: str, discord_too: bool) -> None:
+    """On the main website's ban list: this device and network, and (discord_too) the Discord account, in the server as well.
+    Stored as "poster:name", so lifting it never touches a member who happens to have the same username."""
+    if dc_id in OWNER_IDS:
+        return
+    who_ = f"poster:{username}"[:40]
+    if d["dev"] or d["ip"]:
+        gateway.ban_device(d["dev"], d["ip"], who_, dc_id, d["label"], reason)
+    gateway.hw_record(d["hw"], who_, d["ip"], True, reason)
+    result = "website"
+    if discord_too and dc_id:
+        bid = gateway.add_ban(dc_id, who_, dc_name, reason)
+        if bridge.ready():
+            bridge.dm(dc_id, "🚫 You are banned", "Your poster account and this Discord account are banned. Only the owner can lift this.")
+            ok, msg = bridge.ban(dc_id, reason)
+            result = "banned in Discord" if ok else f"Discord: {msg}"
+        gateway.set_ban_result(bid, result)
+    if bridge.ready():
+        bridge.log_line("hopin", f"🚫 **POSTER BANNED** · **{username}**" + (f" (<@{dc_id}>)" if dc_id else "") + f"\nReason: {reason}", 0xFF4D4D)
+
+
+_OK: dict[int, float] = {}
+
+
+def still_welcome(u) -> bool:
+    """Asked at most once a minute for each poster: was this Discord account banned after they logged in?"""
+    if not u.dc_id or int(u.dc_id) in OWNER_IDS or _OK.get(u.id, 0) > time.monotonic():
+        return True
+    if gateway.is_banned(int(u.dc_id)) or db.discord_user_is_banned(int(u.dc_id)):
+        return False
+    _OK[u.id] = time.monotonic() + 60
+    return True
 
 
 async def banned_page(request: Request):
@@ -1095,12 +1137,19 @@ async def discord_back(request: Request):
         flash(request, "Discord didn't answer correctly. Try again in a minute.")
         return go(back)
     d = device_of(request)
+    tag = await run(gateway.blocked_tag, dc, await run(bridge.setting, bridge.GUILD_KEY)) if dc["id"] not in OWNER_IDS else ""
+    why = ""
     if await run(dc_banned, dc["id"]):
         why = f"Banned Discord account {dc['id']} tried to come back with poster account '{u.username}'"
-        await run(gateway.ban_device, d["dev"], d["ip"], u.username, dc["id"], d["label"], why)
-        await run(gateway.hw_record, d["hw"], u.username, d["ip"], True, why)
+    elif tag:
+        why = f"Tag ban: wears server tag {tag}"
+    elif not u.dc_id and (first := await run(owner_of_discord, dc["id"])):
+        why = f"Tried to link Discord {dc['id']} that already belongs to poster '{first}' (second account)"
+    if why:
+        await run(ban_poster, u.username, dc["id"], dc["name"], d, why, bool(tag))
         await run(change, u.id, status="rejected", ver=u.ver + 1)
         await run(seen, d, "device_banned", why)
+        tell_owner("🚫 Bypass blocked", f"Poster account {u.username}, Discord {dc['name']}\n{why}\nThe device and network are banned. Lift it on the dashboard: Gateway, Banned.")
         return await banned_page(request)
     if join:
         if str(dc["id"]) != u.dc_id:
@@ -1161,7 +1210,7 @@ async def enter(request: Request):
 async def let_in(request: Request, u):
     """A right name and password: check the device, note the login, open the session."""
     d = device_of(request)
-    if await run(barred, d):
+    if await run(barred, d) or not await run(still_welcome, u):
         return await banned_page(request)
     if u.status in ("rejected", "paused"):
         flash(request, "Your application was not accepted." if u.status == "rejected" else "Your account is paused. Ask the owner.")
@@ -1242,6 +1291,9 @@ async def apply(request: Request):
         return await banned_page(request)
     if not why and (other := await run(same_device, dv)):
         why = f"This phone or PC already has a poster account ({other}). Log in to that one. One person, one account."
+        await run(seen, dv, "poster_second", f"Second poster account '{name}' refused: this device already has {other}")
+        if not limited("second:" + dv["dev"], 1, 86400):
+            tell_owner("⚠️ Second account refused", f"Someone on {other}'s device tried to apply again as {name}. Nothing was made. If it is a bypass, open {other} and press Ban: {PUBLIC_URL}{B}/owner")
     if not why and limited("apply:" + who(request), 4, 3600):
         why = "Too many applications from here. Try again in an hour."
     if not why:
@@ -1659,6 +1711,15 @@ async def owner_editor(request: Request, f):
                 await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
             flash(request, f"{u.username}: {do}.", True)
             return go("/owner" if u.status == "pending" else back)
+        if do == "ban":
+            why = clean(f.get("reason"), 200) or "Banned by the owner"
+            if u.dc_id and int(u.dc_id) in OWNER_IDS:
+                flash(request, "That is your own Discord account.")
+                return go(back)
+            await run(change, uid, status="rejected", ver=u.ver + 1)
+            await run(ban_poster, u.username, int(u.dc_id or 0), u.discord, {"dev": u.dev, "ip": u.ip, "hw": u.hwid, "label": u.device}, why, True)
+            flash(request, f"{u.username} is banned: Discord, device and network. Lift it on the dashboard: Gateway, Banned. Then press Accept here.", True)
+            return go(back)
         if do == "pages":
             got, bad = read_pages(f.get("pages"))
             if not bad:
@@ -1843,7 +1904,7 @@ async def owner_settings(request: Request, f):
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
         return go("/owner/settings")
-    return await page(request, "owner_settings.html", roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
+    return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
 
 
 # ---------------- app ----------------

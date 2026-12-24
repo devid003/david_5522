@@ -7418,14 +7418,7 @@ async def gateway_admin_noacct(request):
     return redirect(request.headers.get("referer") or "/gateway-admin")
 
 
-def _tag_ban_cfg(raw: str) -> dict:
-    try:
-        c = json.loads(raw or "{}")
-    except ValueError:
-        c = {}
-    return {"on": bool(c.get("on")), "tags": [str(t)[:22] for t in (c.get("tags") or [])][:100],
-            "any_other": bool(c.get("any_other")), "action": "kick" if c.get("action") == "kick" else "ban",
-            "skip_approved": c.get("skip_approved", True) is not False}
+_tag_ban_cfg = gateway.tag_ban_cfg          # shared with the posters' pages (/editors)
 
 
 async def gateway_admin_tagban(request):

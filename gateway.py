@@ -774,6 +774,25 @@ def duplicates_of(username: str) -> list[str]:
     return sorted(found)
 
 
+def tag_ban_cfg(raw: str) -> dict:
+    try:
+        c = json.loads(raw or "{}")
+    except ValueError:
+        c = {}
+    return {"on": bool(c.get("on")), "tags": [str(t)[:22] for t in (c.get("tags") or [])][:100],
+            "any_other": bool(c.get("any_other")), "action": "kick" if c.get("action") == "kick" else "ban",
+            "skip_approved": c.get("skip_approved", True) is not False}
+
+
+def blocked_tag(me: dict, own_guild: str) -> str:
+    """The server tag this Discord account wears when the owner's tag ban blocks it, else ''."""
+    cfg, tag, gid = tag_ban_cfg(db.get_setting("gw_tag_ban", "{}")), str(me.get("tag") or ""), str(me.get("tag_guild") or "")
+    if not cfg["on"] or not tag or gid == str(own_guild or ""):
+        return ""
+    listed = {t.lower() for t in cfg["tags"]}
+    return tag if cfg["any_other"] or tag.lower() in listed or gid in listed else ""
+
+
 def is_banned(uid: int = 0, username: str = "") -> bool:
     with db.Session() as s:
         q = select(func.count()).select_from(GatewayBan)
