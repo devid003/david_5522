@@ -1592,6 +1592,7 @@ async def index(request):
     ctx["charts"] = await run(_overview_charts, gw)
     ctx["all_members"] = await run(_overview_members)
     ctx["health"] = await run(_overview_health)
+    ctx["guard"] = await run(_guard_card)
     import datetime as _dt
     ctx["own_devs"] = [{"h": d.get("h", ""), "label": d.get("label", "Device"),
                         "at": _dt.datetime.fromtimestamp(d.get("at", 0)).strftime("%Y-%m-%d %H:%M"),
@@ -1666,7 +1667,124 @@ def _server_stats() -> dict:
     except OSError:
         disk = 0
     return {"at": time.time(), "ram": ram, "cpu": cpu, "disk": disk, "ram_mb": tot // 1024,
-            "shield": shield.STATS["blocked"], "attack": time.time() < shield.STATS["attack_until"], "force": shield.STATS["force"]}
+            "shield": shield.STATS["blocked"], "attack": time.time() < shield.STATS["attack_until"], "force": shield.STATS["force"],
+            **({} if os.getenv("RENDER") else {"guard": _guard_report()})}
+
+
+# ---- anti-DDoS guards: every one is really checked, and the result travels with the heartbeat to the Overview ----
+_GUARD = {"test": {}, "slow": None, "slow_at": 0.0, "last": (0.0, 0, 0), "rpm": 0, "saved": 0, "day": {}}
+GUARD_FILE = "/guard/status.json"          # written every minute by the VPS itself (/usr/local/bin/devinity-guard)
+
+
+def _slow_guard_works():
+    """Open a connection to our own web server and never finish the request: the guard has to hang up. None = can't tell."""
+    import socket
+    try:
+        with socket.create_connection(("caddy", 80), timeout=5) as c:
+            c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")
+            c.settimeout(25)
+            t0 = time.time()
+            while c.recv(1024):
+                pass
+            return time.time() - t0 < 24
+    except socket.timeout:
+        return False
+    except ConnectionResetError:
+        return True
+    except OSError:
+        return None
+
+
+async def _guard_tick():
+    """Every minute: requests per minute and blocked today. Every hour: attack a copy of each guard to see that it works."""
+    now, g = time.time(), _GUARD
+    if now - (g["test"].get("at") or 0) > 3600:
+        g["test"] = await shield.self_test()
+    if now - g["slow_at"] > 3600:
+        g["slow_at"] = now
+        g["slow"] = await run_slow(_slow_guard_works)
+    t0, seen0, _b = g["last"]
+    seen, blocked = shield.STATS["seen"], shield.STATS["blocked"]
+    if t0 and now - t0 >= 5:
+        g["rpm"] = round((seen - seen0) * 60 / (now - t0))
+    g["last"] = (now, seen, blocked)
+    if blocked != g["saved"] or not g["day"]:             # a restart must not lose the count
+        def save():
+            try:
+                d = json.loads(db.get_setting("shield_days", "{}") or "{}")
+            except ValueError:
+                d = {}
+            k = dt.datetime.now(TZ).strftime("%Y-%m-%d")
+            d[k] = int(d.get(k, 0)) + blocked - g["saved"]
+            d = {x: d[x] for x in sorted(d)[-14:]}
+            db.set_setting("shield_days", json.dumps(d))
+            return d
+        g["day"] = await run(save)
+        g["saved"] = blocked
+
+
+def _guard_report() -> dict:
+    host = {}
+    try:
+        with open(GUARD_FILE, encoding="utf-8") as f:
+            host = json.load(f)
+    except (OSError, ValueError):
+        pass
+    if not isinstance(host, dict) or time.time() - float(host.get("at") or 0) > 300:
+        host = {}
+    return {"host": host, "test": _GUARD["test"], "slow": _GUARD["slow"], "rpm": _GUARD["rpm"], "now": shield.blocked_now(),
+            "today": _GUARD["day"].get(dt.datetime.now(TZ).strftime("%Y-%m-%d"), 0), "week": sum(v for k, v in _GUARD["day"].items() if k > (dt.datetime.now(TZ) - dt.timedelta(days=7)).strftime("%Y-%m-%d"))}
+
+
+def _guard_card() -> dict:
+    """For the Overview: each guard with on / off / unknown and what it is doing now."""
+    try:
+        keys = [n for n in json.loads(db.get_setting("srv_list", "[]") or "[]") if not n.startswith("Render")]
+    except ValueError:
+        keys = []
+    best = {}
+    for n in keys:
+        try:
+            d = json.loads(db.get_setting("srv:" + n, "{}") or "{}")
+        except ValueError:
+            continue
+        if d.get("guard") and d.get("at", 0) > best.get("at", 0):
+            best = d
+    try:
+        log_ = json.loads(db.get_setting("shield_log", "[]") or "[]")
+    except ValueError:
+        log_ = []
+    fresh = bool(best) and time.time() - best["at"] < 300
+    g = best.get("guard") or {}
+    h, t = (g.get("host") or {}), (g.get("test") or {})
+
+    def st(v):
+        return "unknown" if not fresh or v is None else "on" if v else "off"
+
+    def num(k):
+        return f"{int(h.get(k) or 0):,}"
+    need = "No report from the server yet. Run install.sh once on InterServer."
+    rows = [
+        ("Request limit", st(t.get("limit") if t else None), "Stops one person or bot that sends too many requests.",
+         f"{int(g.get('now') or 0)} blocked right now"),
+        ("Browser check", st(t.get("check") if t else None), "Turns on by itself when many strangers come at once. Simple bots do not pass it.",
+         "ON for every new visitor now" if best.get("attack") or best.get("force") else "Ready, waiting"),
+        ("Slow connection guard", st(g.get("slow")), "Hangs up on visitors who hold a connection open and never finish.", "Tested every hour"),
+        ("Server firewall", st(h.get("firewall") if h else None), "Drops floods from one address before they reach the website.",
+         f"{num('dropped')} packets dropped" if h else need),
+        ("Kernel flood guard", st(h.get("syncookies") if h else None), "Keeps the server answering during a fake-connection (SYN) flood.",
+         "Active" if h else need),
+        ("SSH guard", st(h.get("ssh") if h else None), "Blocks people who guess the server password.",
+         f"{num('ssh_now')} blocked now, {num('ssh_total')} in total" if h else need)]
+    on = sum(1 for r in rows if r[1] == "on")
+    state = "none" if not fresh else "attack" if best.get("attack") else "max" if best.get("force") else \
+        "weak" if any(r[1] == "off" for r in rows) else "partial" if on < len(rows) else "ok"
+    last = log_[-1] if log_ else {}
+    return {"state": state, "on": on, "total": len(rows), "rows": rows, "rpm": int(g.get("rpm") or 0) if fresh else 0,
+            "today": int(g.get("today") or 0), "week": int(g.get("week") or 0), "attacks": len(log_),
+            "last": (dt.datetime.fromtimestamp(last["at"], TZ).strftime("%b %d, %I:%M %p") + f" · {int(last.get('blocked') or 0):,} blocked") if last else "None recorded",
+            "tested": dt.datetime.fromtimestamp(t["at"], TZ).strftime("%I:%M %p") if t.get("at") else "",
+            "seen": f"{int(time.time() - best['at'])} s ago" if fresh else ""}
 
 
 _VYRO_URL = "https://vyro.com/campaigns"
@@ -1771,6 +1889,18 @@ async def _shield_tick():
     if attack == m["on"]:
         return
     m["on"] = attack
+
+    def note():                                       # the Overview's attack history: when, and how much was blocked
+        try:
+            lst = json.loads(db.get_setting("shield_log", "[]") or "[]")
+        except ValueError:
+            lst = []
+        if attack:
+            lst.append({"at": now, "blocked": 0})
+        elif lst:
+            lst[-1].update(end=now, blocked=shield.STATS["blocked"] - m["blocked"])
+        db.set_setting("shield_log", json.dumps(lst[-50:]))
+    await run(note)
     if attack:
         m["blocked"] = shield.STATS["blocked"]
         if now - m["at"] < 1800:                    # on and off again: one message per half hour is enough
@@ -1796,6 +1926,11 @@ async def _server_beat_loop():
             await _shield_tick()
         except Exception as e:  # noqa: BLE001
             log.warning("shield: %s", str(e)[:150])
+        if not os.getenv("RENDER"):
+            try:
+                await _guard_tick()
+            except Exception as e:  # noqa: BLE001
+                log.warning("guards: %s", str(e)[:150])
         try:
             await run(db.set_setting, "srv:" + SERVER_LABEL, json.dumps(_server_stats()))
             if not os.getenv("RENDER") and gateway.PUBLIC_URL.startswith("https://"):
@@ -1808,7 +1943,7 @@ async def _server_beat_loop():
                 await run(db.set_setting, "srv_list", json.dumps((lst + [SERVER_LABEL])[-6:]))
         except Exception as e:  # noqa: BLE001
             log.warning("server heartbeat failed: %s", e)
-        await asyncio.sleep(60)
+        await asyncio.sleep(15 if time.time() < shield.STATS["attack_until"] else 60)      # during an attack: fresher numbers
 
 
 def _servers_health() -> list:
@@ -3443,7 +3578,7 @@ async def overview_live(request):
         "regs_total": data.get("regs_total", 0),
         "regs_pending": data.get("regs_pending", 0),
         "prompts_total": _OVERVIEW_COUNTS["prompts"],
-        "health": await _health_cached(),
+        "health": await _health_cached(), "guard": await run(_guard_card),
     }, headers={"Cache-Control": "no-store"})
 
 

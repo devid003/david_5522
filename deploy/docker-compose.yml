@@ -10,6 +10,7 @@ services:
       LOCAL_CLIPS_DIR: /data/clips
     volumes:
       - clips:/data/clips
+      - /var/lib/devinity-guard:/guard:ro   # the server's own guards (firewall, SSH, kernel), for the Overview
   worker:
     profiles: ["video"]          # started when VIDEO_WORKER=1, help or lite
     build: { context: .., dockerfile: deploy/Dockerfile.worker }

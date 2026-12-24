@@ -22,7 +22,8 @@ ATTACK_RPS, ATTACK_WINDOW, ATTACK_HOLD = 60, 10, 300
 MAX_ADDR = 20000
 CHEAP = ("/static/", "/bridge/", "/bot/")                       # small files and the site's own servers
 OPEN = CHEAP + ("/health", "/api/", "/oauth", "/auth/")         # never asked for the cookie page
-STATS = {"blocked": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False}         # force: the owner's switch
+MAIN = None                                                   # the shield in front of the real website (not a self-test)
+STATS = {"blocked": 0, "seen": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False}         # force: the owner's switch
 
 
 def _addr(scope) -> str:
@@ -42,8 +43,12 @@ def _addr(scope) -> str:
 
 
 class Shield:
-    def __init__(self, app, secret: str, clock=time.time):
+    def __init__(self, app, secret: str, clock=time.time, stats=None):
+        global MAIN
         self.app, self.clock = app, clock
+        self.stats = STATS if stats is None else stats
+        if stats is None:
+            MAIN = self
         self.key = secret.encode()
         self.signer = itsdangerous.TimestampSigner(str(secret))
         self.addr = {}                       # address -> [budget, last time, refused, blocked until, blocks so far]
@@ -104,8 +109,10 @@ class Shield:
         if scope["type"] != "http" or scope["path"] == "/health":
             return await self.app(scope, receive, send)
         now, path, ip = self.clock(), scope["path"], _addr(scope)
+        st = self.stats
+        st["seen"] = st.get("seen", 0) + 1
         if not self._allowed(ip, path, now):
-            STATS["blocked"] += 1
+            st["blocked"] += 1
             return await self._say(send, 429, "Too many requests. Wait a minute and try again.", retry=60)
         if path.startswith(OPEN) or self._known(scope, ip, now):
             return await self.app(scope, receive, send)
@@ -114,10 +121,10 @@ class Shield:
             self.win, self.strangers = w, 0
         self.strangers += 1
         if self.strangers >= ATTACK_RPS * ATTACK_WINDOW:
-            STATS["attack_until"], STATS["last_attack"] = now + ATTACK_HOLD, now
-        if now >= STATS["attack_until"] and not STATS["force"]:
+            st["attack_until"], st["last_attack"] = now + ATTACK_HOLD, now
+        if now >= st["attack_until"] and not st["force"]:
             return await self.app(scope, receive, send)
-        STATS["blocked"] += 1
+        st["blocked"] += 1
         if scope["method"] not in ("GET", "HEAD"):
             return await self._say(send, 503, "The website is busy. Open the page again and retry.", retry=5)
         await self._say(send, 503, self._page(ip, now), retry=5, html=True)
@@ -141,3 +148,37 @@ class Shield:
             (b"content-length", str(len(body)).encode()), (b"retry-after", str(retry).encode()),
             (b"cache-control", b"no-store")]})
         await send({"type": "http.response.body", "body": body})
+
+
+def blocked_now() -> int:
+    """How many addresses are being ignored at this moment (a number only, never the addresses)."""
+    now = time.time()
+    return sum(1 for a in list(MAIN.addr.values()) if a[3] > now) if MAIN else 0
+
+
+async def self_test() -> dict:
+    """Attack a private copy of the shield (nothing reaches the real website) and see if both guards really stop it."""
+    passed, clock = [0], [1_000_000.0]
+
+    async def site(scope, receive, send):
+        passed[0] += 1
+
+    async def drop(_msg):
+        return None
+
+    def ask(ip):
+        return {"type": "http", "path": "/", "method": "GET", "headers": [(b"x-forwarded-for", ip.encode())], "client": ("0", 0)}
+    out = {"limit": False, "check": False, "at": time.time()}
+    sh = Shield(site, "self-test", clock=lambda: clock[0], stats={"blocked": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False})
+    for _ in range(int(BURST) + BLOCK_AFTER + 50):              # one address, far too many requests
+        await sh(ask("192.0.2.1"), None, drop)
+    before = passed[0]
+    await sh(ask("192.0.2.2"), None, drop)                      # somebody else must still get in
+    out["limit"] = 0 < before <= BURST + 5 and passed[0] == before + 1
+    sh = Shield(site, "self-test", clock=lambda: clock[0], stats={"blocked": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False})
+    passed[0] = 0
+    n = ATTACK_RPS * ATTACK_WINDOW
+    for i in range(n + 200):                                    # many addresses at once, one request each
+        await sh(ask(f"198.51.{i // 250}.{i % 250}"), None, drop)
+    out["check"] = passed[0] < n + 5 and sh.stats["blocked"] >= 190
+    return out

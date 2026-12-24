@@ -51,6 +51,7 @@ elif grep -q '^VIDEO_WORKER=1' .env; then
 else
   grep -q '^CLIPPER_RUNNER=' .env && sed -i 's/^CLIPPER_RUNNER=.*/CLIPPER_RUNNER=github/' .env || echo CLIPPER_RUNNER=github >> .env
 fi
+mkdir -p /var/lib/devinity-guard
 docker compose up -d --build
 docker compose restart caddy >/dev/null 2>&1 || true      # read the latest Caddyfile
 echo "==> Shield: SSH guard, flood limits and kernel protection"
@@ -118,6 +119,22 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload && systemctl enable devinity-shield >/dev/null 2>&1 || true
+cat > /usr/local/bin/devinity-guard <<'GD'
+#!/usr/bin/env bash
+# Every minute: are the server's own guards still there? Numbers only, never an address. Puts the firewall back if it is gone.
+num() { echo "${1:-0}" | tr -dc 0-9 | sed 's/^$/0/'; }
+rules() { [ "$(iptables -S DEVSHIELD 2>/dev/null | grep -c -- '-j DROP')" -ge 2 ] && [ "$(iptables -S DOCKER-USER 2>/dev/null | grep -c -- '-j DEVSHIELD')" -ge 2 ]; }
+rules || /usr/local/bin/devinity-shield >/dev/null 2>&1
+FW=false; rules && FW=true
+DROP=$( { iptables -L DEVSHIELD -v -n -x; ip6tables -L DEVSHIELD -v -n -x; } 2>/dev/null | awk '$3=="DROP"{s+=$1} END{printf "%d", s}')
+SY=false; [ "$(sysctl -n net.ipv4.tcp_syncookies 2>/dev/null)" -ge 1 ] 2>/dev/null && SY=true
+F=$(fail2ban-client status sshd 2>/dev/null); SSH=false; [ -n "$F" ] && SSH=true
+SN=$(num "$(echo "$F" | grep 'Currently banned' | sed 's/.*://')"); ST=$(num "$(echo "$F" | grep 'Total banned' | sed 's/.*://')")
+D=/var/lib/devinity-guard; mkdir -p $D
+printf '{"at":%s,"firewall":%s,"dropped":%s,"syncookies":%s,"ssh":%s,"ssh_now":%s,"ssh_total":%s}' \
+  "$(date +%s)" $FW "$(num "$DROP")" $SY $SSH "$SN" "$ST" > $D/.new && chmod 644 $D/.new && mv $D/.new $D/status.json
+GD
+chmod +x /usr/local/bin/devinity-guard
 echo "==> Auto-update every 5 minutes (when new code is pushed)"
 cat > /usr/local/bin/devinity-update <<'UP'
 #!/usr/bin/env bash
@@ -136,9 +153,10 @@ grep -qE '^VIDEO_WORKER=(1|help|lite)' .env && export COMPOSE_PROFILES=video
 docker compose up -d --build >> /var/log/devinity-update.log 2>&1
 UP
 chmod +x /usr/local/bin/devinity-update
-{ crontab -l 2>/dev/null | grep -v devinity-update || true; echo "*/5 * * * * /usr/local/bin/devinity-update"; } | crontab -
+{ crontab -l 2>/dev/null | grep -v 'devinity-update\|devinity-guard' || true; echo "*/5 * * * * /usr/local/bin/devinity-update"; echo "* * * * * /usr/local/bin/devinity-guard"; } | crontab -
 docker image prune -f >/dev/null || true
 systemctl restart devinity-shield >/dev/null 2>&1 || /usr/local/bin/devinity-shield || true
+/usr/local/bin/devinity-guard || true
 echo
 echo "✅ Done. Open https://$(grep '^DOMAIN=' .env | cut -d= -f2)  (HTTPS may take a minute the first time)"
 echo "   Logs:  cd $DIR/deploy && docker compose logs -f web worker"
