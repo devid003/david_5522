@@ -8856,8 +8856,7 @@ async def member_studio_api(request):
     if what == "console":
         return JSONResponse(await run(studio.console_cmd, user, target, str(data.get("line", ""))))
     if what == "run":
-        good = await run(studio.run_cmd, user, parse_int(data.get("id")) or 0, data.get("code"))
-        return JSONResponse({"ok": good})
+        return JSONResponse(await run(studio.run_cmd, user, parse_int(data.get("id")) or 0, data.get("code")))
     if what == "clear":
         await run(studio.clear, user, target)
         if target == "blender":

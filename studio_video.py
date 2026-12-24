@@ -170,7 +170,8 @@ def estimate(user: str) -> dict:
 def for_ai(user: str) -> str:
     e = estimate(user)
     pc = {"gpu": "a real graphics card", "integrated": "only integrated graphics (slow)", "none": "no graphics card (very slow)"}.get(e["kind"], "unknown graphics")
-    out = f"\n\nTHIS MEMBER'S COMPUTER: {pc}{' (' + e['gpu'] + ')' if e['gpu'] else ''}. " + \
+    on = studio.status(user)["blender"]["online"]
+    out = f"\n\nTHIS MEMBER'S COMPUTER: Blender {e['blender'] + ' ' if e['blender'] else ''}is {'CONNECTED now' if on else 'NOT connected: ask them to press Connect in Blender'}. It has {pc}{' (' + e['gpu'] + ')' if e['gpu'] else ''}. " + \
           f"Render time for {'this ' + str(e['seconds']) + '-second video' if e['real'] else 'each minute of video'}: " + \
           "; ".join(f"{r['label']} about {r['time']}{'' if r['measured'] else ' (rough guess, not measured yet)'}" for r in e["rows"]) + ". Use these numbers, never others."
     v = _get(user, "stvoice")

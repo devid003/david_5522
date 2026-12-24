@@ -363,7 +363,7 @@ document.getElementById('scriptf').onchange=function(){ var fl=this.files[0]; if
 document.getElementById('in').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); document.getElementById('f').requestSubmit(); } });
 document.getElementById('log').addEventListener('click',function(e){
   var r=e.target.closest('[data-run]'), c=e.target.closest('[data-copy]');
-  if(r){ var pre=document.querySelector('pre[data-id="'+r.dataset.run+'"]'); api('run',{id:+r.dataset.run,code:pre?pre.innerText:null}).then(function(){ last=''; load(); }); }
+  if(r){ var pre=document.querySelector('pre[data-id="'+r.dataset.run+'"]'); api('run',{id:+r.dataset.run,code:pre?pre.innerText:null}).then(function(d){ if(!d.ok){ vnote(esc(d.message||'Could not run that.'),true); $('vnote').scrollIntoView({block:'center'}); return; } vnote(''); last=''; load(); }); }
   if(c){ var p=document.querySelector('pre[data-id="'+c.dataset.copy+'"]'); if(p&&navigator.clipboard) navigator.clipboard.writeText(p.innerText); c.textContent='Copied'; }
 });
 function setMode(v){ MODE=v; document.querySelectorAll('#mode button').forEach(function(x){ var on=x.dataset.m===v; x.classList.toggle('on',on); x.setAttribute('aria-pressed',String(on)); });

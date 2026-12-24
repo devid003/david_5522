@@ -226,6 +226,10 @@ CAN = {"roblox": """What you can really do here, so be honest about it:
        "blender": """What you can really do here, so be honest about it:
 - You can talk, write one script at a time for their open Blender, and offer the buttons below. The member presses them.
 - You can't see pictures or hear sound yourself, run their tool files, or open files on their computer. Never claim you did.
+- Never write terminal commands (python some_file.py, pip, cd, ffmpeg, winget) and never tell them to run a file from their ZIP: Studio Link does not use a terminal.
+  A setup or installation check in their instructions is already done by the website (see THIS MEMBER'S COMPUTER below): say "Setup: READY" with what is
+  connected in one line, or what is missing, and go straight to the next step in the same message. Steps that call their tools for voice, captions,
+  stills, preview or render are done with the buttons instead.
 - A step in their instructions that none of this covers (music, sound effects, thumbnails): tell them once, in one line, how they do it themselves, and go on.
 """}
 
@@ -348,6 +352,37 @@ def guide_remove(user: str, target: str, name: str = "") -> dict:
     return {"ok": True, "guide": guide(user, target)}
 
 
+_SHELL = re.compile(r"^\s*(?:[$>#]\s*)?(?:python3?|py|pip3?|cd|ls|dir|mkdir|ffmpeg|ffprobe|blender|winget|choco|npm|npx|node|git|curl|wget|bash|sh|powershell|sudo|apt(?:-get)?|uv)"
+                    r"(?:\.exe)?(?:\s+[-\w./\\:\"'~$%<{@].*)?$")
+_NOT_CODE = ("bash", "sh", "shell", "zsh", "powershell", "ps1", "ps", "cmd", "bat", "batch", "console", "terminal", "text", "txt", "json", "yaml", "yml", "md",
+             "markdown", "html", "csv", "ini", "toml", "srt", "diff")
+_LANGS = {"blender": ("python", "py", "python3", "bpy", ""), "roblox": ("lua", "luau", "")}
+
+
+def is_shell(code: str) -> bool:
+    """Terminal commands (python tools/check.py, pip install …), not a script for Blender / Roblox Studio."""
+    lines = [x for x in code.strip().splitlines() if x.strip() and not x.strip().startswith(("#", "--", "//", "REM "))]
+    return bool(lines) and all(_SHELL.match(x) and not re.match(r"\s*\w+\s*(=|\(|\.)", x) for x in lines)
+
+
+def take_script(answer: str, target: str) -> tuple:
+    """(what the AI says, the one script to run). Only a real script for this app is taken; other blocks stay readable in the text."""
+    blocks = [(m, (m.group(1) or "").lower(), m.group(2).strip()) for m in re.finditer(r"```([\w+#.-]*)[^\n]*\n(.*?)```", answer, re.S)]
+    good = [b for b in blocks if b[1] in _LANGS[target] and b[2] and not is_shell(b[2])]
+    best = max(good, key=lambda b: len(b[2]), default=None)
+    out, at, shell = "", 0, False
+    for b in blocks:
+        out += answer[at:b[0].start()]
+        at = b[0].end()
+        if best is None or b[0] is not best[0]:
+            shell = shell or b[1] in _NOT_CODE[:11] or is_shell(b[2])
+            out += b[2]
+    out = (out + answer[at:]).strip()
+    if shell and best is None:
+        out += f"\n\nℹ️ That is a command for a terminal, not for {TARGETS[target]}. Studio Link does not need it. Reply \"skip\" to go on."
+    return out, best[2] if best else ""
+
+
 def _whole_script(model: str, hist: list, rules: str) -> tuple:
     """Ask for the script; when a long one is cut off in the middle, ask the AI to go on. (answer, model, complete?)"""
     answer, used = chatbox.call(model, hist, rules, big=True)
@@ -411,9 +446,8 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     answer, used, whole = _whole_script(model, hist, rules + notes)
     if not whole:
         raise RuntimeError("the script was cut off")
-    m = re.search(r"```[a-zA-Z]*\n(.*?)```", answer, re.S)
-    code = m.group(1).strip() if m else ""
-    reply = re.sub(r"```.*?```", "", answer, flags=re.S).strip() or ("Done. Check your " + TARGETS[target] + "." if code else answer)
+    reply, code = take_script(answer, target)
+    reply = reply or ("Done. Check your " + TARGETS[target] + "." if code else answer)
     ready = "Done. Check your " + TARGETS[target] + "."
     if code and target == "blender":
         try:
@@ -513,18 +547,26 @@ def console_cmd(user: str, target: str, line: str) -> dict:
         return {"ok": True, "id": row.id}
 
 
-def run_cmd(user: str, cid: int, code: str = None) -> bool:
-    """The member pressed Run (optionally after editing the code)."""
+def run_cmd(user: str, cid: int, code: str = None) -> dict:
+    """The member pressed Run (optionally after editing the code). Something that can't run is not sent at all."""
     with db.Session() as s:
         row = s.get(StudioCmd, cid)
         if row is None or row.username != user or not row.code:
-            return False
+            return {"ok": False, "message": "That script is gone. Ask for it again."}
+        now = code if code is not None and code.strip() else row.code
+        if is_shell(now):
+            return {"ok": False, "message": f"This is a command for a terminal, not a script for {TARGETS.get(row.target, 'this app')}. You don't need it here. Reply \"skip\" in the chat to go on."}
+        if row.target == "blender":
+            try:
+                compile(now, "script", "exec", dont_inherit=True)
+            except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
+                return {"ok": False, "message": f"This script has a mistake on line {getattr(e, 'lineno', '?')}, so it was not sent to Blender. Say \"fix this\" in the chat."}
         if code is not None and code.strip():
             row.code = code[:200000]
         row.status, row.result, row.sent_at, row.done_at = "queued", "", None, None
         s.commit()
         touch(user, row.target, pending=True)
-        return True
+        return {"ok": True}
 
 
 def save_scene(key: str, target: str, scene: str) -> bool:
