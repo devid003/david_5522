@@ -959,8 +959,8 @@ def server_roles() -> list[dict]:
     """The Discord server's roles for the Settings page (asked at most every 5 minutes)."""
     if time.monotonic() - _ROLES["at"] > 300 and bridge.ready():
         ok, got = bridge.call("roles", 8, guild_id=bridge.setting(bridge.GUILD_KEY))
-        mine = bridge.setting(bridge.ROLE_KEY)
-        _ROLES.update(at=time.monotonic(), v=[x for x in got if x.get("id") != mine] if ok and isinstance(got, list) else [])
+        mine = (bridge.setting(bridge.ROLE_KEY), db.get_setting("gw_protect_role", ""))
+        _ROLES.update(at=time.monotonic(), v=[x for x in got if x.get("id") not in mine] if ok and isinstance(got, list) else [])
     return _ROLES["v"]
 
 
@@ -1833,8 +1833,8 @@ async def owner_settings(request: Request, f):
         role = clean(f.get("role"), 22)
         if role and not re.fullmatch(r"\d{15,22}", role):
             flash(request, "The poster role must be a role ID (17 to 20 digits). In Discord: Developer Mode on, right-click the role, Copy Role ID.")
-        elif role and role == await run(bridge.setting, bridge.ROLE_KEY):
-            flash(request, "That is the member role. Make another role for posters, or they would count as members.")
+        elif role and role in (await run(bridge.setting, bridge.ROLE_KEY), await run(db.get_setting, "gw_protect_role", "")):
+            flash(request, "That is the main members' role. Use another role ID for posters, so they stay separate.")
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
