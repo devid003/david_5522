@@ -42,6 +42,8 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from markupsafe import Markup
+
 import bridge
 import clipfinder
 import db
@@ -826,8 +828,8 @@ def tell_owner(title: str, text: str) -> None:
 
 
 # ---------------- web ----------------
-templates = Jinja2Templates(directory="templates/editors")
-templates.env.filters.update(short=short, commas=lambda n: f"{int(n or 0):,}",
+templates = Jinja2Templates(directory=["templates/editors", "templates"])       # the second for the main website's animated guide
+templates.env.filters.update(with_nonce=lambda html, n: Markup(str(html).replace("<script>", f'<script nonce="{n}">')), short=short, commas=lambda n: f"{int(n or 0):,}",
                              day=lambda v: v.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%b %d, %Y") if v else "—")
 templates.env.globals.update(pages_of=pages_of, clock=lambda t: dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M %p").lstrip("0"),
                              site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
@@ -878,7 +880,9 @@ async def form_of(request: Request):
 async def page(request: Request, name: str, status: int = 200, **kw):
     c = await run(cfg)
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
-              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B))
+              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B), nonce=request.scope.get("nonce", ""))
+    u = kw.get("me")
+    kw["guide"] = "" if name in ("banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
     return templates.TemplateResponse(request, name, kw, status_code=status)
 
 
@@ -1652,7 +1656,7 @@ async def owner_editor(request: Request, f):
             await run(change, uid, status=do, ver=u.ver + (do != "approved"))
             await run(set_poster_role, u.dc_id or "", do == "approved")
             if do == "approved" and u.status == "pending" and bridge.ready():
-                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press the Discord button to join the server.")
+                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
             flash(request, f"{u.username}: {do}.", True)
             return go("/owner" if u.status == "pending" else back)
         if do == "pages":
@@ -1869,16 +1873,18 @@ async def _life(app):
 
 class Headers:
     CSP = ("default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-           "font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com https://discord.com")
+           "font-src https://fonts.gstatic.com; script-src 'self' 'nonce-%s'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com https://discord.com")
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        scope["nonce"] = secrets.token_urlsafe(16)          # only our own inline scripts run
+
         async def out(m):
             if m["type"] == "http.response.start":
                 h = m.setdefault("headers", [])
-                h += [(b"content-security-policy", self.CSP.encode()), (b"x-content-type-options", b"nosniff"),
+                h += [(b"content-security-policy", (self.CSP % scope["nonce"]).encode()), (b"x-content-type-options", b"nosniff"),
                       (b"referrer-policy", b"no-referrer"), (b"x-robots-tag", b"noindex")]
                 if not scope.get("path", "").startswith(B + "/static"):
                     h.append((b"cache-control", b"no-store"))
