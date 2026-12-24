@@ -83,6 +83,18 @@ def save_env(name: str, value: str) -> None:
         db.set_setting(f"apikey:env:{name}", _enc(_clean(value)) if _clean(value) else "")
 
 
+def share_env() -> list:
+    """Save the keys that only this server (Render) has into the shared settings, so the website's VPS can use them too.
+    Keys already saved on the dashboard are left alone. Returns the labels that were copied."""
+    done = []
+    for name, label, _used, _secret in ENV_KEYS:
+        v = _clean(os.getenv(name, ""))
+        if v and not _dec(db.get_setting(f"apikey:env:{name}", "") or ""):
+            save_env(name, v)
+            done.append(label)
+    return done
+
+
 def env_status() -> list:
     out = []
     for name, label, used, secret in ENV_KEYS:

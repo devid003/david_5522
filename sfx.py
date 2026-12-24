@@ -135,6 +135,7 @@ def url(sound, download: bool) -> str:
     """Signed bucket link: inline for the play button, attachment for Download."""
     if not sound.in_bucket:
         return ""
+    filehub.load_settings()
     disp = f'attachment; filename="{sound.filename}"' if download else "inline"
     params = {"Bucket": filehub.S3_BUCKET, "Key": sound.storage_key, "ResponseContentDisposition": disp}
     return filehub._s3().generate_presigned_url("get_object", ExpiresIn=3600, Params=params)

@@ -122,6 +122,12 @@
   <p style="margin:0 0 4px"><b>🔧 Other keys and settings</b></p>
   <p class="muted small" style="margin:0 0 6px">Everything that used to need Render. Saved here, it wins over Render; secrets are stored scrambled and only the last 4 characters are shown.</p>
   <p class="small" style="margin:0 0 12px">🤖 <b>Discord bot token</b>: paste it on <a href="/">Overview</a> (already works without Render).</p>
+  {% if envkeys|selectattr('source','equalto','render')|list %}<form method="post" action="/api-keys/env" style="margin:0 0 14px;padding:12px 14px;border:1px solid #ffb347;border-radius:12px;background:#2a1c0c">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p style="margin:0 0 8px"><b>⚠️ {{ envkeys|selectattr('source','equalto','render')|list|length }} key(s) are only on Render.</b> The website and the video tools run on your VPS and can't see them.</p>
+    <button class="btn sm primary" name="action" value="share">🔗 Share Render's keys with the website</button>
+    <span class="muted small">Saved scrambled, like the other keys here. Also tests the file storage.</span>
+  </form>{% endif %}
   <div class="scroll"><table style="width:100%">
     <tr><th class="small">Setting</th><th class="small">Used for</th><th class="small">Now</th><th class="small">Change</th></tr>
     {% for e in envkeys %}<tr>

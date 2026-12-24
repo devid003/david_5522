@@ -5063,6 +5063,12 @@ async def api_env_save(request):
     if resp:
         return resp
     name = str(form.get("name", ""))
+    if form.get("action") == "share":                 # keys that only Render has -> also for the website on the VPS
+        done = await run(apikeys.share_env)
+        ok, why = await run_slow(filehub.test_bucket)
+        flash(request, (f"Shared {len(done)} key(s) with the website: {', '.join(done)}." if done else "Every key is already shared with the website.")
+              + (" ✅ File storage works: " + why + "." if ok else " ❌ File storage: " + why + "."))
+        return redirect("/api-keys#other")
     if name not in {n for n, *_ in apikeys.ENV_KEYS}:
         return redirect("/api-keys#other")
     if form.get("action") == "clear":
@@ -5075,7 +5081,7 @@ async def api_env_save(request):
         else:
             await run(apikeys.save_env, name, val)
             note = " Takes effect after the next restart (Render → Manual Deploy → Restart service)." \
-                if name.startswith("FILES_S3_") or name == "OPENAI_API_KEY" else " Works right away."
+                if name == "OPENAI_API_KEY" else " Works within a minute." if name.startswith("FILES_S3_") else " Works right away."
             flash(request, f"{name} saved.{note}")
     return redirect("/api-keys#other")
 

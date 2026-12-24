@@ -10,6 +10,7 @@ import datetime as dt
 import logging
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -28,22 +29,46 @@ def _clean(name: str) -> str:
     return apikeys.env(name)
 
 
-# Accept the endpoint the way providers show it: with or without https://, with a trailing slash,
-# or with the bucket name stuck in front ("bucket.s3.us-west-004.backblazeb2.com").
-S3_BUCKET = _clean("FILES_S3_BUCKET")
-_ep = _clean("FILES_S3_ENDPOINT").rstrip("/")
-if _ep and "://" not in _ep:
-    _ep = "https://" + _ep
-if S3_BUCKET and f"://{S3_BUCKET}." in _ep:
-    _ep = _ep.replace(f"://{S3_BUCKET}.", "://", 1)
-_ep = re.sub(r"(https?://[^/]+)/.*$", r"\1", _ep)   # drop any path after the host
-S3_ENDPOINT = _ep
-S3_KEY_ID = _clean("FILES_S3_KEY_ID")
-S3_SECRET = _clean("FILES_S3_SECRET")
-S3_REGION = _clean("FILES_S3_REGION")
-if not S3_REGION or S3_REGION == "auto":
-    _m = re.search(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", S3_ENDPOINT)
-    S3_REGION = _m.group(1) if _m else "auto"   # Backblaze needs its real region; R2 uses "auto"
+S3_BUCKET = S3_ENDPOINT = S3_KEY_ID = S3_SECRET = S3_REGION = ""
+_loaded = 0.0
+
+
+def load_settings(force: bool = False) -> None:
+    """Read the bucket settings again every minute, so a change on the API keys page works without a restart."""
+    global S3_BUCKET, S3_ENDPOINT, S3_KEY_ID, S3_SECRET, S3_REGION, _loaded
+    if not force and time.time() - _loaded < 60:
+        return
+    _loaded = time.time()
+    # Accept the endpoint the way providers show it: with or without https://, with a trailing slash,
+    # or with the bucket name stuck in front ("bucket.s3.us-west-004.backblazeb2.com").
+    bucket, ep = _clean("FILES_S3_BUCKET"), _clean("FILES_S3_ENDPOINT").rstrip("/")
+    if ep and "://" not in ep:
+        ep = "https://" + ep
+    if bucket and f"://{bucket}." in ep:
+        ep = ep.replace(f"://{bucket}.", "://", 1)
+    ep = re.sub(r"(https?://[^/]+)/.*$", r"\1", ep)          # drop any path after the host
+    S3_BUCKET, S3_ENDPOINT = bucket, ep
+    S3_KEY_ID, S3_SECRET = _clean("FILES_S3_KEY_ID"), _clean("FILES_S3_SECRET")
+    m = re.search(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", ep)
+    # Backblaze: the region is the one in the endpoint (a different one typed in the settings can't work); R2 uses "auto"
+    S3_REGION = m.group(1) if m else (_clean("FILES_S3_REGION") or "auto")
+
+
+def test_bucket() -> tuple:
+    """(works?, what to tell the owner): writes, reads and deletes one tiny file."""
+    load_settings(True)
+    if not bucket_ready():
+        return False, "the storage settings are not complete"
+    try:
+        c, key = _s3(), f"files/_test_{uuid.uuid4().hex}.txt"
+        c.put_object(Bucket=S3_BUCKET, Key=key, Body=b"ok")
+        good = c.get_object(Bucket=S3_BUCKET, Key=key)["Body"].read() == b"ok"
+        c.delete_object(Bucket=S3_BUCKET, Key=key)
+        return good, "saving, reading and deleting work"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e).replace(S3_SECRET, "***")[:200]
+
+
 LOCAL_DIR = Path(os.getenv("FILES_DIR", "data/files"))
 
 
@@ -78,10 +103,12 @@ class FileDownload(db.Base):
 # ---------- storage ----------
 
 def bucket_ready() -> bool:
+    load_settings()
     return bool(S3_ENDPOINT and S3_BUCKET and S3_KEY_ID and S3_SECRET)
 
 
 def _s3():
+    load_settings()
     import boto3
     from botocore.config import Config
     return boto3.client("s3", endpoint_url=S3_ENDPOINT, aws_access_key_id=S3_KEY_ID,
