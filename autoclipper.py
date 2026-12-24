@@ -6,13 +6,16 @@
   Vercel bot      - DMs the member on Discord when the clips are ready (through bridge.py)
 """
 import datetime as dt
+import hashlib
 import io
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -33,6 +36,8 @@ CACHE_DIR = "/tmp/clipcache"
 LOCAL = os.getenv("CLIPPER_RUNNER", "").strip().lower() in ("local", "vps")
 LOCAL_CLIPS = os.getenv("LOCAL_CLIPS_DIR", "/data/clips" if LOCAL else "/tmp/workerclips")
 DAILY = 3
+MAX_CLIPS = 5                                  # clips from one video at a time: fast. For more, clip it again: other moments come out
+RATIOS = ("9:16", "4:5", "1:1", "16:9", "3:4", "2:3", "4:3", "5:4", "21:9", "original")
 MAX_UPLOAD = 10 * 1024 * 1024 * 1024          # 10 GB (sent in pieces)
 WORKFLOW = "autoclip.yml"
 
@@ -276,6 +281,78 @@ def set_status(jid, **f):
                 setattr(j, k, v)
 
 
+# ---------- clipping the same video again: never the same moments ----------
+def link_key(url: str) -> str:
+    """The same video behind differently written links."""
+    u = urllib.parse.urlsplit((url or "").strip())
+    host, q = (u.hostname or "").lower(), urllib.parse.parse_qs(u.query)
+    for w in ("www.", "m.", "music."):
+        host = host.removeprefix(w)
+    path = u.path.rstrip("/")
+    if host in ("youtube.com", "youtube-nocookie.com", "youtu.be"):
+        m = re.match(r"/(?:shorts|live|embed|v)/([\w-]{6,})", path)
+        vid = path.strip("/").split("/")[0] if host == "youtu.be" else m.group(1) if m else (q.get("v") or [""])[0]
+        if vid:
+            return "yt:" + vid
+    if host == "drive.google.com":
+        m = re.search(r"/d/([\w-]{10,})", path)
+        vid = m.group(1) if m else (q.get("id") or [""])[0]
+        if vid:
+            return "gd:" + vid
+    if host.endswith(("dropbox.com", "tiktok.com", "instagram.com")):       # the part after ? is only about sharing
+        return host + path
+    keep = sorted((k, v) for k, v in urllib.parse.parse_qsl(u.query) if not k.lower().startswith("utm_") and k.lower() not in ("si", "fbclid", "gclid", "igsh", "t"))
+    return host + path + ("?" + urllib.parse.urlencode(keep) if keep else "")
+
+
+def file_key(path: str) -> str:
+    """An uploaded video is known by its content, whatever its name is."""
+    size, h = os.path.getsize(path), hashlib.sha1()
+    with open(path, "rb") as f:
+        for at in (0, size // 2, max(0, size - (1 << 20))):
+            f.seek(at)
+            h.update(f.read(1 << 20))
+    return f"file:{size}:{h.hexdigest()}"
+
+
+def _mem(user, key) -> str:
+    return "acmade:" + hashlib.sha1(f"{user}|{key}".encode()).hexdigest()
+
+
+def made_before(user, key) -> list:
+    """Moments this member already has from this video: [[start, end, title], …]."""
+    try:
+        return json.loads(db.get_setting(_mem(user, key), "[]") or "[]") if key else []
+    except ValueError:
+        return []
+
+
+def remember(j) -> None:
+    """Keep which moments were used. This stays when the clips themselves are deleted after a few days."""
+    try:
+        o = json.loads(j.options or "{}")
+        clips = json.loads(j.clips or "[]")
+    except ValueError:
+        return
+    if j.status != "done" or o.get("style", "normal") in ("skillvideo", "megaeditzz"):
+        return
+    key = o.get("srckey") or (link_key(j.source_url) if j.source_type == "link" else "")
+    old = made_before(j.username, key)
+    new = [[round(float(c["start"]), 1), round(float(c["end"]), 1), str(c.get("title") or "")[:90]] for c in clips
+           if isinstance(c, dict) and "start" in c and "end" in c]
+    new = [c for c in new if not any(c[:2] == x[:2] for x in old)]
+    if key and new:
+        db.set_setting(_mem(j.username, key), json.dumps((old + new)[-400:], ensure_ascii=False))
+
+
+def avoid_for(user, key) -> list:
+    """Everything already made from this video, also clips from before this memory existed."""
+    for j in jobs_of(user, 200):
+        if j.status == "done":
+            remember(j)
+    return made_before(user, key)
+
+
 KEEP_DAYS = 3
 _LAST_CLEAN = [0.0]
 
@@ -290,6 +367,8 @@ def clean_old() -> int:
     from sqlalchemy import delete as _del
 
     def go(s, u):
+        for j in s.scalars(select(ClipJob).where(ClipJob.created_at < cut, ClipJob.status == "done")):
+            remember(j)
         r = s.execute(_del(ClipJob).where(ClipJob.created_at < cut, ClipJob.status.in_(("done", "failed"))))
         s.commit()
         return [r.rowcount or 0]
@@ -684,6 +763,7 @@ def delete_job(jid) -> None:
     with _session(u).begin() as s:
         j = s.get(ClipJob, jid)
         if j:
+            remember(j)
             s.delete(j)
     try:
         drop_src(jid)

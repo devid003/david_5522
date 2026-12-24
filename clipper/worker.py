@@ -818,15 +818,35 @@ def _gemini_only(prompt, as_json, images=None):
     raise RuntimeError(f"Gemini failed: {last}")
 
 
+def used_moments(opts):
+    """Moments of this video the member already has: [(start, end, title)]."""
+    out = []
+    for x in opts.get("avoid") or []:
+        try:
+            out.append((float(x[0]), float(x[1]), str(x[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return sorted(out)
+
+
 def pick(segs, total, opts):
     n = max(1, min(30, int(opts.get("count") or 5)))
+    used = used_moments(opts)
+    if used:                                    # the AI never even sees what is already a clip
+        segs = [s for s in segs if not any(s["s"] < e - 0.3 and s["e"] > a + 0.3 for a, e, _t in used)]
+        if not segs:
+            raise RuntimeError("You already have clips of every part of this video. Use another video.")
+    again = ("ALREADY MADE from this same video. These times are taken (they are missing from the transcript) and must not be used. "
+             "Also do not tell the same joke, fact or story again. A clip must not run across a taken time:\n"
+             + "\n".join(f"- {a:.0f}-{e:.0f} s: {t}" for a, e, t in used[-120:])) if used else ""
     lo, hi = int(opts.get("min_len") or 20), int(opts.get("max_len") or 60)
     lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in segs)[:180000]
     prompt = f"""You are a viral short-form video editor (like Opus Clip). Below is a timestamped transcript of a
-{total:.0f}-second video. Choose the {n} best moments to post as separate TikTok / YouTube Shorts / Reels.
+{total:.0f}-second video. Choose the {n + 3 if used else n} best moments to post as separate TikTok / YouTube Shorts / Reels.
 Each clip must be {lo}-{hi} seconds, start at the beginning of a sentence with a strong hook, end on a complete
 thought, and make sense on its own. Clips must not overlap. Rank by how likely they are to go viral.
 {('Extra instructions from the member (follow them): ' + opts['notes']) if opts.get('notes') else ''}
+{again}
 {{STYLE_RULES}}
 Return ONLY JSON: {{"clips": [{{"start": seconds, "end": seconds, "title": "short catchy title",
 "hook": "the first line that grabs attention", "score": 0-100, "reason": "why it works",
@@ -882,7 +902,14 @@ TRANSCRIPT:
         except (KeyError, TypeError, ValueError):
             continue
         a, b = max(0.0, a), min(total, b)
-        if b - a < 5 or any(not (b <= g["start"] or a >= g["end"]) for g in good):
+        for ua, ub, _t in used:                  # it only touches a clip that exists: take off that edge
+            if ua <= a < ub <= a + 3:
+                a = ub
+            if ua >= b - 3 and ua < b <= ub:
+                b = ua
+        if any(a < ub - 0.05 and b > ua + 0.05 for ua, ub, _t in used):
+            continue
+        if b - a < (max(5, lo * 0.6) if used else 5) or any(not (b <= g["start"] or a >= g["end"]) for g in good):
             continue
         if b - a > hi + 15:
             b = a + hi
@@ -893,7 +920,7 @@ TRANSCRIPT:
                      "hashtags": [("#" + str(h).lstrip("#").replace(" ", ""))[:40] for h in (c.get("hashtags") or [])][:10],
                      "hook_text": str(c.get("hook_text") or "")[:80],
                      "beats": [bt for bt in (c.get("beats") or []) if isinstance(bt, dict) and str(bt.get("t", "")).replace(".", "", 1).isdigit()][:6]})
-    if not good:          # no AI: the most talkative windows
+    if not good:          # no AI (or only taken moments): the most talkative windows
         win = (lo + hi) / 2
         cands = []
         t = 0.0
@@ -905,7 +932,7 @@ TRANSCRIPT:
             if len(good) >= n:
                 break
             a, b = t, min(total, t + win)
-            if all(b <= g["start"] or a >= g["end"] for g in good):
+            if words and all(b <= g["start"] or a >= g["end"] for g in good) and not any(a < ub and b > ua for ua, ub, _t in used):
                 # start and end on whole sentences, and name the clip after what is said in it
                 inside = [sg for sg in segs if sg["e"] > a and sg["s"] < b]
                 if inside:
@@ -950,42 +977,63 @@ def _captions(segs, a, b, w, h, opts):
     color = {"yellow": "&H0000FFFF", "green": "&H0000FF66", "white": "&H00FFFFFF"}.get(opts.get("caption_style", "yellow"), "&H0000FFFF")
     if preset == "clean":
         return styles.reel_ass(words, a, b, w, h)
-    if preset in ("highlight", "bold"):
+    if preset in ("highlight", "bold"):          # (made for 1080x1920: size and height follow the shape of this video)
         rng = _r.Random(int(a * 1000))
         txt = styles.caption_ass(words, a, b, rng)
         txt = txt.replace(f"PlayResX: {styles.W}", f"PlayResX: {w}").replace(f"PlayResY: {styles.H}", f"PlayResY: {h}")
+        if (w, h) != (styles.W, styles.H):
+            k = min(1.0, max(0.62, h / 1500))
+
+            def shape(m):
+                f = m.group(0).split(",")
+                f[2], f[-2] = str(int(int(f[2]) * k)), str(int(int(f[-2]) * h / styles.H * (0.55 if w >= h else 0.85)))
+                return ",".join(f)
+            txt = _re.sub(r"^Style: Cap,.*$", shape, txt, flags=_re.M)
         if preset == "bold":
             txt = txt.replace(",Cap,,0,0,0,,", ",Cap,,0,0,0,,{\\fscx125\\fscy125}")
         return _re.sub(r"\\c&H[0-9A-F]{8}&", lambda _m: "\\c" + color + "&", txt)
     return make_ass(segs, a, b, w, h, opts.get("caption_style", "yellow"))
 
 
+RATIOS = {"9:16": (1080, 1920), "2:3": (1080, 1620), "3:4": (1080, 1440), "4:5": (1080, 1350), "1:1": (1080, 1080),
+          "5:4": (1350, 1080), "4:3": (1440, 1080), "16:9": (1920, 1080), "21:9": (1920, 822)}
+
+
+def canvas(opts, sw, sh_):
+    """Layout size (at 1080p) for the chosen ratio. original = the shape of the member's own video."""
+    r = opts.get("aspect") or ("9:16" if opts.get("crop", True) else "original")
+    if r in RATIOS:
+        return RATIOS[r]
+    k = min(1080 / min(sw, sh_), 1920 / max(sw, sh_))
+    return max(2, round(sw * k / 2) * 2), max(2, round(sh_ * k / 2) * 2)
+
+
 def cut(src, clip, i, segs, opts, sw, sh_):
     a, b = clip["start"], clip["end"]
-    vertical = opts.get("crop", True)
     # w, h: the caption layout size (1080p); W, H: the real output size (1080p, 2K or 4K). libass scales the captions up.
-    if vertical:
-        w, h = 1080, 1920
-    else:
-        w, h = (1920, 1080) if sw >= sh_ else (1080, 1920)
+    w, h = canvas(opts, sw, sh_)
     W, H = qdim(w), qdim(h)
-    wide = vertical and sw / sh_ > 9 / 16 + 0.01
-    if wide and opts.get("fit") and not opts.get("reframe"):
-        # Fit: the whole picture stays (nothing cut off), on a soft blurred copy of itself that fills 9:16.
+    have, want = sw / sh_, w / h
+    wide, other = have > want * 1.02, abs(have / want - 1) > 0.02
+    face = wide and bool(opts.get("reframe"))
+    if other and opts.get("fit") and not face:
+        # Fit: the whole picture stays (nothing cut off), on a soft blurred copy of itself that fills the rest.
         # The blur is made at quarter size, so it stays quick even at 4K.
         qw, qh = max(2, W // 4 // 2 * 2), max(2, H // 4 // 2 * 2)
         vf = (f"split[a][b];[a]scale={qw}:{qh}:force_original_aspect_ratio=increase,crop={qw}:{qh},boxblur=12:2,"
-              f"scale={W}:{H}:flags=bilinear,eq=brightness=-0.08[bg];[b]scale={W}:-2:flags=lanczos[fg];"
-              f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
-    elif wide:
-        vf = f"crop=ih*9/16:ih,scale={W}:{H}:flags=lanczos"
+              f"scale={W}:{H}:flags=bilinear,eq=brightness=-0.08[bg];"
+              f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
+    elif wide and other:
+        vf = f"crop=ih*{w}/{h}:ih,scale={W}:{H}:flags=lanczos,setsar=1"
+    elif other:                                  # taller than the chosen shape: cut the top and the bottom
+        vf = f"crop=iw:iw*{h}/{w},scale={W}:{H}:flags=lanczos,setsar=1"
     else:
-        vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
+        vf = f"scale={W}:{H}:flags=lanczos,setsar=1"
     vf += "," + ENHANCE + ",fps=60"                              # every clip is locked to 60 fps
-    track_face = vertical and sw / sh_ > 9 / 16 + 0.01 and opts.get("reframe", False)
+    track_face = face
 
     def enc(filters, out):
-        if track_face:                       # AI reframe: the 9:16 window follows the speaker's face
+        if track_face:                       # AI reframe: the window follows the speaker's face
             try:
                 import reframe
                 tag = f"scale={W}:{H}:flags=lanczos"

@@ -195,7 +195,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <h1>Long video in, viral clips out</h1>{% endif %}
   {% if mode == 'skill' %}
   {% elif mode == 'edit' %}
-  {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to 9:16 and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
+  {% else %}<p class="lead">Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, cuts them to the shape you choose and adds captions if you want. You get a Discord DM when they're ready.</p>{% endif %}
   {% if not drive.linked %}
   <div class="fxcard gdgate">
     <div class="gdlogo"><svg width="54" height="48" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg></div>
@@ -350,16 +350,21 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <label>Style<select id="style"><option value="whop">💸 Whop clipping</option><option value="meme">😂 YTA meme edit</option></select></label>
       <label id="verbox">Versions<select id="versions"><option>1</option><option selected>3</option><option>5</option></select></label>
       {% else %}<input type="hidden" id="style" value="normal"><input type="hidden" id="versions" value="1">{% endif %}
-      <label>Clips<select id="count">{% for n in [3,5,8,10,15,20,25,30] %}<option {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
+      <label>Clips<select id="count">{% for n in [1,2,3,4,5] %}<option value="{{ n }}" {{ 'selected' if n == 5 }}>{{ n }}</option>{% endfor %}</select></label>
       <label>Length<select id="len"><option value="15-30">15-30 s</option><option value="20-60" selected>20-60 s</option><option value="30-90">30-90 s</option><option value="60-180">1-3 min</option></select></label>
       <label title="2K and 4K take longer and make bigger files">Quality<select id="quality"><option value="1080">1080p · 60 fps</option><option value="1440">1440p (2K) · 60 fps</option><option value="2160">2160p (4K) · 60 fps</option></select></label>
       <label>Language<select id="lang"><option value="auto">Auto</option><option value="tl">Tagalog</option><option value="en">English</option></select></label>
-      <label class="chk"><input type="checkbox" id="crop" checked> 9:16 vertical</label>
-      <label title="How a wide video becomes 9:16">9:16 style<select id="fit"><option value="fit" selected>🖼 Fit · nothing cut (blur fill)</option><option value="face">🎯 Follow face (AI reframe)</option><option value="fill">✂️ Fill · crop the sides</option></select></label>
+      {% if mode == 'edit' %}<input type="hidden" id="ratio" value="9:16">{% else %}<label title="The shape of the finished clips">Ratio<select id="ratio">
+        <optgroup label="Tall"><option value="9:16" selected>📱 9:16 · TikTok, Reels, Shorts</option><option value="4:5">4:5 · Instagram, Facebook feed</option><option value="3:4">3:4 · Instagram</option><option value="2:3">2:3 · Pinterest</option></optgroup>
+        <optgroup label="Square"><option value="1:1">⬛ 1:1 · feed post</option></optgroup>
+        <optgroup label="Wide"><option value="16:9">🖥 16:9 · YouTube, Facebook</option><option value="4:3">4:3 · classic</option><option value="5:4">5:4</option><option value="21:9">🎞 21:9 · cinema</option></optgroup>
+        <optgroup label="No change"><option value="original">Original · same as my video</option></optgroup></select></label>
+      <label title="When your video has another shape than the clips">How it fits<select id="fit"><option value="fit" selected>🖼 Fit · nothing cut (blur fill)</option><option value="face">🎯 Follow face (AI reframe)</option><option value="fill">✂️ Fill · crop the edges</option></select></label>{% endif %}
       <label class="chk"><input type="checkbox" id="caps" checked> Auto captions</label>
       <label id="presetbox">Caption style<select id="cpreset"><option value="highlight">✨ Word highlight</option><option value="bold">💥 Bold pop</option><option value="clean">🤍 Clean white</option><option value="simple">📝 Simple</option></select></label>
       <label id="stylebox">Caption color<select id="cstyle"><option value="yellow">Yellow</option><option value="white">White</option><option value="green">Green</option></select></label>
     </div>
+    <div class="s" style="margin-top:8px">Up to 5 clips at a time, so they are ready fast. Want more? Clip the same video again: the AI remembers what you have and picks other moments.</div>
     <div class="s" id="styleinfo" hidden style="margin-top:8px"></div>
     <textarea id="notes" class="inp" rows="2" maxlength="800" placeholder="Optional: tell the AI what to look for (e.g. funny parts only, money tips, skip the intro)"></textarea>
     {% endif %}
@@ -429,6 +434,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 .ll{padding:5px 0;border-bottom:1px solid #ffffff08}.ll .u{color:#8ea0ff;font-weight:700}.ll .ok{color:#3ccf7a}.ll .bad{color:#ff8a8a}.ll .run{color:#f5b54a}.ll .me{color:#49c6d8}
 .cp{background:#1d2539;border:1px solid #2c3754;color:#cdd5e6;border-radius:7px;font:inherit;font-size:11.5px;font-weight:700;padding:3px 8px;cursor:pointer;margin:6px 6px 0 0}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:12px}
+#jobsec,#jobspane,#jobs,.job{min-width:0;max-width:100%}@media(max-width:700px){#jobsec{max-width:calc(100vw - 32px)}.jh{flex-wrap:wrap}.jh b{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}}
 .clip{background:#0b101b;border:1px solid #1e2639;border-radius:12px;overflow:hidden}.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block;object-fit:contain}
 .clip .ci{padding:8px 10px;font-size:13px}.clip .sc{color:#3ccf7a;font-weight:800}.clip a{display:inline-block;margin-top:6px;font-weight:700;color:#aab3ff}
 </style>
@@ -475,9 +481,9 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     if(t.length<15){ out.textContent='Paste the requirements first.'; return; } b.disabled=true; out.textContent='The AI is reading them…';
     fetch('/watch/autoclip/reqs',{method:'POST',headers:{'Content-Type':'application/json','x-csrf':'{{ csrf }}'},body:JSON.stringify({text:t,platform:window.PLATFORM})})
     .then(function(r){return r.json();}).then(function(d){ b.disabled=false; if(!d.ok){ out.textContent=d.message||'Error'; return; }
-      setLen(d.min_len,d.max_len); setCount(d.count); document.getElementById('crop').checked=d.vertical; document.getElementById('caps').checked=d.captions;
+      setLen(d.min_len,d.max_len); setCount(d.count); var rt=document.getElementById('ratio'); if(rt.tagName==='SELECT') rt.value=d.ratio; document.getElementById('caps').checked=d.captions;
       var lg=document.getElementById('lang'); if(lg) lg.value=d.language;
-      out.innerHTML='<div style="color:#7ff0ac;font-weight:700">✅ Set: '+d.count+' clips · '+d.min_len+'-'+d.max_len+' s · '+(d.vertical?'9:16':'16:9')+' · captions '+(d.captions?'on':'off')+'</div>'
+      out.innerHTML='<div style="color:#7ff0ac;font-weight:700">✅ Set: '+d.count+' clips · '+d.min_len+'-'+d.max_len+' s · '+d.ratio+' · captions '+(d.captions?'on':'off')+'</div>'
         +(d.summary.length?'<ul style="margin:6px 0 0 18px;padding:0">'+d.summary.map(function(x){return '<li>'+x.replace(/</g,'&lt;')+'</li>';}).join('')+'</ul>':'')
         +(d.warnings.length?'<div style="color:#ffd38a;margin-top:6px">⚠️ You still need to: '+d.warnings.map(function(x){return x.replace(/</g,'&lt;');}).join(' · ')+'</div>':'')
         +'<div style="margin-top:6px">The AI will also follow these rules while picking your clips.</div>'; })
@@ -545,7 +551,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     var fd=new FormData(); fd.append('csrf','{{ csrf }}');
     if(mode!=='file') fd.append('link',link);
     fd.append('count',document.getElementById('count').value); fd.append('min_len',len[0]); fd.append('max_len',len[1]);
-    fd.append('lang',document.getElementById('lang').value); fd.append('crop',document.getElementById('crop').checked?'1':'0');
+    fd.append('lang',document.getElementById('lang').value); var _rt=document.getElementById('ratio'), _cr=document.getElementById('crop'); if(_rt) fd.append('ratio',_rt.value); fd.append('crop',(_rt?_rt.value==='9:16':_cr&&_cr.checked)?'1':'0');
     fd.append('captions',document.getElementById('caps').checked?'1':'0'); fd.append('caption_style',document.getElementById('cstyle').value);
     fd.append('notes',document.getElementById('notes').value);
     var _rf=document.getElementById('reframe'), _cp=document.getElementById('cpreset'), _ft=document.getElementById('fit');
@@ -567,7 +573,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     x.onload=function(){ var d={}; try{d=JSON.parse(x.responseText);}catch(e){} go.disabled=false; bar.style.display='none';
       if(!d.ok){ st.textContent=''; err.textContent=d.message||(x.status>=500?'The server is busy or restarting ('+x.status+'). Wait a minute and try again.':x.status===413?'That upload is too big.':'Something went wrong ('+x.status+'). Try again.'); return; }
       if(d.credits_left!=null){ var cp=document.getElementById('crpill'); if(cp) cp.textContent='⚡ '+d.credits_left+' credits'; var cb=document.getElementById('crleft'); if(cb) cb.textContent=d.credits_left+' credits'; err.textContent=''; }
-      if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
+      if(window.skReload) window.skReload(); st.textContent=(d.credits_cost?'⚡ -'+d.credits_cost+' credits. ':'')+(d.known?'🧠 You already have '+d.known+' clip'+(d.known===1?'':'s')+' from this video, so the AI picks other moments. ':'')+'✅ Started. You can leave this page, we will DM you on Discord when the clips are ready.'; file=null; document.getElementById('dropText').textContent='Tap to choose a video'; load(); };
     x.onerror=function(){ go.disabled=false; bar.style.display='none'; st.textContent=''; err.textContent='The upload stopped. Check your internet and try again.'; };
     x.upload.onload=function(){ st.textContent='Starting your video…'; };
     x.timeout=150000;      // never stay stuck: after 2.5 min, show what happened from the job list
@@ -941,9 +947,10 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
   function fmt(s){ var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60; return (h?h+'h ':'')+(h||m?m+'m ':'')+x+'s'; }
   setInterval(function(){ document.querySelectorAll('.eta').forEach(function(b){ var e=ETA[b.dataset.id]; if(!e||e.left==null)return;
     var s=Math.max(1,e.left-Math.round((Date.now()-e.set)/1000)); b.textContent='· ⏱ about '+fmt(s)+' left'; }); },1000);
+  document.addEventListener('loadedmetadata',function(e){ var v=e.target; if(v.videoWidth&&v.closest('.clip')) v.style.aspectRatio=v.videoWidth+'/'+v.videoHeight; },true);   // every shape is shown whole
   // remember the settings and notes
-  var KEEP=['style','versions','count','len','lang','crop','caps','cpreset','cstyle','notes','quality','fit'];
-  try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else el.value=sv[id]; });
+  var KEEP=['style','versions','count','len','lang','ratio','caps','cpreset','cstyle','notes','quality','fit'];
+  try{ var sv=JSON.parse(localStorage.getItem('ac_opts_{{ mode }}')||'{}'); KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el||!(id in sv))return; if(el.type==='checkbox') el.checked=sv[id]; else if(el.tagName!=='SELECT'||Array.from(el.options).some(function(x){return x.value===String(sv[id]);})) el.value=sv[id]; });
     document.getElementById('stylebox').style.display=document.getElementById('caps').checked?'':'none'; }catch(e){}
   styleUI();
   KEEP.forEach(function(id){ var el=document.getElementById(id); if(!el)return; el.addEventListener(el.tagName==='TEXTAREA'?'input':'change',function(){

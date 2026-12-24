@@ -8316,6 +8316,11 @@ async def clipper_callback(request):
     base = _site_url(request)
     page = f"{base}/watch/long-form" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
     done = data.get("status") == "done"
+    if done and not sv:
+        try:
+            await run(autoclipper.remember, j)                   # these moments are not picked again
+        except Exception as e:  # noqa: BLE001
+            log.warning("clip memory: %s", str(e)[:200])
     if sv:
         title = f"🎬 Your {what} is ready" if done else f"⚠️ {what} failed"
         body = ("Your video is done. Watch and download it here:" if done else
@@ -8677,7 +8682,7 @@ async def member_autoclip_chunk(request):
 
 REQS_PROMPT = """A member is making short clips for a {platform} clipping campaign. Read the campaign requirements they pasted
 and turn them into settings. Reply ONLY with JSON:
-{{"min_len": seconds, "max_len": seconds, "count": 3-30, "vertical": true|false, "captions": true|false,
+{{"min_len": seconds, "max_len": seconds, "count": 1-5, "ratio": "9:16"|"4:5"|"1:1"|"16:9"|"3:4"|"2:3"|"4:3"|"5:4"|"21:9"|"original", "captions": true|false,
 "language": "auto"|"tl"|"en", "summary": ["up to 6 short lines: the most important rules, in simple English"],
 "warnings": ["things the member must do themselves, e.g. add a tag or a link in the caption, or 'no watermark'"]}}
 Use sensible defaults when a rule isn't given (vertical 9:16, captions on, 20-60 s, 5 clips).
@@ -8707,7 +8712,7 @@ async def member_autoclip_reqs(request):
         log.warning("reqs read failed: %s", e)
         return JSONResponse({"ok": False, "message": "The AI couldn't read that right now. Try again."})
     out = {"min_len": max(5, min(170, int(res.get("min_len") or 20))), "max_len": max(10, min(180, int(res.get("max_len") or 60))),
-           "count": max(1, min(30, int(res.get("count") or 5))), "vertical": bool(res.get("vertical", True)),
+           "count": max(1, min(autoclipper.MAX_CLIPS, int(res.get("count") or 5))), "ratio": res.get("ratio") if res.get("ratio") in autoclipper.RATIOS else "9:16",
            "captions": bool(res.get("captions", True)), "language": res.get("language") if res.get("language") in ("auto", "tl", "en") else "auto",
            "summary": [str(x)[:160] for x in (res.get("summary") or [])][:6], "warnings": [str(x)[:160] for x in (res.get("warnings") or [])][:5]}
     if out["max_len"] < out["min_len"]:
@@ -9323,7 +9328,7 @@ async def _member_autoclip_start(request):
             return max(lo, min(hi, int(form.get(k) or d)))
         except ValueError:
             return d
-    opts = {"count": num("count", 5, 1, 30), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
+    opts = {"count": num("count", 5, 1, autoclipper.MAX_CLIPS), "min_len": num("min_len", 20, 5, 170), "max_len": num("max_len", 60, 10, 180),
             "captions": form.get("captions") == "1", "crop": form.get("crop") == "1",
             "caption_style": str(form.get("caption_style", "yellow"))[:10], "lang": str(form.get("lang", "auto"))[:5],
             "reframe": form.get("reframe", "0") == "1" or form.get("fit") == "face",
@@ -9338,6 +9343,9 @@ async def _member_autoclip_start(request):
             "platform": form.get("platform") if form.get("platform") in ("whop", "vyro") else "own",
             "style": str(form.get("style", "normal")) if form.get("style") in ("normal", "whop", "meme") else "normal",
             "versions": num("versions", 1, 1, 5)}
+    if form.get("ratio") in autoclipper.RATIOS:
+        opts["aspect"] = str(form.get("ratio"))
+        opts["crop"] = opts["aspect"] == "9:16"
     if opts["max_len"] < opts["min_len"] + 5:
         opts["max_len"] = opts["min_len"] + 5
     if form.get("style") == "skillvideo":
@@ -9470,6 +9478,17 @@ async def _member_autoclip_start(request):
                     break
                 written += len(chunk)
                 f.write(chunk)
+    known = 0
+    if opts.get("style") not in ("skillvideo", "megaeditzz"):      # clipped before? then other moments this time
+        try:
+            key = await run_slow(autoclipper.file_key, autoclipper.src_path(jid)) if has_file else autoclipper.link_key(link)
+            avoid = await run(autoclipper.avoid_for, user, key)
+            await run(autoclipper._set_opt, jid, "srckey", key)
+            if avoid:
+                await run(autoclipper._set_opt, jid, "avoid", avoid)
+            known = len(avoid)
+        except Exception as e:  # noqa: BLE001
+            log.warning("clip memory: %s", str(e)[:200])
     started, why = await run(autoclipper.start_worker, jid)
     if not started:
         await run(autoclipper.set_status, jid, status="failed", message="The clip server didn't start: " + why)
@@ -9485,12 +9504,14 @@ async def _member_autoclip_start(request):
               + f" · variations: {opts.get('variations') or 'auto'} · max 3 min")
         if opts.get("anim"):
             L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · length: auto (follows the voice, max 1:30)")
+        if known:
+            L(jid, f"==> You already have {known} clip{'s' * (known != 1)} from this video. The AI picks other moments.")
         if opts.get("credits"):
             L(jid, f"==> Credits: -{opts['credits']} · {credits.status(user, opts.get('credits_pool', 'sv'))['left']} left")
         L(jid, "==> Waking up the clip server…")
     await run(_startlog)
     left = (await run(credits.status, user, opts.get("credits_pool", "sv")))["left"] if opts.get("credits") else None
-    return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits")})
+    return JSONResponse({"ok": True, "job": jid, "credits_left": left, "credits_cost": opts.get("credits"), "known": known})
 
 
 async def member_autoclip_job_action(request):
@@ -9528,6 +9549,9 @@ async def member_autoclip_job_action(request):
             if not okc:
                 return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
             await run(db.set_setting, f"cr_ref:{jid}", "")          # a failed retry gives credits back again
+        if j.status == "done" and o.get("style", "normal") not in ("skillvideo", "megaeditzz"):       # it has clips already: other moments now
+            key = o.get("srckey") or (autoclipper.link_key(j.source_url) if j.source_type == "link" else "")
+            await run(autoclipper._set_opt, jid, "avoid", await run(autoclipper.avoid_for, user, key))
         await run(autoclipper.log_line, jid, "==> Retry: starting again from the beginning" + (f" (credits -{o.get('credits')})" if o.get("credits") else ""))
         await run(autoclipper.set_status, jid, status="queued", progress=0, message="Starting again from the beginning…", clips="[]")
         started, why = await run_slow(autoclipper.start_worker, jid)
