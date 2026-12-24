@@ -213,14 +213,21 @@ How to talk:
   A yes to one question is not a yes to the whole plan. After their yes, write the script. They press Run themselves.
 - After a script ran, look at its result and the scene list, then ask what to change.
 
-What you can really do here, so be honest about it:
-- You can talk, and write one script at a time that runs in their open {app}. Nothing else.
-- You can't see pictures or the screen, hear sound, make a voice-over, run their tool files, render or send a video, or save files.
-- When a step in their instructions needs one of those, tell them once, in one line, what they do instead (for example: play the
-  animation with Space, or render with Ctrl+F12 in Blender, then tell you what they saw), and go on. Never claim you did it.
+{can}
 
 When (and only when) the plan is approved, these rules are for the script:
 """
+
+
+CAN = {"roblox": """What you can really do here, so be honest about it:
+- You can talk, and write one script at a time that runs in their open Roblox Studio. Nothing else.
+- You can't see pictures or the screen, hear sound, run their tool files, publish the game, or save files.
+- When a step in their instructions needs one of those, tell them once, in one line, what they do instead, and go on. Never claim you did it.""",
+       "blender": """What you can really do here, so be honest about it:
+- You can talk, write one script at a time for their open Blender, and offer the buttons below. The member presses them.
+- You can't see pictures or hear sound yourself, run their tool files, or open files on their computer. Never claim you did.
+- A step in their instructions that none of this covers (music, sound effects, thumbnails): tell them once, in one line, how they do it themselves, and go on.
+"""}
 
 
 def _guide_key(user: str, target: str) -> str:
@@ -373,13 +380,21 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     hist = []
     for i, h in enumerate(past):
         old = talk and i < len(past) - 3                 # older scripts are only mentioned, so there is room for the talk
+        said = re.sub(r"^MEDIA: .*$", "", h["reply"], flags=re.M).strip()
+        if h["model"] == "Studio Link":                  # news from the website or from their Blender, not something the AI said
+            hist.append({"role": "user", "text": "[Studio Link] " + "\n".join(x for x in (h["ask"], said, h["result"][:800]) if x)})
+            continue
         hist.append({"role": "user", "text": h["ask"]})
-        hist.append({"role": "ai", "text": (h["reply"] + (("\n[I wrote a script here]" if old else "\n```\n" + h["code"][:6000] + "\n```") if h["code"] else "")
+        hist.append({"role": "ai", "text": (said + (("\n[I wrote a script here]" if old else "\n```\n" + h["code"][:6000] + "\n```") if h["code"] else "")
                                             + (f"\n[Result in {TARGETS[target]}: {h['result'][:800]}]" if h["result"] else ""))})
     scene = st["scene"] or "(unknown: the add-on has not sent the scene yet)"
     hist.append({"role": "user", "text": f"What is in my {TARGETS[target]} right now:\n{scene[:3000]}\n\nMy request: {text}"})
     lang = "python" if target == "blender" else "lua"
     notes = guide_text(user, target)
+    extra = ""
+    if target == "blender":
+        import studio_video
+        extra = studio_video.KIT_RULES + studio_video.for_ai(user)
     if mode == "ask":
         answer, used = chatbox.call(model, hist, ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang) + notes)
         with db.Session() as s:
@@ -388,9 +403,9 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
             s.add(row)
             s.commit()
             return {"id": row.id, "reply": answer, "code": "", "status": "done", "model": used}
-    rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang)
+    rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang) + extra
     if mode == "talk":
-        rules = TALK_RULES.replace("{app}", TARGETS[target]) + rules
+        rules = TALK_RULES.replace("{can}", CAN[target] + (studio_video.VIDEO_TALK if target == "blender" else "")).replace("{app}", TARGETS[target]) + rules
     elif mode == "write":
         rules += "\nThe member approved the plan in the talk above. Write the full script for it now, nothing left out."
     answer, used, whole = _whole_script(model, hist, rules + notes)
@@ -564,10 +579,18 @@ def poll(key: str, target: str, scene: str = "", got=None) -> dict:
         if rows:
             cmd = rows[0]
             cmd.status, cmd.sent_at = "sent", dt.datetime.utcnow()
-            out.update(id=cmd.id, code=cmd.code)
+            code = cmd.code
+            if target == "blender":                    # the newest toolkit travels along, so nobody has to install it
+                import studio_video
+                code = studio_video.wrap(code, cmd.id)
+            out.update(id=cmd.id, code=code)
             s.commit()
             e["pending"], e["given"] = len(rows) > 1, cmd.id
             touch(user)
+        elif target == "blender" and not e.get("hello"):   # first thing after connecting: which graphics does this computer have?
+            import studio_video
+            e["hello"] = True
+            out.update(id=0, code=studio_video.wrap("import dv\ndv.hello()", 0))
     return out
 
 
@@ -577,7 +600,7 @@ def bye(key: str, target: str) -> bool:
     if not user or target not in TARGETS:
         return False
     e = _live(user, target)
-    e["turn"], e["seen"] = e["turn"] + 1, 1.0
+    e["turn"], e["seen"], e["hello"] = e["turn"] + 1, 1.0, False
     touch(user)
     return True
 
@@ -620,7 +643,9 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
         row = s.get(StudioCmd, cid)
         if row is None or row.username != user:
             return False
-        row.status, row.result, row.done_at = ("done" if ok else "error"), (text or "")[:6000], dt.datetime.utcnow()
+        text = re.sub(r"^Info: Saved copy as .*\n?", "", text or "", flags=re.M)
+        row.status, row.result, row.done_at = ("done" if ok else "error"), text[:6000], dt.datetime.utcnow()
+        length = re.search(r"^Ready: ([\d.]+) seconds, \d+ shots", text, re.M) if ok and row.target == "blender" else None
         k = s.get(StudioKey, user)
         e = _live(user, row.target)
         e["seen"] = time.time()
@@ -628,8 +653,11 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
             setattr(k, f"{row.target}_scene", scene[:6000])
             e["scene"] = scene[:6000]
         s.commit()
-        touch(user)
-        return True
+    if length:                                           # a new video: the render times on the page follow its length
+        import studio_video
+        studio_video.save_times(user, {}, float(length.group(1)))
+    touch(user)
+    return True
 
 
 def clear(user: str, target: str, upto: int = 0) -> None:
@@ -658,9 +686,9 @@ def export(user: str, target: str, tz=dt.timezone.utc) -> dict:
         word = {"done": "Done", "error": "Error", "hold": "Not run", "queued": "Waiting", "sent": "Running"}
         out, scripts = [f"Devinity Studio Link: {app} chat", f"{when(rows[0].created_at)} to {when(rows[-1].created_at)}, {len(rows)} messages", ""], {}
         for n, r in enumerate(rows, 1):
-            out += ["=" * 70, f"{n}. {when(r.created_at)}", f"YOU: {r.ask}", ""]
+            out += ["=" * 70, f"{n}. {when(r.created_at)}", *([f"YOU: {r.ask}", ""] if r.ask else [])]
             if r.reply:
-                out += [f"AI ({r.model}): {r.reply}", ""]
+                out += [("" if r.model == "Studio Link" else f"AI ({r.model}): ") + re.sub(r"^(MEDIA|BUTTON): .*$\n?", "", r.reply, flags=re.M), ""]
             if r.code:
                 title = re.sub(r"[^\w ]+", "", re.sub(r"\.(py|lua|luau|txt)$", "", r.ask))[:40].strip() or "script"
                 name = f"{n:03d} {title}.{ext}"

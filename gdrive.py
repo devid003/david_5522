@@ -213,6 +213,17 @@ def upload(user: str, name: str, data: bytes, mime: str = "video/mp4", folder_na
             "folder": f"https://drive.google.com/drive/folders/{folder}"}
 
 
+def upload_address(user: str, name: str, size: int, mime: str = "video/mp4", folder_name: str = "") -> str:
+    """A one-time Google address for ONE file of this size: the member's own computer sends the file there, not through our server."""
+    token = _access(user)
+    folder = _folder(user, token)
+    if folder_name:
+        folder = _subfolder(user, token, folder, folder_name)
+    hdrs, _r = _api("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink", token,
+                    {"name": name, "parents": [folder]}, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(size)})
+    return hdrs.get("Location") or ""
+
+
 def download(user: str, file_id: str) -> bytes:
     """Read back a file the website saved in the member's Drive (the website can only see its own files)."""
     token = _access(user)

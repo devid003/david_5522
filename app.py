@@ -1,5 +1,6 @@
 """Admin dashboard + Discord bot in ONE process (so one Render service runs both)."""
 import asyncio
+import contextlib
 import csv
 import datetime as dt
 import hashlib
@@ -26,7 +27,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.templating import Jinja2Templates
 from starlette.staticfiles import StaticFiles
@@ -62,6 +63,7 @@ import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
 import studio  # noqa: E402  (Studio Link: Blender / Roblox Studio driven from the website)
+import studio_video  # noqa: E402
 import memskills
 import gdrive
 import topup
@@ -8722,7 +8724,7 @@ async def member_studio_page(request):
     resp = templates.TemplateResponse(request=request, name="studio.html", context={
         "need_key": not owner and not await run(toolkeys.has_access, "st", user),
         "pflash": request.session.pop("flash", None),
-        "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available),
+        "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available), "voices": studio_video.VOICES,
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -8743,6 +8745,17 @@ def _studio_save(user: str, target: str) -> dict:
     return {"ok": True, "link": f["folder"], "last": x["last"], "messages": x["messages"], "scripts": x["scripts"]}
 
 
+async def member_studio_media(request):
+    """A still, a preview or a voice-over of this member (nobody else's)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return Response("Log in first.", status_code=401)
+    p = await run(studio_video.path_of, request.session.get("member", ""), request.path_params["name"])
+    if not p:
+        return Response("This file is gone. Test files are kept for a few days.", status_code=404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
 async def member_studio_api(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -8755,6 +8768,7 @@ async def member_studio_api(request):
     target = request.query_params.get("target", "blender")
     if what == "state":
         return JSONResponse({"ok": True, "status": await run(studio.status, user), "guide": await run(studio.guide, user, target),
+                             "video": {"est": await run(studio_video.estimate, user), "now": studio_video.progress(user)} if target == "blender" else None,
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
     if what == "wait":                                   # answers when something changed, so the page never has to keep asking
         return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
@@ -8767,6 +8781,18 @@ async def member_studio_api(request):
                         headers={"Content-Disposition": 'attachment; filename="DevinityStudioLink.lua"'})
     if request.method != "POST" or request.headers.get("x-csrf") != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    if what == "voice":                                  # the voice-over: a free AI voice, or their own recording
+        if (parse_int(request.headers.get("content-length")) or 0) > 27 * 1024 * 1024:
+            return JSONResponse({"ok": False, "message": "That recording is too big (max 25 MB). Save it as MP3."})
+        form = await request.form()
+        up = form.get("file")
+        if user in _ST_SAVING:
+            return JSONResponse({"ok": False, "message": "Still working on the last one. Wait a moment."})
+        _ST_SAVING.add(user)
+        try:
+            return JSONResponse(await studio_video.make_voice(user, run_slow, str(form.get("script", "")), str(form.get("voice", "")), up if hasattr(up, "read") else None))
+        finally:
+            _ST_SAVING.discard(user)
     if what == "guide":                                  # a prompt, README or ZIP the AI has to follow
         if (parse_int(request.headers.get("content-length")) or 0) > 26 * 1024 * 1024:
             return JSONResponse({"ok": False, "message": "That file is too big (max 25 MB). Leave out videos and pictures."})
@@ -8787,6 +8813,19 @@ async def member_studio_api(request):
         return JSONResponse(res)
     data = await request.json()
     target = str(data.get("target", "blender"))
+    if what == "press":                                  # test stills, preview, HD, stop …
+        do = str(data.get("do", ""))
+        if do.startswith("hd") and not await run(gdrive.verified, user):
+            return JSONResponse({"ok": False, "need_drive": True, "message": "Link your Google Drive first. Your finished video is saved there."})
+        if do in ("facts", "check"):
+            acct = await run(db.get_web_user, user)
+            if int(getattr(acct, "discord_user_id", 0) or 0) not in OWNER_IDS and _too_many("stvis:" + user, limit=20, window=86400):
+                return JSONResponse({"ok": False, "message": "You used this 20 times today. Come back tomorrow."})
+            return JSONResponse(await run_slow(studio_video.facts, user, str(data.get("text", ""))) if do == "facts" else await run_slow(studio_video.look, user))
+        return JSONResponse(await run(studio_video.press, user, do, data.get("captions") is not False))
+    if what == "mypc":
+        await run(studio_video.pick_pc, user, str(data.get("kind", "")))
+        return JSONResponse({"ok": True})
     if what == "unguide":
         return JSONResponse(await run(studio.guide_remove, user, target, str(data.get("name", ""))[:120]))
     if what == "send":
@@ -8821,6 +8860,8 @@ async def member_studio_api(request):
         return JSONResponse({"ok": good})
     if what == "clear":
         await run(studio.clear, user, target)
+        if target == "blender":
+            await run(studio_video.forget, user)
         return JSONResponse({"ok": True})
     if what == "save":                                   # the chat and every script -> the member's Google Drive
         if not await run(gdrive.verified, user):
@@ -8844,13 +8885,73 @@ async def member_studio_api(request):
     return JSONResponse({"ok": False}, status_code=404)
 
 
+async def _studio_media(request):
+    """A test still or the preview video from the member's own Blender (saved piece by piece, never whole in memory)."""
+    user = await run(studio.user_for_key, request.headers.get("x-studio-key", "")[:80])
+    if not user:
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        info = json.loads(request.headers.get("x-studio-info", "{}"))
+    except ValueError:
+        info = {}
+    video = info.get("kind") == "preview"
+    limit, size, head = (95 if video else 4) * 1024 * 1024, 0, b""
+    name = await run(studio_video.new_name, user, ".mp4" if video else ".jpg")
+    path = os.path.join(studio_video.folder(user), name)
+    ok = False
+    try:
+        with open(path, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    return JSONResponse({"ok": False, "message": "too big"}, status_code=413)
+                head = head or bytes(chunk[:12])
+                await run(f.write, chunk)
+        ok = size > 200 and (head[4:8] == b"ftyp" if video else head[:3] == b"\xff\xd8\xff")       # really a video / a JPEG
+    finally:
+        if not ok:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+    if ok:
+        studio_video.got_media(user, info, name)
+    return JSONResponse({"ok": ok}, status_code=200 if ok else 400)
+
+
 async def studio_bridge(request):
     """Called by the Blender add-on / Roblox plugin (no login: they use the member's link key)."""
+    if request.path_params["what"] == "media":
+        return await _studio_media(request)
     try:
         data = await request.json()
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False}, status_code=400)
     key = str(data.get("key", ""))[:80]
+    if request.path_params["what"] in ("pc", "voice", "progress", "finished", "drive"):       # the video maker (blender_kit/dv.py)
+        what, user = request.path_params["what"], await run(studio.user_for_key, key)
+        if not user:
+            return JSONResponse({"ok": False, "message": "wrong link key"}, status_code=401)
+        if what == "pc":
+            await run(studio_video.save_pc, user, data.get("pc") if isinstance(data.get("pc"), dict) else {})
+        elif what == "progress":
+            studio_video.set_progress(user, data)
+        elif what == "finished":
+            await run(studio_video.finished, user, data)
+        elif what == "voice":
+            p = await run(studio_video.path_of, user, str(data.get("name", "")))
+            return FileResponse(p) if p else JSONResponse({"ok": False}, status_code=404)
+        elif what == "drive":
+            size, name = parse_int(data.get("size")) or 0, re.sub(r"[^\w .-]", "", str(data.get("name", "")))[:60] or "video.mp4"
+            if not 1000 < size < 6 * 1024 ** 3:
+                return JSONResponse({"ok": False, "message": "wrong file size"})
+            try:
+                if not await run(gdrive.verified, user):
+                    return JSONResponse({"ok": False, "message": "Google Drive is not linked."})
+                url = await run_slow(gdrive.upload_address, user, f"{dt.datetime.now(TZ):%Y-%m-%d %H%M} - {name}", size, "video/mp4", "Studio Link")
+                return JSONResponse({"ok": bool(url), "url": url})
+            except Exception as e:  # noqa: BLE001
+                log.warning("studio drive address: %s", str(e)[:200])
+                return JSONResponse({"ok": False, "message": str(e)[:150]})
+        return JSONResponse({"ok": True})
     if request.path_params["what"] == "bye":
         return JSONResponse({"ok": await run(studio.bye, key, str(data.get("target", "")))})
     if request.path_params["what"] == "scene":
@@ -10524,6 +10625,7 @@ app = Starlette(
         Route("/watch/autoclip/chunk", member_autoclip_chunk, methods=["POST"]),
         Route("/watch/autoclip/reqs", member_autoclip_reqs, methods=["POST"]),
         Route("/watch/autoclip/load", member_autoclip_load),
+        Route("/watch/studio/media/{name}", member_studio_media),
         Route("/watch/studio/api/{what}", member_studio_api, methods=["GET", "POST"]),
         Route("/bridge/studio/{what}", studio_bridge, methods=["POST"]),
         Route("/watch/chat/{what}", member_chat_api, methods=["GET", "POST"]),
