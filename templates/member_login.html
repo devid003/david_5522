@@ -23,6 +23,6 @@
 </style>
 <p class="alt">Forgot your password? <a href="/members/reset-password">Reset it with a key from the admin</a>.</p>
 <p class="alt">New here? <a href="/join">Create an account</a> to join the Discord server.</p>
-{% if editors %}<div class="poster"><b>Want to post clips?</b><p>Pick raw clips, post them on Instagram, TikTok or YouTube, and see your views and earnings.</p><a class="btn" href="/editors/apply">Apply as poster</a><p style="margin-top:12px">Already a poster? Log in above with your poster account.</p></div>
+{% if editors %}<div class="poster"><b>Want to post clips?</b><p>Pick raw clips, post them on Instagram, TikTok or YouTube, and see your views and earnings.</p>{% if poster_open %}<a class="btn" href="/editors/apply">Apply as poster</a>{% else %}<button class="btn" type="button" disabled style="cursor:not-allowed;opacity:.55">🔒 Poster applications closed</button>{% endif %}<p style="margin-top:12px">Already a poster? Log in above with your poster account.</p></div>
 <style>.poster{margin-top:22px;padding-top:18px;border-top:1px solid rgba(255,255,255,.14);text-align:center}.poster p{margin:4px 0 12px;font-size:13px;opacity:.75}.poster .btn{border:1px solid rgba(255,255,255,.22)}</style>{% endif %}
 {% endblock %}

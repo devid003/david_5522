@@ -8,7 +8,7 @@
   <p class="sub">Account creation is not available right now.</p>
   <div class="ownerline">Please contact the owner<br><b>David_5522</b></div>
   <a class="btn" href="/members/login" style="display:block;text-align:center;margin-top:18px;text-decoration:none">Already a member? Log in</a>
-  {% if editors %}<div class="poster"><b>Want to post clips?</b><p>Pick raw clips, post them on Instagram, TikTok or YouTube, and see your views and earnings.</p><a class="btn" href="/editors/apply">Apply as poster</a><p style="margin-top:12px">Already a poster? <a href="/members/login">Log in here</a></p></div>
+  {% if editors %}<div class="poster"><b>Want to post clips?</b><p>Pick raw clips, post them on Instagram, TikTok or YouTube, and see your views and earnings.</p>{% if poster_open %}<a class="btn" href="/editors/apply">Apply as poster</a>{% else %}<button class="btn" type="button" disabled style="cursor:not-allowed;opacity:.55">🔒 Poster applications closed</button>{% endif %}<p style="margin-top:12px">Already a poster? <a href="/members/login">Log in here</a></p></div>
 <style>.poster{margin-top:22px;padding-top:18px;border-top:1px solid rgba(255,255,255,.14);text-align:center}.poster p{margin:4px 0 12px;font-size:13px;opacity:.75}.poster .btn{border:1px solid rgba(255,255,255,.22)}</style>{% endif %}
 </div>
 <style>

@@ -41,6 +41,11 @@
     <span class="hint">{% if signup_closed %}New people see: <i>"Account creation is not available right now. Please contact the owner, David_5522."</i>{% else %}Anyone with an invite can make an account.{% endif %}</span>
   </div>
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
+    <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="posters">
+      <button class="btn {{ 'bad' if poster_open else 'primary' }}">{{ '⛔ Disable poster applications' if poster_open else '✅ Enable poster applications' }}</button></form>
+    <span class="hint">{% if poster_open %}People can apply as poster on the login page.{% else %}The poster button on the login page is off and says applications are closed.{% endif %} Posters' own pages and bans: <b>/editors/owner</b> on the website.</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
     <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="videoai">
       <button class="btn {{ 'bad' if videoai_on else 'primary' }}">{{ '🎥 Disable Video AI' if videoai_on else '🎥 Enable Video AI' }}</button></form>
     <span class="hint">Video AI is <b>{{ 'ENABLED' if videoai_on else 'DISABLED' }}</b>{% if not videoai_on %} · hidden from the member menu{% endif %}</span>

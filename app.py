@@ -3850,7 +3850,7 @@ async def join_page(request):
                    "and network. Log in to that account instead.")
     left = await run(gateway.cooldown_left, dev_hash, ip)
     resp = templates.TemplateResponse(request=request, name="join.html", context={
-        "editors": not os.getenv("RENDER"),
+        "poster_open": await run(_poster_open), "editors": not os.getenv("RENDER"),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
         "blocked": blocked, "cooldown": _hours(left) if left else "", "cooldown_s": int(left or 0),
@@ -3933,7 +3933,7 @@ async def member_login_page(request):
     if member_authed(request):
         return redirect("/gateway")
     return templates.TemplateResponse(request=request, name="member_login.html", context={
-        "editors": not os.getenv("RENDER"),      # /editors lives on the VPS only
+        "poster_open": await run(_poster_open), "editors": not os.getenv("RENDER"),      # /editors lives on the VPS only
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     })
@@ -4009,6 +4009,11 @@ def _poster_pass(username: str, password: str) -> str:
     except Exception as e:  # noqa: BLE001  (the editors' tables may not be there yet)
         log.warning("poster login: %s", str(e)[:150])
         return ""
+
+
+def _poster_open() -> bool:
+    import editor_app
+    return bool(editor_app.cfg()["open"])
 
 
 def _posters() -> list:
@@ -6711,7 +6716,7 @@ async def gateway_admin_page(request):
     _sw = await run(feature_switches, True)
     return templates.TemplateResponse(request=request, name="gateway_admin.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
-        "signup_closed": _sw["signup_closed"], "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
+        "signup_closed": _sw["signup_closed"], "poster_open": await run(_poster_open), "features": [(k, n, k in _sw["off"]) for k, n, _ in FEATURES],
         "videoai_on": (await run(db.get_setting, "vgen_on", "1")) == "1",
         "shield_max": (await run(db.get_setting, "shield_force", "0")) == "1",
         "imageai_on": (await run(db.get_setting, "istudio_on", "1")) == "1",
@@ -10376,6 +10381,11 @@ async def gateway_admin_switch(request):
         closed = db.get_setting("signup_closed", "0") != "1"
         await run(db.set_setting, "signup_closed", "1" if closed else "0")
         flash(request, "Account creation is now CLOSED. New people see: contact the admin." if closed else "Account creation is open again.")
+    elif what == "posters":
+        import editor_app
+        on = not await run(_poster_open)
+        await run(editor_app.save_cfg, open=on)
+        flash(request, "🎬 Poster applications are ENABLED." if on else "🎬 Poster applications are DISABLED. New people see that they are closed.")
     elif what == "videoai":
         on = db.get_setting("vgen_on", "1") != "1"
         await run(db.set_setting, "vgen_on", "1" if on else "0")

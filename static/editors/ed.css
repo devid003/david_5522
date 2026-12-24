@@ -81,3 +81,4 @@ button,.btn,input,select,textarea{border-radius:10px}.lane i,.bars i{background:
 dialog.ask{width:min(460px,calc(100vw - 24px));border:1px solid #5865f2;border-radius:18px;background:#15121f;color:var(--ink);padding:22px;box-shadow:0 24px 80px #000b}dialog.ask::backdrop{background:#05030bcc}dialog.ask[open]{animation:rise .3s ease-out}dialog.ask .lock{font-size:40px;text-align:center}dialog.ask h2{text-align:center;margin:4px 0 14px}dialog.ask form{display:flex;gap:10px;flex-wrap:wrap}dialog.ask form button{flex:1 1 auto}.rules b{color:var(--ink)}
 @media(max-width:560px){#howbtn{opacity:.92}}
 html{background:#120a1f}
+.banrow{flex:1 0 100%;display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;font-size:14px}button[disabled]{opacity:.55;cursor:not-allowed}

@@ -1149,7 +1149,7 @@ async def discord_back(request: Request):
         await run(ban_poster, u.username, dc["id"], dc["name"], d, why, bool(tag))
         await run(change, u.id, status="rejected", ver=u.ver + 1)
         await run(seen, d, "device_banned", why)
-        tell_owner("🚫 Bypass blocked", f"Poster account {u.username}, Discord {dc['name']}\n{why}\nThe device and network are banned. Lift it on the dashboard: Gateway, Banned.")
+        tell_owner("🚫 Bypass blocked", f"Poster account {u.username}, Discord {dc['name']}\n{why}\nThe device and network are banned. Lift it here: {PUBLIC_URL}{B}/owner/banned")
         return await banned_page(request)
     if join:
         if str(dc["id"]) != u.dc_id:
@@ -1670,6 +1670,11 @@ async def owner_home(request: Request, f):
                     return f"@{a.name} is linked.", True
             flash(request, *(await run(act)))
             return go("/owner")
+        if f.get("do") == "apps":
+            now = not (await run(cfg))["open"]
+            await run(save_cfg, open=now)
+            flash(request, "Poster applications are open again." if now else "Poster applications are disabled. New people see that they are closed.", True)
+            return go("/owner")
         h = {"2": 2, "4": 4, "8": 8}.get(str(f.get("hours")), 0)
         await run(save_cfg, until=time.time() + h * 3600 if h else 0)
         flash(request, "You are open. It closes by itself." if h else "You are closed. Editors are told not to post now.", True)
@@ -1718,7 +1723,7 @@ async def owner_editor(request: Request, f):
                 return go(back)
             await run(change, uid, status="rejected", ver=u.ver + 1)
             await run(ban_poster, u.username, int(u.dc_id or 0), u.discord, {"dev": u.dev, "ip": u.ip, "hw": u.hwid, "label": u.device}, why, True)
-            flash(request, f"{u.username} is banned: Discord, device and network. Lift it on the dashboard: Gateway, Banned. Then press Accept here.", True)
+            flash(request, f"{u.username} is banned: Discord, device and network. You can lift it under Banned.", True)
             return go(back)
         if do == "pages":
             got, bad = read_pages(f.get("pages"))
@@ -1887,6 +1892,47 @@ async def owner_clips(request: Request, f):
     return await page(request, "owner_clips.html", names=names, clips=have, found=found, kinds=[k for k, _ in await run(kinds) if k])
 
 
+def poster_bans() -> list[dict]:
+    """Every banned poster: what is banned (Discord, hardware, IP), why and when."""
+    out: dict = {}
+    with db.Session() as s:
+        ids = {f"poster:{n}"[:40]: i for i, n in s.execute(select(Editor.id, Editor.username))}
+    for b in gateway.list_bans():
+        if b.username.startswith("poster:"):
+            r = out.setdefault(b.username, {"parts": [], "discord": "", "reason": b.reason, "at": b.created_at})
+            r["discord"] = str(b.discord_user_id or "")
+    for b in gateway.list_device_bans():
+        if b.username.startswith("poster:"):
+            r = out.setdefault(b.username, {"parts": [], "discord": "", "reason": b.reason, "at": b.created_at})
+            r["parts"].append({"id": b.id, "hw": bool(b.device_hash), "ip": b.ip_address, "device": b.device, "uid": str(b.discord_user_id or "")})
+    return sorted(({**v, "key": k, "name": k[7:], "uid": ids.get(k, 0)} for k, v in out.items()), key=lambda r: r["at"], reverse=True)
+
+
+@owner_page
+async def owner_banned(request: Request, f):
+    if f is not None:
+        key, part, bid = str(f.get("key", ""))[:40], f.get("do"), str(f.get("id", ""))
+        row = next((b for b in await run(poster_bans) if b["key"] == key), None)
+        if row is None:
+            flash(request, "That ban is already gone.")
+        elif part in ("hw", "ip") and bid.isdigit() and int(bid) in [x["id"] for x in row["parts"]]:
+            await run(gateway.unban_part, int(bid), part)
+            flash(request, "Hardware unbanned." if part == "hw" else "IP address unbanned.", True)
+        elif part == "all":
+            def lift():
+                for b in gateway.list_bans():
+                    if b.username == key:
+                        gateway.remove_ban(b.id)
+                gateway.remove_device_bans_of(key, 0)
+                if row["discord"] and bridge.ready():
+                    bridge.unban(int(row["discord"]))
+            await run(lift)
+            _OK.clear()
+            flash(request, f"{row['name']} is unbanned." + (" Open their page and press Accept to let them back in." if row["uid"] else ""), True)
+        return go("/owner/banned")
+    return await page(request, "owner_banned.html", bans=await run(poster_bans))
+
+
 @owner_page
 async def owner_settings(request: Request, f):
     if f is not None:
@@ -1899,7 +1945,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", whop=whop, news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
@@ -1961,7 +2007,7 @@ app = Starlette(
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
-            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
+            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
                                                 https_only=PUBLIC_URL.startswith("https://"), same_site="lax", path=B, max_age=14 * 86400)],
