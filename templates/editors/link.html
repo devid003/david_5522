@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "parts.html" as x %}{% block title %}Link Discord{% endblock %}{% block size %} class="slim"{% endblock %}{% block main %}
-<ol class="steps3"><li class="done">Account</li><li class="now">Discord</li><li>Owner accepts</li></ol>
+{% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}Link Discord{% endblock %}{% block size %} class="slim"{% endblock %}{% block main %}
+{{ x.steps(2) }}
 <section><h1>Link your Discord</h1><p></p><p>Nothing opens until your Discord account is linked. You log in on discord.com; we never see your password.</p><p class="soft">Use your main account. Once linked, it can't be unlinked or changed. One Discord account works for one poster.</p><p class="soft">🔒 After the owner accepts you, you can enter our private Discord server from here.</p>
 {% if ready %}<form method="post" action="{{ B }}/discord/go">{{ x.c(csrf) }}<button class="dc">{% include "_dc.html" %} Link Discord account</button></form>{% else %}<p class="flash">Discord linking isn't set up yet. Tell the owner.</p>{% endif %}</section><script src="/static/hw.js"></script>{% endblock %}

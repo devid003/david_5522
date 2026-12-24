@@ -394,10 +394,16 @@ def cfg() -> dict:
     share = whole(c.get("share"), 0, 100, 40)
     return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
+
+
+def whop_due(u: Editor) -> bool:
+    """True while this editor still has to connect a Whop account. Never when the Whop sign-in isn't set up."""
+    c = cfg()
+    return bool(c["whopreq"] and c["whop"] and back_url() and not u.whop_id)
 
 
 def save_cfg(**kw) -> None:
@@ -1034,6 +1040,8 @@ def editor_page(fn):
             return go("/login")
         if not u.dc_id:
             return go("/link")
+        if await run(whop_due, u):
+            return go("/whop")
         if u.status != "approved":
             return go("/waiting")
         if u.split != (await run(cfg))["share"]:
@@ -1483,7 +1491,19 @@ async def waiting(request: Request):
         return go("/login")
     if not u.dc_id:
         return go("/link")
+    if await run(whop_due, u):
+        return go("/whop")
     return go("/") if u.status == "approved" else await page(request, "waiting.html", me=u)
+
+
+async def whop_page(request: Request):
+    """The step between Discord and the owner's yes: connect Whop."""
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    if not u.dc_id:
+        return go("/link")
+    return await page(request, "whop.html", me=u) if await run(whop_due, u) else go("/")
 
 
 # ---------------- editor pages ----------------
@@ -1749,6 +1769,8 @@ async def profile(request: Request, u, f):
                     tell_owner("🔎 Account to check", f"{u.username} wants to link a page.\nCheck it: {PUBLIC_URL}{B}/owner")
                 flash(request, text, good)
             return go("/profile#accounts")
+        elif do == "whop_off" and (await run(cfg))["whopreq"]:
+            flash(request, "A Whop account is required. To use another one, message the owner.")
         elif do == "whop_off":
             await run(change, u.id, whop_id=None, whop_name="")
             flash(request, "Whop disconnected.", True)
@@ -1777,8 +1799,14 @@ def _whop(path: str, body: dict | None = None, token: str = "") -> dict:
         return json.loads(r.read(200_000).decode())
 
 
-@editor_page
-async def whop_go(request: Request, u, f):
+async def whop_go(request: Request):
+    u = await me(request)       # also for people who still wait for the owner
+    if u is None or not u.dc_id:
+        return go("/login" if u is None else "/link")
+    if await form_of(request) is None:
+        return go("/profile")
+    if u.whop_id:
+        return go("/profile")
     cid = (await run(cfg))["whop"]
     if not cid or not back_url():
         flash(request, "Whop sign-in isn't set up yet. Type your Whop username for now.")
@@ -1792,13 +1820,15 @@ async def whop_go(request: Request, u, f):
     return RedirectResponse(WHOP + "authorize?" + urllib.parse.urlencode(q), 303)
 
 
-@editor_page
-async def whop_back(request: Request, u, f):
+async def whop_back(request: Request):
+    u = await me(request)
+    if u is None or not u.dc_id:
+        return go("/login" if u is None else "/link")
     st, ver, at = request.session.pop("whop", None) or ("", "", 0)
     q = request.query_params
     if not st or not hmac.compare_digest(q.get("state", "").encode(), st.encode()) or time.time() - at > 900 or not q.get("code"):
         flash(request, "Whop wasn't connected. Try again.")
-        return go("/profile")
+        return go("/whop" if await run(whop_due, u) else "/profile")
     try:
         cid = (await run(cfg))["whop"]
         body = {"grant_type": "authorization_code", "code": q["code"], "redirect_uri": back_url(), "client_id": cid, "code_verifier": ver}
@@ -1813,7 +1843,8 @@ async def whop_back(request: Request, u, f):
     except Exception as e:  # noqa: BLE001
         log.warning("Whop sign-in: %s", str(e)[:150])
         flash(request, "Whop didn't answer correctly. Try again in a minute.")
-    return go("/profile")
+    u = await run(get_editor, u.id)
+    return go("/whop" if await run(whop_due, u) else "/profile" if u.status == "approved" else "/waiting")
 
 
 # ---------------- owner ----------------
@@ -1869,9 +1900,11 @@ async def owner_home(request: Request, f):
         for u in everyone:
             if u.ip:
                 nets.setdefault(u.ip, []).append(u.username)
+        c = cfg()
+        need = bool(c["whopreq"] and c["whop"] and back_url())
         for u in everyone:
             u.near = [n for n in nets.get(u.ip, []) if n != u.username][:5]
-        return ([u for u in everyone if u.status == "pending" and u.dc_id], [u for u in everyone if u.status == "pending" and not u.dc_id],
+        return ([u for u in everyone if u.status == "pending" and u.dc_id and not (need and not u.whop_id)], [u for u in everyone if u.status == "pending" and (not u.dc_id or need and not u.whop_id)],
                 sorted(({"u": u, **table.get(u.id, {"views": 0, "cents": 0, "rank": 0})} for u in everyone if u.status in ("approved", "paused")),
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
@@ -1891,6 +1924,9 @@ async def owner_editor(request: Request, f):
             if do == "approved" and not u.dc_id:
                 flash(request, f"{u.username} hasn't linked Discord yet. You can accept them after that.")
                 return go(back if u.status != "pending" else "/owner")
+            if do == "approved" and await run(whop_due, u):
+                flash(request, f"{u.username} hasn't connected Whop yet. You can accept them after that.")
+                return go(back if u.status != "pending" else "/owner")
             await run(change, uid, status=do, ver=u.ver + (do != "approved"))
             await run(set_poster_role, u.dc_id or "", do == "approved")
             if do == "rejected":
@@ -1899,6 +1935,10 @@ async def owner_editor(request: Request, f):
                 await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
             flash(request, f"{u.username}: {do}.", True)
             return go("/owner" if u.status == "pending" else back)
+        if do == "whop_reset":
+            await run(change, uid, whop_id=None, whop_name="")
+            flash(request, f"{u.username} can connect another Whop account now.", True)
+            return go(back)
         if do == "ban":
             why = clean(f.get("reason"), 200) or "Banned by the owner"
             if u.dc_id and int(u.dc_id) in OWNER_IDS:
@@ -2136,7 +2176,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
@@ -2195,7 +2235,7 @@ GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
             Route("/waiting", waiting), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
-            Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
+            Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop", whop_page), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
