@@ -974,7 +974,7 @@ document.addEventListener('click',function(e){
   b.disabled=true; var t=b.textContent; b.textContent='Unlocking…';
   fetch('/watch/autoclip/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({csrf:'{{ csrf }}',job:b.dataset.j,i:+b.dataset.i})}).then(function(r){return r.json();}).then(function(d){
-    if(!d.ok){ b.disabled=false; b.textContent=t; alert(d.message||'Could not unlock it. Try again.'); return; }
+    if(!d.ok){ b.disabled=false; b.textContent=t; if(d.need_drive){ if(confirm(d.message+'\n\nLink it now?')) location.href='/watch/drive/start?next='+encodeURIComponent(location.pathname); return; } alert(d.message||'Could not unlock it. Try again.'); return; }
     var p=document.getElementById('crleft'); if(p&&d.left!=null) p.textContent=d.left+' credits';
     var q=document.getElementById('crpill'); if(q&&d.left!=null) q.textContent='⚡ '+d.left+' credits';
     if(d.files&&d.files[0]){ var a=document.createElement('a'); a.href=d.files[0]; a.download=''; document.body.appendChild(a); a.click(); a.remove(); }

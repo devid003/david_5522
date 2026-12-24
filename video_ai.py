@@ -220,3 +220,13 @@ def mark_logged(user: str, vid: str) -> bool:
             _save_history(user, items)
             return True
     return False
+
+
+def set_drive(user: str, vid: str, link: str) -> None:
+    """Remember where the finished video is in the member's Google Drive."""
+    items = history(user)
+    for x in items:
+        if x.get("id") == vid:
+            x["drive"] = link
+            _save_history(user, items)
+            return

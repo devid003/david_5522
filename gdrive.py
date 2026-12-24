@@ -104,12 +104,34 @@ def _access(user: str) -> str:
         tok = _post_form("https://oauth2.googleapis.com/token", {
             "refresh_token": rt, "client_id": cid, "client_secret": sec, "grant_type": "refresh_token"})
     except urllib.error.HTTPError as e:
-        if e.code in (400, 401):                     # they removed access in their Google account
-            d["rt"] = ""
+        try:
+            why = json.loads(e.read(2000)).get("error", "")
+        except Exception:  # noqa: BLE001
+            why = ""
+        if why == "invalid_grant":                   # they removed access in their Google account (or it expired)
+            d["rt"] = ""                             # any other error is ours (a wrong client key): never unlink for that
             _put(user, d)
             raise RuntimeError("Google Drive access was removed. Link Google Drive again.") from e
-        raise
+        raise RuntimeError(f"Google Drive sign-in {e.code} {why}".strip()) from e
     return tok["access_token"]
+
+
+_checked: dict = {}
+
+
+def verified(user: str) -> bool:
+    """Linked AND Google still accepts the key (asked at most every 10 minutes). A Google hiccup is not the member's fault."""
+    if not status(user)["linked"]:
+        _checked.pop(user, None)
+        return False
+    if time.time() - _checked.get(user, 0) < 600:
+        return True
+    try:
+        _access(user)
+        _checked[user] = time.time()
+    except Exception:  # noqa: BLE001
+        return status(user)["linked"]                # _access cleared it when the member removed our access
+    return True
 
 
 def _api(method: str, url: str, token: str, body=None, headers=None, timeout=60):

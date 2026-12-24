@@ -57,7 +57,7 @@ ENV_KEYS = [
     ("FILES_S3_KEY_ID", "Storage key ID", "File uploader storage", True),
     ("FILES_S3_SECRET", "Storage secret key", "File uploader storage", True),
     ("FILES_S3_REGION", "Storage region", "File uploader storage", False),
-    ("R2_BUCKET", "R2 videos bucket name", "Finished videos (members without Google Drive)", False),
+    ("R2_BUCKET", "R2 videos bucket name", "Locked Auto clips, until the member unlocks them", False),
     ("R2_ENDPOINT", "R2 videos endpoint", "Finished videos (…r2.cloudflarestorage.com)", False),
     ("R2_KEY_ID", "R2 videos Access Key ID", "Finished videos", True),
     ("R2_SECRET", "R2 videos Secret Access Key", "Finished videos", True),

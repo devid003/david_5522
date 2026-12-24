@@ -5334,7 +5334,7 @@ async def video_studio_page(request):
         "csrf": csrf_token(request), "username": user, "cfg": cfg,
         "ready": bool(await run(apikeys.get, "agnes")) and cfg["on"], "disabled": not cfg["on"],
         "left": max(0, cfg["limit"] - await run(video_ai.used_today, user)),
-        "history": await run(video_ai.history, user), "sizes": video_ai.SIZES,
+        "history": await run(video_ai.history, user), "sizes": video_ai.SIZES, "drive": await run(gdrive.status, user),
         "seconds": video_ai.SECONDS, "ratios": video_ai.RATIOS,
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     }, headers={"Cache-Control": "no-store"})
@@ -5358,6 +5358,8 @@ async def video_studio_create(request):
         return JSONResponse({"ok": False, "message": "The video studio is switched off right now."}, status_code=400)
     acct = await run(db.get_web_user, user)
     is_owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    if not await run(gdrive.verified, user):
+        return JSONResponse({"ok": False, "need_drive": True, "message": DRIVE_FIRST}, status_code=400)
     if not is_owner and await run(video_ai.used_today, user) >= cfg["limit"]:
         return JSONResponse({"ok": False, "message": f"You used your {cfg['limit']} videos for today. Come back tomorrow."},
                             status_code=429)
@@ -5387,6 +5389,8 @@ async def video_studio_status(request):
     vid = str(request.query_params.get("id", ""))[:120]
     res = await run(video_ai.status_sync, user, vid)
     if res.get("ok") and res.get("status") in ("completed", "failed") and await run(video_ai.mark_logged, user, vid):
+        if res.get("status") == "completed" and res.get("url"):
+            _bg(_save_ai_video, user, vid)
         _bg_task(_gen_log("video", user, res.get("model", ""), res.get("prompt", ""),
                                      res.get("status") == "completed", res.get("error", "") or
                                      (f"{res.get('size','')} · {res.get('seconds','')}s · {res.get('ratio','')}"),
@@ -8155,10 +8159,8 @@ async def clipper_callback(request):
     if done and _paywalled(j):
         if all(apikeys.env(k) for k in ("R2_BUCKET", "R2_ENDPOINT", "R2_KEY_ID", "R2_SECRET", "R2_PUBLIC_URL")):
             _bg(_save_to_r2, jid)                     # kept 3 days; only the clips they unlock go to their Drive
-    elif done and (await run(gdrive.status, j.username))["linked"]:
+    elif done:                                        # Google Drive only: finished videos never go anywhere else
         _bg(_save_to_drive, jid)
-    elif done and all(apikeys.env(k) for k in ("R2_BUCKET", "R2_ENDPOINT", "R2_KEY_ID", "R2_SECRET", "R2_PUBLIC_URL")):
-        _bg(_save_to_r2, jid)
     try:                                                        # video log channel in the Discord server
         acct = await run(db.get_web_user, j.username)
         uid = int(getattr(acct, "discord_user_id", 0) or 0)
@@ -8196,7 +8198,7 @@ async def member_drive_start(request):
     st = secrets.token_urlsafe(24)
     request.session["gd_state"] = st
     nxt = request.query_params.get("next", "/watch/skill-video")
-    request.session["gd_next"] = nxt if nxt.startswith("/watch") else "/watch/skill-video"
+    request.session["gd_next"] = nxt if nxt.startswith("/watch") or nxt == "/video-studio" else "/watch/skill-video"
     return RedirectResponse(gdrive.auth_url(_site_url(request) + "/watch/drive/callback", st), status_code=303)
 
 
@@ -8217,13 +8219,14 @@ async def member_drive_callback(request):
                                _site_url(request) + "/watch/drive/callback")
     if good:
         await run(notice_add, user, "✅ Google Drive verified", f"Linked to {msg or 'your Google account'}. Every finished video is saved to the Devinity folder in your Drive.")
+        _bg(_drive_catch_up, user)                    # videos that finished while Drive was not linked
     else:
         await run(notice_add, user, "⚠️ Google Drive not linked", msg)
     return redirect(nxt)
 
 
 def _save_to_r2(jid: str) -> None:
-    """Members without Google Drive: the finished video goes to the R2 bucket, so the VPS disk stays free.
+    """Auto clips that are still locked wait here (3 days) until the member unlocks them; unlocked clips go to their Drive.
     The link has a random part, so nobody can guess another member's video."""
     j = autoclipper.get(jid)
     if j is None:
@@ -8274,10 +8277,93 @@ def _save_to_r2(jid: str) -> None:
         log.warning("r2 save %s failed: %s", jid, str(e)[:200])
 
 
+DRIVE_FIRST = "Link your Google Drive first. It is required: your finished videos are saved there."
+_GD_BUSY: set = set()
+
+
+def _drive_upload(*a, **kw) -> dict:
+    """gdrive.upload, tried 3 times (Google sometimes drops a big upload). Not linked = no use trying again."""
+    for n in range(3):
+        try:
+            return gdrive.upload(*a, **kw)
+        except Exception:  # noqa: BLE001
+            if n == 2 or not gdrive.status(a[0])["linked"]:
+                raise
+            time.sleep(4 * (n + 1))
+    raise RuntimeError("Google Drive upload failed")
+
+
+def _drive_catch_up(user: str) -> None:
+    """The member linked Google Drive (again): save every finished video that couldn't be saved before."""
+    for j in autoclipper.jobs_of(user, 50):
+        if j.status != "done":
+            continue
+        try:
+            clips = json.loads(j.clips or "[]")
+        except ValueError:
+            continue
+        if _paywalled(j):
+            for i, c in enumerate(clips):
+                if c.get("paid") and not c.get("drive"):
+                    _save_clip_to_drive(j.id, i)
+        elif clips and not any(c.get("drive") for c in clips):
+            _save_to_drive(j.id)
+    for x in video_ai.history(user):
+        if x.get("status") == "completed" and x.get("url") and not x.get("drive"):
+            _save_ai_video(user, x["id"])
+
+
+def _save_ai_video(user: str, vid: str) -> None:
+    """A finished AI Video → the member's Google Drive (Devinity / AI Video)."""
+    x = next((v for v in video_ai.history(user) if v.get("id") == vid), None)
+    if not x or not x.get("url") or x.get("drive") or f"v:{vid}" in _GD_BUSY:
+        return
+    _GD_BUSY.add(f"v:{vid}")
+    try:
+        req = urllib.request.Request(x["url"], headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            data = r.read()
+        name = re.sub(r"[^\w ,.-]", "", x.get("prompt", ""))[:60].strip() or "AI video"
+        f = _drive_upload(user, f"{dt.datetime.now(TZ):%Y-%m-%d %H%M} - {name}.mp4", data, folder_name="AI Video")
+        video_ai.set_drive(user, vid, f["link"])
+        notice_add(user, "✅ Your AI video is ready", "It is saved in your Google Drive, in the Devinity folder.",
+                   about=("vid:" + vid)[:40], link=f["link"], label="Open Google Drive")
+    except Exception as e:  # noqa: BLE001
+        log.warning("ai video to drive %s: %s", user, str(e)[:200])
+        _drive_missed(user, "vid:" + vid, "/video-studio")
+    finally:
+        _GD_BUSY.discard(f"v:{vid}")
+
+
+def _drive_missed(user: str, about: str, page: str) -> None:
+    about = ("gd:" + about)[:40]
+    if gdrive.status(user)["linked"]:
+        notice_add(user, "⚠️ Couldn't save to Google Drive", "Google refused the upload. Check that your Drive has free space, then link it again to retry.",
+                   about=about, link="/watch/drive/start?next=" + page, label="Try again")
+    else:
+        notice_add(user, "⚠️ Link your Google Drive", "Your video is finished, but your Google Drive is not linked anymore. "
+                   "Link it within 3 days and the video is saved there by itself.",
+                   about=about, link="/watch/drive/start?next=" + page, label="Link Google Drive")
+
+
 def _save_to_drive(jid: str) -> None:
     """After a video is done: copy it to the member's Google Drive, then drop the website's copy."""
+    if jid in _GD_BUSY:
+        return
+    _GD_BUSY.add(jid)
+    try:
+        _save_to_drive_now(jid)
+    finally:
+        _GD_BUSY.discard(jid)
+
+
+def _save_to_drive_now(jid: str) -> None:
     j = autoclipper.get(jid)
     if j is None:
+        return
+    if not gdrive.status(j.username)["linked"]:
+        autoclipper.log_line(jid, "==> ⚠️ Google Drive is not linked. Link it within 3 days and this video is saved there by itself.", "WARN")
+        _drive_missed(j.username, "job:" + jid, "/watch/autoclip")
         return
     try:
         clips = json.loads(j.clips or "[]")
@@ -8292,11 +8378,11 @@ def _save_to_drive(jid: str) -> None:
             names = [x for x in [c.get("file")] + list(c.get("versions") or []) + [c.get("raw")] if x]
             c["drive"] = []
             for name in dict.fromkeys(names):
-                data = clip_bytes = autoclipper.clip_file(jid, name)
-                if not clip_bytes:
+                data = _clip_bytes(c, jid, name)
+                if not data:
                     continue
                 tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
-                f = gdrive.upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"),
+                f = _drive_upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"),
                                   data, folder_name=_drive_title(j))
                 c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
                 saved += 1
@@ -8316,7 +8402,8 @@ def _save_to_drive(jid: str) -> None:
             pass
     except Exception as e:  # noqa: BLE001
         log.warning("drive save %s failed: %s", jid, e)
-        L(jid, f"==> Google Drive save failed: {str(e)[:120]}. Download it here within 3 days.", "ERROR")
+        L(jid, f"==> Google Drive save failed: {str(e)[:120]}. Link Google Drive again within 3 days to retry.", "ERROR")
+        _drive_missed(j.username, "job:" + jid, "/watch/autoclip")
 
 
 _PRIV = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -8798,8 +8885,8 @@ async def _member_autoclip_start(request):
         return JSONResponse({"ok": False, "message": "That upload didn't come through. Try again."})
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "The page expired. Refresh and try again."})
-    if not (await run(gdrive.status, request.session.get("member", "")))["linked"]:
-        return JSONResponse({"ok": False, "message": "Link your Google Drive first. Your videos are saved there."})
+    if not await run(gdrive.verified, request.session.get("member", "")):
+        return JSONResponse({"ok": False, "need_drive": True, "message": DRIVE_FIRST})
     rdy, why = await run(autoclipper.ready)
     if not rdy:
         return JSONResponse({"ok": False, "message": "The auto clipper isn't set up yet. Tell the owner."})
@@ -9290,7 +9377,7 @@ def _save_clip_to_drive(jid: str, idx: int) -> None:
                 continue
             nice = f"{idx + 1:02d} - {(c.get('title') or 'clip')[:60]}".replace("/", "-")
             tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
-            f = gdrive.upload(j.username, f"{nice}{tag}.mp4", data, folder_name=folder)
+            f = _drive_upload(j.username, f"{nice}{tag}.mp4", data, folder_name=folder)
             saved.append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
         j = autoclipper.get(jid)                     # re-read: another unlock may have changed the list
         clips = json.loads(j.clips or "[]")
@@ -9300,7 +9387,8 @@ def _save_clip_to_drive(jid: str, idx: int) -> None:
             autoclipper.log_line(jid, f"==> ✅ Clip {idx + 1} saved to Google Drive (folder: Devinity / {folder})", "DONE")
     except Exception as e:  # noqa: BLE001
         log.warning("drive clip save %s/%s failed: %s", jid, idx, e)
-        autoclipper.log_line(jid, f"==> Google Drive save failed: {str(e)[:120]}. Download it here within 3 days.", "ERROR")
+        autoclipper.log_line(jid, f"==> Google Drive save failed: {str(e)[:120]}. Link Google Drive again within 3 days to retry.", "ERROR")
+        _drive_missed(j.username, f"job:{jid}:{idx}", "/watch/autoclip")
 
 
 async def member_autoclip_unlock(request):
@@ -9323,6 +9411,8 @@ async def member_autoclip_unlock(request):
     j = await run(autoclipper.get, jid)
     if not j or j.username != user or j.status != "done":
         return JSONResponse({"ok": False, "message": "That video isn't ready."}, status_code=404)
+    if not await run(gdrive.verified, user):          # before any credits are taken
+        return JSONResponse({"ok": False, "need_drive": True, "message": DRIVE_FIRST + " No credits were used."})
     async with _unlock_lock(user):
         j = await run(autoclipper.get, jid)
         try:
@@ -9482,6 +9572,8 @@ async def member_autoclip_clip(request):
         mine = next((c for c in cl if name in _clip_names(c)), None)
         if mine is None or not mine.get("paid"):
             return HTMLResponse("Unlock this clip first (it uses Auto clip credits), then download it.", status_code=402)
+    if request.query_params.get("dl") and not (await run(gdrive.status, j.username))["linked"]:
+        return redirect("/watch/drive/start?next=/watch/autoclip")       # Google Drive is required to take a video
     try:                                           # kept in the R2 bucket: send the member there
         r2 = next((c.get("r2", {}).get(name) for c in json.loads(j.clips or "[]") if (c.get("r2") or {}).get(name)), "")
     except ValueError:

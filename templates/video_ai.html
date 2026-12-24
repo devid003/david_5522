@@ -53,6 +53,11 @@ h2{font-size:18px;margin:34px 0 12px}
 
   {% if not ready %}
   <div class="off">{% if disabled %}🎥 Video AI is turned off right now. Please check back later.{% else %}The video studio isn't switched on yet. Ask the owner.{% endif %}</div>
+  {% elif not drive.linked %}
+  <div class="off"><b style="font-size:17px">Link your Google Drive</b>
+    <p class="note" style="margin:6px 0 14px">Required before you can make a video. Finished videos are saved to a <b>Devinity</b> folder in your own Drive. The website can only see the files it makes.</p>
+    {% if drive.ready %}<a class="gen" style="margin:0;text-decoration:none;width:auto" href="/watch/drive/start?next=/video-studio">Link Google Drive</a>
+    {% else %}<p class="note">Google Drive isn't set up on the website yet. Tell the owner.</p>{% endif %}</div>
   {% else %}
   <div class="bar">
     <textarea id="prompt" maxlength="2000" placeholder="Describe your video..." aria-label="Describe your video"></textarea>
@@ -89,7 +94,7 @@ h2{font-size:18px;margin:34px 0 12px}
       {% elif j.status == 'failed' %}<div class="ph">This video failed.{% if j.error %}<br>{{ j.error }}{% endif %}</div>
       {% else %}<div class="ph"><div><div class="spin"></div>Making your video…</div></div>{% endif %}
       <div class="meta"><p class="p">{{ j.prompt }}</p><div class="s">{{ j.model }} · {{ j.size }} · {{ j.seconds }}s · {{ j.ratio }}</div>
-        {% if j.url %}<a class="dl" href="{{ j.url }}" target="_blank" rel="noopener" download>Download video</a>{% endif %}</div>
+        {% if j.drive %}<a class="dl" href="{{ j.drive }}" target="_blank" rel="noopener">📁 Open in Google Drive</a>{% elif j.url and drive.linked %}<a class="dl" href="{{ j.url }}" target="_blank" rel="noopener" download>Download video</a>{% endif %}</div>
     </div>
     {% else %}<p class="note" id="empty">Your videos will show up here.</p>{% endfor %}
   </div>
