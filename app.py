@@ -8768,7 +8768,7 @@ async def member_studio_api(request):
     target = request.query_params.get("target", "blender")
     if what == "state":
         return JSONResponse({"ok": True, "status": await run(studio.status, user), "guide": await run(studio.guide, user, target),
-                             "video": {"est": await run(studio_video.estimate, user), "now": studio_video.progress(user)} if target == "blender" else None,
+                             "video": {"est": await run(studio_video.estimate, user), "now": studio_video.for_page(p) if (p := studio_video.progress(user)) else None} if target == "blender" else None,
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
     if what == "wait":                                   # answers when something changed, so the page never has to keep asking
         return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
@@ -8936,7 +8936,7 @@ async def studio_bridge(request):
         if what == "pc":
             await run(studio_video.save_pc, user, data.get("pc") if isinstance(data.get("pc"), dict) else {})
         elif what == "gpu":
-            return JSONResponse({"ok": True, "go": studio_video.gpu_news(user, data)})
+            return JSONResponse(studio_video.gpu_news(user, data))
         elif what == "progress":
             studio_video.set_progress(user, data)
         elif what == "finished":

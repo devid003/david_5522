@@ -1,0 +1,86 @@
+{# Studio Link: the pop-up while something renders (time left, animated bar, hardware protection). Fed by renderNews() from the open line in _studio_gpu.html. #}
+<style>
+.rd{position:fixed;right:18px;bottom:18px;z-index:80;width:390px;max-width:calc(100vw - 20px);border-radius:20px;padding:1.5px;background:linear-gradient(120deg,#ff2d95,#7c6cff,#27c4e8,#ff2d95);background-size:300% 100%;animation:rdin .55s cubic-bezier(.2,1.3,.4,1),rdedge 7s linear infinite;box-shadow:0 18px 50px #000b}
+.rd[hidden]{display:none}@keyframes rdin{from{opacity:0;transform:translateY(40px) scale(.94)}}@keyframes rdedge{to{background-position:-300% 0}}
+.rd>div{background:#0d1020;border-radius:18.5px;padding:15px 16px 13px;position:relative;overflow:hidden}
+.rdh{display:flex;align-items:center;gap:11px}.rdh>div{min-width:0;flex:1}.rdh b{display:block;font-size:15px;line-height:1.3}.rdh span{display:block;font-size:12.5px;color:var(--mut)}
+.rdh button{border:1px solid var(--line);background:#ffffff0d;color:#cfd5e2;border-radius:10px;padding:7px 11px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}.rdh button:hover{border-color:#ff2d95}
+.rdi{flex:0 0 42px;width:42px;height:42px}.rdi .ar{animation:rdrop 1.25s cubic-bezier(.5,0,.6,1) infinite}@keyframes rdrop{0%{transform:translateY(-15px);opacity:0}35%{opacity:1}75%{transform:translateY(3px);opacity:1}100%{transform:translateY(9px);opacity:0}}
+.rdi .tr{animation:rtray 1.25s ease-out infinite}@keyframes rtray{0%,68%{transform:none}80%{transform:translateY(2px)}}
+.rdm{display:flex;align-items:flex-end;margin:13px 0 9px}.rdm strong{font-size:46px;line-height:.95;font-weight:800;letter-spacing:-1.5px;font-variant-numeric:tabular-nums;color:#fff}.rdm strong small{font-size:21px;color:#ff9bcd;letter-spacing:0;margin-left:2px}
+.rdm div{margin-left:auto;text-align:right}.rdm div b{display:block;font-size:21px;line-height:1.15;font-variant-numeric:tabular-nums}.rdm div span{display:block;font-size:12.5px;color:var(--mut)}
+.rdb{height:22px;border-radius:12px;background:#1a1f33;position:relative;box-shadow:inset 0 2px 5px #0008}
+.rdb .in{position:absolute;inset:3px;border-radius:9px;overflow:hidden}.rdb .in u{position:absolute;inset:0;border-radius:9px;overflow:hidden;transform:translateX(-100%);transition:transform 1s linear;background:linear-gradient(90deg,#7c6cff,#ff2d95 70%,#ff9a4d);will-change:transform}
+.rdb .in u::before{content:"";position:absolute;inset:0 -40px 0 0;background:repeating-linear-gradient(115deg,#ffffff2e 0 12px,transparent 12px 28px);animation:rstr .9s linear infinite}@keyframes rstr{from{transform:translateX(-30.9px)}}
+.rdb .in u::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 35%,#ffffff8c 50%,transparent 65%);animation:rshine 2.3s ease-in-out infinite}@keyframes rshine{from{transform:translateX(-100%)}60%,to{transform:translateX(100%)}}
+.rdb .hd{position:absolute;inset:0 11px;pointer-events:none;transition:transform 1s linear}.rdb .hd i{position:absolute;left:-7px;top:4px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 0 14px 5px #ff7ac0;animation:rpulse 1.1s ease-in-out infinite}@keyframes rpulse{50%{transform:scale(.72)}}
+.rdb .hd s{position:absolute;left:0;top:10px;width:4px;height:4px;border-radius:50%;background:#ffd38a;opacity:0;animation:rspark 1.2s ease-out infinite;animation-delay:var(--d)}@keyframes rspark{0%{transform:none;opacity:1}to{transform:translate(var(--x),var(--y)) scale(.3);opacity:0}}
+.rds{list-style:none;display:flex;gap:6px;margin:12px 0 0;padding:0}.rds li{flex:1;margin:0;font-size:11.5px;font-weight:700;color:#7d879d;border-top:3px solid #ffffff1a;padding-top:5px}
+.rds li.on{color:#fff;border-color:#ff2d95}.rds li.ok{color:#7ff0ac;border-color:var(--ok)}
+.rdn{font-size:12.5px;color:#b8c0d2;margin-top:9px}.rdn em{font-style:normal;font-weight:800;color:#9fd2ff}
+.rdg{display:flex;gap:10px;align-items:center;margin-top:11px;border:1px solid #2f7a5288;background:#0f2219;border-radius:12px;padding:9px 11px;font-size:12.5px;line-height:1.35;color:#d8f5e3;transition:background .4s,border-color .4s}
+.rdg svg{flex:0 0 26px;width:26px;height:30px;color:#3ccf7a}.rdg svg .sc{animation:rscan 2.4s ease-in-out infinite}@keyframes rscan{0%,to{transform:translateY(-8px);opacity:.2}50%{transform:translateY(9px);opacity:1}}
+.rdg b{display:block}.rdg span{color:#a9b8b0;font-size:11.5px}
+.rdg.l1{border-color:#b98a2b;background:#2a2110;color:#ffe9bd}.rdg.l1 svg{color:#ffc24d}.rdg.l2{border-color:#d9742b;background:#2d1a0d;color:#ffdcc0}.rdg.l2 svg{color:#ff9a4d}.rdg.l3{border-color:#ef4b5f;background:#32121a;color:#ffd3d8}.rdg.l3 svg{color:#ff6b7d}
+.rdg.l1 span,.rdg.l2 span,.rdg.l3 span{color:inherit;opacity:.75}
+.rdf{display:flex;align-items:center;gap:10px;margin-top:11px;font-size:12px;color:var(--mut)}.rdf button{border:1px solid #6b2a35;background:#2a1218;color:#ffb0ba;border-radius:10px;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap}.rdf button.go{border-color:transparent;background:linear-gradient(90deg,#ff2d95,#7c6cff);color:#fff}
+.rd.wait .rdb .in u::before,.rd.wait .rdb .hd s,.rd.wait .rdi *{animation-play-state:paused}.rd.wait .rdb .in u{filter:saturate(.45)}
+.rd.end .rdb .hd,.rd.end .rds,.rd.end .rdg{display:none}.rd.good .rdb .in u{background:linear-gradient(90deg,#1fa86a,#3ccf7a)}.rd.good .rdm strong{color:#7ff0ac}.rd.end .rdb .in u::before{animation:none}.rd.bad .rdb .in u{background:#7a3440}
+.rdc{position:absolute;inset:0;pointer-events:none;overflow:hidden}.rdc i{position:absolute;left:50%;top:46%;width:8px;height:12px;border-radius:2px;background:var(--c);animation:rconf 1.7s cubic-bezier(.15,.7,.4,1) forwards}@keyframes rconf{to{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
+.safe{display:flex;gap:9px;align-items:flex-start;margin-top:11px;border:1px solid #2f7a5266;background:#0f2219;border-radius:12px;padding:9px 11px;font-size:12.5px;line-height:1.4;color:#d8f5e3}.safe svg{flex:0 0 20px;width:20px;height:23px;color:#3ccf7a;margin-top:1px}
+@media(max-width:760px){.rd{right:10px;bottom:72px}}
+@media (prefers-reduced-motion:reduce){.rd,.rd *{animation:none!important;transition:none!important}}
+</style>
+<div class="rd" id="rd" role="region" aria-label="Render progress" hidden><div>
+  <div class="rdh"><svg class="rdi" viewBox="0 0 42 42" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="1" width="40" height="40" rx="12" fill="#ff2d9522" stroke="#ff2d9566"/><g class="ar" stroke="#ff7ac0" stroke-width="3"><path d="M21 10v13M15.5 18l5.5 5.5 5.5-5.5"/></g><path class="tr" d="M11 26v4a2.5 2.5 0 0 0 2.5 2.5h15a2.5 2.5 0 0 0 2.5-2.5v-4" stroke="#b9a9ff" stroke-width="3"/></svg>
+    <div><b id="rdt"></b><span id="rdk"></span></div><button type="button" id="rdx">Hide</button></div>
+  <div class="rdm"><strong><span id="rdp">0</span><small>%</small></strong><div><b id="rdl"></b><span id="rde"></span></div></div>
+  <div class="rdb" id="rdbar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="in"><u id="rdu"></u></div><div class="hd" id="rdhd"><i></i><s style="--x:-26px;--y:-15px;--d:0s"></s><s style="--x:-34px;--y:9px;--d:.25s"></s><s style="--x:-18px;--y:17px;--d:.5s"></s><s style="--x:-40px;--y:-6px;--d:.75s"></s><s style="--x:-14px;--y:-20px;--d:.95s"></s></div></div>
+  <ol class="rds" id="rds"></ol><div class="rdn" id="rdn"></div>
+  <div class="rdg" id="rdg" aria-live="polite"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.500 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path class="sc" d="M7 14h12" stroke-linecap="round"/></svg><div><b id="rdgt"></b><span id="rdgs"></span></div></div>
+  <div class="rdf"><button type="button" id="rdstop">⏹ Stop</button><span id="rdft"></span></div><div class="rdc" id="rdc" aria-hidden="true"></div></div></div>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i);}, P=null, eta=0, hide=false, title=document.title, beat=0, seen=false, got=0;
+  var NAME={stills:'📸 Test stills',preview:'▶️ Preview',hd30:'🎬 HD video · 30 fps',hd60:'🎬 HD video · 60 fps'};
+  var STEPS={stills:['Pictures','Measure speed'],preview:['Frames','Put together','Send'],hd30:['Frames','Put together','Google Drive'],hd60:['Frames','Put together','Google Drive']};
+  function span(s){ s=Math.max(0,Math.round(s)); var h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h?h+' h '+(m<10?'0':'')+m+' min':m+':'+(x<10?'0':'')+x; }
+  function clock(t){ return new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}); }
+  function at(){ return P.kind==='drive'?2:/together/.test(P.step)?1:/Measuring/.test(P.step)?1:0; }
+  function share(){                                         // moves on between two reports, but never past the next one
+    if(!P.total) return 0; var d=P.done; if(P.spf&&P.guard.level<3&&at()===0) d+=Math.min(4,(Date.now()-got)/1000)/P.spf; return Math.min(at()===0?99.9:100,100*d/P.total); }
+  function text(id,t){ if($(id).textContent!==t) $(id).textContent=t; }
+  function safe(){
+    var g=P.guard, l=g.level, heat=g.temp?'GPU '+g.temp+' °C':g.body>=60?'computer '+g.body+' °C':'', hot=g.temp>=80||!g.body?g.temp:g.body;
+    $('rdg').className='rdg'+(l>0?' l'+l:'');
+    text('rdgt',l===3?'Hot ('+hot+' °C): waiting until it is cooler':l===2?'Getting warm ('+hot+' °C): going much slower':l===1?g.what+' reached '+Math.max(90,g.use)+'%: slowing down for a moment':l===0?'Hardware protection is on':'Basic protection is on');
+    text('rdgs',(l===3?'It continues by itself. ':l<0?'A small rest after every frame. ':'')+(l>=0&&l<3?[heat,g.what+' '+g.use+'% used'].filter(Boolean).join(' · ')+'. ':'')+'Made by david_5522 against overheating.'); }
+  function draw(){
+    if(!P||P.end) return; var k=P.job||P.kind, i=at(), pct=share(), long=P.total>400&&i===0, t=long?(Math.floor(pct*10)/10).toFixed(1):String(Math.floor(pct)), left=(eta-Date.now())/1000;
+    text('rdt',NAME[k]||'Rendering'); text('rdk',P.guard.level===3&&i===0?'Paused to cool down':P.step); text('rdp',t);
+    $('rdu').style.transform='translateX('+(pct-100)+'%)'; $('rdhd').style.transform='translateX('+pct+'%)'; $('rdbar').setAttribute('aria-valuenow',Math.floor(pct));
+    var busy=i>0&&k!=='stills';
+    text('rdl',busy?(i===2?'Uploading':'Almost done'):P.secs?span(Math.max(1,left)):'…'); text('rde',busy?(i===2?'to your Google Drive':'joining frames and voice'):P.secs?'left · ready about '+clock(eta):'measuring the time');
+    var s=(STEPS[k]||['Frames']).map(function(n,j){ return '<li class="'+(j<i?'ok':j===i?'on':'')+'">'+(j<i?'✓ ':'')+n+'</li>'; }).join(''); if($('rds').dataset.v!==s){ $('rds').dataset.v=s; $('rds').innerHTML=s; }
+    $('rdn').innerHTML=i===2?P.done.toLocaleString()+' of '+P.total.toLocaleString()+' MB':P.done.toLocaleString()+' of '+P.total.toLocaleString()+(k==='stills'?' pictures':' frames')+(P.spf?' · '+P.spf+' s each':'')+(P.two?' · <em>⚡ CPU + GPU: 2 at a time</em>':'');
+    safe(); $('rdg').hidden=i===2; $('rdg').style.display=i===2?'none':''; $('rdstop').hidden=i===2; $('rdstop').textContent='⏹ Stop'; $('rdstop').className=''; text('rdft',i===2?'Keep Blender open until this is done.':'Keep Blender open and the computer awake.');
+    $('rd').className='rd'+(P.guard.level===3&&i===0?' wait':''); document.title=Math.floor(pct)+'% · '+title;
+    $('prog').hidden=!hide; if(hide){ $('pgt').textContent=(NAME[k]||'')+' · '+P.step; $('pgl').textContent=Math.floor(pct)+'%'+(P.secs&&!busy?' · '+span(Math.max(1,left))+' left':''); $('pgb').style.width=pct+'%'; $('pgs').hidden=i===2; } }
+  function party(){ var c=['#ff2d95','#7c6cff','#27c4e8','#ffc24d','#3ccf7a'], h=''; for(var i=0;i<34;i++){ var a=Math.random()*6.283, r=90+Math.random()*170; h+='<i style="--c:'+c[i%5]+';--x:'+Math.round(Math.cos(a)*r)+'px;--y:'+Math.round(Math.sin(a)*r*.8+40)+'px;--r:'+Math.round(Math.random()*900-450)+'deg;animation-delay:'+Math.round(Math.random()*160)+'ms"></i>'; } $('rdc').innerHTML=h; setTimeout(function(){ $('rdc').innerHTML=''; },2200); }
+  function over(p){
+    clearInterval(beat); beat=0; document.title=title; $('prog').hidden=true; if(!seen){ return; } seen=false; hide=false;
+    var ok=p.end==='ok', st=p.end==='stopped'; $('rd').hidden=false; $('rd').className='rd end '+(ok?'good':st?'':'bad'); $('rdc').innerHTML=''; $('rdt').textContent=(NAME[p.job]||'Render'); text('rdk',ok?'Finished':st?'Stopped':'It could not finish');
+    if(ok){ text('rdp','100'); $('rdu').style.transform='translateX(0)'; document.title='✅ '+title; setTimeout(function(){ document.title=title; },15000); }
+    text('rdl',ok?'Done!':st?'Stopped':'Stopped'); text('rde',p.ran>4?'after '+span(p.ran):''); $('rdn').textContent=ok?(p.job==='stills'?'Look at the pictures in the chat.':p.job==='preview'?'Watch it in the chat.':'It is on your computer. The Google Drive link is in the chat.'):st?'Press the same button again to continue from where it stopped.':'The reason is in the chat. Say "fix this" there.';
+    $('rdstop').hidden=false; $('rdstop').textContent=ok?'Show me':'Open the chat'; $('rdstop').className='go'; text('rdft',''); if(ok) party(); }
+  window.renderNews=function(p){
+    if(!p){ if(P&&!P.end){ P=null; clearInterval(beat); beat=0; $('rd').hidden=true; $('prog').hidden=true; document.title=title; seen=false; } return; }
+    if(p.end){ var was=P; P=p; if(!was||!was.end) over(p); return; }
+    if(!P||P.end||P.job!==p.job) { hide=false; eta=0; }
+    var next=Date.now()+(p.secs-p.age)*1000; eta=!eta||Math.abs(next-eta)>Math.max(20000,p.secs*250)?next:eta+(next-eta)*.3;
+    P=p; got=Date.now()-p.age*1000; seen=true; $('rd').hidden=hide; draw(); if(!beat) beat=setInterval(draw,1000); };
+  $('rdx').onclick=function(){ if(P&&P.end){ $('rd').hidden=true; return; } hide=true; $('rd').hidden=true; draw(); };
+  $('rdstop').onclick=function(){ if(P&&P.end){ $('rd').hidden=true; $('log').scrollTop=$('log').scrollHeight; $('log').scrollIntoView({behavior:'smooth',block:'center'}); return; } if(confirm('Stop the render? You can continue it later.')) press('stop'); };
+  $('pgo').onclick=function(){ hide=false; $('rd').hidden=false; draw(); };
+})();
+</script>

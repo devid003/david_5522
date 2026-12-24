@@ -105,6 +105,7 @@
     var r=d.rows||[]; if(!hist.length&&r.length>3){ hist=r.slice(0,-2).slice(-N); r=r.slice(-2); }              // the last minute is there at once
     queue=queue.concat(r); if(queue.length>12){ hist=hist.concat(queue.slice(0,-3)).slice(-N-2); queue=queue.slice(-3); } if(!beat) step(); }
   function open(){ if(es||document.hidden||T!=='blender') return; es=new EventSource('/watch/studio/api/gpu'); es.onmessage=function(e){ try{ news(JSON.parse(e.data)); }catch(x){ console.error(x); } };
+    es.addEventListener('render',function(e){ try{ renderNews(JSON.parse(e.data)); }catch(x){ console.error(x); } });
     es.onerror=function(){ if(es&&es.readyState===2){ es=null; pill('Reconnecting…'); setTimeout(open,6000); } }; }
   function shut(){ if(es) es.close(); es=null; clearTimeout(beat); beat=0; queue=[]; state=''; }
   document.addEventListener('visibilitychange',function(){ document.hidden?shut():open(); }); window.addEventListener('pagehide',shut);

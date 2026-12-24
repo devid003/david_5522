@@ -2,14 +2,18 @@
 
 Started by dv.monitor() with Blender's own Python; the website's address, the link key and Blender's process number come in the environment.
 Reads what Windows' Task Manager reads (GPU Engine counters): how busy each graphics chip is, and how much of that is Blender.
-Stops by itself when nobody is looking at the page or Blender is closed. Sends numbers only.
+Also the hardware protection: while a video is rendering it writes a small file every second that tells the renderer to slow down
+(90% use), to go much slower (warm) or to wait (hot). Stops by itself when nobody looks and nothing renders, or Blender is closed.
 """
+import collections
 import http.client
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -287,7 +291,6 @@ class NixGpu:
 # ---------------------------------------------------------------- NVIDIA's own tool: temperature, and the fallback when Windows gives nothing
 class Nvidia:
     def __init__(self):
-        import threading
         exe = "nvidia-smi"
         if WIN:
             p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe")
@@ -312,6 +315,86 @@ class Nvidia:
             self.p.kill()
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------- hardware protection
+class Heat:
+    """How hot the computer itself is, when it tells (many laptops do). 0 = it does not say."""
+
+    def __init__(self):
+        self.p = None
+        if WIN:
+            try:
+                self.p = Pdh()
+                if not self.p.add("fine", r"\Thermal Zone Information(*)\High Precision Temperature"):
+                    self.p.add("rough", r"\Thermal Zone Information(*)\Temperature")
+                self.p.collect()
+            except Exception:
+                self.p = None
+
+    def read(self):
+        t = []
+        try:
+            if WIN and self.p and self.p.collect():
+                t = [v / 10 - 273.15 for _, v in self.p.read("fine")] or [v - 273.15 for _, v in self.p.read("rough")]
+            elif not WIN:
+                import glob
+                for z in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+                    with open(z) as f:
+                        t.append(int(f.read()) / 1000)
+        except Exception:
+            pass
+        return max([x for x in t if 15 < x < 115] or [0])
+
+
+class Guard:
+    """0 = fine, 1 = 90% use: a little slower for a moment, 2 = warm: much slower, 3 = hot: wait until it is cooler."""
+    BUSY, EASY = 90, 88
+    CARD = (80, 86, 75)                                       # graphics card in °C: warm, hot, cool again
+    BODY = (90, 97, 85)                                       # processor / laptop in °C
+
+    def __init__(self):
+        self.level, self.since, self.free, self.last = 0, 0.0, 0.0, collections.deque(maxlen=8)
+        self.card = collections.deque(maxlen=12)              # use of the graphics card lately
+
+    def step(self, now, use, card, body):
+        self.last.append(use)
+        avg = sum(self.last) / len(self.last)
+        warm, hot = (card >= self.CARD[i] or body >= self.BODY[i] for i in (0, 1))
+        cool = card < self.CARD[2] and body < self.BODY[2]
+        if hot and now >= self.free:
+            new = 3
+        elif self.level == 3 and not cool and now >= self.free:
+            new = 3
+        elif warm or self.level in (2, 3) and not cool:
+            new = 2
+        elif len(self.last) == 8 and avg >= self.BUSY or self.level == 1 and (now - self.since < 10 or avg >= self.EASY):
+            new = 1
+        else:
+            new = 0
+        if new == 3 and self.level == 3 and now - self.since > 180:         # never wait forever: a sensor can be stuck
+            new, self.free = 2, now + 90
+        if new != self.level:
+            self.level, self.since = new, now
+        return new
+
+
+def protect(guard, path, now, rows, busy, ram, body):
+    """What the renderer reads between two frames."""
+    parts = [({"gpu": "GPU", "igpu": "iGPU"}.get(g["kind"], "graphics"), g["use"]) for g in rows] + [("CPU", busy)]
+    top = max(parts, key=lambda x: x[1])
+    card = max([g.get("temp", 0) for g in rows] or [0])
+    main = next((g for g in rows if g["kind"] == "gpu"), None)
+    guard.card.append(main["use"] if main else -1)
+    d = {"at": now, "level": guard.step(now, top[1], card, body), "what": top[0], "use": round(top[1]), "temp": round(card), "body": round(body), "ram": round(ram), "cpu": round(busy),
+         "gpu": round(sum(guard.card) / len(guard.card)) if main else -1, "free": round(main["memtotal"] - main["mem"]) if main and main["memtotal"] else -1}
+    try:
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(path + ".new", path)
+    except OSError:                                           # the renderer is reading it right now: next second
+        pass
+    return d
 
 
 # ---------------------------------------------------------------- the loop
@@ -371,22 +454,44 @@ def best(errors):
         return None
 
 
-def main(rounds=0):
-    site, pid, errors = Site(os.environ["DV_SITE"], os.environ["DV_KEY"]), int(os.environ.get("DV_PID") or 0), []
-    gpu, cpu, nv, no_nv, quiet = best(errors), WinCpu() if WIN else NixCpu(), None, False, 0
+def tell(site, todo, say):
+    """The internet work: slow internet never delays the protection."""
+    while True:
+        data = todo.get()
+        try:
+            a = site.post(data)
+            say.update(go=bool(a.get("go")), every=10 if a.get("slow") else 2, fails=0)
+        except Exception:
+            say["fails"] += 1
+
+
+def rendering(path):
+    """The Blender that renders touches this file every second or so."""
+    try:
+        return bool(path) and time.time() - os.path.getmtime(path + ".on") < 30
+    except OSError:
+        return False
+
+
+def main():
+    site, pid, path, errors = Site(os.environ["DV_SITE"], os.environ["DV_KEY"]), int(os.environ.get("DV_PID") or 0), os.environ.get("DV_GUARD", ""), []
+    gpu, cpu, heat, guard, nv, no_nv, quiet = best(errors), WinCpu() if WIN else NixCpu(), Heat(), Guard(), None, False, 0
+    todo, say = queue.Queue(maxsize=3), {"go": True, "every": 2, "fails": 0}
+    threading.Thread(target=tell, args=(site, todo, say), daemon=True).start()
     cpu.read()
-    batch, fails, n, empty = [], 0, 0, 0
+    batch, n, empty, rows = [], 0, 0, []
     try:
         while True:
             t0 = time.time()
             time.sleep(1.0)
+            on = rendering(path)
             try:
                 rows = gpu.read() if gpu else []
             except Exception as e:
                 errors.append(f"{type(e).__name__}: {e}"[:160])
                 rows, gpu = [], None
             # NVIDIA's own tool runs only while it helps (it would keep a sleeping card awake and use battery)
-            quiet = 0 if not rows or any(kind_of(g["name"]) == "gpu" and g["use"] > 10 for g in rows) else quiet + 1
+            quiet = 0 if on or not rows or any(kind_of(g["name"]) == "gpu" and g["use"] > 10 for g in rows) else quiet + 1
             if quiet == 0 and nv is None and not no_nv:
                 try:
                     nv = Nvidia()
@@ -405,21 +510,17 @@ def main(rounds=0):
                 rows = nvr
             empty = 0 if rows else empty + 1
             busy, ram = cpu.read()
+            if path:
+                protect(guard, path, time.time(), rows, busy, ram, heat.read())
             batch.append({"t": round(t0, 1), "gpus": [{k: round(v, 1) if isinstance(v, float) else v for k, v in g.items()} for g in rows[:4]], "cpu": round(busy, 1), "ram": round(ram, 1)})
-            if len(batch) >= 2:
+            if len(batch) >= (say["every"] if say["go"] else 10):
                 try:
-                    a = site.post({"samples": batch, "error": "; ".join(errors[-3:]) if empty > 6 else ""})
-                    fails = 0
-                    if not a.get("go"):
-                        break
-                except Exception:
-                    fails += 1
-                    if fails > 8:
-                        break
-                    time.sleep(min(10, 1 + fails))
+                    todo.put_nowait({"samples": batch[-10:], "error": "; ".join(errors[-3:]) if empty > 6 else ""})
+                except queue.Full:
+                    pass
                 batch = []
             n += 1
-            if n % 5 == 0 and not alive(pid) or rounds and n >= rounds:
+            if not on and (not say["go"] or say["fails"] > 8) or n % 5 == 0 and not alive(pid):
                 break
     finally:
         if nv:

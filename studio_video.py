@@ -49,6 +49,8 @@ def wrap(code: str, cid: int) -> str:
             "for k in ('_run','_mon'):\n if hasattr(o,k): setattr(m,k,getattr(o,k))\n"
             f"m.CTX.update(site=str(g.get('SITE','')),key=str(g.get('KEY','')),id={int(cid)},src=s,exe=str(g.get('DV_EXE','')))\n"
             "sys.modules['dv']=m\n")
+    if code.startswith("import dv\ndv.render("):               # a render also needs the hardware protection (not kept in the database)
+        boot += f"m.CTX['watch']={GPU_WATCH!r}\n"
     if not re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor)\(", code):          # a script may change the scene: old frames can't be reused
         boot += f"import bpy\nbpy.context.scene['dv_rev']={int(cid)}\n"
     return f"exec({boot!r},{{}})\n{code}"
@@ -175,7 +177,8 @@ def for_ai(user: str) -> str:
     on = studio.status(user)["blender"]["online"]
     out = f"\n\nTHIS MEMBER'S COMPUTER: Blender {e['blender'] + ' ' if e['blender'] else ''}is {'CONNECTED now' if on else 'NOT connected: ask them to press Connect in Blender'}. It has {pc}{' (' + e['gpu'] + ')' if e['gpu'] else ''}. " + \
           f"Render time for {'this ' + str(e['seconds']) + '-second video' if e['real'] else 'each minute of video'}: " + \
-          "; ".join(f"{r['label']} about {r['time']}{'' if r['measured'] else ' (rough guess, not measured yet)'}" for r in e["rows"]) + ". Use these numbers, never others."
+          "; ".join(f"{r['label']} about {r['time']}{'' if r['measured'] else ' (rough guess, not measured yet)'}" for r in e["rows"]) + ". Use these numbers, never others. " + \
+          "Hardware protection by david_5522 is always on while rendering: at 90% use of the GPU, iGPU or CPU it rests a moment between frames, and when it is hot it waits until it is cooler."
     v = _get(user, "stvoice")
     if v.get("lines"):
         out += f"\nVOICE-OVER IS READY ({v['seconds']:.1f} seconds). Time every shot, movement and label to it:\n" + \
@@ -191,11 +194,11 @@ def _gpu(user: str) -> dict:
     if len(_GPU) > 2000:
         for u in [u for u, g in _GPU.items() if time.time() - max(g["seen"], g["at"]) > 600]:
             _GPU.pop(u, None)
-    return _GPU.setdefault(user, {"seen": 0.0, "at": 0.0, "asked": 0.0, "n": 0, "rows": collections.deque(maxlen=90), "error": ""})
+    return _GPU.setdefault(user, {"seen": 0.0, "at": 0.0, "asked": 0.0, "n": 0, "rows": collections.deque(maxlen=90), "error": "", "every": 2})
 
 
-def gpu_news(user: str, d: dict) -> bool:
-    """New numbers from the member's computer. The answer tells it to go on or to stop."""
+def gpu_news(user: str, d: dict) -> dict:
+    """New numbers from the member's computer. The answer tells it to go on, to send less often, or to stop."""
     def num(x, top=100.0, low=0.0):
         try:
             v = float(x)
@@ -203,7 +206,7 @@ def gpu_news(user: str, d: dict) -> bool:
         except (TypeError, ValueError):
             return low
     g, now = _gpu(user), time.time()
-    if now - g["at"] > 8:                                   # it was off for a while: old numbers would look like now
+    if now - g["at"] > g["every"] * 1.5 + 5:                # it was off for a while: old numbers would look like now
         g["rows"].clear()
     rows = d.get("samples") if isinstance(d.get("samples"), list) else []
     for r in rows[-10:]:
@@ -217,15 +220,17 @@ def gpu_news(user: str, d: dict) -> bool:
     if rows:
         g["at"] = now
     g["error"] = str(d.get("error", ""))[:160]
-    return now - g["seen"] < (600 if progress(user) else 45)
+    looked = now - g["seen"]
+    g["every"] = 10 if looked > 20 else 2                   # nobody looks at the page: a render only needs its protection
+    return {"ok": True, "go": looked < 45 or bool(progress(user)), "slow": looked > 20}
 
 
 def gpu_look(user: str, after: int) -> dict:
     """What a page that is looking gets. Starts the small program on the member's computer when it is not running."""
     g, now = _gpu(user), time.time()
     g["seen"] = now
-    on, live = studio.online(user, "blender"), now - g["at"] < 8
-    if not on:
+    on, live = studio.online(user, "blender"), now - g["at"] < g["every"] * 1.5 + 5
+    if not on and not live:
         return {"state": "off"}
     if not live and now - g["asked"] > 20:
         g["asked"] = now
@@ -238,9 +243,13 @@ def gpu_look(user: str, after: int) -> dict:
 
 async def gpu_stream(user: str, seconds: float = 300):
     """One request stays open and the numbers flow to the page as they come (then the page asks again)."""
-    last, state, said, end = 0, "", time.time(), time.time() + seconds
+    last, state, said, end, prog = 0, "", time.time(), time.time() + seconds, None
     yield b"retry: 2000\n\n"
     while time.time() < end:
+        p = _PROG.get(user) or {}
+        if p.get("at") != prog:                             # the render: how far, how long, how hot
+            prog, said = p.get("at"), time.time()
+            yield f"event: render\ndata: {json.dumps(for_page(p) if p else None, separators=(',', ':'))}\n\n".encode()
         d = gpu_look(user, last)
         now = d["state"] + d.get("error", "")
         if d.get("rows") or now != state:
@@ -282,10 +291,17 @@ def press(user: str, what: str, captions: bool = True) -> dict:
 # ---------------------------------------------------------------- news from the hidden Blender
 def progress(user: str):
     p = _PROG.get(user)
-    if p and time.time() - p["at"] > 120:                   # Blender or the computer was closed
-        _PROG.pop(user, None)
+    if p and (p.get("end") or time.time() - p["at"] > 120):  # finished, or Blender / the computer was closed
+        if time.time() - p["at"] > 120:
+            _PROG.pop(user, None)
         return None
     return p
+
+
+def for_page(p: dict) -> dict:
+    """How long ago is safer than a clock time: the member's computer can have another clock."""
+    now = time.time()
+    return dict({k: v for k, v in p.items() if k not in ("at", "began")}, age=round(now - p["at"], 1), ran=round(p["at"] - p["began"]))
 
 
 def set_progress(user: str, d: dict) -> None:
@@ -294,9 +310,15 @@ def set_progress(user: str, d: dict) -> None:
             return max(0, float(d.get(k) or 0))
         except (TypeError, ValueError):
             return 0
-    _PROG[user] = {"at": time.time(), "kind": str(d.get("kind", ""))[:10], "done": int(n("done")), "total": int(n("total")), "spf": round(n("spf"), 2),
-                   "left": words_for(n("left")) if n("left") else "", "step": str(d.get("step", ""))[:80]}
-    studio.touch(user)
+    old, now = progress(user) or {}, time.time()
+    kind, step, g = str(d.get("kind", ""))[:10], str(d.get("step", ""))[:80], d.get("guard") if isinstance(d.get("guard"), dict) else {}
+    lv = g.get("level") if g.get("level") in (-1, 0, 1, 2, 3) else -1
+    _PROG[user] = {"at": now, "began": old.get("began", now) if old.get("kind") == kind or kind == "drive" else now, "kind": kind, "job": kind if kind != "drive" else old.get("job", "hd30"),
+                   "done": int(n("done")), "total": int(n("total")), "spf": round(n("spf"), 2), "secs": round(n("left")), "left": words_for(n("left")) if n("left") else "", "step": step,
+                   "two": bool(d.get("two")), "guard": {"level": lv, "what": g.get("what") if g.get("what") in ("GPU", "iGPU", "CPU") else "graphics",
+                                                         **{k: int(min(150, max(0, x))) if isinstance(x := g.get(k), (int, float)) and x == x else 0 for k in ("use", "temp", "body")}}}
+    if (old.get("kind"), old.get("step")) != (kind, step):  # the numbers in between go through the open line of the page (no database)
+        studio.touch(user)
 
 
 _STILLS = {}               # (user, command) -> the pictures so far
@@ -313,8 +335,9 @@ def got_media(user: str, info: dict, name: str) -> None:
 
 
 def finished(user: str, d: dict) -> None:
-    _PROG.pop(user, None)
-    kind, err = str(d.get("kind", "")), str(d.get("error", ""))[:300]
+    kind, err, now = str(d.get("kind", ""))[:10], str(d.get("error", ""))[:300], time.time()
+    was = _PROG.get(user) or {}
+    _PROG[user] = {"at": now, "began": was.get("began", now), "kind": kind, "job": kind, "end": "stopped" if d.get("stopped") else "error" if err and not d.get("file") else "ok"}
     try:
         length = min(3600.0, float(d.get("seconds") or 0))
     except (TypeError, ValueError):
@@ -322,6 +345,8 @@ def finished(user: str, d: dict) -> None:
     save_times(user, d.get("times") or {}, length)
     pics = _STILLS.pop((user, int(d.get("id") or 0)), [])
     e = {r["kind"]: r for r in estimate(user)["rows"]}
+    hot, slow = (int(x) if isinstance(x, (int, float)) and 0 < x < 1e6 else 0 for x in (d.get("hot"), d.get("slow")))
+    safe = "\n🛡 Hardware protection: " + ", ".join(([f"hottest {hot} °C"] if hot else []) + [f"slowed down {slow} time{'s' * (slow != 1)}" if slow else "no need to slow down"]) + "."
     if d.get("stopped"):
         note(user, "⏹ Stopped. Press the same button again to continue from where it stopped.")
     elif kind == "stills" and pics and not err:
@@ -329,12 +354,12 @@ def finished(user: str, d: dict) -> None:
                    f"HD at 30 fps about {e['hd30']['time']}, HD at 60 fps about {e['hd60']['time']}.", pics, ["check", "preview"])
     elif kind == "preview" and not err:
         name = _STILLS.pop((user, "preview"), "")
-        note(user, f"▶️ The preview is ready. It is also on your computer: {str(d.get('file', ''))[:200]}\nHD takes about {e['hd30']['time']} at 30 fps, or {e['hd60']['time']} at 60 fps.",
+        note(user, f"▶️ The preview is ready. It is also on your computer: {str(d.get('file', ''))[:200]}\nHD takes about {e['hd30']['time']} at 30 fps, or {e['hd60']['time']} at 60 fps." + safe,
              [name] if name else None, ["hd60", "hd30"])
     elif kind.startswith("hd") and d.get("file"):
         link = str(d.get("link", ""))
         ok = link.startswith("https://drive.google.com/")
-        note(user, f"🎬 Your HD video is ready on your computer: {str(d['file'])[:200]}\n" + (f"✅ Saved in your Google Drive: {link}" if ok else "⚠️ " + (err or "It was not saved to Google Drive.")))
+        note(user, f"🎬 Your HD video is ready on your computer: {str(d['file'])[:200]}\n" + (f"✅ Saved in your Google Drive: {link}" if ok else "⚠️ " + (err or "It was not saved to Google Drive.")) + safe)
     else:
         note(user, "❌ The render stopped: " + (err or "unknown reason") + "\nSay \"fix this\" and I will change the script.")
 

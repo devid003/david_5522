@@ -108,7 +108,7 @@ html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important
       </div>
       <div id="log"></div>
       <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Paste your whole prompt or say what you want. The AI talks with you first."></textarea><button class="btn btnp" id="send">Send</button></form>
-      <div id="prog" hidden aria-live="polite"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b id="pgt"></b><span id="pgl" style="margin-left:auto;font-weight:800;color:#ffb3d8"></span><button type="button" class="btn" id="pgs" style="padding:4px 11px;font-size:12.5px;color:#ff9aa6">⏹ Stop</button></div><div class="bar"><u id="pgb" style="width:0"></u></div><div class="gn" id="pgn" style="margin:0"></div></div>
+      <div id="prog" hidden aria-live="polite"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b id="pgt"></b><span id="pgl" style="margin-left:auto;font-weight:800;color:#ffb3d8"></span><button type="button" class="btn" id="pgo" style="padding:4px 11px;font-size:12.5px">Show</button><button type="button" class="btn" id="pgs" style="padding:4px 11px;font-size:12.5px;color:#ff9aa6">⏹ Stop</button></div><div class="bar"><u id="pgb" style="width:0"></u></div><div class="gn" id="pgn" style="margin:0"></div></div>
       <div class="vt" id="vt"><button type="button" class="btn" data-do="stills">📸 Test stills</button><button type="button" class="btn" data-do="voice">🎙 Voice-over</button><button type="button" class="btn" data-do="preview">▶️ Preview</button><button type="button" class="btn" data-do="hd60">🎬 HD 60 fps</button><button type="button" class="btn" data-do="hd30">🎬 HD 30 fps</button>
         <label style="font-size:13px;color:var(--mut)"><input type="checkbox" id="caps" checked> Captions</label></div>
       <div id="vbox" hidden><b>🎙 Voice-over</b>
@@ -207,7 +207,8 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
       <div class="card" id="pccard" style="margin-top:14px"><b><svg class="sw" viewBox="0 0 20 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="11.5" r="7.5"/><path d="M8 1.5h4M10 1.5V4"/><line class="h" x1="10" y1="11.5" x2="10" y2="6.8"/></svg>Render time on your computer</b>
         <div id="pcname" class="sub" style="margin:4px 0 8px;font-size:13px"></div>
         <label style="font-size:13px;color:var(--mut)">Graphics <select id="pcpick" style="padding:6px 8px;font-size:13px"><option value="">Detect by itself</option><option value="gpu">GPU (NVIDIA, AMD RX, Intel Arc)</option><option value="integrated">No GPU (integrated graphics)</option></select></label>
-        <table class="tt" id="pctab"></table><div class="gn" id="pcnote"></div><div class="warn" id="pcbetter" hidden></div></div>
+        <table class="tt" id="pctab"></table><div class="gn" id="pcnote"></div><div class="warn" id="pcbetter" hidden></div>
+        <div class="safe"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.5 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path d="M8.5 14.5l3.2 3.2 6-6.4" stroke-linecap="round"/></svg><div><b>Hardware protection is on.</b> This system, made by david_5522, guards your GPU, iGPU and CPU while rendering. At 90% it slows down for a moment. If it gets hot, it waits until it is cooler.</div></div></div>
       <div class="card gcard" id="gpucard"><h3>📊 Live graphics use <span class="gpill" id="gpill"><i></i><span>Starting…</span></span></h3>
         <div class="gwho" id="gwho" aria-live="polite"></div><div id="ggraphs"></div>
         <div class="gkey" id="gkey" hidden><span><i class="l"></i>All programs</span><span><i class="f"></i>Blender only</span></div>
@@ -318,8 +319,7 @@ function video(v){ var on=T==='blender'; $('vt').style.display=on?'flex':'none';
   var real=e.rows.some(function(r){ return r.measured; });
   $('pcnote').textContent='For '+(e.real?'your '+e.seconds+'-second video':'a 1-minute video')+'. '+(real?'Measured on your computer.':'Rough guess. Test stills measure the real speed.')+' Scenes with many moving things take longer.';
   $('pcbetter').hidden=!e.better; if(e.better) $('pcbetter').innerHTML='⚡ This computer has <b>'+esc(e.better)+'</b>, but Blender uses the slow graphics. Windows: Settings → System → Display → Graphics → add Blender → Options → <b>High performance</b>. Then restart Blender.';
-  $('prog').hidden=!p; if(p){ var pc=p.total?Math.min(100,Math.round(100*p.done/p.total)):0; $('pgt').textContent=p.step+(p.total>1?' · '+p.done.toLocaleString()+' of '+p.total.toLocaleString()+(p.kind==='drive'?' MB':''):'');
-    $('pgl').textContent=pc+'%'+(p.left?' · about '+p.left+' left':''); $('pgb').style.width=pc+'%'; $('pgs').hidden=p.kind==='drive'; $('pgn').textContent=p.kind==='drive'?'Keep Blender open until this is done.':'Rendering on your own computer. Keep Blender open and the computer awake.'+(p.spf?' '+p.spf+' seconds a frame.':''); } }
+  if(p&&window.renderNews) renderNews(p); }
 function sayIt(t){ if(busy) return; $('in').value=t; if(MODE==='ask') setMode('talk'); $('f').requestSubmit(); }
 function press(w,text){ vnote(w==='facts'?'Searching the web…':w==='check'?'Looking at the stills…':''); api('press',{target:'blender',do:w,text:text||'',captions:$('caps').checked}).then(function(d){
     if(d.need_drive) return vnote(esc(d.message)+' <a href="/watch/drive/start?next=/watch/studio" style="color:#ff7ac0">Link Google Drive</a>',true); vnote(d.ok?'':esc(d.message||'Could not do that.'),!d.ok); last=''; load(); }).catch(function(){ vnote('The connection was lost. Try again.',true); }); }
@@ -406,5 +406,5 @@ function live(){
     if(d.v!==V){ V=d.v; load(); } live(); }).catch(function(){ setTimeout(live,5000); });
 }
 load(); live(); setInterval(function(){ if(!document.hidden) load(); },60000);
-</script>{% include '_studio_gpu.html' %}{% include '_guide_core.html' %}{% include '_guide_studio.html' %}{% endif %}
+</script>{% include '_studio_render.html' %}{% include '_studio_gpu.html' %}{% include '_guide_core.html' %}{% include '_guide_studio.html' %}{% endif %}
 </body></html>
