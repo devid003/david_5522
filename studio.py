@@ -4,10 +4,12 @@ and the AI's code runs right away in their Blender / Roblox Studio through a sma
 The add-on and plugin ask the website for new commands every second or two (with the member's own link key),
 run them, and send back the result and a short list of what is in the scene, so the AI knows what to change next.
 """
+import asyncio
 import datetime as dt
 import json
 import re
 import secrets
+import time
 
 from sqlalchemy import DateTime, Integer, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
@@ -54,7 +56,38 @@ for _col in ("sent_at", "done_at"):                    # when it was picked up /
         pass
 
 
+# ---------- the live server: who is connected and what waits for them, kept in memory ----------
+# The add-on keeps one request open here and gets a command the moment there is one. The database is only asked when
+# something really changed, so a connected Blender / Roblox Studio costs almost nothing.
+_LIVE = {}          # (user, target) -> {"seen", "saved", "scene", "pending", "checked", "turn"}
+_VER = {}           # user -> number that changes whenever the page has something new to show
+_KEYS = {}          # link key -> (checked at, user)
+
+
+def _live(user: str, target: str) -> dict:
+    return _LIVE.setdefault((user, target), {"seen": 0.0, "saved": 0.0, "scene": None, "pending": True, "checked": 0.0, "turn": 0})
+
+
+def touch(user: str, target: str = "", pending: bool = False) -> None:
+    """Something changed: the page reloads, and (pending) the add-on gets its command right away."""
+    _VER[user] = max(_VER.get(user, 0) + 1, int(time.time() * 10))
+    if pending and target in TARGETS:
+        _live(user, target)["pending"] = True
+
+
+def version(user: str) -> str:
+    on = "".join("1" if online(user, t) else "0" for t in TARGETS)
+    return f"{_VER.get(user, 0)}-{on}"
+
+
+def online(user: str, target: str) -> bool:
+    e = _LIVE.get((user, target))
+    return bool(e and time.time() - e["seen"] < 12)
+
+
 def link_key(user: str, new: bool = False) -> str:
+    if new:
+        _KEYS.clear()
     with db.Session() as s:
         row = s.get(StudioKey, user)
         if row is None:
@@ -70,6 +103,17 @@ def user_for_key(key: str) -> str:
     """The member this add-on key belongs to, but only while they still have Studio Link access."""
     if not key or len(key) < 20:
         return ""
+    hit = _KEYS.get(key)
+    if hit and time.time() - hit[0] < (60 if hit[1] else 20):
+        return hit[1]
+    if len(_KEYS) > 5000:
+        _KEYS.clear()
+    user = _user_for_key(key)
+    _KEYS[key] = (time.time(), user)
+    return user
+
+
+def _user_for_key(key: str) -> str:
     with db.Session() as s:
         row = s.scalars(select(StudioKey).where(StudioKey.key == key)).first()
         user = row.username if row else ""
@@ -92,8 +136,10 @@ def status(user: str) -> dict:
         out = {}
         for t in TARGETS:
             seen = getattr(row, f"{t}_seen", None) if row else None
-            out[t] = {"online": bool(seen and (now - seen).total_seconds() < 15),
-                      "scene": (getattr(row, f"{t}_scene", "") if row else "")[:3000]}
+            e = _LIVE.get((user, t))
+            live = e and e["seen"]
+            out[t] = {"old": bool(live and e.get("old") and online(user, t)), "online": online(user, t) if live else bool(seen and (now - seen).total_seconds() < 15),
+                      "scene": ((e["scene"] if live and e["scene"] is not None else getattr(row, f"{t}_scene", "") if row else "") or "")[:3000]}
         return out
 
 
@@ -166,6 +212,7 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
         s.add(row)
         s.commit()
         cid = row.id
+    touch(user, target, pending=True)
     return {"id": cid, "reply": reply, "code": code, "status": ("queued" if auto else "hold") if code else "done", "model": used}
 
 
@@ -187,6 +234,7 @@ def add_script(user: str, target: str, code: str, auto: bool, name: str = "") ->
                         code=code[:200000], status="queued" if auto else "hold", model="your script")
         s.add(row)
         s.commit()
+        touch(user, target, pending=True)
         return {"id": row.id, "reply": row.reply, "code": row.code, "status": row.status, "model": row.model}
 
 
@@ -233,6 +281,7 @@ def console_cmd(user: str, target: str, line: str) -> dict:
         row = StudioCmd(username=user, target=target, ask="$ " + line, reply="", code=code, status="queued", model="console")
         s.add(row)
         s.commit()
+        touch(user, target, pending=True)
         return {"ok": True, "id": row.id}
 
 
@@ -246,35 +295,108 @@ def run_cmd(user: str, cid: int, code: str = None) -> bool:
             row.code = code[:200000]
         row.status, row.result, row.sent_at, row.done_at = "queued", "", None, None
         s.commit()
+        touch(user, row.target, pending=True)
         return True
 
 
-def poll(key: str, target: str, scene: str = "") -> dict:
+def save_scene(key: str, target: str, scene: str) -> bool:
+    """What is in the member's scene now (sent only when it changed)."""
+    user = user_for_key(key)
+    if not user or target not in TARGETS:
+        return False
+    e = _live(user, target)
+    e["seen"] = time.time()
+    if scene and scene[:6000] != e["scene"]:
+        e["scene"] = scene[:6000]
+        with db.Session() as s:
+            row = s.get(StudioKey, user)
+            if row:
+                setattr(row, f"{target}_scene", e["scene"])
+                s.commit()
+        touch(user)
+    return True
+
+
+def poll(key: str, target: str, scene: str = "", got=None) -> dict:
     """The add-on / plugin checks in: remember it is online, hand it the next command."""
     user = user_for_key(key)
     if not user or target not in TARGETS:
         return {"ok": False, "error": "bad key"}
-    with db.Session() as s:
-        row = s.get(StudioKey, user)
-        now = dt.datetime.utcnow()
-        dirty = False
-        seen = getattr(row, f"{target}_seen", None)
-        if seen is None or (now - seen).total_seconds() > 10:     # "online" only needs a fresh time now and then
-            setattr(row, f"{target}_seen", now)
-            dirty = True
-        if scene and scene[:6000] != (getattr(row, f"{target}_scene", "") or ""):
-            setattr(row, f"{target}_scene", scene[:6000])
-            dirty = True
-        cmd = s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target,
-                                                StudioCmd.status == "queued").order_by(StudioCmd.id)).first()
-        out = {"ok": True, "user": user}
-        if cmd:
-            cmd.status, cmd.sent_at = "sent", now
-            out.update(id=cmd.id, code=cmd.code)
-            dirty = True
-        if dirty:
-            s.commit()
+    out, e, now = {"ok": True, "user": user, "live": True}, _live(user, target), time.time()
+    e["seen"] = now
+    if scene:
+        save_scene(key, target, scene)
+    if got is not None and e.get("given"):         # did the last command really arrive? (Blender closed, internet cut)
+        if int(got or 0) != e["given"]:
+            with db.Session() as s:
+                row = s.get(StudioCmd, e["given"])
+                if row and row.status == "sent":   # no: give it again
+                    row.status, row.sent_at = "queued", None
+                    s.commit()
+                    e["pending"] = True
+        e["given"] = 0
+    if now - e["saved"] > 60:                      # the database only needs to know now and then
+        e["saved"] = now
+        with db.Session() as s:
+            row = s.get(StudioKey, user)
+            if row:
+                setattr(row, f"{target}_seen", dt.datetime.utcnow())
+                s.commit()
+    if not e["pending"] and now - e["checked"] < 30:
         return out
+    e["pending"], e["checked"] = False, now
+    with db.Session() as s:
+        rows = s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target,
+                                                 StudioCmd.status == "queued").order_by(StudioCmd.id).limit(2)).all()
+        if rows:
+            cmd = rows[0]
+            cmd.status, cmd.sent_at = "sent", dt.datetime.utcnow()
+            out.update(id=cmd.id, code=cmd.code)
+            s.commit()
+            e["pending"], e["given"] = len(rows) > 1, cmd.id
+            touch(user)
+    return out
+
+
+def bye(key: str, target: str) -> bool:
+    """Disconnect was pressed: show it right away."""
+    user = user_for_key(key)
+    if not user or target not in TARGETS:
+        return False
+    e = _live(user, target)
+    e["turn"], e["seen"] = e["turn"] + 1, 1.0
+    touch(user)
+    return True
+
+
+async def wait_cmd(key: str, target: str, seconds: float, run, got=0) -> dict:
+    """Keep the add-on's request open until there is a command (or the time is up)."""
+    res = await run(poll, key, target, "", got)
+    if not res.get("ok"):
+        return res
+    _live(res["user"], target)["old"] = False
+    if res.get("code"):
+        return res
+    e, end = _live(res["user"], target), time.time() + max(0, min(25, seconds))
+    e["turn"] += 1
+    turn = e["turn"]
+    while time.time() < end:
+        await asyncio.sleep(0.2)
+        if e["turn"] != turn:                      # the add-on connected again: the new request gets the command
+            await asyncio.sleep(2)                 # (two open at once must not chase each other)
+            return res
+        e["seen"] = time.time()
+        if e["pending"]:
+            return await run(poll, key, target)
+    return res
+
+
+async def wait_page(user: str, seen: str, seconds: float = 25) -> str:
+    """Keep the page's request open until something changed."""
+    end = time.time() + seconds
+    while time.time() < end and version(user) == seen:
+        await asyncio.sleep(0.25)
+    return version(user)
 
 
 def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
@@ -287,9 +409,13 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
             return False
         row.status, row.result, row.done_at = ("done" if ok else "error"), (text or "")[:6000], dt.datetime.utcnow()
         k = s.get(StudioKey, user)
+        e = _live(user, row.target)
+        e["seen"] = time.time()
         if scene and k:
             setattr(k, f"{row.target}_scene", scene[:6000])
+            e["scene"] = scene[:6000]
         s.commit()
+        touch(user)
         return True
 
 
@@ -310,57 +436,137 @@ def roblox_plugin(site: str, key: str) -> str:
     return ROBLOX_PLUGIN.replace("__SITE__", site.rstrip("/")).replace("__KEY__", key)
 
 
-BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (1, 2), "blender": (3, 0, 0),
+BLENDER_ADDON = r'''bl_info = {"name": "Devinity Studio Link", "author": "Devinity", "version": (2, 0), "blender": (3, 0, 0),
            "location": "View3D > Sidebar > Devinity", "description": "Run what you ask the Devinity website AI", "category": "Development"}
-import bpy, json, threading, traceback, io, contextlib, time, urllib.request
+import bpy, json, threading, traceback, io, contextlib, time, itertools, queue, ssl, http.client, urllib.parse
+from bpy.app.handlers import persistent
 
 SITE = "__SITE__"
 KEY = "__KEY__"
-_state = {"on": False, "busy": False, "last": "Not connected", "job": None,
-          "dirty": True, "sent_at": 0.0, "active_at": 0.0}
+# All internet work happens in two background threads that keep ONE connection open each, so Blender itself never waits.
+_state = {"on": False, "last": "Not connected", "dirty": True, "sent_at": 0.0, "run": 0}
+_jobs = queue.Queue()        # commands from the website, waiting for Blender
+_out = queue.Queue()         # results and scene lists, waiting to be sent
 
 
+@persistent
 def _mark_dirty(*_a):
     _state["dirty"] = True          # cheap: only flips a flag; the scene list is built later, and rarely
 
 
 def _scene():
     sc = bpy.context.scene
-    lines = [f"Scene '{sc.name}', frames {sc.frame_start}-{sc.frame_end}, fps {sc.render.fps}"]
-    for o in list(sc.objects)[:80]:
+    lines = [f"Scene '{sc.name}', frames {sc.frame_start}-{sc.frame_end}, fps {sc.render.fps}, {len(sc.objects)} objects"]
+    for o in itertools.islice(sc.objects, 80):
         d = getattr(o, "data", None)
-        mats = ",".join(m.name for m in getattr(d, "materials", [])[:4] if m) if d is not None else ""
+        mats = ",".join(m.name for m in itertools.islice(getattr(d, "materials", None) or [], 4) if m) if d is not None else ""
         lines.append(f"- {o.name} ({o.type}) at {tuple(round(v, 2) for v in o.location)}" + (f" mats:{mats}" if mats else "")
                      + (" animated" if o.animation_data and o.animation_data.action else ""))
     return "\n".join(lines)
 
 
-def _post(path, data):
-    req = urllib.request.Request(SITE + path, data=json.dumps(data).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "devinity-blender"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read() or b"{}")
+class _Line:
+    # one connection that stays open (a new secure connection every second is what made Blender stutter)
+    _ssl = None
+
+    def __init__(self):
+        self.c = None
+
+    def post(self, path, data, timeout=40):
+        u = urllib.parse.urlsplit(SITE)
+        body = json.dumps(data).encode()
+        for again in (True, False):
+            fresh = self.c is None
+            try:
+                if fresh:
+                    if u.scheme == "https":
+                        if _Line._ssl is None:
+                            _Line._ssl = ssl.create_default_context()
+                        self.c = http.client.HTTPSConnection(u.netloc, timeout=timeout, context=_Line._ssl)
+                    else:
+                        self.c = http.client.HTTPConnection(u.netloc, timeout=timeout)
+                self.c.request("POST", path, body, {"Content-Type": "application/json", "User-Agent": "devinity-blender"})
+                r = self.c.getresponse()
+                raw = r.read()
+                if r.status != 200:
+                    raise OSError("the website answered %d" % r.status)
+                return json.loads(raw or b"{}")
+            except Exception:
+                self.close()
+                if fresh or not again or (not _state["on"] and not path.endswith("bye")):       # an old connection may just have timed out: try once more with a new one
+                    raise
+
+    def hang_up(self):                 # called when you press Disconnect: ends the open request right away
+        try:
+            self.c.sock.shutdown(2)
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            if self.c:
+                self.c.close()
+        except Exception:
+            pass
+        self.c = None
 
 
-def _fetch(scene):
-    try:
-        res = _post("/bridge/studio/poll", {"key": KEY, "target": "blender", "scene": scene})
-        _state["last"] = "Connected as " + res.get("user", "?") if res.get("ok") else "Wrong link key"
-        if res.get("code"):
-            _state["job"] = res
-    except Exception as e:
-        _state["last"] = "Can't reach the website: " + str(e)[:60]
-    _state["busy"] = False
+def _listen(run):
+    line, wait, stay, got = _Line(), 2, 1, 0
+    _state["line"] = line
+    while _state["on"] and _state["run"] == run:
+        try:
+            res = line.post("/bridge/studio/poll", {"key": KEY, "target": "blender", "wait": stay, "got": got})
+            wait, stay, got = 2, 20, res.get("id") or 0        # "got" tells the website the command arrived
+            if not res.get("ok"):
+                _state["last"] = "Wrong link key: download the add-on again"
+                time.sleep(15)
+                continue
+            _state["last"] = "Connected as " + res.get("user", "?")
+            if res.get("code"):
+                _jobs.put(res)
+            elif not res.get("live"):
+                time.sleep(2)
+        except Exception as e:
+            if _state["on"] and _state["run"] == run:
+                _state["last"] = "Reconnecting... (" + str(e)[:50] + ")"
+            time.sleep(wait)
+            wait = min(20, wait * 2)
+    line.close()
+    if _state["run"] == run:                 # Disconnect was pressed: tell the website
+        try:
+            line.post("/bridge/studio/bye", {"key": KEY, "target": "blender"}, timeout=5)
+        except Exception:
+            pass
+        line.close()
+
+
+def _send(run):
+    line = _Line()
+    while _state["on"] and _state["run"] == run:
+        try:
+            path, data = _out.get(timeout=1)
+        except queue.Empty:
+            continue
+        for n in range(6 if path.endswith("result") else 1):      # a result must arrive; a scene list can be skipped
+            try:
+                line.post(path, data)
+                break
+            except Exception:
+                time.sleep(2 + 2 * n)
+    line.close()
 
 
 def _tick():
+    # runs inside Blender 4 times a second and almost always does nothing
     if not _state["on"]:
         return None
     now = time.time()
-    job = _state.get("job")
-    _state["job"] = None
+    try:
+        job = _jobs.get_nowait()
+    except queue.Empty:
+        job = None
     if job:
-        _state["active_at"] = now
         out = io.StringIO()
         ok = True
         try:
@@ -370,24 +576,20 @@ def _tick():
                     "region": next((r for r in area.regions if r.type == "WINDOW"), None)} if win and area else {}
             with contextlib.redirect_stdout(out), bpy.context.temp_override(**over):
                 exec(compile(job["code"], "devinity_ai", "exec"), {"bpy": bpy, "__name__": "__main__"})
+                try:
+                    bpy.ops.ed.undo_push(message="Devinity AI")       # Ctrl+Z takes back what the AI did
+                except Exception:
+                    pass
         except Exception:
             ok = False
             out.write(traceback.format_exc()[-1500:])
         txt = out.getvalue()[-3000:] or ("Done." if ok else "Error.")
-        sc = _scene()
+        _out.put(("/bridge/studio/result", {"key": KEY, "id": job["id"], "ok": ok, "text": txt, "scene": _scene()}))
+        _state["dirty"], _state["sent_at"] = False, time.time()
+    elif _state["dirty"] and now - _state["sent_at"] > 10 and _out.empty():
         _state["dirty"], _state["sent_at"] = False, now
-        threading.Thread(target=lambda: _post("/bridge/studio/result", {"key": KEY, "id": job["id"], "ok": ok,
-                                                                        "text": txt, "scene": sc}), daemon=True).start()
-    if not _state["busy"]:
-        _state["busy"] = True
-        # build the scene list only when something changed (and at most every 10 s), never on every check
-        sc = ""
-        if _state["dirty"] and now - _state["sent_at"] > 10:
-            sc = _scene()
-            _state["dirty"], _state["sent_at"] = False, now
-        threading.Thread(target=_fetch, args=(sc,), daemon=True).start()
-    # quick checks right after you used it, slower when idle (less work for Blender and the website)
-    return 1.0 if now - _state["active_at"] < 120 else 3.0
+        _out.put(("/bridge/studio/scene", {"key": KEY, "target": "blender", "scene": _scene()}))
+    return 0.25
 
 
 class DEVINITY_OT_toggle(bpy.types.Operator):
@@ -397,11 +599,16 @@ class DEVINITY_OT_toggle(bpy.types.Operator):
     def execute(self, context):
         _state["on"] = not _state["on"]
         if _state["on"]:
-            _state["dirty"], _state["sent_at"], _state["active_at"] = True, 0.0, time.time()
+            _state["dirty"], _state["sent_at"], _state["last"] = True, 0.0, "Connecting..."
+            _state["run"] += 1                                 # older threads see this and stop
+            for fn in (_listen, _send):
+                threading.Thread(target=fn, args=(_state["run"],), daemon=True).start()
             if not bpy.app.timers.is_registered(_tick):        # never two timers at once
-                bpy.app.timers.register(_tick, first_interval=0.3)
+                bpy.app.timers.register(_tick, first_interval=0.3, persistent=True)   # keeps working after opening a file
         else:
             _state["last"] = "Disconnected"
+            if _state.get("line"):
+                _state["line"].hang_up()
         return {"FINISHED"}
 
 
@@ -448,7 +655,7 @@ local KEY = "__KEY__"
 local toolbar = plugin:CreateToolbar("Devinity")
 local button = toolbar:CreateButton("Devinity", "Connect to the Devinity website AI", "rbxassetid://4458901886")
 local on = false
-local dirty, sentAt, activeAt = true, 0, 0
+local dirty, sentAt, run = true, 0, 0
 
 -- only flip a flag when something changes; the scene list is built later, and rarely
 local function markDirty() dirty = true end
@@ -516,35 +723,53 @@ local function runCode(id, code)
 		m:Destroy()
 	end
 	ChangeHistoryService:SetWaypoint("Devinity AI " .. tostring(id))
-	dirty, sentAt, activeAt = false, os.clock(), os.clock()
+	dirty, sentAt = false, os.clock()
 	local text = table.concat(logs, "\n")
 	if not ok then text = text .. "\nERROR: " .. tostring(msg or err) end
 	post("/bridge/studio/result", {key = KEY, id = id, ok = ok and true or false, text = text ~= "" and text or "Done.", scene = scene()})
 end
 
+-- commands: one request stays open on the website and answers the moment there is a command,
+-- so Studio does nothing at all in between
+local function listen(mine)
+	local got = 0                                 -- tells the website that the last command arrived
+	while on and run == mine do
+		local res = post("/bridge/studio/poll", {key = KEY, target = "roblox", wait = 20, got = got})
+		if res then got = res.id or 0 end
+		if res and res.code then
+			runCode(res.id, res.code)
+		elseif not res then
+			task.wait(5)                    -- website restarting or no internet
+		elseif not res.ok then
+			warn("[Devinity] Wrong link key. Download the plugin again from the website.")
+			task.wait(15)
+		elseif not res.live then
+			task.wait(2)
+		end
+	end
+end
+
+-- scene list: only when something changed, at most every 10 seconds
+local function report(mine)
+	while on and run == mine do
+		if dirty and os.clock() - sentAt > 10 then
+			dirty, sentAt = false, os.clock()
+			post("/bridge/studio/scene", {key = KEY, target = "roblox", scene = scene()})
+		end
+		task.wait(2)
+	end
+end
+
 button.Click:Connect(function()
 	on = not on
 	button:SetActive(on)
-	dirty, sentAt, activeAt = true, 0, os.clock()
+	dirty, sentAt, run = true, 0, run + 1             -- older loops see the new number and stop
 	print(on and "[Devinity] Connected. Chat on the website." or "[Devinity] Disconnected.")
-end)
-
-task.spawn(function()
-	while true do
-		local now = os.clock()
-		if on then
-			local sc = ""
-			if dirty and now - sentAt > 10 then          -- send the scene only when it changed (at most every 10 s)
-				sc = scene()
-				dirty, sentAt = false, now
-			end
-			local res = post("/bridge/studio/poll", {key = KEY, target = "roblox", scene = sc})
-			if res and res.code then
-				runCode(res.id, res.code)
-			end
-		end
-		-- quick checks right after you used it, slower when idle
-		task.wait((on and now - activeAt < 120) and 1 or 3)
+	if on then
+		task.spawn(listen, run)
+		task.spawn(report, run)
+	else
+		task.spawn(post, "/bridge/studio/bye", {key = KEY, target = "roblox"})
 	end
 end)
 '''

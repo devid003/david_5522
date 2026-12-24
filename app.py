@@ -8471,6 +8471,8 @@ async def member_studio_api(request):
     if what == "state":
         return JSONResponse({"ok": True, "status": await run(studio.status, user),
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
+    if what == "wait":                                   # answers when something changed, so the page never has to keep asking
+        return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
     if what in ("blender", "roblox"):                    # the add-on / plugin file, with this member's link key inside
         key = await run(studio.link_key, user)
         if what == "blender":
@@ -8524,8 +8526,18 @@ async def studio_bridge(request):
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False}, status_code=400)
     key = str(data.get("key", ""))[:80]
+    if request.path_params["what"] == "bye":
+        return JSONResponse({"ok": await run(studio.bye, key, str(data.get("target", "")))})
+    if request.path_params["what"] == "scene":
+        return JSONResponse({"ok": await run(studio.save_scene, key, str(data.get("target", "")), str(data.get("scene", ""))[:6000])})
+    if request.path_params["what"] == "poll" and data.get("wait"):
+        return JSONResponse(await studio.wait_cmd(key, str(data.get("target", "")), min(25, parse_int(data.get("wait")) or 20),
+                                                  run, parse_int(data.get("got")) or 0))
     if request.path_params["what"] == "poll":
-        return JSONResponse(await run(studio.poll, key, str(data.get("target", "")), str(data.get("scene", ""))[:6000]))
+        res = await run(studio.poll, key, str(data.get("target", "")), str(data.get("scene", ""))[:6000])
+        if res.get("ok"):                                # version 1 add-on (asks again and again): the page offers the new one
+            studio._live(res["user"], str(data.get("target", "")))["old"] = True
+        return JSONResponse(res)
     good = await run(studio.result, key, parse_int(data.get("id")) or 0, bool(data.get("ok")),
                      str(data.get("text", ""))[:6000], str(data.get("scene", ""))[:6000])
     return JSONResponse({"ok": good})

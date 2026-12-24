@@ -110,6 +110,7 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
       <div class="card" id="conncard" hidden style="border-color:#2f7a52;background:linear-gradient(135deg,#0f2a1c,#131825)">
         <div style="display:flex;align-items:center;gap:10px"><span class="dot on" style="width:12px;height:12px"></span><b style="font-size:18px;color:#7ff0ac">CONNECTED</b></div>
         <div class="sub" style="margin:6px 0 0" id="conntxt">Blender is linked. Chat on the left.</div>
+        <div id="upd" hidden style="margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#2a1430;border:1px solid #ff2d95;font-size:13px"><b>Version 2 is out: no more lag.</b> <a href="#" style="color:#ff7ac0">Download it</a>, remove the old one, install it, then press Connect.</div>
         <div class="sub" style="margin:8px 0 0;font-size:12px"><a href="#" id="showsetup" style="color:#9aa3b5">Setup help</a></div>
       </div>
       <div class="card" id="setupcard">
@@ -166,7 +167,7 @@ function render(h){
     return '<div class="m me"><div class="b">'+esc(x.ask)+'</div></div><div class="m ai"><div class="b">'+esc(x.reply)+'</div>'
       +(x.code?'<pre class="code" contenteditable="'+(x.status==='hold'||x.status==='error')+'" data-id="'+x.id+'">'+esc(x.code)+'</pre>':'')
       +'<div class="meta">'+(x.code?'<span class="st '+x.status+'">'+({hold:'Not run yet',queued:'Waiting for '+NAMES[T],sent:'Running…',done:'✅ Done',error:'❌ Error'}[x.status]||x.status)+'</span> ':'')
-      +(x.code&&x.status!=='queued'&&x.status!=='sent'?'<button class="btn" style="padding:3px 10px;font-size:12px" data-run="'+x.id+'">▶ '+(x.status==='hold'?'Run':'Run again')+'</button> ':'')
+      +(x.code&&x.status!=='queued'&&(x.status!=='sent'||(x.sent&&Date.now()-new Date(x.sent)>90000))?'<button class="btn" style="padding:3px 10px;font-size:12px" data-run="'+x.id+'">▶ '+(x.status==='hold'?'Run':'Run again')+'</button> ':'')
       +(x.code?'<button class="btn" style="padding:3px 10px;font-size:12px" data-copy="'+x.id+'">Copy</button> ':'')
       +esc(x.model)+' · '+tm(x.at)+'</div>'+(x.result?'<div class="res">'+esc(x.result)+'</div>':'')+'</div>';
   }).join(''):'<div class="sub" style="text-align:center;margin-top:18vh">Connect '+NAMES[T]+', then tell the AI what to make or change.<br>It sees what is in your scene, so you can say things like "make the roof blue".</div>';
@@ -178,6 +179,7 @@ function load(){
     ['blender','roblox'].forEach(function(k){ document.getElementById('d-'+k).className='dot'+(d.status[k].online?' on':''); });
     var on=d.status[T].online; document.getElementById('conncard').hidden=!on || window.SHOWSETUP; document.getElementById('setupcard').hidden=on && !window.SHOWSETUP;
     document.getElementById('conntxt').textContent=NAMES[T]+' is linked. Chat on the left.';
+    var up=document.getElementById('upd'); up.hidden=!d.status[T].old; up.querySelector('a').href='/watch/studio/api/'+T;
     document.getElementById('scene').textContent=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.';
     render(d.history);
   });
@@ -217,6 +219,13 @@ document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); wi
 document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
 (function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]:not([disabled])')) m.value=v; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
-load(); setInterval(load,2500);
+// live line: one request stays open and answers when something changed (no more reloading the chat every few seconds)
+var V='';
+function live(){
+  if(document.hidden){ document.addEventListener('visibilitychange',live,{once:true}); return; }
+  fetch('/watch/studio/api/wait?v='+encodeURIComponent(V)).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+    if(d.v!==V){ V=d.v; load(); } live(); }).catch(function(){ setTimeout(live,5000); });
+}
+load(); live(); setInterval(function(){ if(!document.hidden) load(); },60000);
 </script>{% endif %}
 </body></html>
