@@ -73,6 +73,8 @@ class Editor(db.Base):
     about: Mapped[str] = mapped_column(String(600), default="")
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
+    gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
+    gcash_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected paused
     rate: Mapped[int] = mapped_column(Integer, default=0)      # cents per 1,000 views; 0 = the site's rate
     ver: Mapped[int] = mapped_column(Integer, default=0)       # goes up to log every device out
@@ -142,9 +144,11 @@ TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay)]
 def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
-    if "kind" not in {c["name"] for c in inspect(db.engine).get_columns("ed_clips")}:      # made before clips had a kind
-        with db.engine.begin() as c:
-            c.execute(text("ALTER TABLE ed_clips ADD COLUMN kind VARCHAR(40) NOT NULL DEFAULT ''"))
+    for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"),       # columns added after the first version
+                             ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL")):
+        if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
+            with db.engine.begin() as c:
+                c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
 
 
 def kinds(free: bool = False) -> list[tuple[str, int]]:
@@ -234,6 +238,13 @@ def handle(v) -> str:
     t = clean(v, 200).split("?")[0].rstrip("/")
     t = t.rsplit("/", 1)[-1].lstrip("@")
     return t[:60] if re.fullmatch(r"[\w.\-]{1,60}", t) else ""
+
+
+def gcash_no(v) -> str | None:
+    """'+63 917 123 4567' -> '09171234567'. '' when empty, None when it isn't a Philippine mobile number."""
+    t = re.sub(r"[\s\-()]", "", str(v or ""))
+    t = re.sub(r"^\+?63(?=9)", "0", t)
+    return t if not t or re.fullmatch(r"09\d{9}", t) else None
 
 
 def web_link(v) -> str:
@@ -756,6 +767,15 @@ async def profile(request: Request, u, f):
                 await run(change, u.id, password_hash=await run(hash_pw, new), ver=u.ver + 1)
                 request.session["ver"] = u.ver + 1
                 flash(request, "Password changed. Your other devices were logged out.", True)
+        elif do == "gcash":
+            no = gcash_no(f.get("gcash"))
+            if no is None:
+                flash(request, "Type an 11-digit GCash number that starts with 09.")
+            elif limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
+                flash(request, "Your current password isn't right, so the GCash number stays the same.")
+            else:
+                await run(change, u.id, gcash=no, gcash_at=db.utcnow())
+                flash(request, "GCash number saved." if no else "GCash number removed.", True)
         elif do == "whop_off":
             await run(change, u.id, whop_id=None, whop_name="")
             flash(request, "Whop disconnected.", True)
