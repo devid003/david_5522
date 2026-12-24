@@ -886,7 +886,7 @@ async def page(request: Request, name: str, status: int = 200, **kw):
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
               money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B), nonce=request.scope.get("nonce", ""))
     u = kw.get("me")
-    kw["guide"] = "" if name in ("banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
+    kw["guide"] = "" if name in ("terms.html", "banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
     return templates.TemplateResponse(request, name, kw, status_code=status)
 
 
@@ -1286,7 +1286,7 @@ async def apply(request: Request):
     elif born is None or not 0 <= age <= 100:
         why = "Check your birth date."
     elif not f.get("agree"):
-        why = "Tick the box to agree before you send it."
+        why = "Read the Terms and FAQ, then tick the box to agree."
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
@@ -1319,6 +1319,10 @@ async def apply(request: Request):
     request.session.update(ed=uid, ver=0)
     await run(seen, dv, "poster_signup", f"Poster account made: {name}")
     return keep_device(go("/link"), dv)
+
+
+async def terms(request: Request):
+    return await page(request, "terms.html", me=await me(request))
 
 
 async def waiting(request: Request):
@@ -2006,7 +2010,7 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/terms", terms), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),

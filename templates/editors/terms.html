@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}Terms and FAQ{% endblock %}{% block size %} class="mid"{% endblock %}{% block main %}
+<div><h1>Terms and FAQ</h1><p class="soft">Follow these and you have nothing to worry about.</p></div>
+<section id="rules"><h2>Rules</h2><ol class="terms">
+<li><b>One person, one account.</b> Don't make, borrow, sell or share accounts.</li>
+<li><b>Use your own Discord.</b> Once linked, it can't be changed.</li>
+<li><b>Real views only.</b> No bots, bought views, bought followers or fake demographics.</li>
+<li><b>Your own edits.</b> Don't repost another editor's work and don't sell or leak the raw clips.</li>
+<li><b>Post on your linked theme page</b> and send the link right away. Don't edit or delete the post after that.</li>
+<li><b>Don't submit on Whop yourself.</b> The owner does it.</li>
+<li><b>Keep the private server private,</b> and be respectful there.</li></ol></section>
+<section class="banbox" id="ban"><h2>🚫 If you break the rules</h2><p>You get a <b>permanent hardware ban</b>. It covers your Discord account and your device, so a new account won't let you back in, no matter how many you make. Views from fake or stolen posts are not paid.</p><p class="soft small">Think it was a mistake? Message the owner, David_5522. Only the owner can lift a ban.</p></section>
+<section id="faq"><h2>FAQ</h2><div class="faq">
+<details><summary>How do I earn?</summary><p>You take a raw clip, edit it, post it and send the link. You earn a rate for every 1,000 views the owner confirms{% if cfg.rate %}, now {{ money(cfg.rate) }}{% endif %}. A post approved earlier keeps its own rate.</p></details>
+<details><summary>When and how am I paid?</summary><p>The owner pays you on GCash after the campaign pays. Save your number in Profile. This website only counts; it never holds money and has no withdraw button.</p></details>
+<details><summary>Why are my confirmed views lower than on my post?</summary><p>Campaigns pay only for approved clips and often have a maximum for each clip. The owner confirms the views the campaign paid for.</p></details>
+<details><summary>How long can I keep a clip?</summary><p>{% if cfg.hours %}{{ cfg.hours }} hours. If you send no link in that time, it goes back on the list for others.{% else %}There is no time limit right now, but please don't hold clips you won't post.{% endif %}</p></details>
+{% if cfg.tier %}<details><summary>What is Tier 1?</summary><p>Viewers from {{ cfg.lands }}. You need at least {{ cfg.tier }}%, shown in your own analytics.</p></details>{% endif %}
+<details><summary>What kind of page do I need?</summary><p>A theme page, not a personal account:</p>{{ x.rules(cfg) }}</details>
+<details><summary>I forgot my password. Can I make a new account?</summary><p>No. Message the owner and you get a new password for the same account.</p></details>
+</div></section>
+<section id="privacy"><h2>Privacy</h2><p>The owner sees what you type in your application, your Discord account and your posts. Like most websites, we also keep basic sign-in information (IP address, approximate location and device) for security, such as stopping duplicate and banned accounts.</p><p>Other editors only see your username and views. We don't sell your information. You can ask the owner to delete your account at any time; if you are banned, what is needed to keep the ban stays.</p></section>
+<p><a class="btn" href="{{ B }}/{{ 'apply' if not me }}">{{ 'Back to the application' if not me else 'Back to Home' }}</a></p>{% endblock %}
