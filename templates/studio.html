@@ -46,6 +46,7 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
 .gf{display:flex;gap:8px;align-items:center;font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line)}.gf span{overflow-wrap:anywhere}
 .gf i{font-style:normal;color:var(--mut);margin-left:auto;white-space:nowrap}.gf button{background:none;border:0;color:#ff9aa6;cursor:pointer;font:inherit;font-weight:700;padding:4px 8px}
 .gn{color:var(--mut);font-size:12.5px;margin-top:8px}.gn.bad{color:#ff9aa6}
+#cdlg{background:var(--card);color:var(--t);border:1px solid #ff2d95;border-radius:16px;padding:18px;width:min(400px,calc(100vw - 32px))}#cdlg::backdrop{background:#000a}#cdlg .btn{justify-content:center}
 .gd.drag{border-color:#ff2d95;background:#241430}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
 </style><link rel="stylesheet" href="/static/studio-skin.css?v=4">
@@ -88,8 +89,13 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
         🤖 Model:
         <select id="model">{% for m in models %}<option value="{{ m.key }}"{% if m.off %} disabled{% endif %}>{{ m.label }}</option>{% endfor %}</select>
         <label><input type="checkbox" id="auto" checked> Run right away</label>
-        <span style="flex:1"></span><button class="btn" id="clear" type="button">🗑 Clear chat</button>
+        <span style="flex:1"></span><button class="btn" id="save" type="button">💾 Save history</button><button class="btn" id="clear" type="button">🗑 Clear history</button>
       </div>
+      <div class="gn" id="hnote" role="status"></div>
+      <dialog id="cdlg" aria-labelledby="cdt"><b id="cdt" style="font-size:17px">Clear this history?</b>
+        <p class="sub" style="margin:6px 0 14px">All messages and scripts in this chat are removed from the website. Your scene does not change.</p>
+        <div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn btnp" id="cdsave">💾 Save to Google Drive, then clear</button>
+          <button type="button" class="btn" id="cdno" style="color:#ff9aa6">🗑 Clear without saving</button><button type="button" class="btn" id="cdx">Cancel</button></div></dialog>
       <div style="margin-top:14px"><b>🖥 Console</b> <span class="sub" style="font-size:12px" id="conhint">what runs in your Blender, live</span>
         <div class="con" id="con"></div>
       </div>
@@ -271,7 +277,19 @@ document.querySelectorAll('#mode button').forEach(function(b){ b.onclick=functio
   document.getElementById('in').placeholder=MODE==='ask'?'Ask anything about '+NAMES[T]+' (nothing will change in your scene)':'Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is';
   var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]:not([disabled])')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; } }; });
 document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
-document.getElementById('clear').onclick=function(){ if(confirm('Clear this chat?')) api('clear',{target:T}).then(function(){ last=''; load(); }); };
+function hnote(t,bad){ $('hnote').innerHTML=t; $('hnote').className='gn'+(bad?' bad':''); }
+function saveHist(clear){ var b=$('save'), was=T; b.disabled=$('clear').disabled=true; hnote('Saving to your Google Drive…');
+  api('save',{target:was,clear:!!clear}).then(function(d){ b.disabled=$('clear').disabled=false;
+    if(d.need_drive){ hnote(esc(d.message)+' <a href="/watch/drive/start?next=/watch/studio" style="color:#ff7ac0">Link Google Drive</a>',true); return; }
+    if(!d.ok){ hnote(esc(d.message||'Could not save.'),true); return; }
+    hnote('✅ Saved '+d.messages+' message'+(d.messages===1?'':'s')+' and '+d.scripts+' script'+(d.scripts===1?'':'s')+(clear?', then cleared the chat':'')+'. <a href="'+esc(d.link)+'" target="_blank" rel="noopener" style="color:#ff7ac0">Open in Google Drive</a>');
+    if(clear){ last=''; load(); } })
+  .catch(function(){ b.disabled=$('clear').disabled=false; hnote('The connection was lost. Check your Google Drive before you clear the chat.',true); }); }
+$('save').onclick=function(){ saveHist(false); };
+$('clear').onclick=function(){ $('cdlg').showModal(); };
+$('cdx').onclick=function(){ $('cdlg').close(); };
+$('cdsave').onclick=function(){ $('cdlg').close(); saveHist(true); };
+$('cdno').onclick=function(){ $('cdlg').close(); api('clear',{target:T}).then(function(d){ if(d.ok) hnote('History cleared.'); last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
 (function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]:not([disabled])')) m.value=v; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
 // live line: one request stays open and answers when something changed (no more reloading the chat every few seconds)

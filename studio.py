@@ -12,7 +12,7 @@ import secrets
 import time
 import zlib
 
-from sqlalchemy import DateTime, Integer, String, Text, select
+from sqlalchemy import DateTime, Integer, String, Text, delete, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 import chatbox
@@ -583,11 +583,54 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
         return True
 
 
-def clear(user: str, target: str) -> None:
+def clear(user: str, target: str, upto: int = 0) -> None:
+    """Empty the chat. upto = only up to this message (so nothing newer than a saved copy is lost)."""
+    q = delete(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target)
+    if upto:
+        q = q.where(StudioCmd.id <= upto)
     with db.Session() as s:
-        for r in s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target)).all():
-            s.delete(r)
+        s.execute(q)
         s.commit()
+    touch(user)
+
+
+def export(user: str, target: str, tz=dt.timezone.utc) -> dict:
+    """The whole chat as files to keep: a text file to read, and a ZIP with every script and the member's own instructions."""
+    import io
+    import zipfile
+    target = target if target in TARGETS else "blender"
+    app, ext = TARGETS[target], ("py" if target == "blender" else "lua")
+    with db.Session() as s:
+        rows = s.scalars(select(StudioCmd).where(StudioCmd.username == user, StudioCmd.target == target)
+                         .order_by(StudioCmd.id)).all()
+        if not rows:
+            return {}
+        when = (lambda d: d.replace(tzinfo=dt.timezone.utc).astimezone(tz).strftime("%Y-%m-%d %I:%M %p") if d else "")
+        word = {"done": "Done", "error": "Error", "hold": "Not run", "queued": "Waiting", "sent": "Running"}
+        out, scripts = [f"Devinity Studio Link: {app} chat", f"{when(rows[0].created_at)} to {when(rows[-1].created_at)}, {len(rows)} messages", ""], {}
+        for n, r in enumerate(rows, 1):
+            out += ["=" * 70, f"{n}. {when(r.created_at)}", f"YOU: {r.ask}", ""]
+            if r.reply:
+                out += [f"AI ({r.model}): {r.reply}", ""]
+            if r.code:
+                title = re.sub(r"[^\w ]+", "", re.sub(r"\.(py|lua|luau|txt)$", "", r.ask))[:40].strip() or "script"
+                name = f"{n:03d} {title}.{ext}"
+                scripts[name] = r.code
+                out += [f"SCRIPT: {name} ({r.code.count(chr(10)) + 1} lines, {word.get(r.status, r.status)})", ""]
+            if r.result:
+                out += [f"RESULT IN {app.upper()}:", r.result, ""]
+        last = rows[-1].id
+    notes = _guide_get(user, target)["files"]
+    zipped = b""
+    if scripts or notes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for k, v in scripts.items():
+                z.writestr("scripts/" + k, v)
+            for f in notes:
+                z.writestr("my files/" + re.sub(r"(^|/)\.+(?=/|$)", r"\1_", f["n"]), f["t"])
+        zipped = buf.getvalue()
+    return {"text": "\ufeff" + "\r\n".join("\n".join(out).splitlines()), "zip": zipped, "last": last, "messages": n, "scripts": len(scripts), "app": app}
 
 
 # ---------- the add-on and plugin the member installs ----------

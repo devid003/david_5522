@@ -8558,6 +8558,21 @@ async def member_studio_page(request):
     return resp
 
 
+_ST_SAVING: set = set()
+
+
+def _studio_save(user: str, target: str) -> dict:
+    """Studio Link history → Google Drive, folder Devinity / Studio Link."""
+    x = studio.export(user, target, TZ)
+    if not x:
+        return {"ok": False, "message": "There is nothing to save yet."}
+    name = f"{dt.datetime.now(TZ):%Y-%m-%d %H%M} - {x['app']}"
+    if x["zip"]:
+        _drive_upload(user, name + " scripts.zip", x["zip"], "application/zip", "Studio Link")
+    f = _drive_upload(user, name + " chat.txt", x["text"].encode("utf-8"), "text/plain", "Studio Link")
+    return {"ok": True, "link": f["folder"], "last": x["last"], "messages": x["messages"], "scripts": x["scripts"]}
+
+
 async def member_studio_api(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -8637,6 +8652,22 @@ async def member_studio_api(request):
     if what == "clear":
         await run(studio.clear, user, target)
         return JSONResponse({"ok": True})
+    if what == "save":                                   # the chat and every script -> the member's Google Drive
+        if not await run(gdrive.verified, user):
+            return JSONResponse({"ok": False, "need_drive": True, "message": "Link your Google Drive first. Your history is saved there."})
+        if user in _ST_SAVING:
+            return JSONResponse({"ok": False, "message": "Already saving. Wait a moment."})
+        _ST_SAVING.add(user)
+        try:
+            res = await run_slow(_studio_save, user, target)
+            if res["ok"] and data.get("clear"):          # only after the copy is safely in Drive
+                await run(studio.clear, user, target, res["last"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("studio history to drive: %s", str(e)[:200])
+            return JSONResponse({"ok": False, "message": "Google Drive didn't accept it, so nothing was cleared. Check your Drive space, then try again."})
+        finally:
+            _ST_SAVING.discard(user)
+        return JSONResponse(res)
     if what == "newkey":
         await run(studio.link_key, user, True)
         return JSONResponse({"ok": True})
