@@ -660,7 +660,8 @@ def _tiktok_oembed(url: str) -> dict:
                                      headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=12) as r:
             d = json.loads(r.read().decode())
-        return {"title": (d.get("title") or "")[:300], "channel": (d.get("author_name") or "")[:200],
+        who = d.get("author_unique_id") or (d.get("author_url") or "").rstrip("/").rsplit("@", 1)[-1]
+        return {"handle": who[:60], "title": (d.get("title") or "")[:300], "channel": (d.get("author_name") or "")[:200],
                 "thumb": (d.get("thumbnail_url") or "")[:300]}
     except Exception:
         return {}

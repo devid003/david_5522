@@ -58,3 +58,5 @@ details summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summa
 @media(max-width:560px){header{padding:12px 14px}nav{width:100%;margin:0 -8px;flex-wrap:nowrap;overflow-x:auto}nav a,nav button{white-space:nowrap;padding:7px 9px!important}main{padding:16px 14px 60px}.tracks li{grid-template-columns:24px 80px 1fr 58px;gap:8px}.grid{grid-template-columns:1fr 1fr;gap:10px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 nav.kinds{gap:8px;margin:0 0 14px!important}nav.kinds a{border:1px solid var(--line);border-radius:8px;white-space:nowrap}nav.kinds a.on{background:var(--clip);border-color:var(--clip);color:#07122e}
+.sign{display:flex;gap:12px;align-items:center;border:1px solid #6d3036;background:#2b181b;border-radius:10px;padding:11px 15px}.sign b{margin-right:6px}.sign i{width:11px;height:11px;border-radius:50%;background:var(--bad);flex:none}.sign.here{border-color:#2f6650;background:#15291f}.sign.here i{background:var(--ok);animation:beat 1.6s ease-out infinite}
+@keyframes beat{from{box-shadow:0 0 0 0 #4fcf9a88}to{box-shadow:0 0 0 11px #4fcf9a00}}

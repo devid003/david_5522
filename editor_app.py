@@ -77,6 +77,7 @@ class Editor(db.Base):
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
     gcash_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    pages: Mapped[str] = mapped_column(String(400), default="")     # "tiktok:funnyph instagram:funny.ph": where the owner wants the posts
     status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected paused
     rate: Mapped[int] = mapped_column(Integer, default=0)      # cents per 1,000 views; 0 = the site's rate
     ver: Mapped[int] = mapped_column(Integer, default=0)       # goes up to log every device out
@@ -111,10 +112,11 @@ class EdPost(db.Base):
     url: Mapped[str] = mapped_column(String(600))
     title: Mapped[str] = mapped_column(String(300), default="")
     channel: Mapped[str] = mapped_column(String(200), default="")
+    handle: Mapped[str] = mapped_column(String(60), default="")    # the account it was posted on, when the link tells (never for Instagram)
     status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected
     reason: Mapped[str] = mapped_column(String(200), default="")
     views: Mapped[int] = mapped_column(BigInteger, default=0)      # confirmed: these count
-    said: Mapped[int] = mapped_column(BigInteger, default=0)       # typed by the editor, waiting for the owner
+    said: Mapped[int] = mapped_column(BigInteger, default=0)       # typed by the editor (or read from YouTube), not counted yet
     rate: Mapped[int] = mapped_column(Integer, default=0)          # cents per 1,000 views, fixed when approved
     whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # the owner submitted it on Whop
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -149,7 +151,8 @@ def make_tables() -> None:
     from sqlalchemy import inspect, text
     for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
-                             ("ed_posts", "whop_at", "TIMESTAMP NULL")):
+                             ("ed_posts", "whop_at", "TIMESTAMP NULL"),
+                             ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''")):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
@@ -203,7 +206,13 @@ def cfg() -> dict:
     except ValueError:
         c = {}
     return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or "")}
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""),
+            "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
+
+
+def save_cfg(**kw) -> None:
+    c = {k: v for k, v in cfg().items() if k != "here"}
+    db.set_setting("ed_cfg", json.dumps({**c, **kw}))
 
 
 def money(cents: int, cur: str = "₱") -> str:
@@ -249,6 +258,35 @@ def gcash_no(v) -> str | None:
     t = re.sub(r"[\s\-()]", "", str(v or ""))
     t = re.sub(r"^\+?63(?=9)", "0", t)
     return t if not t or re.fullmatch(r"09\d{9}", t) else None
+
+
+def read_pages(text) -> tuple[str, str]:
+    """Page links, one per line -> ("tiktok:name instagram:name", the first line that isn't a page)."""
+    out = []
+    for line in str(text or "").split():
+        m = re.fullmatch(r"(?:https?://)?(?:www\.|m\.)?(instagram|tiktok|youtube)\.com/@?([\w.\-]{1,60})/?(?:\?\S*)?", line, re.I)
+        if not m or m[2].lower() in ("reel", "p", "watch", "shorts", "channel", "c"):
+            return "", line[:80]
+        k = f"{m[1].lower()}:{m[2].lower()}"
+        if k not in out:
+            out.append(k)
+    return " ".join(out[:6]), ""
+
+
+def pages_of(text: str) -> list[dict]:
+    out = []
+    for k in (text or "").split():
+        plat, _, name = k.partition(":")
+        out.append({"plat": plat, "platform": PLATFORMS.get(plat, plat), "name": name,
+                    "url": f"https://www.{plat}.com/{'' if plat == 'instagram' else '@'}{name}"})
+    return out
+
+
+def wrong_page(pages: str, plat: str, by: str) -> bool:
+    """True when the editor has a page for this platform and the post is on another account."""
+    mine = [p["name"] for p in pages_of(pages)]
+    here = [p["name"] for p in pages_of(pages) if p["plat"] == plat]
+    return bool(mine) and (not here or bool(by) and by.lower() not in here)
 
 
 def web_link(v) -> str:
@@ -377,19 +415,20 @@ def standings(month: str = "") -> list[dict]:
 
 
 def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
-    q = select(EdPost, Editor.username).join(Editor, Editor.id == EdPost.user_id)
+    q = select(EdPost, Editor.username, Editor.pages).join(Editor, Editor.id == EdPost.user_id)
     if uid:
         q = q.where(EdPost.user_id == uid)
     if status == "whop":        # links the owner still has to submit on Whop, oldest first
         q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
     if status == "check":       # submitted posts, and new numbers typed for approved ones
-        q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0)))
+        q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
     with db.Session() as s:
         return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "whop": p.whop_at, "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
-                 "at": p.created_at} for p, n in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+                 "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg, p.platform, p.handle),
+                 "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
+                 "at": p.created_at} for p, n, pg in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
 
 def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
@@ -399,39 +438,47 @@ def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
         return "Paste the link of your Instagram reel, TikTok or YouTube post."
     url = url if url.startswith("http") else "https://" + url
     uniq = f"{plat[:2]}:{hashlib.sha1(key.encode()).hexdigest()}"
-    title = channel = ""
+    title = channel = by = ""
     views = 0
     if plat == "youtube":
-        got = youtube([key])
+        got = youtube([key], True)
         if got is not None:
             if key not in got:
                 return "YouTube can't find that video. Make sure it is public, then send it again."
-            title, channel, views = got[key]
+            title, channel, views, by = got[key]
     elif plat == "tiktok":
         d = clipfinder._tiktok_oembed(url)
         title, channel = d.get("title", ""), d.get("channel", "")
+        m = re.search(r"tiktok\.com/@([\w.\-]+)", url)
+        by = m[1] if m else d.get("handle", "")
     try:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
             s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, platform=plat, key=uniq,
-                         url=url[:600], title=title[:300], channel=channel[:200], said=views or said))
+                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said))
     except IntegrityError:
         return "That post was already sent."
     return ""
 
 
-def youtube(ids: list[str]):
-    """{video id: (title, channel, views)} from the official API, or None when it can't be asked."""
+def youtube(ids: list[str], names: bool = False):
+    """{video id: (title, channel, views, @handle)} from the official API, or None when it can't be asked."""
     if not clipfinder.api_key():
         return None
     out = {}
     try:
+        chans: dict = {}
         for i in range(0, len(ids), 50):
             d = clipfinder._get("videos", {"part": "snippet,statistics", "id": ",".join(ids[i:i + 50])})
             clipfinder._spend(1)
+            if names and d.get("items"):
+                c = clipfinder._get("channels", {"part": "snippet", "id": ",".join({v["snippet"].get("channelId", "") for v in d["items"]})})
+                clipfinder._spend(1)
+                chans = {x["id"]: x["snippet"].get("customUrl", "").lstrip("@") for x in c.get("items", [])}
             for v in d.get("items", []):
                 out[v["id"]] = (v["snippet"].get("title", ""), v["snippet"].get("channelTitle", ""),
-                                int(v.get("statistics", {}).get("viewCount", 0) or 0))
+                                int(v.get("statistics", {}).get("viewCount", 0) or 0),
+                                chans.get(v["snippet"].get("channelId", ""), ""))
     except Exception as e:  # noqa: BLE001
         log.warning("YouTube views: %s", str(e)[:150])
         return None
@@ -439,7 +486,8 @@ def youtube(ids: list[str]):
 
 
 def refresh_youtube() -> int:
-    """New view counts for every YouTube post of the last 90 days."""
+    """New view counts for every YouTube post of the last 90 days. Only shown: the owner confirms the views that pay,
+    because a campaign pays a clip up to a maximum and earnings must never grow past that by themselves."""
     since = db.utcnow() - dt.timedelta(days=90)
     with db.Session() as s:
         rows = [(p.id, clipfinder.parse_link(p.url)[1]) for p in s.scalars(select(EdPost).where(
@@ -452,10 +500,7 @@ def refresh_youtube() -> int:
                 p = s.get(EdPost, pid)
                 if p is None:
                     continue
-                if p.status == "approved":
-                    set_views(s, p, got[k][2])
-                else:
-                    p.said = got[k][2]
+                p.said, p.checked_at = got[k][2], db.utcnow()
                 n += 1
     return n
 
@@ -485,7 +530,8 @@ def tell_owner(title: str, text: str) -> None:
 templates = Jinja2Templates(directory="templates/editors")
 templates.env.filters.update(short=short, commas=lambda n: f"{int(n or 0):,}",
                              day=lambda v: v.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%b %d, %Y") if v else "—")
-templates.env.globals.update(site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
+templates.env.globals.update(pages_of=pages_of, clock=lambda t: dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M %p").lstrip("0"),
+                             site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
 
 _HITS: dict[str, list[float]] = {}
 
@@ -751,7 +797,11 @@ async def posts_page(request: Request, u, f):
             cid = str(f.get("clip", ""))
             why = await run(add_post, u.id, str(f.get("url", ""))[:600], int(cid) if cid.isdigit() else 0, said)
             if not why:
-                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner")
+                far = await run(lambda: posts(u.id, "", 1)[0]["wrong"])
+                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner" + ("\n⚠️ Not on the page you gave this editor." if far else ""))
+                if far:
+                    flash(request, "Link sent, but it isn't on the page the owner gave you. Check that you posted on the right account.")
+                    return go("/posts")
             flash(request, why or "Link sent. The owner submits it on Whop, then checks the views.", not why)
         return go("/posts")
 
@@ -888,6 +938,11 @@ async def owner_login(request: Request):
 
 @owner_page
 async def owner_home(request: Request, f):
+    if f is not None:
+        h = {"2": 2, "4": 4, "8": 8}.get(str(f.get("hours")), 0)
+        await run(save_cfg, until=time.time() + h * 3600 if h else 0)
+        flash(request, "You are open. It closes by itself." if h else "You are closed. Editors are told not to post now.", True)
+        return go("/owner")
     def load():
         table = {r["id"]: r for r in standings()}
         with db.Session() as s:
@@ -913,7 +968,12 @@ async def owner_editor(request: Request, f):
             await run(change, uid, status=do, ver=u.ver + (do != "approved"))
             flash(request, f"{u.username}: {do}.", True)
             return go("/owner" if u.status == "pending" else back)
-        if do == "rate":
+        if do == "pages":
+            got, bad = read_pages(f.get("pages"))
+            if not bad:
+                await run(change, uid, pages=got)
+            flash(request, f"This isn't a page link: {bad}. Use one like https://www.tiktok.com/@name" if bad else "Pages saved.", not bad)
+        elif do == "rate":
             c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
             if c is not None:
                 await run(change, uid, rate=c)
@@ -982,7 +1042,9 @@ async def owner_post(request: Request, f):
                 return "Type the views as a number, like 12400 or 12.4K.", False
             if p.status != "approved":
                 p.rate = rate_for(s, p.user_id)
-            p.status, p.reason, p.said = "approved", "", 0
+            p.status, p.reason = "approved", ""
+            if p.platform != "youtube":
+                p.said = 0
             set_views(s, p, n)
             return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
     flash(request, *(await run(act)))
@@ -1059,8 +1121,7 @@ async def owner_settings(request: Request, f):
         if rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(db.set_setting, "ed_cfg", json.dumps({"rate": rate, "cur": "$" if f.get("cur") == "$" else "₱", "open": bool(f.get("open")),
-                                                            "whop": whop, "news": clean(f.get("news"), 400)}))
+            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400))
             flash(request, "Saved.", True)
         return go("/owner/settings")
     return await page(request, "owner_settings.html", back=back_url(), yt=bool(await run(clipfinder.api_key)))
@@ -1114,7 +1175,7 @@ app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
             Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
-            Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home),
+            Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
