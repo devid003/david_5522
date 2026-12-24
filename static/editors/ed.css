@@ -67,3 +67,6 @@ nav.kinds{gap:8px;margin:0 0 14px!important}nav.kinds a{border:1px solid var(--l
 @media(max-width:560px){#free .grid{grid-template-columns:1fr 1fr}}
 [hidden]{display:none!important}
 .item details.wide{flex:1 0 100%}.item details.wide form{display:grid}.item details.wide input{width:100%;min-height:42px}input[type=file]{padding:8px;font-size:14px}
+.caps{display:grid;gap:10px;margin-top:4px}.caps>div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 8px}.caps b{font-size:13.5px}.caps p{grid-column:1/-1;margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:13.5px;color:var(--soft);max-height:150px;overflow:auto;background:#10131c;border-radius:6px;padding:7px 9px}.clip details summary{margin:0}.clip details[open] summary{margin-bottom:8px}
+.grid.wide{grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}@media(max-width:560px){.grid.wide{grid-template-columns:1fr}}
+.clip .pic{aspect-ratio:4/3;overflow:hidden}.clip .pic img{position:absolute;inset:0;object-fit:contain}

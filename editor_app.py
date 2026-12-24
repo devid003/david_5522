@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import BigInteger, Date, DateTime, Integer, String, UniqueConstraint, delete, func, select
+from sqlalchemy import BigInteger, Date, DateTime, Integer, String, Text, UniqueConstraint, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.applications import Starlette
@@ -101,6 +101,10 @@ class EdClip(db.Base):
     thumb: Mapped[str] = mapped_column(String(400), default="")
     note: Mapped[str] = mapped_column(String(400), default="")
     kind: Mapped[str] = mapped_column(String(40), default="", index=True)     # "Funny", "Podcast"...: the owner's own words
+    ig: Mapped[str] = mapped_column(Text, default="")      # ready descriptions; an empty one uses the first that is filled in
+    tt: Mapped[str] = mapped_column(Text, default="")
+    yt: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[str] = mapped_column(String(400), default="")
     taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone, -1 = its time ran out
     taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -172,7 +176,8 @@ TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccoun
 def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
-    for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"),       # columns added after the first version
+    for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
+                             ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
@@ -183,6 +188,53 @@ def make_tables() -> None:
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
+    with db.Session.begin() as s:          # details once typed in the note get their own fields
+        for c in s.scalars(select(EdClip).where(EdClip.note.like("%escription:%"), EdClip.ig == "", EdClip.tt == "", EdClip.yt == "")):
+            d = split_note(c.note)
+            c.title, c.tags, c.note, c.ig = c.title or d["title"], c.tags or d["tags"], d["note"], d["ig"]
+
+
+def split_note(text: str) -> dict:
+    """'Title: A Description: B Hashtags: #c Requirements: D' -> its parts."""
+    out = {"title": "", "ig": "", "tags": "", "note": ""}
+    where = {"title": "title", "description": "ig", "descriptions": "ig", "caption": "ig", "hashtags": "tags", "hashtag": "tags", "requirements": "note", "note": "note"}
+    parts = re.split(r"(?i)(?:^|(?<=\s))(titles?|descriptions?|captions?|hashtags?|requirements?|notes?)\s*:\s*", str(text or ""))
+    if len(parts) < 3:
+        return {**out, "note": clean(text, 400)}
+    out["note"] = clean(parts[0], 400)
+    for k, v in zip(parts[1::2], parts[2::2]):
+        f = where.get(k.lower()) or where[k.lower().rstrip("s")] if k.lower().rstrip("s") in where or k.lower() in where else "note"
+        out[f] = (out[f] + " " + v.strip()).strip()
+    return {"title": clean(out["title"], 300), "ig": out["ig"][:2200], "tags": tags_of(out["tags"]), "note": clean(out["note"], 400)}
+
+
+def tags_of(text) -> str:
+    """'cats, #funny  fyp' -> '#cats #funny #fyp'."""
+    out = []
+    for t in re.split(r"[\s,]+", str(text or "")):
+        t = t.strip("#")
+        if t and "#" + t not in out:
+            out.append("#" + t)
+    return " ".join(out)[:400]
+
+
+def long_text(v, n: int) -> str:
+    """Text whose lines stay as they were typed."""
+    t = re.sub(r"\n{3,}", "\n\n", str(v or "").replace("\r\n", "\n").replace("\r", "\n"))
+    return "\n".join(x.rstrip() for x in t.split("\n")).strip()[:n]
+
+
+def details_of(f) -> dict:
+    """Title, descriptions, hashtags and note from a form. A block with 'Title: ... Description: ...' in the note is split up."""
+    d = split_note(str(f.get("note", ""))[:4000])
+    return {"title": clean(f.get("title"), 300) or d["title"], "ig": long_text(f.get("ig"), 2200) or d["ig"], "tt": long_text(f.get("tt"), 2200),
+            "yt": long_text(f.get("yt"), 5000), "tags": tags_of(f.get("tags")) or d["tags"], "note": d["note"]}
+
+
+def captions(c: EdClip) -> list[dict]:
+    """What to paste on every platform: the description with the hashtags under it."""
+    first = c.ig or c.tt or c.yt
+    return [{"plat": n, "text": "\n\n".join(x for x in (t or first, c.tags) if x)} for n, t in (("Instagram", c.ig), ("TikTok", c.tt), ("YouTube", c.yt))] if first else []
 
 
 def kinds(free: bool = False) -> list[tuple[str, int]]:
@@ -402,8 +454,8 @@ _SWEPT = {"at": 0.0}
 
 
 def sweep(force: bool = False) -> None:
-    """The time limit of clips. On the list too long: it leaves the list. Taken but no post was sent: it goes back on the
-    list for the others (or, if the owner gave it to that one person, it just ends)."""
+    """The time limit of a taken clip. No post was sent in time: it goes back on the list for the others (or, if the owner
+    gave it to that one person, it just ends). A clip on the list has no limit: it leaves only when somebody takes it."""
     if not force and time.monotonic() - _SWEPT["at"] < 20:
         return
     _SWEPT["at"] = time.monotonic()
@@ -414,7 +466,6 @@ def sweep(force: bool = False) -> None:
     old = now - dt.timedelta(hours=hours)
     late = (EdClip.taken_by > 0) & (EdClip.taken_at < old) & ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()
     with db.Session.begin() as s:
-        s.execute(T.update().where((EdClip.taken_by == 0) & (EdClip.created_at < old)).values(taken_by=-1))
         s.execute(T.update().where(late, EdClip.taken_at <= EdClip.created_at).values(taken_by=-1))
         s.execute(T.update().where(late).values(taken_by=0, taken_at=None, created_at=now))
 
@@ -999,7 +1050,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at if c.taken_by else c.created_at, hours), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "caps": captions(c), "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -1443,10 +1494,11 @@ async def owner_clips(request: Request, f):
                         taken_by=0, taken_at=None, created_at=db.utcnow()))
                 return "The clip is on the list again.", True
             kind = kind_of(f.get("kind"))
-            if do == "kind" and str(f.get("id", "")).isdigit():
+            info = details_of(f)
+            if do == "edit" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
-                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind))
-                return "Kind saved.", True
+                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind, **info))
+                return "Saved.", True
             rows = []
             if do == "found":
                 ids = [int(i) for i in f.getlist("found") if str(i).isdigit()][:60]
@@ -1473,7 +1525,7 @@ async def owner_clips(request: Request, f):
                     if url not in have:
                         have.add(url)
                         new += 1
-                        s.add(EdClip(title=t[:300], url=url, thumb=web_link(th), note=clean(f.get("note"), 400), kind=kind or clean(tag, 40), taken_by=uid,
+                        s.add(EdClip(**{**info, "title": t[:300] or info["title"]}, url=url, thumb=web_link(th), kind=kind or clean(tag, 40), taken_by=uid,
                                      taken_at=db.utcnow() if uid else None))
             return f"{new} clip{'s' if new != 1 else ''} added." + (f" {len(rows) - new} were already here." if new < len(rows) else ""), True
         flash(request, *(await run(act)))
@@ -1483,7 +1535,7 @@ async def owner_clips(request: Request, f):
         sweep(True)
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
