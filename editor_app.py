@@ -926,7 +926,7 @@ async def form_of(request: Request):
 async def page(request: Request, name: str, status: int = 200, **kw):
     c = await run(cfg)
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
-              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B), nonce=request.scope.get("nonce", ""))
+              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), path=request.url.path.removeprefix(B), nonce=request.scope.get("nonce", ""))
     u = kw.get("me")
     kw["guide"] = "" if name in ("terms.html", "split.html", "banned.html", "login.html", "owner_login.html") else "owner" if name.startswith("owner") else "post" if u is not None and u.status == "approved" and u.dc_id else "join"
     return templates.TemplateResponse(request, name, kw, status_code=status)
@@ -1594,6 +1594,15 @@ async def proof(request: Request):
                         content_disposition_type="attachment" if request.query_params.get("save") else "inline")
 
 
+@editor_page
+async def discord_open(request: Request, u: Editor, f):
+    """The Discord logo. The page only holds this address, so a copied link is useless to anybody else."""
+    guild = await run(bridge.setting, bridge.GUILD_KEY)
+    if not u.dc_joined or not guild:
+        return go("/")
+    return RedirectResponse(f"https://discord.com/channels/{guild}", 303)
+
+
 @owner_page
 async def owner_shot(request: Request, f):
     """One file of an application. Only for the owner."""
@@ -2110,7 +2119,7 @@ app = Starlette(
             Route("/waiting", waiting), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
-            Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
+            Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
