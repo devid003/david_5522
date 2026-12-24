@@ -143,7 +143,20 @@ class EdPay(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
-TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay)]
+class EdAccount(db.Base):
+    """A TikTok, Instagram or YouTube account an editor linked. A code in its bio proves that it is theirs: no login, no password."""
+    __tablename__ = "ed_accounts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    platform: Mapped[str] = mapped_column(String(12))
+    name: Mapped[str] = mapped_column(String(60))
+    code: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(8), default="new", index=True)     # new (code not placed yet), check (the owner looks), ok
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+MAX_ACCOUNTS = 10
+TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount)]
 
 
 def make_tables() -> None:
@@ -340,6 +353,69 @@ def change(uid: int, **kw) -> None:
                 setattr(u, k, v)
 
 
+def accounts(uid: int = 0, status: str = "") -> list[dict]:
+    q = select(EdAccount, Editor.username).join(Editor, Editor.id == EdAccount.user_id).order_by(EdAccount.id)
+    if uid:
+        q = q.where(EdAccount.user_id == uid)
+    if status:
+        q = q.where(EdAccount.status == status)
+    with db.Session() as s:
+        return [{**pages_of(f"{a.platform}:{a.name}")[0], "id": a.id, "uid": a.user_id, "user": n, "code": a.code, "status": a.status}
+                for a, n in s.execute(q.limit(500))]
+
+
+def _taken(s, plat: str, name: str, uid: int) -> bool:
+    return s.scalar(select(EdAccount.id).where(EdAccount.platform == plat, EdAccount.name == name, EdAccount.status == "ok",
+                                               EdAccount.user_id != uid)) is not None
+
+
+def link_account(uid: int, link: str) -> str:
+    """Start linking an account. Returns '' or why not."""
+    got, bad = read_pages(link)
+    if bad or not got or " " in got:
+        return "Paste one profile link, like https://www.tiktok.com/@name"
+    plat, _, name = got.partition(":")
+    with db.Session.begin() as s:
+        mine = list(s.scalars(select(EdAccount).where(EdAccount.user_id == uid)))
+        if any(a.platform == plat and a.name == name for a in mine):
+            return "That account is already in your list."
+        if len(mine) >= MAX_ACCOUNTS:
+            return f"You can link up to {MAX_ACCOUNTS} accounts."
+        if _taken(s, plat, name, uid):
+            return "Another editor already linked that account."
+        s.add(EdAccount(user_id=uid, platform=plat, name=name, code="DEV-" + "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(6))))
+    return ""
+
+
+def check_account(uid: int, aid: int) -> tuple[str, bool, bool]:
+    """The editor says the code is in the bio. YouTube is read here; the others wait for the owner. (text, good, tell the owner)"""
+    with db.Session() as s:
+        a = s.get(EdAccount, aid)
+        if a is None or a.user_id != uid or a.status == "ok":
+            return "That account isn't waiting for a check.", False, False
+        plat, name, code = a.platform, a.name, a.code
+    status = "check"
+    if plat == "youtube" and clipfinder.api_key():
+        try:
+            d = clipfinder._get("channels", {"part": "snippet", "forHandle": "@" + name})
+            clipfinder._spend(1)
+            if not any(code in x["snippet"].get("description", "") for x in d.get("items", [])):
+                return f"The code {code} isn't in the channel description yet. YouTube can take a few minutes to show it.", False, False
+            status = "ok"
+        except Exception as e:  # noqa: BLE001
+            log.warning("channel check: %s", str(e)[:150])
+    with db.Session.begin() as s:
+        if _taken(s, plat, name, uid):
+            return "Another editor already linked that account.", False, False
+        a = s.get(EdAccount, aid)
+        if a is None:
+            return "That account is gone.", False, False
+        a.status = status
+    if status == "ok":
+        return "Linked. You can take the code out of your description now.", True, False
+    return "Sent. Keep the code in your bio until the owner confirms it.", True, True
+
+
 def set_views(s, p: EdPost, total: int) -> None:
     """The post now has `total` confirmed views: the difference goes to the current month."""
     total = max(0, min(int(total), MAX_VIEWS))
@@ -422,11 +498,14 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
     if status == "check":       # submitted posts, and new numbers typed for approved ones
         q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
+    linked: dict = {}
+    for a in accounts(uid, "ok"):
+        linked[a["uid"]] = linked.get(a["uid"], "") + f" {a['plat']}:{a['name']}"
     with db.Session() as s:
         return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg, p.platform, p.handle),
+                 "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n, pg in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
@@ -798,9 +877,9 @@ async def posts_page(request: Request, u, f):
             why = await run(add_post, u.id, str(f.get("url", ""))[:600], int(cid) if cid.isdigit() else 0, said)
             if not why:
                 far = await run(lambda: posts(u.id, "", 1)[0]["wrong"])
-                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner" + ("\n⚠️ Not on the page you gave this editor." if far else ""))
+                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner" + ("\n⚠️ Not on a page or account of this editor." if far else ""))
                 if far:
-                    flash(request, "Link sent, but it isn't on the page the owner gave you. Check that you posted on the right account.")
+                    flash(request, "Link sent, but it isn't on your page or an account you linked. Check that you posted on the right account.")
                     return go("/posts")
             flash(request, why or "Link sent. The owner submits it on Whop, then checks the views.", not why)
         return go("/posts")
@@ -852,6 +931,26 @@ async def profile(request: Request, u, f):
             else:
                 await run(change, u.id, gcash=no, gcash_at=db.utcnow())
                 flash(request, "GCash number saved." if no else "GCash number removed.", True)
+        elif do == "link":
+            why = await run(link_account, u.id, str(f.get("link", ""))[:300])
+            flash(request, why or "Now put the code in the bio of that account.", not why)
+            return go("/profile#accounts")
+        elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
+            aid = int(f["id"])
+            if do == "unlink":
+                def off():
+                    with db.Session.begin() as s:
+                        s.execute(delete(EdAccount).where(EdAccount.id == aid, EdAccount.user_id == u.id))
+                await run(off)
+                flash(request, "Account removed.", True)
+            elif limited(f"bio:{u.id}", 20, 3600):
+                flash(request, "Too many checks. Try again in an hour.")
+            else:
+                text, good, tell = await run(check_account, u.id, aid)
+                if tell:
+                    tell_owner("🔎 Account to check", f"{u.username} put the code in the bio.\nCheck it: {PUBLIC_URL}{B}/owner")
+                flash(request, text, good)
+            return go("/profile#accounts")
         elif do == "whop_off":
             await run(change, u.id, whop_id=None, whop_name="")
             flash(request, "Whop disconnected.", True)
@@ -861,7 +960,7 @@ async def profile(request: Request, u, f):
         with db.Session() as s:
             return [{"cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == u.id).order_by(EdPay.id.desc()).limit(50))]
-    return await page(request, "profile.html", me=u, st=await run(stats, u.id), pays=await run(pays))
+    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays))
 
 
 # ---------------- Whop: "Sign in with Whop" (OAuth 2.1 + PKCE) proves whose account it is ----------------
@@ -939,6 +1038,21 @@ async def owner_login(request: Request):
 @owner_page
 async def owner_home(request: Request, f):
     if f is not None:
+        if f.get("do") in ("acc_ok", "acc_no") and str(f.get("id", "")).isdigit():
+            def act():
+                with db.Session.begin() as s:
+                    a = s.get(EdAccount, int(f["id"]))
+                    if a is None or a.status != "check":
+                        return "That account isn't waiting anymore.", False
+                    if f["do"] == "acc_no":
+                        a.status = "new"
+                        return "Sent back. The editor can put the code in and press Check again.", True
+                    if _taken(s, a.platform, a.name, a.user_id):
+                        return "Another editor already linked that account.", False
+                    a.status = "ok"
+                    return f"@{a.name} is linked.", True
+            flash(request, *(await run(act)))
+            return go("/owner")
         h = {"2": 2, "4": 4, "8": 8}.get(str(f.get("hours")), 0)
         await run(save_cfg, until=time.time() + h * 3600 if h else 0)
         flash(request, "You are open. It closes by itself." if h else "You are closed. Editors are told not to post now.", True)
@@ -953,7 +1067,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, eds, no = await run(load)
-    return await page(request, "owner.html", wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -1005,7 +1119,7 @@ async def owner_editor(request: Request, f):
                 def gone():
                     with db.Session.begin() as s:
                         s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None))
-                        for t in (EdViews, EdPost, EdPay):
+                        for t in (EdViews, EdPost, EdPay, EdAccount):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
                 await run(gone)
@@ -1018,7 +1132,7 @@ async def owner_editor(request: Request, f):
             return [{"id": p.id, "cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == uid).order_by(EdPay.id.desc()).limit(50))]
     table = await run(standings)
-    return await page(request, "owner_editor.html", u=u, st=await run(stats, uid), posts=await run(posts, uid), pays=await run(pays),
+    return await page(request, "owner_editor.html", u=u, accs=await run(accounts, uid), st=await run(stats, uid), posts=await run(posts, uid), pays=await run(pays),
                       rank=next((r["rank"] for r in table if r["id"] == uid), 0))
 
 
