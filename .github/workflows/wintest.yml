@@ -11,15 +11,10 @@ jobs:
       - name: pieces
         shell: pwsh
         run: python wt.py
-      - name: counters that exist here
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          (Get-Counter -ListSet *GPU*).CounterSetName
-          (Get-Counter '\GPU Engine(*)\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples | Select-Object -First 5 | Format-List InstanceName,CookedValue
-          Get-CimInstance Win32_VideoController | Format-List Name
       - name: real Blender
         shell: pwsh
+        env:
+          DV_TWO: force
         run: |
           Invoke-WebRequest https://download.blender.org/release/Blender4.5/blender-4.5.3-windows-x64.zip -OutFile b.zip
           tar -xf b.zip

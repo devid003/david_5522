@@ -926,6 +926,18 @@ def hello():
 _mon = {"p": None}
 
 
+def _guard():
+    return os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_guard.json")
+
+
+def _touch(path):
+    try:
+        with open(path, "w") as f:
+            f.write("1")
+    except OSError:
+        pass
+
+
 def monitor(src):
     """Start the small program that tells the page how busy the graphics chips are (its own process, so Blender never waits)."""
     import subprocess
@@ -937,7 +949,7 @@ def monitor(src):
     path = os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_gpu.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
-    env = dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()))
+    env = dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()), DV_GUARD=_guard())
     flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
     v = f"python{sys.version_info[0]}.{sys.version_info[1]}"
     own = [os.path.join(sys.prefix, *x) for x in (("bin", "python.exe"), ("python.exe",), ("bin", v), ("bin", "python3"))] + [sys.executable or ""]
@@ -1031,9 +1043,7 @@ def render(kind, captions=True):
         n += 1
         out = os.path.join(home, os.path.basename(out).rsplit("_v", 1)[0] + f"_v{n}.mp4")
     info = {"kind": kind, "frames": frames, "out": out, "progress": os.path.join(work, "progress.json"), "captions": bool(captions),
-            "seconds": round(s.frame_end / s.render.fps, 2)}
-    with open(job, "w", encoding="utf-8") as f:
-        json.dump(info, f)
+            "seconds": round(s.frame_end / s.render.fps, 2), "guard": _guard(), "job": job, "two": os.environ.get("DV_TWO", "")}
     if os.path.exists(info["progress"]):
         os.remove(info["progress"])
     log = open(os.path.join(work, "log.txt"), "w", encoding="utf-8", errors="replace")
@@ -1041,6 +1051,12 @@ def render(kind, captions=True):
     cmd = [exe] + ([] if CTX.get("exe") else ["-b", "--factory-startup", blend, "--python-exit-code", "1", "-P"]) + [src, "--", job]
     if CTX.get("exe"):
         cmd.append(blend)
+    info["cmd"] = cmd
+    with open(job, "w", encoding="utf-8") as f:
+        json.dump(info, f)
+    _touch(info["guard"] + ".on")                        # the hardware protection watches while this renders
+    if CTX.get("watch") and time.time() - _read(info["guard"]).get("at", 0) > 5:
+        monitor(CTX["watch"])
     _run["p"], _run["stop"] = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **flags), False
     threading.Thread(target=_watch, args=(_run["p"], info, dict(CTX), log.name), daemon=True).start()
     print({"stills": "Rendering the test stills", "preview": "Rendering the preview"}.get(kind, "Rendering the HD video")
@@ -1057,7 +1073,7 @@ def _read(path):
 
 def _watch(p, info, ctx, log):
     """Follows the hidden Blender and tells the website. Runs in a thread: never touches Blender's own data."""
-    sent, last = set(), 0.0
+    sent, last, hot, slow, was = set(), 0.0, 0, 0, 0
 
     def tell(what, data, raw=None, timeout=60):
         for n in range(4):
@@ -1070,7 +1086,10 @@ def _watch(p, info, ctx, log):
         return b""
     while True:
         alive = p.poll() is None
-        d = _read(info["progress"])
+        d, g = _read(info["progress"]), _read(info["guard"])
+        _touch(info["guard"] + ".on")
+        known = time.time() - g.get("at", 0) < 12
+        hot, slow, was = max(hot, g.get("temp", 0) if known else 0), slow + (known and g["level"] > was), g["level"] if known else 0
         for f in d.get("files", []):
             if f not in sent and os.path.exists(f):
                 sent.add(f)
@@ -1078,12 +1097,18 @@ def _watch(p, info, ctx, log):
                     tell("media", {"id": ctx["id"], "kind": "still", "name": os.path.basename(f), "n": len(sent)}, h.read())
         if time.time() - last > 3 and d and alive:
             last = time.time()
-            tell("progress", {"id": ctx["id"], "kind": info["kind"], **{k: d.get(k, 0) for k in ("done", "total", "spf", "left", "step")}})
+            tell("progress", {"id": ctx["id"], "kind": info["kind"], **{k: d.get(k, 0) for k in ("done", "total", "spf", "left", "step", "two")},
+                              "guard": {k: g.get(k, 0) for k in ("level", "what", "use", "temp", "body")} if known else {"level": -1}})
         if not alive:
             break
         time.sleep(1.2)
     d = _read(info["progress"])
-    end = {"id": ctx["id"], "kind": info["kind"], "times": d.get("times", {}), "seconds": info["seconds"], "stopped": _run["stop"], "link": "", "error": ""}
+    end = {"id": ctx["id"], "kind": info["kind"], "times": d.get("times", {}), "seconds": info["seconds"], "stopped": _run["stop"], "link": "", "error": "",
+           "hot": hot, "slow": slow}
+    try:
+        os.remove(info["guard"] + ".on")
+    except OSError:
+        pass
     if d.get("ok") and info["kind"] == "preview":
         with open(info["out"], "rb") as h:
             raw = h.read()
@@ -1161,10 +1186,121 @@ def _quality(s, kind):
     return fps
 
 
+def _cool(info, took, save=None):
+    """Hardware protection, between two frames: 90% use = a short rest, warm = a long rest, hot = wait until it is cooler."""
+    g = _read(info.get("guard", ""))
+    if time.time() - g.get("at", 0) > 12:                    # no numbers from this computer: always a small rest
+        time.sleep(min(1.0, took * 0.08))
+        return 0
+    level = g["level"]
+    if level in (1, 2):
+        time.sleep(max(0.05, min(1.5, took * 0.18)) if level == 1 else max(0.3, min(5.0, took * 0.7)))
+    while level == 3:
+        if save:
+            save(step="Cooling down")
+        time.sleep(1)
+        g = _read(info["guard"])
+        level = g.get("level", 0) if time.time() - g.get("at", 0) < 12 else 0
+    return g.get("level", 0)
+
+
+class _Second:
+    """A second renderer for the same video, so the processor and the graphics card both have work. Only while it really is faster and cool."""
+
+    def __init__(self, info):
+        self.i, self.p, self.state, self.t, self.before, self.told = info, None, "wait" if info.get("two") != "off" else "no", 0.0, 0.0, os.path.join(os.path.dirname(info["job"]), "second.json")
+
+    def on(self):
+        return bool(self.p and self.p.poll() is None)
+
+    def start(self):
+        import subprocess
+        job = os.path.join(os.path.dirname(self.i["job"]), "job2.json")
+        with open(job, "w", encoding="utf-8") as f:
+            json.dump(dict(self.i, helper=self.told), f)
+        if os.path.exists(self.told):
+            os.remove(self.told)
+        flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
+        self.p = subprocess.Popen([job if x == self.i["job"] else x for x in self.i["cmd"]], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+
+    def stop(self):
+        if self.on():
+            self.p.kill()
+        if self.p:
+            self.p.wait()
+        self.state = "no"
+
+    def look(self, n, rate, left):
+        """Called about once a second. rate = frames a second in the last while. True = the speed changed, measure again."""
+        g, now = _read(self.i["guard"]), time.time()
+        level = g.get("level", 0) if now - g.get("at", 0) < 12 else 0
+        if self.state in ("try", "yes") and (level >= 2 or not self.on()):          # warm, or it stopped by itself
+            self.stop()
+            return True
+        if self.state == "wait" and n >= 10 and rate:
+            room = level == 0 and 0 <= g.get("gpu", -1) < 80 and g.get("free", -1) > 1600 and g.get("ram", 100) < 75 and g.get("cpu", 100) < 70 and (os.cpu_count() or 1) >= 8
+            if left > 90 and room or self.i.get("two") == "force":
+                self.before, self.state, self.t = rate, "try", 0.0
+                self.start()
+        elif self.state == "try" and not self.t:
+            if _read(self.told).get("n", 0) >= 2:
+                self.t = now
+                return True
+        elif self.state == "try" and now - self.t > 25:
+            if rate and rate < self.before * 1.1 and self.i.get("two") != "force":  # not faster: only more heat
+                self.stop()
+                return True
+            self.state = "yes"
+        return False
+
+
+def _help(s, info):
+    """The second renderer: takes the next frame nobody took. Ends when the first one ends."""
+    import threading
+
+    def ears():
+        try:
+            while os.read(0, 1):
+                pass
+        except OSError:
+            pass
+        os._exit(0)                                          # the first Blender is gone (stopped or closed)
+    threading.Thread(target=ears, daemon=True).start()
+    t = {"n": 0, "a": time.time()}
+
+    def wrote(*_a):
+        t["n"] += 1
+        with open(info["helper"], "w") as f:
+            json.dump({"n": t["n"]}, f)
+        try:
+            if time.time() - os.path.getmtime(info["progress"]) > 900:
+                os._exit(0)
+        except OSError:
+            os._exit(0)
+        _cool(info, time.time() - t["a"])
+        t["a"] = time.time()
+    _setup(s, info)
+    bpy.app.handlers.render_write.append(wrote)
+    bpy.ops.render.render(animation=True)
+
+
+def _setup(s, info):
+    base = s.render.fps
+    fps = _quality(s, info["kind"])
+    last = max(1, int(s.frame_end * fps / base))
+    s.render.frame_map_old, s.render.frame_map_new = base, fps          # same movement, other frame rate
+    s.frame_start, s.frame_end, s.frame_step = 1, last, 1
+    s.render.filepath = os.path.join(info["frames"], "f_#####")
+    s.render.use_overwrite, s.render.use_placeholder = False, True       # frames that are already there (or taken by the other one) are skipped
+    return fps, last
+
+
 def _worker(job):
     info = _read(job)
+    if info.get("helper"):
+        return _help(_scene(), info)
     s, kind = _scene(), info["kind"]
-    st = {"ok": False, "done": 0, "total": 1, "spf": 0, "left": 0, "step": "Starting", "files": [], "times": {}}
+    st = {"ok": False, "done": 0, "total": 1, "spf": 0, "left": 0, "step": "Starting", "files": [], "times": {}, "two": False}
 
     def save(**k):
         st.update(k)
@@ -1217,6 +1353,7 @@ def _stills(s, info, save):
         times.append(_one(s, min(s.frame_end, f), p))
         files.append(p)
         save(done=i + 1, total=len(at) + 1, step="Rendering test stills", files=list(files), left=round((len(at) - i) * times[-1]))
+        _cool(info, times[-1], save)
     out = {}
     for kind in ("preview", "hd30"):                       # really measure one frame of each quality on this computer
         _quality(s, kind)
@@ -1227,38 +1364,68 @@ def _stills(s, info, save):
 
 
 def _video(s, info, save, st):
-    kind, fps = info["kind"], None
-    base = s.render.fps
-    fps = _quality(s, kind)
-    first, last = 1, max(1, int(s.frame_end * fps / base))
-    s.render.frame_map_old, s.render.frame_map_new = base, fps          # same movement, other frame rate
-    s.frame_start, s.frame_end, s.frame_step = first, last, 1
-    s.render.filepath = os.path.join(info["frames"], "f_#####")
-    s.render.use_overwrite, s.render.use_placeholder = False, False      # frames that are already there are kept
-    have = [f for f in os.listdir(info["frames"]) if f.startswith("f_") and f.endswith(".jpg")]
-    for f in have:
-        if os.path.getsize(os.path.join(info["frames"], f)) < 500:       # cut off in the middle
+    import collections
+    kind = info["kind"]
+    fps, last = _setup(s, info)
+
+    def bad():
+        ok = {e.name for e in os.scandir(info["frames"]) if e.name.endswith(".jpg") and os.path.getsize(e.path) >= 500}
+        return [x for x in (f"f_{i:05d}.jpg" for i in range(1, last + 1)) if x not in ok]
+    for f in bad():                                                      # cut off in the middle
+        if os.path.exists(os.path.join(info["frames"], f)):
             os.remove(os.path.join(info["frames"], f))
-    t = {"n": len(have), "a": 0.0, "m": 0, "last": 0.0}
+    begin = last - len(bad())
+    t = {"n": begin, "own": 0, "a": time.time(), "tick": 0.0, "from": 0.0}
+    marks, two = collections.deque(maxlen=90), _Second(info)             # (when, frames that are ready), about one a second
 
     def wrote(*_a):
-        t["n"] += 1
         now = time.time()
-        if not t["a"]:
-            t["a"] = now
-            return
-        t["m"] += 1
-        spf = (now - t["a"]) / t["m"]
-        if now - t["last"] > 1:
-            t["last"] = now
-            save(done=min(t["n"], last), total=last, spf=round(spf, 2), left=round((last - t["n"]) * spf * 1.04), step="Rendering frames")
-    save(done=t["n"], total=last, step="Rendering frames")
+        t["own"] += 1
+        if not t["from"]:                                                # the first frame also loads everything: not counted
+            t["from"], begin_ = now, sum(e.name.endswith(".jpg") for e in os.scandir(info["frames"]))
+            t["first"] = begin_
+            marks.append((now, begin_))
+        elif now - t["tick"] > 1:
+            t["tick"] = now
+            t["n"] = max(t["n"], sum(e.name.endswith(".jpg") for e in os.scandir(info["frames"])) - (1 if two.on() else 0))
+            marks.append((now, t["n"]))
+            rate = (marks[-1][1] - marks[0][1]) / max(0.001, marks[-1][0] - marks[0][0])
+            left = (last - t["n"]) / rate * 1.04 if rate else 0
+            if two.look(t["own"], rate, left):
+                marks.clear()
+                marks.append((now, t["n"]))
+            save(done=min(t["n"], last), total=last, spf=round(1 / rate, 2) if rate else 0, left=round(left) if rate else st["left"], step="Rendering frames", two=two.state == "yes" and two.on())
+        _cool(info, time.time() - t["a"], save)
+        t["a"] = time.time()
+    save(done=begin, total=last, step="Rendering frames")
     bpy.app.handlers.render_write.append(wrote)
-    bpy.ops.render.render(animation=True)
-    bpy.app.handlers.render_write.remove(wrote)
-    if t["m"]:
-        st["times"] = {kind: round((time.time() - t["a"]) / t["m"], 3)}
-    save(done=last, total=last, left=0, step="Putting the video together")
+    why = ""
+    try:
+        for _ in range(5):
+            try:
+                bpy.ops.render.render(animation=True)
+            except RuntimeError as e:                                    # both wanted the same file at the same moment: go on with the rest
+                why = str(e)[:200]
+            try:
+                if two.on():
+                    two.p.wait(timeout=300)                              # it is finishing its last frame
+            except Exception:
+                pass
+            two.stop()
+            miss = bad()
+            if not miss:
+                break
+            for f in miss:
+                if os.path.exists(os.path.join(info["frames"], f)):
+                    os.remove(os.path.join(info["frames"], f))
+        else:
+            raise RuntimeError(why or "Some frames could not be rendered.")
+    finally:
+        two.stop()
+        bpy.app.handlers.render_write.remove(wrote)
+    if t["own"] > 1:
+        st["times"] = {kind: round((time.time() - t["from"]) / max(1, last - t["first"]), 3)}
+    save(done=last, total=last, left=0, step="Putting the video together", two=False)
     _join(s, info, fps, last)
     if not os.path.exists(info["out"]) or os.path.getsize(info["out"]) < 1000:
         raise RuntimeError("The video file was not written.")
