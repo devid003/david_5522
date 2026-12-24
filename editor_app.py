@@ -92,6 +92,7 @@ class Editor(db.Base):
     hwid: Mapped[str] = mapped_column(String(64), default="")
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
+    shots: Mapped[str] = mapped_column(String(200), default="")     # files in FILES: how their theme page is doing, sent with the application
     split: Mapped[int] = mapped_column(Integer, default=-1)         # the editor's share in % they agreed to; asked again when it changes
     split_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
@@ -200,7 +201,7 @@ def make_tables() -> None:
                              ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
                              ("ed_posts", "proof_new", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "tier_said", "INTEGER NOT NULL DEFAULT -1"),
                              ("ed_posts", "tier", "INTEGER NOT NULL DEFAULT -1"),
-                             ("ed_users", "dc_id", "VARCHAR(22) NULL"), ("ed_users", "split", "INTEGER NOT NULL DEFAULT -1"), ("ed_users", "split_at", "TIMESTAMP NULL"), ("ed_users", "dc_joined", "TIMESTAMP NULL"),
+                             ("ed_users", "dc_id", "VARCHAR(22) NULL"), ("ed_users", "split", "INTEGER NOT NULL DEFAULT -1"), ("ed_users", "shots", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "split_at", "TIMESTAMP NULL"), ("ed_users", "dc_joined", "TIMESTAMP NULL"),
                              *(("ed_users", c, f"VARCHAR({n}) NOT NULL DEFAULT ''") for c, n in (("dc_pic", 300), ("ip", 64), ("place", 300),
                                ("isp", 200), ("device", 200), ("dev", 64), ("hwid", 64)))):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
@@ -732,8 +733,45 @@ def keep_proof(uid: int, pid: int, src, link: str, tier: int) -> str:
     return ""
 
 
+SHOTS, SHOTS_MAX = 3, 40 * 1024 * 1024
+
+
+def keep_shots(files: list) -> tuple[list[str], str]:
+    """Save the pictures (or a recording) of an applicant's theme page: (file names, why not)."""
+    kinds_ = []
+    for x in files:
+        kinds_.append(kind_of_file(x.file.read(16)))
+        x.file.seek(0)
+    if not all(kinds_):
+        return [], "The theme page proof must be pictures (jpg, png, webp) or a screen recording (mp4, mov, webm)."
+    os.makedirs(FILES, exist_ok=True)
+    if shutil.disk_usage(FILES).free < 3 * 1024**3:
+        return [], "The server has no room for files right now. Try again later or tell the owner."
+    names = []
+    for x, ext in zip(files, kinds_):
+        names.append(f"{secrets.token_hex(16)}.{ext}")
+        with open(os.path.join(FILES, names[-1]), "wb") as out:
+            shutil.copyfileobj(x.file, out, 1 << 20)
+    return names, ""
+
+
+def drop_shots(uid: int) -> None:
+    with db.Session.begin() as s:
+        u = s.get(Editor, uid)
+        if u is not None and u.shots:
+            for n in u.shots.split(","):
+                drop_file(n)
+            u.shots = ""
+
+
 def old_files() -> None:
     """Recordings are kept 30 days, then deleted. The confirmed number stays."""
+    now = db.utcnow()
+    with db.Session() as s:         # applications: 30 days too, or 7 days when Discord was never linked
+        late = [i for i in s.scalars(select(Editor.id).where(Editor.shots != "", (Editor.created_at < now - dt.timedelta(days=30)) & (Editor.status != "pending")
+                | (Editor.created_at < now - dt.timedelta(days=7)) & Editor.dc_id.is_(None)))]
+    for i in late:
+        drop_shots(i)
     with db.Session.begin() as s:
         for p in s.scalars(select(EdPost).where(EdPost.proof != "", EdPost.proof_at < db.utcnow() - dt.timedelta(days=30)).limit(500)):
             drop_file(p.proof)
@@ -1273,6 +1311,10 @@ def read_info(f) -> tuple[dict, str]:
 async def apply(request: Request):
     if request.method == "GET":
         return await page(request, "apply.html", v={})
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > SHOTS_MAX + 100_000:
+        flash(request, "Your files are over 40 MB together. Send smaller pictures or a shorter recording.")
+        return go("/apply")
     if (f := await form_of(request)) is None:
         return go("/apply")
     if not (await run(cfg))["open"]:
@@ -1298,6 +1340,11 @@ async def apply(request: Request):
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
+    ups = [x for x in f.getlist("shots") if hasattr(x, "file") and x.filename and x.size]
+    if not why and not ups:
+        why = "Attach the status of your theme page. It is required."
+    elif not why and len(ups) > SHOTS:
+        why = f"Attach up to {SHOTS} files."
     dv = device_of(request)
     if not why and await run(barred, dv):
         return await banned_page(request)
@@ -1308,10 +1355,13 @@ async def apply(request: Request):
             tell_owner("⚠️ Second account refused", f"Someone on {other}'s device tried to apply again as {name}. Nothing was made. If it is a bypass, open {other} and press Ban: {PUBLIC_URL}{B}/owner")
     if not why and limited("apply:" + who(request), 4, 3600):
         why = "Too many applications from here. Try again in an hour."
+    shots: list = []
+    if not why:
+        shots, why = await run(keep_shots, ups)
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")),
+                u = Editor(shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")),
                            ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
@@ -1320,8 +1370,10 @@ async def apply(request: Request):
             uid = await run(save)
         except IntegrityError:
             why = "That username is taken. Pick another one."
+            for n in shots:
+                drop_file(n)
     if why:
-        request.session["flash"] = [why, False]
+        request.session["flash"] = [why + (" Choose your theme page files again too." if ups else ""), False]
         return await page(request, "apply.html", 400, v=v)
     request.session.clear()
     request.session.update(ed=uid, ver=0)
@@ -1542,6 +1594,18 @@ async def proof(request: Request):
                         content_disposition_type="attachment" if request.query_params.get("save") else "inline")
 
 
+@owner_page
+async def owner_shot(request: Request, f):
+    """One file of an application. Only for the owner."""
+    u = await run(get_editor, request.path_params["uid"])
+    names, n = (u.shots.split(",") if u is not None and u.shots else []), request.path_params["n"]
+    path = os.path.join(FILES, names[n]) if n < len(names) else ""
+    if not path or not os.path.isfile(path):
+        return PlainTextResponse("Not found", 404)
+    ext = names[n].rsplit(".", 1)[-1]
+    return FileResponse(path, media_type=TYPES[ext], filename=f"page-{u.username}-{n + 1}.{ext}", content_disposition_type="inline")
+
+
 @editor_page
 async def standings_page(request: Request, u, f):
     m = request.query_params.get("m", "")
@@ -1747,6 +1811,8 @@ async def owner_editor(request: Request, f):
                 return go(back if u.status != "pending" else "/owner")
             await run(change, uid, status=do, ver=u.ver + (do != "approved"))
             await run(set_poster_role, u.dc_id or "", do == "approved")
+            if do == "rejected":
+                await run(drop_shots, uid)
             if do == "approved" and u.status == "pending" and bridge.ready():
                 await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
             flash(request, f"{u.username}: {do}.", True)
@@ -1794,6 +1860,8 @@ async def owner_editor(request: Request, f):
             if clean(f.get("sure"), 30).lower() != u.username:
                 flash(request, "Type the username to delete the account.")
             else:
+                await run(drop_shots, uid)
+
                 def gone():
                     with db.Session.begin() as s:
                         for n in s.scalars(select(EdPost.proof).where(EdPost.user_id == uid)):
@@ -2043,7 +2111,7 @@ app = Starlette(
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
-            Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
+            Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",

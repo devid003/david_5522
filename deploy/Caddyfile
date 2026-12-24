@@ -32,6 +32,14 @@ http://{$DOMAIN} {
 			import wait
 		}
 	}
+	handle /editors/apply {
+		request_body {
+			max_size 41MB
+		}
+		reverse_proxy editors:8000 {
+			import wait
+		}
+	}
 	handle /editors/* {
 		request_body {
 			max_size 1MB
