@@ -41,6 +41,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+import bridge
 import clipfinder
 import db
 
@@ -52,6 +53,7 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 B = "/editors"          # every page is under this path
 TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
 MIN_AGE = 18
+OWNER_IDS = [int(x) for x in re.findall(r"\d{15,22}", os.getenv("OWNER_IDS", ""))]
 PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 MAX_VIEWS = 5_000_000_000
 TAKE_MAX = 10          # raw clips one editor can hold without a post yet
@@ -114,6 +116,7 @@ class EdPost(db.Base):
     views: Mapped[int] = mapped_column(BigInteger, default=0)      # confirmed: these count
     said: Mapped[int] = mapped_column(BigInteger, default=0)       # typed by the editor, waiting for the owner
     rate: Mapped[int] = mapped_column(Integer, default=0)          # cents per 1,000 views, fixed when approved
+    whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # the owner submitted it on Whop
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
@@ -145,7 +148,8 @@ def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
     for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"),       # columns added after the first version
-                             ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL")):
+                             ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
+                             ("ed_posts", "whop_at", "TIMESTAMP NULL")):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
@@ -376,12 +380,15 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     q = select(EdPost, Editor.username).join(Editor, Editor.id == EdPost.user_id)
     if uid:
         q = q.where(EdPost.user_id == uid)
-    if status == "check":       # new posts, and new numbers typed for approved ones
-        q = q.where((EdPost.status == "pending") | ((EdPost.status == "approved") & (EdPost.said > 0)))
+    if status == "whop":        # links the owner still has to submit on Whop, oldest first
+        q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
+    if status == "check":       # submitted posts, and new numbers typed for approved ones
+        q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0)))
     with db.Session() as s:
         return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
+                 "whop": p.whop_at, "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
 
@@ -456,6 +463,22 @@ def refresh_youtube() -> int:
 def rate_for(s, uid: int) -> int:
     u = s.get(Editor, uid)
     return (u.rate if u is not None and u.rate else 0) or cfg()["rate"]
+
+
+_BG: set = set()
+
+
+def tell_owner(title: str, text: str) -> None:
+    """A Discord message to the owner, sent behind the page so nobody waits for it."""
+    def send():
+        for uid in OWNER_IDS:
+            ok, why = bridge.dm(uid, title, text)
+            if not ok:
+                log.warning("Discord message to the owner: %s", str(why)[:150])
+    if OWNER_IDS and bridge.ready():
+        t = asyncio.create_task(run(send))
+        _BG.add(t)
+        t.add_done_callback(lambda t: (_BG.discard(t), t.exception()))
 
 
 # ---------------- web ----------------
@@ -647,6 +670,7 @@ async def apply(request: Request):
         return await page(request, "apply.html", 400, v=v)
     request.session.clear()
     request.session.update(ed=uid, ver=0)
+    tell_owner("🆕 New poster application", f"{name} wants to post clips.\nAccept or reject: {PUBLIC_URL}{B}/owner")
     return go("/waiting")
 
 
@@ -726,7 +750,9 @@ async def posts_page(request: Request, u, f):
         else:
             cid = str(f.get("clip", ""))
             why = await run(add_post, u.id, str(f.get("url", ""))[:600], int(cid) if cid.isdigit() else 0, said)
-            flash(request, why or "Post sent. It counts after the owner approves it.", not why)
+            if not why:
+                tell_owner("🔗 New clip link: submit it on Whop", f"From {u.username}\n{str(f.get('url', '')).strip()[:600]}\n\nMark it as submitted: {PUBLIC_URL}{B}/owner")
+            flash(request, why or "Link sent. The owner submits it on Whop, then checks the views.", not why)
         return go("/posts")
 
     def load():
@@ -872,7 +898,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, eds, no = await run(load)
-    return await page(request, "owner.html", wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60))
+    return await page(request, "owner.html", wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -946,6 +972,9 @@ async def owner_post(request: Request, f):
             p = s.get(EdPost, pid)
             if p is None:
                 return "That post is gone.", False
+            if do == "whop":
+                p.whop_at = p.whop_at or db.utcnow()
+                return "Marked as submitted on Whop.", True
             if do == "no":
                 p.status, p.reason, p.said = "rejected", clean(f.get("reason"), 200), 0
                 return "Post not accepted.", True
