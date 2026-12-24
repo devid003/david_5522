@@ -1,0 +1,114 @@
+{# Studio Link: live graphics use (like Task Manager), filled by /watch/studio/api/gpu. Included at the end of studio.html. #}
+<style>
+.gcard{--gpu:#9b6bff;--igpu:#1fa3b8;--cpu:#d9822b;margin-top:14px}
+.gcard h3{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}
+.gpill{margin-left:auto;font-size:11.5px;font-weight:800;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:3px 10px;display:inline-flex;align-items:center;gap:6px}
+.gpill i{width:7px;height:7px;border-radius:50%;background:#6b7a99}.gpill.on{color:#7ff0ac}.gpill.on i{background:var(--ok);animation:gblink 1.6s ease-in-out infinite}
+@keyframes gblink{50%{opacity:.25;transform:scale(.7)}}
+.gwho{display:flex;align-items:center;gap:11px;margin:11px 0 2px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:#0e1320}
+.gwho b{display:block;font-size:14px;line-height:1.3}.gwho span{display:block;font-size:12px;color:var(--mut);line-height:1.35}
+.gfan{flex:0 0 38px;width:38px;height:38px}.gfan g{transform-origin:20px 20px;animation:gspin 2s linear infinite}@keyframes gspin{to{transform:rotate(360deg)}}
+.gch{margin-top:13px}.gct{display:flex;align-items:flex-end;gap:7px;font-size:12.5px;line-height:1.25;color:#cfd5e2}.gct>span:first-child{overflow-wrap:anywhere}
+.gct em{font-style:normal;font-size:10.5px;font-weight:800;border:1px solid var(--c);color:#ececf1;border-radius:6px;padding:1px 6px;white-space:nowrap}
+.gct strong{margin-left:auto;font-size:21px;line-height:1;font-weight:800;color:var(--t);font-variant-numeric:tabular-nums}
+.gct strong small{font-size:12px;color:var(--mut);font-weight:700}
+.gch svg{display:block;width:100%;height:auto;margin-top:5px;border-radius:8px;background:#0a0d14;touch-action:pan-y;cursor:crosshair}
+.gch svg text{font:10px system-ui,sans-serif;fill:#8791a6;paint-order:stroke;stroke:#0a0d14;stroke-width:3px}.gch .hx[hidden]{display:none}.gch .gl{stroke:#ffffff12;stroke-width:1}
+.gch .ga{fill:var(--c);opacity:.16}.gch .gb{fill:var(--c);opacity:.5}.gch .gn2{fill:none;stroke:var(--c);stroke-width:2;stroke-linejoin:round}
+.gch .gd2{fill:var(--c);stroke:#0a0d14;stroke-width:2}
+.gcs{font-size:12px;color:var(--mut);margin-top:4px;min-height:18px}
+.gkey{display:flex;gap:14px;font-size:11.5px;color:var(--mut);margin-top:9px}.gkey i{display:inline-block;width:12px;height:9px;border-radius:2px;margin-right:5px;background:#aab3c5}
+.gkey i.l{height:2px;vertical-align:3px}.gkey i.f{opacity:.5}
+.gmt{display:grid;grid-template-columns:34px 1fr 38px;gap:8px;align-items:center;font-size:12px;color:#cfd5e2;margin-top:9px}
+.gmt u{display:block;height:6px;border-radius:4px;background:#ffffff12;overflow:hidden}.gmt u i{display:block;height:100%;width:100%;transform-origin:0 50%;transform:scaleX(0);border-radius:4px;background:var(--cpu);transition:transform .9s linear}
+.gmt span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.gtip{font-size:12.5px;margin-top:10px;background:#2a1d0c;border:1px solid #6b4b16;color:#ffd38a;border-radius:10px;padding:8px 10px}
+/* the other cards on the right move a little too */
+#conncard .dot{position:relative}#conncard .dot::before,#conncard .dot::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--ok);animation:gring 2.6s ease-out infinite}
+#conncard .dot::after{animation-delay:1.3s}@keyframes gring{from{transform:scale(1);opacity:.8}to{transform:scale(3.4);opacity:0}}
+.lnk{overflow:hidden;display:flex;align-items:center;gap:9px;margin:11px 0 2px}.lnk svg{flex:0 0 26px;width:26px;height:26px}.lnk p{flex:1;height:2px;margin:0;border-radius:2px;background:#ffffff1c;position:relative}
+.lnk p i{position:absolute;inset:-2px 0;animation:gpack 2.4s linear infinite}.lnk p i::before{content:"";position:absolute;left:-3px;width:6px;height:6px;border-radius:50%;background:#7ff0ac}
+.lnk p i:nth-child(2){animation-delay:-.8s}.lnk p i:nth-child(3){animation-delay:-1.6s}@keyframes gpack{from{transform:translateX(0);opacity:0}15%,85%{opacity:1}to{transform:translateX(100%);opacity:0}}
+.lnk .cube g{transform-origin:13px 13px;animation:gbob 2.4s ease-in-out infinite}@keyframes gbob{50%{transform:translateY(-2px)}}
+#pccard>b .sw{display:inline-block;width:19px;height:19px;vertical-align:-4px;margin-right:5px}#pccard .sw line.h{transform-origin:10px 11.5px;animation:gspin 6s steps(12) infinite}#pccard.busy .sw line.h{animation-duration:1.2s}
+#pctab u{display:block;height:4px;border-radius:3px;background:#ffffff0f;margin-top:5px;overflow:hidden;text-decoration:none}
+#pctab u i{display:block;height:100%;border-radius:3px;background:#9b6bff;transform-origin:0 50%;animation:ggrow .9s cubic-bezier(.2,.8,.3,1) backwards}@keyframes ggrow{from{transform:scaleX(0)}}
+#pctab tr.now td{color:#fff}#pctab tr.now td:first-child::after{content:" · rendering now";color:#7ff0ac;font-weight:700;font-size:11.5px}
+#pctab tr.now u{position:relative}#pctab tr.now u::after{content:"";position:absolute;inset:0 60% 0 0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:gswp 1.5s linear infinite}@keyframes gswp{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+#scene span{display:block;animation:gin .45s ease-out backwards}@keyframes gin{from{opacity:0;transform:translateX(-8px)}}
+@media (prefers-reduced-motion:reduce){.gcard *,.lnk *,#conncard .dot::before,#conncard .dot::after,#pccard *,#scene span{animation:none!important;transition:none!important}}
+</style>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i);}, W=284, H=84, N=60, STEP=W/N, calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  var es=null, queue=[], hist=[], ch={}, order='', beat=0, state='', spin=null, whoWas='', whoN=0, shownWho=null;
+  function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+  function short(n){ return String(n).replace(/\((R|TM|C)\)/gi,'').replace(/\s+(Laptop GPU|with Max-Q Design)$/i,' Laptop').replace(/\s+/g,' ').trim(); }
+  function gb(m){ return (m/1024).toFixed(1); }
+  var FAN='<svg class="gfan" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="9" fill="#ffffff0d" stroke="currentColor" stroke-opacity=".45"/><g fill="currentColor"><circle cx="20" cy="20" r="3.2"/>'+[0,72,144,216,288].map(function(a){ return '<path transform="rotate('+a+' 20 20)" d="M20 17.5c-3.6-2.4-3.6-7.4 1.4-10.4 3 3.2 2.6 7.6-1.4 10.4z" opacity=".85"/>'; }).join('')+'</g></svg>';
+  function who(kind,title,sub){                             // which chip Blender really uses
+    var k=kind+title+sub; if(k===shownWho) return; shownWho=k;
+    var c={gpu:'var(--gpu)',igpu:'var(--igpu)'}[kind]||'#6b7a99', w=$('gwho');
+    if(!w.firstChild){ w.innerHTML=FAN+'<div><b></b><span></span></div>'; var g=w.querySelector('.gfan g'); spin=g.getAnimations&&g.getAnimations()[0]; }
+    w.querySelector('.gfan').style.color=c; w.style.borderColor=kind?c:''; w.querySelector('b').textContent=title; w.querySelector('span').textContent=sub; }
+  function speed(use){ if(spin) try{ spin.playbackRate=use<1?0:.15+use/100*2.6; }catch(e){} }
+  function pill(t,on){ $('gpill').className='gpill'+(on?' on':''); $('gpill').lastChild.textContent=t; }
+  function box(g){                                          // one graph for each graphics chip, never two scales in one
+    var d=document.createElement('div'), t={gpu:'GPU',igpu:'iGPU'}[g.kind]||'Graphics'; d.className='gch'; d.style.setProperty('--c',g.kind==='igpu'?'var(--igpu)':'var(--gpu)');
+    d.innerHTML='<div class="gct"><span>'+esc(short(g.name))+'</span><em>'+t+'</em><strong><span>0</span><small>%</small></strong></div>'+
+      '<svg viewBox="0 0 '+W+' '+(H+16)+'" role="img"><defs><clipPath id="gc_'+esc(g.id.replace(/\W/g,''))+'"><rect width="'+W+'" height="'+(H+1)+'"/></clipPath></defs>'+
+      [0,.5,1].map(function(f){ return '<line class="gl" x1="0" x2="'+W+'" y1="'+(2+f*(H-3))+'" y2="'+(2+f*(H-3))+'"/>'; }).join('')+
+      '<g clip-path="url(#gc_'+esc(g.id.replace(/\W/g,''))+')"><g class="mv"><path class="ga"/><path class="gb"/><path class="gn2"/></g><circle class="gd2" r="4" cx="'+(W-4)+'" cy="'+(H-1)+'"/></g><line class="hx" y1="0" y2="'+H+'" stroke="#fff8" hidden/>'+
+      '<text x="4" y="12">100%</text><text x="4" y="'+(H+12)+'">60 seconds ago</text><text x="'+(W-4)+'" y="'+(H+12)+'" text-anchor="end">now</text></svg><div class="gcs"></div>';
+    var q=function(s){return d.querySelector(s);}, o={el:d,svg:q('svg'),mv:q('.mv'),ga:q('.ga'),gb:q('.gb'),ln:q('.gn2'),dot:q('.gd2'),num:q('strong span'),sub:q('.gcs'),hx:q('.hx'),y:H-1,v:0,hover:-1,id:g.id};
+    o.svg.addEventListener('pointermove',function(e){ var r=o.svg.getBoundingClientRect(); o.hover=Math.max(0,Math.min(N,Math.round((1-(e.clientX-r.left)/r.width)*N))); sub(o); });
+    o.svg.addEventListener('pointerleave',function(){ o.hover=-1; sub(o); });
+    return o; }
+  function at(id,i){ var s=hist[hist.length-1-i], g=s&&s.gpus.filter(function(x){return x.id===id;})[0]; return g||null; }
+  function Y(v){ return 2+(1-v/100)*(H-3); }
+  function sub(o){
+    if(o.hover>=0){ var g=at(o.id,o.hover); o.hx.removeAttribute('hidden'); o.hx.setAttribute('x1',W-o.hover*STEP); o.hx.setAttribute('x2',W-o.hover*STEP);
+      o.sub.innerHTML=g?'<b style="color:var(--t)">'+(o.hover?o.hover+' s ago':'Now')+': '+Math.round(g.use)+'%</b>'+(g.blender>=0?' · Blender '+Math.round(g.blender)+'%':''):'No numbers yet for that moment'; return; }
+    o.hx.setAttribute('hidden',''); var n=at(o.id,0); if(!n) return;
+    o.sub.textContent=[n.blender>=0?'Blender '+Math.round(n.blender)+'%':'',n.memtotal>=512&&n.kind!=='igpu'?'Memory '+gb(n.mem)+' of '+gb(n.memtotal)+' GB':'',n.temp?Math.round(n.temp)+' °C':''].filter(Boolean).join(' · '); }
+  function count(o,to){ var from=o.v, n=0; o.v=to; clearInterval(o.t); if(calm||document.hidden||Math.abs(to-from)<2){ o.num.textContent=Math.round(to); return; }
+    o.t=setInterval(function(){ n++; o.num.textContent=Math.round(from+(to-from)*n/8); if(n>=8) clearInterval(o.t); },60); }
+  function paint(ms){                                       // the newest point starts outside on the right and slides in
+    var s=hist[hist.length-1], key=s.gpus.map(function(g){return g.id;}).join();
+    if(key!==order){ order=key; $('ggraphs').innerHTML=''; var old=ch; ch={}; s.gpus.forEach(function(g){ ch[g.id]=old[g.id]||box(g); $('ggraphs').appendChild(ch[g.id].el); }); $('gkey').hidden=!s.gpus.some(function(g){return g.blender>=0;}); }
+    s.gpus.forEach(function(g){ var o=ch[g.id], p=[], b=[], n=Math.min(hist.length,N+2);
+      for(var i=n-1;i>=0;i--){ var h=at(g.id,i), x=(W+STEP-i*STEP).toFixed(1); p.push(x+' '+Y(h?h.use:0).toFixed(1)); b.push(x+' '+Y(h&&h.blender>0?Math.min(h.blender,h.use||h.blender):0).toFixed(1)); }
+      var x0=(W+STEP-(n-1)*STEP).toFixed(1), end='L'+(W+STEP)+' '+(H-1)+'L'+x0+' '+(H-1)+'Z';
+      o.ln.setAttribute('d','M'+p.join('L')); o.ga.setAttribute('d','M'+p.join('L')+end); o.gb.setAttribute('d','M'+b.join('L')+end);
+      var y=Y(g.use);
+      if(calm||!o.mv.animate) o.mv.style.transform='translateX(-'+STEP+'px)';
+      else { o.mv.animate([{transform:'translateX(0)'},{transform:'translateX(-'+STEP+'px)'}],{duration:ms,easing:'steps(12,end)',fill:'forwards'}); o.dot.animate([{transform:'translateY('+(o.y-H+1)+'px)'},{transform:'translateY('+(y-H+1)+'px)'}],{duration:ms,easing:'steps(12,end)',fill:'forwards'}); }
+      if(calm) o.dot.style.transform='translateY('+(y-H+1)+'px)';
+      o.y=y; count(o,g.use); sub(o);
+      o.svg.setAttribute('aria-label',short(g.name)+' use in the last minute, now '+Math.round(g.use)+' percent'); });
+    verdict(s); [['gcpu',s.cpu],['gram',s.ram]].forEach(function(a){ $(a[0]).style.transform='scaleX('+a[1]/100+')'; $(a[0]+'t').textContent=Math.round(a[1])+'%'; }); }
+  function verdict(s){
+    var last=hist.slice(-4), known=s.gpus.some(function(g){return g.blender>=0;}), best=null;
+    s.gpus.forEach(function(g){ var a=0; last.forEach(function(h){ h.gpus.forEach(function(x){ if(x.id===g.id) a+=Math.max(0,known?x.blender:x.use); }); }); a/=last.length; if(!best||a>best.a) best={g:g,a:a}; });
+    if(!s.gpus.length){ who('','No graphics numbers','This computer does not share them. Only the processor is shown.'); speed(0); $('gtip').hidden=true; return; }
+    speed(best.a); var other=s.gpus.filter(function(g){return g.kind==='gpu';})[0], slow=best.a>=3&&best.g.kind==='igpu'&&other&&known;
+    if(best.a<3){ whoN++; if(whoN>2||!whoWas){ whoWas='idle'; who('',known?'Blender is resting':'Resting','Move the 3D view or start a render to see it work.'); } $('gtip').hidden=true; return; }
+    whoN=0; whoWas=best.g.id; var n=short(best.g.name), t={gpu:'the GPU (graphics card)',igpu:'the iGPU (inside the processor)'}[best.g.kind]||'this graphics chip';
+    who(best.g.kind,known?'Blender is using '+t:'Busy now: '+t.replace('this graphics chip',n),n);
+    $('gtip').hidden=!slow; if(slow) $('gtip').innerHTML='⚡ <b>'+esc(short(other.name))+'</b> is faster, but Blender is not using it. Windows: Settings → System → Display → Graphics → add Blender → Options → <b>High performance</b>, then restart Blender.'; }
+  function step(){ clearTimeout(beat); beat=0; if(!queue.length) return; var ms=queue.length>6?300:queue.length>3?700:1000; hist.push(queue.shift()); if(hist.length>N+4) hist.shift(); paint(ms); beat=setTimeout(step,ms); }
+  function news(d){
+    if(d.state!==state){ state=d.state; if(state!=='live'){ hist=[]; queue=[]; order=''; ch={}; $('ggraphs').innerHTML=''; $('gkey').hidden=$('gtip').hidden=true; $('gmeters').hidden=true; speed(0); } }
+    if(d.state==='off'){ pill('Off'); who('','Blender is not connected','Connect Blender to see your graphics work live.'); return; }
+    if(d.state==='wait'){ pill('Starting…'); who('','Reading your computer…',d.error?'It could not start: '+d.error:'This takes a few seconds.'); return; }
+    pill('Live',true); $('gmeters').hidden=false;
+    var r=d.rows||[]; if(!hist.length&&r.length>3){ hist=r.slice(0,-2).slice(-N); r=r.slice(-2); }              // the last minute is there at once
+    queue=queue.concat(r); if(queue.length>12){ hist=hist.concat(queue.slice(0,-3)).slice(-N-2); queue=queue.slice(-3); } if(!beat) step(); }
+  function open(){ if(es||document.hidden||T!=='blender') return; es=new EventSource('/watch/studio/api/gpu'); es.onmessage=function(e){ try{ news(JSON.parse(e.data)); }catch(x){ console.error(x); } };
+    es.onerror=function(){ if(es&&es.readyState===2){ es=null; pill('Reconnecting…'); setTimeout(open,6000); } }; }
+  function shut(){ if(es) es.close(); es=null; clearTimeout(beat); beat=0; queue=[]; state=''; }
+  document.addEventListener('visibilitychange',function(){ document.hidden?shut():open(); }); window.addEventListener('pagehide',shut);
+  window.gpuTab=function(){ $('gpucard').hidden=T!=='blender'; T==='blender'?open():shut(); };
+  who('','Reading your computer…','This takes a few seconds.'); speed(0); window.gpuTab();
+})();
+</script>

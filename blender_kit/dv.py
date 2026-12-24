@@ -923,6 +923,37 @@ def hello():
         print(f"This computer also has {p['better']}, but Blender is not using it.")
 
 
+_mon = {"p": None}
+
+
+def monitor(src):
+    """Start the small program that tells the page how busy the graphics chips are (its own process, so Blender never waits)."""
+    import subprocess
+    import sys
+    import threading
+    p = _mon["p"]
+    if p and p.poll() is None:                           # the website asks again only when it hears nothing
+        p.kill()
+    path = os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_gpu.py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(src)
+    env = dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()))
+    flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
+    v = f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    own = [os.path.join(sys.prefix, *x) for x in (("bin", "python.exe"), ("python.exe",), ("bin", v), ("bin", "python3"))] + [sys.executable or ""]
+    tries = [[x, "-I", path] for x in own if os.path.isfile(x) and os.path.basename(x).lower().startswith("python")][:1]
+    if bpy.app.binary_path:
+        tries.append([bpy.app.binary_path, "-b", "--factory-startup", "-P", path])          # Blender itself can run it too
+    err = "Python was not found"
+    for cmd in tries:
+        try:
+            _mon["p"] = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+            return
+        except OSError as e:
+            err = str(e)
+    threading.Thread(target=lambda: _post("gpu", {"samples": [], "error": err[:150]}), daemon=True).start()
+
+
 def voice(name, words):
     """Download the voice-over made on the website and put its length on the video."""
     raw = _post("voice", {"name": name}, timeout=180)

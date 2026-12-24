@@ -68,7 +68,7 @@ html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important
 #prog .bar{height:8px;border-radius:8px;background:#ffffff14;overflow:hidden;margin:8px 0}#prog .bar u{display:block;height:100%;background:linear-gradient(90deg,#ff2d95,#7c6cff);transition:width .6s}
 .vt{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}.vt .btn{font-size:13px;padding:7px 11px}
 #vbox{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px;background:#0f1420}#vbox textarea{width:100%;min-height:120px;resize:vertical;display:block}
-.tt{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.tt td{padding:6px 0;border-top:1px solid var(--line)}.tt td:last-child{text-align:right;font-weight:800;white-space:nowrap}
+.tt{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.tt td{padding:6px 0;border-top:1px solid var(--line)}
 #zoom{background:#000e;border:0;padding:0;max-width:100vw;max-height:100vh}#zoom::backdrop{background:#000c}#zoom img{display:block;max-width:96vw;max-height:94vh}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
 </style><link rel="stylesheet" href="/static/studio-skin.css?v=4">
@@ -184,6 +184,8 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
       <div class="card" id="conncard" hidden style="border-color:#2f7a52;background:linear-gradient(135deg,#0f2a1c,#131825)">
         <div style="display:flex;align-items:center;gap:10px"><span class="dot on" style="width:12px;height:12px"></span><b style="font-size:18px;color:#7ff0ac">CONNECTED</b></div>
         <div class="sub" style="margin:6px 0 0" id="conntxt">Blender is linked. Chat on the left.</div>
+        <div class="lnk" aria-hidden="true"><svg viewBox="0 0 26 26" fill="none" stroke="#9fd2ff" stroke-width="1.6"><rect x="3" y="5" width="20" height="13" rx="2.5"/><path d="M9 22h8M13 18v4"/></svg><p><i></i><i></i><i></i></p>
+          <svg class="cube" viewBox="0 0 26 26" fill="none" stroke="#ff9a4d" stroke-width="1.6" stroke-linejoin="round"><g><path d="M13 3.5l8.5 4.7v9.6L13 22.5l-8.5-4.7V8.2z" fill="#ff9a4d22"/><path d="M4.5 8.2L13 13l8.5-4.8M13 13v9.5"/></g></svg></div>
         <div id="upd" hidden style="margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#2a1430;border:1px solid #ff2d95;font-size:13px"><b>Version 2 is out: no more lag.</b> <a href="#" style="color:#ff7ac0">Download it</a>, remove the old one, install it, then press Connect.</div>
         <div class="sub" style="margin:8px 0 0;font-size:12px"><a href="#" id="showsetup" style="color:#9aa3b5">Setup help</a> · <a href="#" onclick="howOpen();return false" style="color:#ff7ac0">❔ How to use</a></div>
       </div>
@@ -202,10 +204,16 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
         <div class="warn">⚠️ The file has your own private link key. Don't share it. If you did, press <a href="#" id="newkey" style="color:#ffd38a">make a new key</a> and download again.</div>
         <div class="warn" style="background:#1a1430;border-color:#3c2f6b;color:#cfc5ff">The AI's code runs inside your Blender / Studio. Check the code before you press <b>Run</b>. Save your work often.</div>
       </div>
-      <div class="card" id="pccard" style="margin-top:14px"><b>⏱ Render time on your computer</b>
+      <div class="card" id="pccard" style="margin-top:14px"><b><svg class="sw" viewBox="0 0 20 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="11.5" r="7.5"/><path d="M8 1.5h4M10 1.5V4"/><line class="h" x1="10" y1="11.5" x2="10" y2="6.8"/></svg>Render time on your computer</b>
         <div id="pcname" class="sub" style="margin:4px 0 8px;font-size:13px"></div>
         <label style="font-size:13px;color:var(--mut)">Graphics <select id="pcpick" style="padding:6px 8px;font-size:13px"><option value="">Detect by itself</option><option value="gpu">GPU (NVIDIA, AMD RX, Intel Arc)</option><option value="integrated">No GPU (integrated graphics)</option></select></label>
         <table class="tt" id="pctab"></table><div class="gn" id="pcnote"></div><div class="warn" id="pcbetter" hidden></div></div>
+      <div class="card gcard" id="gpucard"><h3>📊 Live graphics use <span class="gpill" id="gpill"><i></i><span>Starting…</span></span></h3>
+        <div class="gwho" id="gwho" aria-live="polite"></div><div id="ggraphs"></div>
+        <div class="gkey" id="gkey" hidden><span><i class="l"></i>All programs</span><span><i class="f"></i>Blender only</span></div>
+        <div id="gmeters" hidden><div class="gmt"><span>CPU</span><u><i id="gcpu"></i></u><span id="gcput">0%</span></div><div class="gmt"><span>RAM</span><u><i id="gram"></i></u><span id="gramt">0%</span></div></div>
+        <div class="gtip" id="gtip" hidden></div>
+        <div class="gn" style="font-size:11.5px">The same numbers as Task Manager. Only you can see them, and it stops when you leave this page.</div></div>
       <div class="card" style="margin-top:14px"><b>What's in your scene</b><div class="scene" id="scene">Not connected yet.</div></div>
     </div>
   </div>
@@ -260,12 +268,13 @@ function load(){
     var on=d.status[T].online; document.getElementById('conncard').hidden=!on || window.SHOWSETUP; document.getElementById('setupcard').hidden=on && !window.SHOWSETUP;
     document.getElementById('conntxt').textContent=NAMES[T]+' is linked. Chat on the left.';
     var up=document.getElementById('upd'); up.hidden=!d.status[T].old; up.querySelector('a').href='/watch/studio/api/'+T;
-    document.getElementById('scene').textContent=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.';
+    var sc=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.', se=$('scene');
+    if(se.dataset.v!==sc){ se.dataset.v=sc; se.innerHTML=sc.split('\n').map(function(l,i){ return '<span style="animation-delay:'+Math.min(i,14)*45+'ms">'+esc(l||' ')+'</span>'; }).join(''); }
     guide(d.guide); render(d.history); video(d.video);
   });
 }
 document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
-  document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x===b);}); T=b.dataset.t; last='';
+  document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x===b);}); T=b.dataset.t; last=''; if(window.gpuTab) gpuTab();
   document.getElementById('setup-blender').hidden=T!=='blender'; document.getElementById('setup-roblox').hidden=T!=='roblox';
   document.getElementById('setupTitle').textContent='Connect '+NAMES[T];
   document.getElementById('conhint').textContent='what runs in your '+NAMES[T]+', live';
@@ -304,7 +313,8 @@ function vnote(t,bad){ $('vnote').innerHTML=t||''; $('vnote').className='gn'+(ba
 function video(v){ var on=T==='blender'; $('vt').style.display=on?'flex':'none'; $('pccard').hidden=!on; if(!on||!v){ $('prog').hidden=true; $('vbox').hidden=true; return; }
   var e=v.est, p=v.now, K={gpu:'✅ GPU',integrated:'⚠️ Integrated graphics (slow)',none:'❌ No graphics card (very slow)',unknown:e.blender?'Not recognized: choose below':'Not checked yet: connect Blender'};
   $('pcname').textContent=(e.gpu?e.gpu.split('/')[0].slice(0,60)+' · ':'')+K[e.kind]; if(document.activeElement!==$('pcpick')) $('pcpick').value=e.pick;
-  $('pctab').innerHTML=e.rows.map(function(r){ return '<tr><td>'+esc(r.label)+'</td><td>'+(r.measured?'':'≈ ')+esc(r.time)+'</td></tr>'; }).join('');
+  var mx=Math.max.apply(0,e.rows.map(function(r){ return r.total||1; })), tb=e.rows.map(function(r,i){ return '<tr'+(p&&p.kind===r.kind?' class="now"':'')+'><td colspan="2"><span style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.label)+'</span><b>'+(r.measured?'':'≈ ')+esc(r.time)+'</b></span><u><i style="width:'+Math.max(3,100*(r.total||1)/mx).toFixed(1)+'%;animation-delay:'+i*140+'ms"></i></u></td></tr>'; }).join('');
+  if($('pctab').dataset.v!==tb){ $('pctab').dataset.v=tb; $('pctab').innerHTML=tb; } $('pccard').classList.toggle('busy',!!p);
   var real=e.rows.some(function(r){ return r.measured; });
   $('pcnote').textContent='For '+(e.real?'your '+e.seconds+'-second video':'a 1-minute video')+'. '+(real?'Measured on your computer.':'Rough guess. Test stills measure the real speed.')+' Scenes with many moving things take longer.';
   $('pcbetter').hidden=!e.better; if(e.better) $('pcbetter').innerHTML='⚡ This computer has <b>'+esc(e.better)+'</b>, but Blender uses the slow graphics. Windows: Settings → System → Display → Graphics → add Blender → Options → <b>High performance</b>. Then restart Blender.';
@@ -396,5 +406,5 @@ function live(){
     if(d.v!==V){ V=d.v; load(); } live(); }).catch(function(){ setTimeout(live,5000); });
 }
 load(); live(); setInterval(function(){ if(!document.hidden) load(); },60000);
-</script>{% include '_guide_core.html' %}{% include '_guide_studio.html' %}{% endif %}
+</script>{% include '_studio_gpu.html' %}{% include '_guide_core.html' %}{% include '_guide_studio.html' %}{% endif %}
 </body></html>

@@ -6,6 +6,7 @@
 - Render times are measured on the member's computer. Before that, a rough guess from the kind of graphics it has.
 """
 import asyncio
+import collections
 import hashlib
 import json
 import logging
@@ -23,6 +24,7 @@ import studio
 
 log = logging.getLogger("panel")
 KIT = (Path(__file__).parent / "blender_kit" / "dv.py").read_text(encoding="utf-8")
+GPU_WATCH = (Path(__file__).parent / "blender_kit" / "gpu_watch.py").read_text(encoding="utf-8")
 ROOT = os.path.join(autoclipper.LOCAL_CLIPS, "_studio")
 KEEP_DAYS = 4
 RENDERS = {"stills": "📸 Test stills", "preview": "▶️ Preview", "hd30": "🎬 HD video, 30 fps", "hd60": "🎬 HD video, 60 fps"}
@@ -44,10 +46,10 @@ def wrap(code: str, cid: int) -> str:
             "o=sys.modules.get('dv')\nm=types.ModuleType('dv')\n"
             f"s={KIT!r}\n"
             "exec(compile(s,'dv.py','exec'),m.__dict__)\n"
-            "if o is not None and hasattr(o,'_run'): m._run=o._run\n"
+            "for k in ('_run','_mon'):\n if hasattr(o,k): setattr(m,k,getattr(o,k))\n"
             f"m.CTX.update(site=str(g.get('SITE','')),key=str(g.get('KEY','')),id={int(cid)},src=s,exe=str(g.get('DV_EXE','')))\n"
             "sys.modules['dv']=m\n")
-    if not re.match(r"import dv\ndv\.(render|cancel|hello|voice)\(", code):          # a script may change the scene: old frames can't be reused
+    if not re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor)\(", code):          # a script may change the scene: old frames can't be reused
         boot += f"import bpy\nbpy.context.scene['dv_rev']={int(cid)}\n"
     return f"exec({boot!r},{{}})\n{code}"
 
@@ -161,7 +163,7 @@ def estimate(user: str) -> dict:
     for k, label in (("preview", "Preview (540p, 15 fps)"), ("hd30", "HD (1080p, 30 fps)"), ("hd60", "HD (1080p, 60 fps)")):
         base = "hd30" if k == "hd60" else k
         spf = t.get(base) or ROUGH[base][0 if kind == "gpu" else 1]
-        rows.append({"kind": k, "label": label, "spf": spf, "time": words_for(sec * FPS[k] * spf * 1.05), "measured": base in t})
+        rows.append({"kind": k, "label": label, "spf": spf, "total": round(sec * FPS[k] * spf * 1.05), "time": words_for(sec * FPS[k] * spf * 1.05), "measured": base in t})
     return {"gpu": d.get("gpu", ""), "kind": kind, "auto": d.get("kind", ""), "pick": d.get("pick", ""), "better": d.get("better", ""),
             "threads": d.get("threads", 0), "blender": d.get("blender", ""), "seconds": round(sec), "real": real, "rows": rows,
             "voice": {"name": v.get("name", ""), "seconds": v.get("seconds", 0), "label": v.get("label", "")} if v.get("name") else None}
@@ -179,6 +181,76 @@ def for_ai(user: str) -> str:
         out += f"\nVOICE-OVER IS READY ({v['seconds']:.1f} seconds). Time every shot, movement and label to it:\n" + \
                "\n".join(f"{a:.1f}-{b:.1f} s: {t}" for a, b, t in v["lines"])[:6000]
     return out
+
+
+# ---------------------------------------------------------------- live graphics use (blender_kit/gpu_watch.py sends it, memory only)
+_GPU = {}                  # user -> {"seen": a page looked, "at": last numbers, "asked", "n", "rows", "error"}
+
+
+def _gpu(user: str) -> dict:
+    if len(_GPU) > 2000:
+        for u in [u for u, g in _GPU.items() if time.time() - max(g["seen"], g["at"]) > 600]:
+            _GPU.pop(u, None)
+    return _GPU.setdefault(user, {"seen": 0.0, "at": 0.0, "asked": 0.0, "n": 0, "rows": collections.deque(maxlen=90), "error": ""})
+
+
+def gpu_news(user: str, d: dict) -> bool:
+    """New numbers from the member's computer. The answer tells it to go on or to stop."""
+    def num(x, top=100.0, low=0.0):
+        try:
+            v = float(x)
+            return round(min(top, max(low, v)), 1) if v == v else low
+        except (TypeError, ValueError):
+            return low
+    g, now = _gpu(user), time.time()
+    if now - g["at"] > 8:                                   # it was off for a while: old numbers would look like now
+        g["rows"].clear()
+    rows = d.get("samples") if isinstance(d.get("samples"), list) else []
+    for r in rows[-10:]:
+        if not isinstance(r, dict):
+            continue
+        g["n"] += 1
+        g["rows"].append({"n": g["n"], "cpu": num(r.get("cpu")), "ram": num(r.get("ram")), "gpus": [
+            {"id": str(x.get("id", ""))[:20], "name": str(x.get("name", ""))[:70], "kind": x.get("kind") if x.get("kind") in ("gpu", "igpu") else "unknown", "use": num(x.get("use")),
+             "blender": num(x.get("blender"), low=-1.0), "mem": num(x.get("mem"), 1e6), "memtotal": num(x.get("memtotal"), 1e6), "temp": num(x.get("temp"), 150)}
+            for x in (r.get("gpus") if isinstance(r.get("gpus"), list) else [])[:4] if isinstance(x, dict)]})
+    if rows:
+        g["at"] = now
+    g["error"] = str(d.get("error", ""))[:160]
+    return now - g["seen"] < (600 if progress(user) else 45)
+
+
+def gpu_look(user: str, after: int) -> dict:
+    """What a page that is looking gets. Starts the small program on the member's computer when it is not running."""
+    g, now = _gpu(user), time.time()
+    g["seen"] = now
+    on, live = studio.online(user, "blender"), now - g["at"] < 8
+    if not on:
+        return {"state": "off"}
+    if not live and now - g["asked"] > 20:
+        g["asked"] = now
+        studio.quiet(user, "import dv\ndv.monitor(" + repr(GPU_WATCH) + ")")
+    if not live:
+        return {"state": "wait", "error": g["error"]}
+    new = [r for r in g["rows"] if r["n"] > after or after > g["n"]]
+    return {"state": "live", "error": g["error"], "rows": new}
+
+
+async def gpu_stream(user: str, seconds: float = 300):
+    """One request stays open and the numbers flow to the page as they come (then the page asks again)."""
+    last, state, said, end = 0, "", time.time(), time.time() + seconds
+    yield b"retry: 2000\n\n"
+    while time.time() < end:
+        d = gpu_look(user, last)
+        now = d["state"] + d.get("error", "")
+        if d.get("rows") or now != state:
+            state, said = now, time.time()
+            last = d["rows"][-1]["n"] if d.get("rows") else last
+            yield f"data: {json.dumps(d, separators=(',', ':'))}\n\n".encode()
+        elif time.time() - said > 15:                       # keeps the line open, and notices when the page is gone
+            said = time.time()
+            yield b": ok\n\n"
+        await asyncio.sleep(0.5)
 
 
 # ---------------------------------------------------------------- buttons

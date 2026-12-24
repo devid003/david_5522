@@ -8772,6 +8772,10 @@ async def member_studio_api(request):
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
     if what == "wait":                                   # answers when something changed, so the page never has to keep asking
         return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
+    if what == "gpu":                                    # live graphics use: the numbers flow in as they come
+        from starlette.responses import StreamingResponse
+        return StreamingResponse(studio_video.gpu_stream(user), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
     if what in ("blender", "roblox"):                    # the add-on / plugin file, with this member's link key inside
         key = await run(studio.link_key, user)
         if what == "blender":
@@ -8925,12 +8929,14 @@ async def studio_bridge(request):
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False}, status_code=400)
     key = str(data.get("key", ""))[:80]
-    if request.path_params["what"] in ("pc", "voice", "progress", "finished", "drive"):       # the video maker (blender_kit/dv.py)
+    if request.path_params["what"] in ("pc", "gpu", "voice", "progress", "finished", "drive"):       # the video maker (blender_kit/dv.py)
         what, user = request.path_params["what"], await run(studio.user_for_key, key)
         if not user:
             return JSONResponse({"ok": False, "message": "wrong link key"}, status_code=401)
         if what == "pc":
             await run(studio_video.save_pc, user, data.get("pc") if isinstance(data.get("pc"), dict) else {})
+        elif what == "gpu":
+            return JSONResponse({"ok": True, "go": studio_video.gpu_news(user, data)})
         elif what == "progress":
             studio_video.set_progress(user, data)
         elif what == "finished":

@@ -76,6 +76,12 @@ def touch(user: str, target: str = "", pending: bool = False) -> None:
         _live(user, target)["pending"] = True
 
 
+def quiet(user: str, code: str) -> None:
+    """A small job for Blender that is not part of the chat."""
+    e = _live(user, "blender")
+    e["quiet"], e["pending"] = code, True
+
+
 def version(user: str) -> str:
     on = "".join("1" if online(user, t) else "0" for t in TARGETS)
     return f"{_VER.get(user, 0)}-{on}"
@@ -627,12 +633,16 @@ def poll(key: str, target: str, scene: str = "", got=None) -> dict:
                 code = studio_video.wrap(code, cmd.id)
             out.update(id=cmd.id, code=code)
             s.commit()
-            e["pending"], e["given"] = len(rows) > 1, cmd.id
+            e["pending"], e["given"] = len(rows) > 1 or bool(e.get("quiet")), cmd.id
             touch(user)
         elif target == "blender" and not e.get("hello"):   # first thing after connecting: which graphics does this computer have?
             import studio_video
             e["hello"] = True
+            e["pending"] = bool(e.get("quiet"))
             out.update(id=0, code=studio_video.wrap("import dv\ndv.hello()", 0))
+        elif target == "blender" and e.get("quiet"):
+            import studio_video
+            out.update(id=0, code=studio_video.wrap(e.pop("quiet"), 0))
     return out
 
 
@@ -643,6 +653,7 @@ def bye(key: str, target: str) -> bool:
         return False
     e = _live(user, target)
     e["turn"], e["seen"], e["hello"] = e["turn"] + 1, 1.0, False
+    e.pop("quiet", None)
     touch(user)
     return True
 
@@ -681,6 +692,8 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
     user = user_for_key(key)
     if not user:
         return False
+    if not cid:                                          # a quiet job (not in the chat): only the scene is news
+        return save_scene(key, "blender", scene)
     with db.Session() as s:
         row = s.get(StudioCmd, cid)
         if row is None or row.username != user:
