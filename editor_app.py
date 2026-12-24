@@ -118,6 +118,7 @@ class EdClip(db.Base):
     thumb: Mapped[str] = mapped_column(String(400), default="")
     note: Mapped[str] = mapped_column(String(400), default="")
     kind: Mapped[str] = mapped_column(String(40), default="", index=True)     # "Funny", "Podcast"...: the owner's own words
+    camp: Mapped[str] = mapped_column(String(80), default="")      # the campaign it is for, as the owner names it
     ig: Mapped[str] = mapped_column(Text, default="")      # ready descriptions; an empty one uses the first that is filled in
     tt: Mapped[str] = mapped_column(Text, default="")
     yt: Mapped[str] = mapped_column(Text, default="")
@@ -133,6 +134,7 @@ class EdPost(db.Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True)
     clip_id: Mapped[int] = mapped_column(Integer, default=0)
+    camp: Mapped[str] = mapped_column(String(80), default="")      # its clip's campaign, kept when the clip is removed
     platform: Mapped[str] = mapped_column(String(12))
     key: Mapped[str] = mapped_column(String(80), unique=True)      # one post can be sent only once, by anyone
     url: Mapped[str] = mapped_column(String(600))
@@ -194,7 +196,7 @@ TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccoun
 def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
-    for table, col, kind in (("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
+    for table, col, kind in (("ed_clips", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_posts", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
                              ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
@@ -330,6 +332,18 @@ def kind_of(text) -> str:
     """The kind as typed, or the same one already in use ("funny" -> "Funny")."""
     t = clean(text, 40)
     return next((k for k, _ in kinds() if k.lower() == t.lower()), t)
+
+
+def camps() -> list[str]:
+    """The campaigns already used, newest first."""
+    with db.Session() as s:
+        return list(s.scalars(select(EdClip.camp).where(EdClip.camp != "").group_by(EdClip.camp).order_by(func.max(EdClip.id).desc()).limit(60)))
+
+
+def camp_of(text) -> str:
+    """The campaign as typed, or the same one already in use ("bad taste" -> "Bad Taste")."""
+    t = clean(text, 80)
+    return next((c for c in camps() if c.lower() == t.lower()), t)
 
 
 # ---------------- small helpers ----------------
@@ -719,7 +733,7 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         return [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
+                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
@@ -860,7 +874,7 @@ def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
     try:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
-            s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, platform=plat, key=uniq,
+            s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
                          url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said))
     except IntegrityError:
         return "That post was already sent."
@@ -1512,7 +1526,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -1620,7 +1634,7 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
         await run(reuse_proof, u.id, new["id"], old)
         tier = old[1]
     on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
-    tell_owner("🔗 New clip link: submit it on Whop", f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+    tell_owner("🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\nFrom: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
                + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
                + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + f"\nMark it as submitted: {PUBLIC_URL}{B}/owner")
     if bad:
@@ -2007,12 +2021,15 @@ async def owner_clips(request: Request, f):
                     s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"]), EdClip.taken_by == -1).values(
                         taken_by=0, taken_at=None, created_at=db.utcnow()))
                 return "The clip is on the list again.", True
-            kind = kind_of(f.get("kind"))
+            kind, camp = kind_of(f.get("kind")), camp_of(f.get("camp"))
             info = details_of(f)
             if do == "edit" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
-                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind, hd="", **info))
+                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind, camp=camp, hd="", **info))
+                    s.execute(EdPost.__table__.update().where(EdPost.clip_id == int(f["id"])).values(camp=camp))
                 return "Saved.", True
+            if not camp:
+                return "Pick or type the campaign first, so you know where to submit the posts.", False
             rows = []
             if do == "found":
                 ids = [int(i) for i in f.getlist("found") if str(i).isdigit()][:60]
@@ -2033,13 +2050,13 @@ async def owner_clips(request: Request, f):
             with db.Session.begin() as s:
                 now = db.utcnow()
                 new += s.execute(EdClip.__table__.update().where(EdClip.url.in_([r[1] for r in rows]), EdClip.taken_by == -1).values(
-                    taken_by=uid, taken_at=now if uid else None, created_at=now)).rowcount        # its time ran out: post it again
+                    taken_by=uid, taken_at=now if uid else None, created_at=now, camp=camp)).rowcount        # its time ran out: post it again
                 have = set(s.scalars(select(EdClip.url).where(EdClip.url.in_([r[1] for r in rows]))))
                 for t, url, th, tag in rows:
                     if url not in have:
                         have.add(url)
                         new += 1
-                        s.add(EdClip(**{**info, "title": t[:300] or info["title"]}, url=url, thumb=web_link(th), kind=kind or clean(tag, 40), taken_by=uid,
+                        s.add(EdClip(**{**info, "title": t[:300] or info["title"]}, url=url, thumb=web_link(th), kind=kind or clean(tag, 40), camp=camp, taken_by=uid,
                                      taken_at=db.utcnow() if uid else None))
             return f"{new} clip{'s' if new != 1 else ''} added." + (f" {len(rows) - new} were already here." if new < len(rows) else ""), True
         flash(request, *(await run(act)))
@@ -2050,7 +2067,7 @@ async def owner_clips(request: Request, f):
         sweep(True)
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "hd": hd_of(c.hd), "bad": c.hd == "-", "kind": c.kind, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "hd": hd_of(c.hd), "bad": c.hd == "-", "kind": c.kind, "camp": c.camp, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
@@ -2061,7 +2078,7 @@ async def owner_clips(request: Request, f):
                 found = []
         return names, have, found
     names, have, found = await run(load)
-    return await page(request, "owner_clips.html", names=names, clips=have, found=found, kinds=[k for k, _ in await run(kinds) if k])
+    return await page(request, "owner_clips.html", names=names, clips=have, found=found, camps=await run(camps), kinds=[k for k, _ in await run(kinds) if k])
 
 
 def poster_bans() -> list[dict]:
