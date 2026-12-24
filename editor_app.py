@@ -327,6 +327,10 @@ def save_cfg(**kw) -> None:
     db.set_setting("ed_cfg", json.dumps({**c, **kw}))
 
 
+def switch_open(on: bool) -> None:
+    save_cfg(open=bool(on))
+
+
 def money(cents: int, cur: str = "₱") -> str:
     return f"{'-' if cents < 0 else ''}{cur}{abs(int(cents)) / 100:,.2f}"
 

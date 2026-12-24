@@ -3999,27 +3999,38 @@ async def member_login_submit(request):
     return redirect("/members/login")
 
 
+# ---------- the posters' website (/editors, editor_app.py) ----------
+# It is a separate program with its own accounts and pages. The main website only asks it these four things,
+# and a fault in there must never stop a page, a login or the bot here.
+def _poster_ask(what: str, *args, other=None):
+    try:
+        import editor_app
+        return getattr(editor_app, what)(*args)
+    except Exception as e:  # noqa: BLE001
+        log.warning("posters' website (%s): %s: %s", what, type(e).__name__, str(e)[:150])
+        return other
+
+
 def _poster_pass(username: str, password: str) -> str:
     """A short-lived pass when this is a poster's (/editors) name and password, else ''. The posters' pages are only on the VPS."""
-    if os.getenv("RENDER"):
-        return ""
-    import editor_app
-    try:
-        return editor_app.ticket_for(username, password)
-    except Exception as e:  # noqa: BLE001  (the editors' tables may not be there yet)
-        log.warning("poster login: %s", str(e)[:150])
-        return ""
+    return "" if os.getenv("RENDER") else _poster_ask("ticket_for", username, password, other="")
 
 
 def _poster_open() -> bool:
-    import editor_app
-    return bool(editor_app.cfg()["open"])
+    return bool((_poster_ask("cfg", other={}) or {}).get("open"))
 
 
-def _posters() -> list:
-    """Accepted posters' Discord accounts: [{"id", "joined"}]."""
-    import editor_app
-    return editor_app.linked_posters()
+_POSTERS_LAST: list | None = None
+
+
+def _posters():
+    """Accepted posters' Discord accounts: [{"id", "joined"}]. The last known list when it can't be read; None when there is none
+    (then nobody may be removed from the server, because we can't tell who is a poster)."""
+    global _POSTERS_LAST
+    got = _poster_ask("linked_posters")
+    if got is not None:
+        _POSTERS_LAST = got
+    return _POSTERS_LAST
 
 
 async def member_logout(request):
@@ -6654,8 +6665,9 @@ async def gateway_admin_page(request):
     devices = await run(gateway.signup_info)
     invites = await run(gateway.invites_map)
     counts = await run(gateway.counts)
-    bans = await run(gateway.list_bans)
-    device_bans = await run(gateway.list_device_bans)
+    # banned posters have their own page (/editors/owner/banned): this list is for members
+    bans = [b for b in await run(gateway.list_bans) if not b.username.startswith("poster:")]
+    device_bans = [b for b in await run(gateway.list_device_bans) if not b.username.startswith("poster:")]
     counts["banned"] = len(bans) + len(device_bans)
     unlinked = await run(gateway.unlinked)
     counts["unlinked"] = len(unlinked)
@@ -6889,11 +6901,15 @@ async def _purge_loop(site_url: str):
     _PURGE.update(running=True, kicked=0, left=None, msg="Starting…")
     try:
         guild = await run(bridge.setting, bridge.GUILD_KEY)
+        posters = await run(_posters)
+        if posters is None:
+            _PURGE["msg"] = "Stopped: the list of posters can't be read right now, so they could be kicked by mistake. Try again in a minute."
+            return
         cfg = dict(guild_id=guild, protect_role=await run(db.get_setting, "gw_protect_role", ""),
                    require_role=(await run(db.get_setting, "gw_require_role", "0")) == "1",
                    no_account=(await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
                    approved=[str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
-                   + [p["id"] for p in await run(_posters)],                    # only means "keep" here
+                   + [p["id"] for p in posters],                    # only means "keep" here
                    accounts=await run(_account_discord_ids), owners=[str(x) for x in OWNER_IDS], site_url=site_url)
         if not cfg["require_role"] and not cfg["no_account"]:
             cfg["require_role"] = bool(cfg["protect_role"])
@@ -7400,7 +7416,7 @@ def _account_discord_ids() -> list:
     for r in gateway.list_requests(None, 100000):
         if r.discord_user_id:
             ids.add(str(r.discord_user_id))
-    ids |= {p["id"] for p in _posters()}
+    ids |= {p["id"] for p in _posters() or []}
     with db.Session() as s:
         from sqlalchemy import select
         for (k, v) in s.execute(select(db.Setting.key, db.Setting.value).where(db.Setting.key.like("gw_joined:%"))):
@@ -7715,10 +7731,11 @@ async def bridge_config(request):
     approved = [str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
     approved += [str(x) for x in OWNER_IDS]
     banned = [str(b.discord_user_id) for b in await run(gateway.list_bans) if b.discord_user_id]
-    posters = [p["id"] for p in await run(_posters)]
-    import editor_app
+    known = await run(_posters)
+    posters = [p["id"] for p in known or []]
+    safe = {} if known is not None else {"auto_kick_hours": 0, "web_only": False, "no_account_kick": False, "require_role": False}    # can't tell who is a poster: kick nobody
     return JSONResponse({
-        "posters": posters, "poster_role": await run(editor_app.poster_role),
+        "posters": posters, "poster_role": await run(_poster_ask, "poster_role") or "",
         "ok": True, "guild_id": await run(bridge.setting, bridge.GUILD_KEY),
         "role_id": await run(bridge.setting, bridge.ROLE_KEY),
         "channels": {k: await run(bridge.setting, v) for k, v in bridge.CH_KEYS.items()},
@@ -7746,7 +7763,7 @@ async def bridge_config(request):
         "panel_note": await run(db.get_setting, "bot_panel_note", ""),
         "nick_reset": await run(db.get_setting, "bot_nick_reset", "") == "1",
         "nicks": {} if await run(db.get_setting, "bot_nick_reset", "") == "1" else await run(gateway.nicks_map),
-        "uptime": _uptime(await run(bridge.ping_history)),
+        "uptime": _uptime(await run(bridge.ping_history)), **safe,
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -10382,9 +10399,8 @@ async def gateway_admin_switch(request):
         await run(db.set_setting, "signup_closed", "1" if closed else "0")
         flash(request, "Account creation is now CLOSED. New people see: contact the admin." if closed else "Account creation is open again.")
     elif what == "posters":
-        import editor_app
         on = not await run(_poster_open)
-        await run(editor_app.save_cfg, open=on)
+        await run(lambda: _poster_ask("switch_open", on))
         flash(request, "🎬 Poster applications are ENABLED." if on else "🎬 Poster applications are DISABLED. New people see that they are closed.")
     elif what == "videoai":
         on = db.get_setting("vgen_on", "1") != "1"

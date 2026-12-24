@@ -43,7 +43,7 @@
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
     <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="posters">
       <button class="btn {{ 'bad' if poster_open else 'primary' }}">{{ '⛔ Disable poster applications' if poster_open else '✅ Enable poster applications' }}</button></form>
-    <span class="hint">{% if poster_open %}People can apply as poster on the login page.{% else %}The poster button on the login page is off and says applications are closed.{% endif %} Posters' own pages and bans: <b>/editors/owner</b> on the website.</span>
+    <span class="hint">{% if poster_open %}People can apply as poster on the login page.{% else %}The poster button on the login page is off and says applications are closed.{% endif %} Posters have their own pages and ban list: <b>/editors/owner</b> on the website.</span>
   </div>
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px">
     <form method="post" action="/gateway-admin/switch" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="videoai">
