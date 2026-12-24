@@ -2,8 +2,9 @@
 
 Started by dv.monitor() with Blender's own Python; the website's address, the link key and Blender's process number come in the environment.
 Reads what Windows' Task Manager reads (GPU Engine counters): how busy each graphics chip is, and how much of that is Blender.
-Also the hardware protection: while a video is rendering it writes a small file every second that tells the renderer to slow down
-(90% use), to go much slower (warm) or to wait (hot). Stops by itself when nobody looks and nothing renders, or Blender is closed.
+Also the hardware protection while a video is rendering: it keeps the graphics chip and the processor under 90% (Brake), and tells the
+renderer to go much slower when it is warm or to wait when it is hot (Guard). Always on, nothing to press. Stops by itself when nobody
+looks and nothing renders, or Blender is closed.
 """
 import collections
 import http.client
@@ -11,6 +12,7 @@ import json
 import os
 import queue
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -288,8 +290,56 @@ class NixGpu:
         return out
 
 
-# ---------------------------------------------------------------- NVIDIA's own tool: temperature, and the fallback when Windows gives nothing
-class Nvidia:
+# ---------------------------------------------------------------- NVIDIA: temperature, and everything else when Windows gives nothing
+class Nvml:
+    """Straight from the driver (nvml.dll is part of it): no extra program."""
+
+    def __init__(self):
+        import ctypes as c
+
+        class Use(c.Structure):
+            _fields_ = [("gpu", c.c_uint), ("memory", c.c_uint)]
+
+        class Mem(c.Structure):
+            _fields_ = [("total", c.c_ulonglong), ("free", c.c_ulonglong), ("used", c.c_ulonglong)]
+        try:
+            self.lib = c.CDLL("nvml.dll" if WIN else "libnvidia-ml.so.1")
+        except OSError:
+            self.lib = c.CDLL(os.path.join(os.environ.get("ProgramW6432", r"C:\Program Files"), "NVIDIA Corporation", "NVSMI", "nvml.dll")) if WIN else None
+        L, dev = self.lib, c.c_void_p
+        for name, args in (("nvmlInit_v2", []), ("nvmlShutdown", []), ("nvmlDeviceGetCount_v2", [c.POINTER(c.c_uint)]), ("nvmlDeviceGetHandleByIndex_v2", [c.c_uint, c.POINTER(dev)]),
+                           ("nvmlDeviceGetName", [dev, c.c_char_p, c.c_uint]), ("nvmlDeviceGetTemperature", [dev, c.c_int, c.POINTER(c.c_uint)]),
+                           ("nvmlDeviceGetUtilizationRates", [dev, c.POINTER(Use)]), ("nvmlDeviceGetMemoryInfo", [dev, c.POINTER(Mem)])):
+            f = getattr(L, name)
+            f.argtypes, f.restype = args, c.c_int
+        if L.nvmlInit_v2():
+            raise OSError("no NVIDIA driver")
+        self.c, self.Use, self.Mem, self.cards, n = c, Use, Mem, [], c.c_uint()
+        L.nvmlDeviceGetCount_v2(c.byref(n))
+        for i in range(min(8, n.value)):
+            h, name = dev(), c.create_string_buffer(96)
+            if L.nvmlDeviceGetHandleByIndex_v2(i, c.byref(h)) == 0:
+                L.nvmlDeviceGetName(h, name, 96)
+                self.cards.append((i, h, name.value.decode(errors="replace") or "NVIDIA"))
+        if not self.cards:
+            raise OSError("no NVIDIA card")
+
+    def read(self):
+        c, L, out = self.c, self.lib, []
+        for i, h, name in self.cards:
+            t, u, m = c.c_uint(), self.Use(), self.Mem()
+            ok = [f(h, *a) == 0 for f, a in ((L.nvmlDeviceGetTemperature, (0, c.byref(t))), (L.nvmlDeviceGetUtilizationRates, (c.byref(u),)), (L.nvmlDeviceGetMemoryInfo, (c.byref(m),)))]
+            if any(ok):
+                out.append({"id": f"nv{i}", "name": name, "kind": "gpu", "use": float(u.gpu), "blender": -1, "mem": m.used / 1048576, "memtotal": m.total / 1048576, "temp": float(t.value)})
+        return out
+
+    def stop(self):
+        self.lib.nvmlShutdown()
+
+
+class Smi:
+    """The same numbers from NVIDIA's own small program, when the driver can't be asked directly."""
+
     def __init__(self):
         exe = "nvidia-smi"
         if WIN:
@@ -315,6 +365,15 @@ class Nvidia:
             self.p.kill()
         except Exception:
             pass
+
+
+def nvidia():
+    for make in (Nvml, Smi):
+        try:
+            return make()
+        except Exception:
+            continue
+    return None
 
 
 # ---------------------------------------------------------------- hardware protection
@@ -348,28 +407,22 @@ class Heat:
 
 
 class Guard:
-    """0 = fine, 1 = 90% use: a little slower for a moment, 2 = warm: much slower, 3 = hot: wait until it is cooler."""
-    BUSY, EASY = 90, 88
+    """Heat. 0 = fine, 2 = warm: much slower, 3 = hot: wait until it is cooler."""
     CARD = (80, 86, 75)                                       # graphics card in °C: warm, hot, cool again
     BODY = (90, 97, 85)                                       # processor / laptop in °C
 
     def __init__(self):
-        self.level, self.since, self.free, self.last = 0, 0.0, 0.0, collections.deque(maxlen=8)
+        self.level, self.since, self.free = 0, 0.0, 0.0
         self.card = collections.deque(maxlen=12)              # use of the graphics card lately
+        self.job, self.sum, self.n, self.top = None, 0.0, 0, 0
 
-    def step(self, now, use, card, body):
-        self.last.append(use)
-        avg = sum(self.last) / len(self.last)
+    def step(self, now, card, body):
         warm, hot = (card >= self.CARD[i] or body >= self.BODY[i] for i in (0, 1))
         cool = card < self.CARD[2] and body < self.BODY[2]
-        if hot and now >= self.free:
-            new = 3
-        elif self.level == 3 and not cool and now >= self.free:
+        if hot and now >= self.free or self.level == 3 and not cool and now >= self.free:
             new = 3
         elif warm or self.level in (2, 3) and not cool:
             new = 2
-        elif len(self.last) == 8 and avg >= self.BUSY or self.level == 1 and (now - self.since < 10 or avg >= self.EASY):
-            new = 1
         else:
             new = 0
         if new == 3 and self.level == 3 and now - self.since > 180:         # never wait forever: a sensor can be stuck
@@ -378,16 +431,146 @@ class Guard:
             self.level, self.since = new, now
         return new
 
+    def count(self, job, use):
+        """Average and highest use of this render (the first seconds, when it only loads, are not counted)."""
+        if job != self.job:
+            self.job, self.sum, self.n, self.top = job, 0.0, -6, 0
+        self.n += 1
+        if self.n > 0:
+            self.sum, self.top = self.sum + use, max(self.top, use)
+        return round(self.sum / self.n) if self.n > 0 else 0
 
-def protect(guard, path, now, rows, busy, ram, body):
-    """What the renderer reads between two frames."""
+
+class Proc:
+    """One hidden Blender that renders. It can be put to rest for a moment; the Blender the member works in is never touched."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        if WIN:
+            import ctypes as c
+            k, n = c.WinDLL("kernel32", use_last_error=True), c.WinDLL("ntdll")
+            k.OpenProcess.argtypes, k.OpenProcess.restype = [c.c_ulong, c.c_int, c.c_ulong], c.c_void_p
+            k.CloseHandle.argtypes = n.NtSuspendProcess.argtypes = n.NtResumeProcess.argtypes = [c.c_void_p]
+            n.NtSuspendProcess.restype = n.NtResumeProcess.restype = c.c_long
+            if not exe_of(pid).startswith(("blender", "python")):
+                raise OSError("not a renderer")
+            self.k, self.n, self.h = k, n, k.OpenProcess(0x0800, 0, pid)            # only the right to pause and go on
+            if not self.h:
+                raise OSError("no access")
+        else:
+            os.kill(pid, 0)
+
+    def stop(self):
+        if WIN:
+            return self.n.NtSuspendProcess(self.h) == 0
+        try:
+            os.kill(self.pid, signal.SIGSTOP)
+            return True
+        except OSError:
+            return False
+
+    def go(self):
+        if WIN:
+            self.n.NtResumeProcess(self.h)
+            return
+        try:
+            os.kill(self.pid, signal.SIGCONT)
+        except OSError:
+            pass
+
+    def close(self):
+        self.go()
+        if WIN and self.h:
+            self.k.CloseHandle(self.h)
+            self.h = None
+
+
+class Brake:
+    """Keeps this computer under 90%. Every second the renderer gets a short rest; the closer to the limit, the longer the rest."""
+    TOP, NEAR, EASY, MOST = 90, 86, 82, 0.5
+
+    def __init__(self):
+        self.last, self.long = collections.deque(maxlen=8), collections.deque(maxlen=16)
+        self.part, self.rest, self.deep, self.frames, self.calm = 0.25, 0.0, 0, False, 60      # rest a second, rest between frames, …, seconds since it was near the limit
+        self.want, self.procs, self.end, self.age = [], {}, False, 0
+
+    def job(self, pids):
+        """Which hidden Blenders are rendering now."""
+        if pids and not self.want:                            # a new render starts carefully, never at full speed
+            self.last.clear()
+            self.long.clear()
+            self.part, self.rest, self.deep, self.frames, self.calm, self.age = 0.25, 0.0, 0, False, 60, 0
+        self.want = pids
+
+    def steer(self, use, heat):
+        """Once a second: use = the busiest of GPU, iGPU and CPU in the last second."""
+        self.last.append(use)
+        self.long.append(use)
+        top = max(self.last)
+        self.age += 1
+        self.calm = 0 if use >= 76 and self.age > 6 else self.calm + 1          # (loading the scene at the start does not count)
+        if not self.frames:
+            if use >= self.TOP:
+                self.part += 0.10
+            elif use >= self.NEAR:
+                self.part += 0.04
+            elif len(self.last) == 8 and top < self.EASY:     # one busy shot is often followed by another: let go very slowly in the first minute
+                self.part -= 0.002 if self.calm < 60 else 0.02 if top > 60 else 0.05
+            self.part = min(self.MOST, max(0.0, self.part))
+            # a card that got the work of a whole frame at once does not notice the short rests: then rest between the frames
+            self.deep = self.deep + 1 if self.part >= self.MOST and top >= self.TOP else 0
+            if self.deep >= 10:
+                self.frames, self.part, self.rest = True, 0.15, 0.2
+        else:
+            avg = sum(self.long) / len(self.long)
+            self.rest = min(0.8, max(0.15, self.rest + (0.03 if avg >= self.NEAR else -0.01 if avg < self.EASY else 0)))
+        return max(self.part, self.MOST) if heat else self.part
+
+    def _open(self):
+        for pid in [p for p in self.procs if p not in self.want]:
+            self.procs.pop(pid).close()
+        for pid in self.want:
+            if pid not in self.procs:
+                try:
+                    self.procs[pid] = Proc(pid)
+                except OSError:
+                    pass
+        return list(self.procs.values())
+
+    def turn(self, heat):
+        """Runs in its own thread. heat() = is it warm?"""
+        while not self.end:
+            procs, part = self._open(), max(self.part, self.MOST) if heat() else self.part
+            if not procs or part < 0.03:
+                time.sleep(0.1)
+                continue
+            time.sleep(1 - part)
+            still = [p for p in procs if p.stop()]
+            try:
+                time.sleep(part)
+            finally:
+                for p in still:
+                    p.go()
+
+    def close(self):
+        self.end = True
+        for p in list(self.procs.values()):                   # never leave a renderer asleep
+            p.close()
+
+
+def protect(guard, brake, path, now, rows, busy, ram, body, on):
+    """What the renderer reads between two frames. `on` = the render that is running now ({} = none)."""
     parts = [({"gpu": "GPU", "igpu": "iGPU"}.get(g["kind"], "graphics"), g["use"]) for g in rows] + [("CPU", busy)]
     top = max(parts, key=lambda x: x[1])
     card = max([g.get("temp", 0) for g in rows] or [0])
     main = next((g for g in rows if g["kind"] == "gpu"), None)
     guard.card.append(main["use"] if main else -1)
-    d = {"at": now, "level": guard.step(now, top[1], card, body), "what": top[0], "use": round(top[1]), "temp": round(card), "body": round(body), "ram": round(ram), "cpu": round(busy),
-         "gpu": round(sum(guard.card) / len(guard.card)) if main else -1, "free": round(main["memtotal"] - main["mem"]) if main and main["memtotal"] else -1}
+    level = guard.step(now, card, body)
+    brake.job([p for p in on.get("pids", []) if isinstance(p, int) and p > 4 and p not in (os.getpid(), int(os.environ.get("DV_PID") or 0))])
+    part = brake.steer(top[1], level >= 2) if brake.want else 0
+    d = {"at": now, "level": level, "what": top[0], "use": round(top[1]), "temp": round(card), "body": round(body), "ram": round(ram), "cpu": round(busy),
+         "gpu": round(sum(guard.card) / len(guard.card)) if main else -1, "free": round(main["memtotal"] - main["mem"]) if main and main["memtotal"] else -1,
+         "brake": round(part * 100), "rest": round(brake.rest, 2), "avg": guard.count(on.get("job"), top[1]) if brake.want else 0, "top": round(guard.top)}
     try:
         with open(path + ".new", "w", encoding="utf-8") as f:
             json.dump(d, f)
@@ -465,38 +648,67 @@ def tell(site, todo, say):
             say["fails"] += 1
 
 
-def rendering(path):
-    """The Blender that renders touches this file every second or so."""
+def awake(on):
+    """Nobody has to press anything, so nobody may be there: ask Windows not to fall asleep in the middle of a render. No setting is changed."""
+    if WIN:
+        import ctypes as c
+        c.WinDLL("kernel32").SetThreadExecutionState(c.c_uint(0x80000001 if on else 0x80000000))
+
+
+def rendering(path, last=None):
+    """The open Blender writes this file every second or so while something renders: which hidden Blenders, which job."""
     try:
-        return bool(path) and time.time() - os.path.getmtime(path + ".on") < 30
+        if not path or time.time() - os.path.getmtime(path + ".on") > 30:
+            return {}
+        with open(path + ".on", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
     except OSError:
-        return False
+        return {}
+    except ValueError:                                        # it is being written right now
+        return last or {}
+
+
+def ears(brake):
+    """The open Blender holds the other end of this line. When it closes, or wants to start this program again, the line ends: stop properly,
+    so no renderer stays asleep and nothing is left running."""
+    try:
+        while os.read(0, 64):
+            pass
+    except OSError:
+        pass
+    brake.end = True
 
 
 def main():
     site, pid, path, errors = Site(os.environ["DV_SITE"], os.environ["DV_KEY"]), int(os.environ.get("DV_PID") or 0), os.environ.get("DV_GUARD", ""), []
-    gpu, cpu, heat, guard, nv, no_nv, quiet = best(errors), WinCpu() if WIN else NixCpu(), Heat(), Guard(), None, False, 0
+    gpu, cpu, heat, guard, brake, nv, no_nv, quiet = best(errors), WinCpu() if WIN else NixCpu(), Heat(), Guard(), Brake(), None, False, 0
+    hands = threading.Thread(target=brake.turn, args=(lambda: guard.level >= 2,), daemon=True)
+    hands.start()
+    if os.environ.get("DV_PIPE"):
+        threading.Thread(target=ears, args=(brake,), daemon=True).start()
     todo, say = queue.Queue(maxsize=3), {"go": True, "every": 2, "fails": 0}
     threading.Thread(target=tell, args=(site, todo, say), daemon=True).start()
     cpu.read()
-    batch, n, empty, rows = [], 0, 0, []
+    batch, n, empty, rows, on, up = [], 0, 0, [], {}, False
     try:
         while True:
             t0 = time.time()
             time.sleep(1.0)
-            on = rendering(path)
+            on = rendering(path, on)
+            if bool(on.get("pids")) != up:
+                up = not up
+                awake(up)
             try:
                 rows = gpu.read() if gpu else []
             except Exception as e:
                 errors.append(f"{type(e).__name__}: {e}"[:160])
                 rows, gpu = [], None
-            # NVIDIA's own tool runs only while it helps (it would keep a sleeping card awake and use battery)
+            # NVIDIA is asked only while it helps (asking keeps a sleeping card awake and uses battery)
             quiet = 0 if on or not rows or any(kind_of(g["name"]) == "gpu" and g["use"] > 10 for g in rows) else quiet + 1
             if quiet == 0 and nv is None and not no_nv:
-                try:
-                    nv = Nvidia()
-                except Exception:
-                    no_nv = True
+                nv = nvidia()
+                no_nv = nv is None
             elif quiet > 30 and nv:
                 nv.stop()
                 nv = None
@@ -511,7 +723,7 @@ def main():
             empty = 0 if rows else empty + 1
             busy, ram = cpu.read()
             if path:
-                protect(guard, path, time.time(), rows, busy, ram, heat.read())
+                protect(guard, brake, path, time.time(), rows, busy, ram, heat.read(), on)
             batch.append({"t": round(t0, 1), "gpus": [{k: round(v, 1) if isinstance(v, float) else v for k, v in g.items()} for g in rows[:4]], "cpu": round(busy, 1), "ram": round(ram, 1)})
             if len(batch) >= (say["every"] if say["go"] else 10):
                 try:
@@ -520,9 +732,12 @@ def main():
                     pass
                 batch = []
             n += 1
-            if not on and (not say["go"] or say["fails"] > 8) or n % 5 == 0 and not alive(pid):
+            if brake.end or not on and (not say["go"] or say["fails"] > 8) or n % 5 == 0 and not alive(pid):
                 break
     finally:
+        brake.end = True
+        hands.join(2)
+        brake.close()
         if nv:
             nv.stop()
 

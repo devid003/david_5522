@@ -13,10 +13,11 @@ jobs:
         run: python wt.py
       - name: real Blender
         shell: pwsh
-        env:
-          DV_TWO: force
         run: |
           Invoke-WebRequest https://download.blender.org/release/Blender4.5/blender-4.5.3-windows-x64.zip -OutFile b.zip
           tar -xf b.zip
           $b = (Get-ChildItem -Directory blender-4*)[0].FullName + "\blender.exe"
           & $b -b --factory-startup -P wtb.py
+          Start-Sleep 4
+          "pids: " + (Get-Content pid.txt)
+          "hidden programs left after Blender closed: " + ((Get-Content pid.txt).Split(" ") | ForEach-Object { if (Get-Process -Id $_ -ErrorAction SilentlyContinue) { $_ } } | Measure-Object).Count
