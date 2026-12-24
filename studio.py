@@ -230,12 +230,12 @@ CAN = {"roblox": """What you can really do here, so be honest about it:
 - You can't see pictures or the screen, hear sound, run their tool files, publish the game, or save files.
 - When a step in their instructions needs one of those, tell them once, in one line, what they do instead, and go on. Never claim you did it.""",
        "blender": """What you can really do here, so be honest about it:
-- You can talk, write one script at a time for their open Blender, and offer the buttons below. The member presses them.
+- You can talk, write one script at a time for their open Blender, and let the website do the things listed below. The member presses only ▶ Run.
 - You can't see pictures or hear sound yourself, run their tool files, or open files on their computer. Never claim you did.
 - Never write terminal commands (python some_file.py, pip, cd, ffmpeg, winget) and never tell them to run a file from their ZIP: Studio Link does not use a terminal.
   A setup or installation check in their instructions is already done by the website (see THIS MEMBER'S COMPUTER below): say "Setup: READY" with what is
   connected in one line, or what is missing, and go straight to the next step in the same message. Steps that call their tools for voice, captions,
-  stills, preview or render are done with the buttons instead.
+  stills, preview or render are done by the website instead.
 - A step in their instructions that none of this covers (music, sound effects, thumbnails): tell them once, in one line, how they do it themselves, and go on.
 """}
 
@@ -410,6 +410,10 @@ def _whole_script(model: str, hist: list, rules: str) -> tuple:
 def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str = "build") -> dict:
     target = target if target in TARGETS else "blender"
     st = status(user)[target]
+    video, todo = target == "blender" and mode != "ask", {}
+    if video:
+        import studio_auto
+        studio_auto.said(user)
     talk = mode in ("talk", "write")                     # talk first; the member presses Run themselves
     auto = auto and not talk
     shown = text
@@ -421,7 +425,7 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     hist = []
     for i, h in enumerate(past):
         old = talk and i < len(past) - 3                 # older scripts are only mentioned, so there is room for the talk
-        said = re.sub(r"^MEDIA: .*$", "", h["reply"], flags=re.M).strip()
+        said = re.sub(r"^(MEDIA|BUTTON): .*$", "", h["reply"], flags=re.M).strip()
         if h["model"] == "Studio Link":                  # news from the website or from their Blender, not something the AI said
             hist.append({"role": "user", "text": "[Studio Link] " + "\n".join(x for x in (h["ask"], said, h["result"][:800]) if x)})
             continue
@@ -435,7 +439,8 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
     extra = ""
     if target == "blender":
         import studio_video
-        extra = studio_video.KIT_RULES + studio_video.for_ai(user)
+        import studio_auto
+        extra = studio_video.KIT_RULES + studio_video.for_ai(user) + studio_auto.for_ai(user)
     if mode == "ask":
         answer, used = chatbox.call(model, hist, ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang) + notes)
         with db.Session() as s:
@@ -466,14 +471,20 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
         reply += f"\n\n⚠️ This script uses \"{bad.group(0).strip('( ')}\", which can reach files or the internet. It was not run. Read it first, and press Run only if you trust your files."
     if "so it was not run" in reply or "It was not run." in reply:
         reply = reply.removeprefix(ready).strip()
+    if video:                                            # lines for the website: make the voice, look something up, render again
+        if re.match(r"\s*\**STEP:?\**\s*1\s*/", reply):    # a new video: the voice-over of the last one is not for this one
+            studio_video._set(user, "stvoice", {})
+        reply, todo = studio_auto.take_orders(user, reply, code)
     with db.Session() as s:
         row = StudioCmd(username=user, target=target, ask=shown[:4000], reply=reply[:4000], code=code[:60000],
                         status=("queued" if auto else "hold") if code else "done", model=used)
         s.add(row)
         s.commit()
         cid = row.id
+    if video:
+        studio_auto.answered(user, bool(code))
     touch(user, target, pending=True)
-    return {"id": cid, "reply": reply, "code": code, "status": ("queued" if auto else "hold") if code else "done", "model": used}
+    return {"id": cid, "reply": reply, "code": code, "status": ("queued" if auto else "hold") if code else "done", "model": used, "todo": todo}
 
 
 def looks_like_code(text: str, target: str) -> bool:
@@ -618,6 +629,10 @@ def poll(key: str, target: str, scene: str = "", got=None) -> dict:
             if row:
                 setattr(row, f"{target}_seen", dt.datetime.utcnow())
                 s.commit()
+    if target == "blender":
+        import studio_auto
+        studio_auto.get(user)                      # (after a restart of the website: what was next?)
+        studio_auto.go(user)
     if not e["pending"] and now - e["checked"] < 30:
         return out
     e["pending"], e["checked"] = False, now
@@ -630,7 +645,7 @@ def poll(key: str, target: str, scene: str = "", got=None) -> dict:
             code = cmd.code
             if target == "blender":                    # the newest toolkit travels along, so nobody has to install it
                 import studio_video
-                code = studio_video.wrap(code, cmd.id)
+                code = studio_video.wrap(code, cmd.id, user, cmd.model == "console")
             out.update(id=cmd.id, code=code)
             s.commit()
             e["pending"], e["given"] = len(rows) > 1 or bool(e.get("quiet")), cmd.id
@@ -666,6 +681,7 @@ async def wait_cmd(key: str, target: str, seconds: float, run, got=0) -> dict:
     _live(res["user"], target)["old"] = False
     if res.get("code"):
         return res
+    import studio_auto
     e, end = _live(res["user"], target), time.time() + max(0, min(25, seconds))
     e["turn"] += 1
     turn = e["turn"]
@@ -675,7 +691,7 @@ async def wait_cmd(key: str, target: str, seconds: float, run, got=0) -> dict:
             await asyncio.sleep(2)                 # (two open at once must not chase each other)
             return res
         e["seen"] = time.time()
-        if e["pending"]:
+        if e["pending"] or target == "blender" and studio_auto.due(res["user"]):
             return await run(poll, key, target)
     return res
 
@@ -707,10 +723,18 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
         if scene and k:
             setattr(k, f"{row.target}_scene", scene[:6000])
             e["scene"] = scene[:6000]
+        mine = row.target == "blender" and row.model not in ("Studio Link", "console")          # a script from the chat
+        render, made = row.target == "blender" and row.code.startswith("import dv\ndv.render("), row.created_at.replace(tzinfo=dt.timezone.utc).timestamp()
         s.commit()
     if length:                                           # a new video: the render times on the page follow its length
         import studio_video
         studio_video.save_times(user, {}, float(length.group(1)))
+    if ok and mine or render and not ok:
+        import studio_auto
+        if render:
+            studio_auto.failed(user, text)
+        else:
+            studio_auto.begin(user, cid, made, text)     # a whole video: the stills, the preview and HD follow by themselves
     touch(user)
     return True
 

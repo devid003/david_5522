@@ -27,7 +27,6 @@ KIT = (Path(__file__).parent / "blender_kit" / "dv.py").read_text(encoding="utf-
 GPU_WATCH = (Path(__file__).parent / "blender_kit" / "gpu_watch.py").read_text(encoding="utf-8")
 ROOT = os.path.join(autoclipper.LOCAL_CLIPS, "_studio")
 KEEP_DAYS = 4
-RENDERS = {"stills": "📸 Test stills", "preview": "▶️ Preview", "hd30": "🎬 HD video, 30 fps", "hd60": "🎬 HD video, 60 fps"}
 FPS = {"preview": 15, "hd30": 30, "hd60": 60}
 # seconds for one frame, before this computer was measured: (real graphics card, graphics inside the processor)
 ROUGH = {"preview": (0.8, 3.0), "hd30": (3.0, 12.0)}
@@ -39,8 +38,9 @@ _PROG = {}                 # user -> what is rendering now (memory only)
 
 
 # ---------------------------------------------------------------- scripts on their way to Blender
-def wrap(code: str, cid: int) -> str:
+def wrap(code: str, cid: int, user: str = "", console: bool = False) -> str:
     """The toolkit first (as `import dv`), then the script. The add-on's own address and key are used, never written in the chat."""
+    own = re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor)\(", code)
     boot = ("import sys,types\n"
             "g=sys._getframe(2).f_globals\n"
             "o=sys.modules.get('dv')\nm=types.ModuleType('dv')\n"
@@ -51,9 +51,21 @@ def wrap(code: str, cid: int) -> str:
             "sys.modules['dv']=m\n")
     if code.startswith("import dv\ndv.render("):               # a render also needs the hardware protection (not kept in the database)
         boot += f"m.CTX['watch']={GPU_WATCH!r}\n"
-    if not re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor)\(", code):          # a script may change the scene: old frames can't be reused
-        boot += f"import bpy\nbpy.context.scene['dv_rev']={int(cid)}\n"
-    return f"exec({boot!r},{{}})\n{code}"
+        if user and (v := _voice_words(user)):                 # Blender may have been closed since the voice-over was made
+            boot += f"m.CTX['voice']={v!r}\n"
+    if not own:                                               # a script may change the scene: old frames can't be reused
+        boot += f"import bpy\nbpy.context.scene['{'dv_touch' if console else 'dv_rev'}']={int(cid)}\n"
+    return f"exec({boot!r},{{}})\n{code}" + ("" if own or console else "\nimport sys as _dvs\n_dvs.modules['dv']._after()\n")
+
+
+def _voice_words(user: str):
+    """(file name, words with their times) of the voice-over, when it is still here."""
+    p = path_of(user, _get(user, "stvoice").get("name", ""))
+    try:
+        with open(p + ".json", encoding="utf-8") as f:
+            return os.path.basename(p), json.load(f)
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- files
@@ -122,15 +134,9 @@ def save_pc(user: str, p: dict) -> None:
     d["seconds"] = float(p.get("seconds") or 0)
     if old.get("gpu") == d["gpu"]:
         d["times"] = old.get("times", {})
-    d["pick"] = old.get("pick", "")
+    d["used"] = old.get("used", "")
     _set(user, "stpc", d)
     studio.touch(user)
-
-
-def pick_pc(user: str, kind: str) -> None:
-    d = _get(user, "stpc")
-    d["pick"] = kind if kind in ("gpu", "integrated") else ""
-    _set(user, "stpc", d)
 
 
 def save_times(user: str, times: dict, seconds: float = 0) -> None:
@@ -156,7 +162,9 @@ def words_for(sec: float) -> str:
 def estimate(user: str) -> dict:
     """For the page and for the AI: this computer and what each render costs in time."""
     d = _get(user, "stpc")
-    kind = d.get("pick") or d.get("kind") or "unknown"
+    kind = d.get("kind") or "unknown"
+    if kind == "unknown":                                    # Blender did not say it: the live numbers show which chip it really uses
+        kind = {"gpu": "gpu", "igpu": "integrated"}.get(d.get("used", ""), kind)
     v = _get(user, "stvoice")
     length = float(d.get("seconds") or 0) or float(v.get("seconds") or 0)
     real = length >= 5
@@ -166,7 +174,7 @@ def estimate(user: str) -> dict:
         base = "hd30" if k == "hd60" else k
         spf = t.get(base) or ROUGH[base][0 if kind == "gpu" else 1]
         rows.append({"kind": k, "label": label, "spf": spf, "total": round(sec * FPS[k] * spf * 1.05), "time": words_for(sec * FPS[k] * spf * 1.05), "measured": base in t})
-    return {"gpu": d.get("gpu", ""), "kind": kind, "auto": d.get("kind", ""), "pick": d.get("pick", ""), "better": d.get("better", ""),
+    return {"gpu": d.get("gpu", ""), "os": d.get("os", ""), "kind": kind, "better": d.get("better", ""),
             "threads": d.get("threads", 0), "blender": d.get("blender", ""), "seconds": round(sec), "real": real, "rows": rows,
             "voice": {"name": v.get("name", ""), "seconds": v.get("seconds", 0), "label": v.get("label", "")} if v.get("name") else None}
 
@@ -219,6 +227,12 @@ def gpu_news(user: str, d: dict) -> dict:
             for x in (r.get("gpus") if isinstance(r.get("gpus"), list) else [])[:4] if isinstance(x, dict)]})
     if rows:
         g["at"] = now
+        best = max((x for r in list(g["rows"])[-4:] for x in r["gpus"]), key=lambda x: x["blender"], default=None)
+        if best and best["blender"] >= 8 and best["kind"] != "unknown" and g.get("used") != best["kind"]:
+            g["used"] = best["kind"]
+            d_ = _get(user, "stpc")
+            if d_ and d_.get("used") != best["kind"]:
+                _set(user, "stpc", dict(d_, used=best["kind"]))
     g["error"] = str(d.get("error", ""))[:160]
     looked = now - g["seen"]
     g["every"] = 10 if looked > 20 else 2                   # nobody looks at the page: a render only needs its protection
@@ -263,9 +277,9 @@ async def gpu_stream(user: str, seconds: float = 300):
 
 
 # ---------------------------------------------------------------- buttons
-def _queue(user: str, ask: str, code: str) -> dict:
+def _queue(user: str, ask: str, code: str, reply: str = "") -> dict:
     with db.Session() as s:
-        row = studio.StudioCmd(username=user, target="blender", ask=ask, reply="", code=code, status="queued", model="Studio Link")
+        row = studio.StudioCmd(username=user, target="blender", ask=ask, reply=reply, code=code, status="queued", model="Studio Link")
         s.add(row)
         s.commit()
         cid = row.id
@@ -273,19 +287,13 @@ def _queue(user: str, ask: str, code: str) -> dict:
     return {"ok": True, "id": cid}
 
 
-def press(user: str, what: str, captions: bool = True) -> dict:
+def press(user: str, what: str) -> dict:
     if what == "pc":
         return _queue(user, "💻 Check my computer", "import dv\ndv.hello()")
     if what == "stop":
         return _queue(user, "⏹ Stop the render", "import dv\ndv.cancel()")
-    if what not in RENDERS:
-        return {"ok": False, "message": "Unknown button."}
-    if not studio.status(user)["blender"]["online"]:
-        return {"ok": False, "message": "Connect Blender first. The video is made on your own computer."}
-    p = progress(user)
-    if p and p["kind"] != "drive":
-        return {"ok": False, "message": "Something is already rendering. Wait for it, or press Stop."}
-    return _queue(user, RENDERS[what], f"import dv\ndv.render({what!r}, captions={bool(captions)})")
+    import studio_auto
+    return studio_auto.order(user, what)
 
 
 # ---------------------------------------------------------------- news from the hidden Blender
@@ -316,7 +324,7 @@ def set_progress(user: str, d: dict) -> None:
     _PROG[user] = {"at": now, "began": old.get("began", now) if old.get("kind") == kind or kind == "drive" else now, "kind": kind, "job": kind if kind != "drive" else old.get("job", "hd30"),
                    "done": int(n("done")), "total": int(n("total")), "spf": round(n("spf"), 2), "secs": round(n("left")), "left": words_for(n("left")) if n("left") else "", "step": step,
                    "two": bool(d.get("two")), "guard": {"level": lv, "what": g.get("what") if g.get("what") in ("GPU", "iGPU", "CPU") else "graphics",
-                                                         **{k: int(min(150, max(0, x))) if isinstance(x := g.get(k), (int, float)) and x == x else 0 for k in ("use", "temp", "body")}}}
+                                                         **{k: int(min(150, max(0, x))) if isinstance(x := g.get(k), (int, float)) and x == x else 0 for k in ("use", "temp", "body", "brake")}}}
     if (old.get("kind"), old.get("step")) != (kind, step):  # the numbers in between go through the open line of the page (no database)
         studio.touch(user)
 
@@ -334,34 +342,42 @@ def got_media(user: str, info: dict, name: str) -> None:
         _STILLS.clear()
 
 
-def finished(user: str, d: dict) -> None:
+def finished(user: str, d: dict) -> bool:
+    """A render ended: say it in the chat, and let the next step begin by itself. True = an AI should look at the stills now."""
+    import studio_auto
     kind, err, now = str(d.get("kind", ""))[:10], str(d.get("error", ""))[:300], time.time()
     was = _PROG.get(user) or {}
-    _PROG[user] = {"at": now, "began": was.get("began", now), "kind": kind, "job": kind, "end": "stopped" if d.get("stopped") else "error" if err and not d.get("file") else "ok"}
+    how = "stopped" if d.get("stopped") else "error" if err and not d.get("file") else "ok"
     try:
         length = min(3600.0, float(d.get("seconds") or 0))
     except (TypeError, ValueError):
         length = 0
     save_times(user, d.get("times") or {}, length)
     pics = _STILLS.pop((user, int(d.get("id") or 0)), [])
+    if kind == "stills" and how == "ok" and not pics:
+        how, err = "error", "No pictures came back."
+    _PROG[user] = {"at": now, "began": was.get("began", now), "kind": kind, "job": kind, "end": how}
+    nxt = studio_auto.after(user, kind, how, length, int(d.get("id") or 0))
     e = {r["kind"]: r for r in estimate(user)["rows"]}
-    hot, slow = (int(x) if isinstance(x, (int, float)) and 0 < x < 1e6 else 0 for x in (d.get("hot"), d.get("slow")))
-    safe = "\n🛡 Hardware protection: " + ", ".join(([f"hottest {hot} °C"] if hot else []) + [f"slowed down {slow} time{'s' * (slow != 1)}" if slow else "no need to slow down"]) + "."
-    if d.get("stopped"):
-        note(user, "⏹ Stopped. Press the same button again to continue from where it stopped.")
-    elif kind == "stills" and pics and not err:
+    hot, avg, top = (int(x) if isinstance(x, (int, float)) and 0 < x <= 150 else 0 for x in (d.get("hot"), d.get("avg"), d.get("top")))
+    safe = "\n🛡 Hardware protection: " + ", ".join(([f"average use {avg}%", f"highest {top}%"] if avg else ["on"]) + ([f"hottest {hot} °C"] if hot else [])) + "."
+    more = "\n\n" + nxt["say"] if nxt["say"] else ""
+    if how == "stopped":
+        note(user, "⏹ Stopped. " + nxt["say"], None, nxt["buttons"])
+    elif how == "error":
+        note(user, "❌ The render stopped: " + (err or "unknown reason") + "\nSay \"fix this\" and I will change the script.")
+    elif kind == "stills":
         note(user, f"📸 {len(pics)} test stills (low quality, only to check).\nMeasured on your computer: preview about {e['preview']['time']}, "
-                   f"HD at 30 fps about {e['hd30']['time']}, HD at 60 fps about {e['hd60']['time']}.", pics, ["check", "preview"])
-    elif kind == "preview" and not err:
+                   f"HD at 30 fps about {e['hd30']['time']}, HD at 60 fps about {e['hd60']['time']}." + more, pics, nxt["buttons"])
+    elif kind == "preview":
         name = _STILLS.pop((user, "preview"), "")
-        note(user, f"▶️ The preview is ready. It is also on your computer: {str(d.get('file', ''))[:200]}\nHD takes about {e['hd30']['time']} at 30 fps, or {e['hd60']['time']} at 60 fps." + safe,
-             [name] if name else None, ["hd60", "hd30"])
-    elif kind.startswith("hd") and d.get("file"):
+        note(user, f"▶️ The preview is ready. It is also on your computer: {str(d.get('file', ''))[:200]}" + safe + more, [name] if name else None, nxt["buttons"])
+    else:
         link = str(d.get("link", ""))
         ok = link.startswith("https://drive.google.com/")
-        note(user, f"🎬 Your HD video is ready on your computer: {str(d['file'])[:200]}\n" + (f"✅ Saved in your Google Drive: {link}" if ok else "⚠️ " + (err or "It was not saved to Google Drive.")) + safe)
-    else:
-        note(user, "❌ The render stopped: " + (err or "unknown reason") + "\nSay \"fix this\" and I will change the script.")
+        note(user, f"🎬 Your HD video is ready on your computer: {str(d.get('file', ''))[:200]}\n" + (f"✅ Saved in your Google Drive: {link}" if ok else "⚠️ " + (err or "It was not saved to Google Drive.")) + safe
+             + ("\nWant it in 60 fps too? Just say \"60 fps\"." if kind == "hd30" else ""))
+    return bool(nxt.get("look"))
 
 
 # ---------------------------------------------------------------- voice-over
@@ -421,6 +437,10 @@ def _listen(path: str) -> list:
     return [[str(w["word"]).strip(), round(float(w["start"]), 2), round(float(w["end"]), 2)] for w in d.get("words") or []]
 
 
+def source(script: str, voice: str) -> str:
+    return hashlib.sha1((voice + "|" + re.sub(r"\s+", " ", script).strip()).encode()).hexdigest()[:16]
+
+
 async def make_voice(user: str, run, script: str = "", voice: str = "", up=None) -> dict:
     """A free AI voice from the script, or the member's own recording. Then it goes into Blender."""
     if up is not None:
@@ -465,8 +485,10 @@ async def make_voice(user: str, run, script: str = "", voice: str = "", up=None)
     secs = words[-1][2]
 
     def keep():
-        _set(user, "stvoice", {"name": name, "seconds": secs, "label": label, "lines": _lines(words), "at": time.time()})
-        note(user, f"🎙 Voice-over ready: {label}, {secs:.0f} seconds. Listen to it. If it is okay, the next step is to time the animation to it.", [name], ["animate"])
+        with open(path + ".json", "w", encoding="utf-8") as f:
+            json.dump(words, f, ensure_ascii=False)
+        _set(user, "stvoice", {"name": name, "seconds": secs, "label": label, "lines": _lines(words), "at": time.time(), "src": source(script, voice) if up is None else ""})
+        note(user, f"🎙 Voice-over ready: {label}, {secs:.0f} seconds. The whole animation is timed to it. Want another voice or other words? Just say it.", [name])
         _queue(user, "🎙 Put the voice-over in Blender", f"import dv\ndv.voice({name!r}, {json.dumps(words, ensure_ascii=False)})")
     await run(keep)
     return {"ok": True}
@@ -518,8 +540,8 @@ def facts(user: str, q: str) -> dict:
     return {"ok": True}
 
 
-def look(user: str) -> dict:
-    """Show the newest test stills to an AI that can see, and write down what should be fixed."""
+def see(user: str) -> str:
+    """Show the newest test stills to an AI that can see. → what should be fixed ("All stills are fine." when nothing), "" when it can't look now."""
     import base64
     pics = []
     for h in reversed(studio.history(user, "blender", 40)):
@@ -528,7 +550,7 @@ def look(user: str) -> dict:
             pics = [p for p in (path_of(user, x) for x in m.group(1).split("|")) if p]
             break
     if not pics:
-        return {"ok": False, "message": "Make test stills first."}
+        return ""
     parts = [{"text": "These are test stills, in order, from a low-poly 3D explainer video. The empty space under the middle is for captions. Say what is wrong in each "
                       "picture that has a problem: something cut off, hidden, floating, sunk in the ground, inside another thing, too small, too dark, too bright, "
                       "a label that covers something or can't be read, a picture where the subject is not clear. One line per problem: 'Still N: problem → fix'. "
@@ -536,15 +558,7 @@ def look(user: str) -> dict:
     for p in pics[:12]:
         with open(p, "rb") as f:
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}})
-    try:
-        text = _said(_gemini(parts))
-    except Exception as e:  # noqa: BLE001
-        log.warning("studio look: %s", str(e)[:150])
-        text = ""
-    if not text:
-        return {"ok": False, "message": "The AI that can see pictures is busy. Look at the stills yourself and tell me what to fix."}
-    note(user, "🔎 What an AI saw in your stills (you are the final judge):\n" + text[:3000], None, [] if "stills are fine" in text else ["fix"])
-    return {"ok": True}
+    return _said(_gemini(parts, timeout=60))
 
 
 # ---------------------------------------------------------------- what the AI knows about all this
@@ -552,7 +566,7 @@ KIT_RULES = '''
 USE THE TOOLKIT `dv` (always there, `import dv`). It makes good-looking low-poly scenes. Use dv for everything it has, and bpy only for what it does not have
 (build a missing thing from dv.box / dv.cylinder / dv.ball parts inside a dv.group). Times are SECONDS, sizes are metres, z is up, the front looks to -Y, so cameras stand at negative Y.
 Start of a video (this empties the scene): dv.start(seconds, size="9:16"|"16:9"|"1:1", mood="day"|"morning"|"sunset"|"night"|"storm"|"studio", name="title", ground="grass")
-End of every video script: dv.finish()
+End of every video script: dv.finish()   (dv.finish(voice=False) when the member wants no voice-over; dv.finish(hd=60) only when they asked for 60 fps)
 Things, each returns an object you can move: dv.house(loc,w,d,h,wall,roof,kind="house"|"open",cut=False,rot=0)  (kind="open" = coop, shed, stall; cut=True opens the front)
  dv.person(loc,shirt,pants,rot=0,hat=None)  dv.chicken(loc,size,color,rot)  dv.fish(loc,size,color)  dv.car(loc,color,rot)  dv.tree(loc,h)  dv.palm(loc,h)  dv.bush(loc,size)  dv.rock(loc,size)
  dv.cloud(loc,size)  dv.fence(a,b,h)  dv.road(a,b,width)  dv.pond(loc,size)  dv.patch(loc,(w,d),color)  dv.drum(loc,color,h,words)  dv.sign(words,loc,size,rot=0)  dv.thermometer(loc,h,level)
@@ -566,7 +580,7 @@ Movement: dv.move(o,t0,t1,to)  dv.turn(o,t0,t1,deg,axis="z")  dv.resize(o,t0,t1,
 Camera: dv.shot(t0,t1,cam,look,cam2=None,look2=None,lens=35) one per shot, no gaps, from 0 to the end; cam2/look2 = slow move. In 9:16 a person needs about 5 m distance, a house 12 to 14 m.
 Labels: dv.label(words,at,t0,t1,color,ink) short name tags (max 18 letters); they stay inside the picture by themselves. Do not make captions: they are added from the voice-over.
 A good video: something new to look at every 3 to 6 seconds, the subject big in the picture, things that touch the ground really at z=0 (a house floor is at z=0.2), before and after shown as two versions with dv.show.
-The website's buttons render the video. Never call dv.render, never set render paths, never render in a script.
+The website renders the video by itself after the script ran. Never call dv.render, never set render paths, never render in a script.
 Example:
 import dv
 dv.start(10, mood="day", name="Hangin sa manukan")
@@ -580,18 +594,24 @@ dv.finish()
 '''
 
 VIDEO_TALK = '''
-WHAT THE PAGE CAN SHOW. Write these on lines of their own, exactly like this, at the end of a message:
+WHAT YOU CAN PUT IN A MESSAGE. Each on lines of its own, exactly like this, at the end:
 OPTIONS:
 * 1 minute :: Fits 2 ideas and a payoff
 - 30 seconds :: One idea only
 (the member can press one; "*" is the one you recommend; after "::" a short reason; 2 to 13 options, plus they can always type something else)
-BUTTON: stills     (the member's Blender makes test pictures and measures how fast this computer is; only after a script ran)
-BUTTON: voice      (opens the voice-over box: a free AI voice, or their own recording)
-BUTTON: preview    BUTTON: hd30    BUTTON: hd60
-FACTS: what to look up on the web, in English     (a button that searches the web and comes back with sources)
-Never write that you did one of these yourself: the member presses, then the result appears in the chat as [Studio Link].
+FACTS: what to look up, in English      (the website searches the web by itself, the facts with their sources come into the chat, and then it is your turn again)
+VOICE: Angelo      (the website makes the voice-over from your last SCRIPT by itself. Filipino: Angelo or Blessica. English: Andrew, Ava, Brian or Emma)
+BUTTON: voice      (only for "my own recording": opens the box where they upload it)
+DO: stills    DO: preview    DO: hd30    DO: hd60    DO: go    DO: wait    DO: stop
+(the website does it at once; one per message, and only when the member asks for it: "render it again", "HD in 60 fps", "continue", "wait", "stop")
+Results come into the chat as [Studio Link]. Never write that you made, saw or checked something yourself.
 
-A 3D EXPLAINER VIDEO goes like this. If the member's own instructions have other steps, follow theirs and use these buttons where they fit.
+EVERYTHING AFTER ▶ RUN IS AUTOMATIC. When your video script ran, the website makes the test stills, lets an AI look at them, makes the preview, gives the
+member a few minutes to watch it, then makes the HD video and saves it in their Google Drive. Never tell them to press a button for any of that. ▶ Run is the only
+thing they press. If they want a change at any moment: write the whole script again; after Run everything starts again by itself with the new version.
+The render keeps their computer under 90% use by itself (hardware protection by david_5522). There is nothing to switch on.
+
+A 3D EXPLAINER VIDEO goes like this. If the member's own instructions have other steps, follow theirs, but keep the voice-over before the Blender script.
 Begin every message with one line: STEP: number/12 name
 1 Category: options such as House and building, Water and plumbing, Electricity, Machines and cars, Farming and plants, Animals, Kitchen and food, Gadgets, Body and health, Science and nature, Money, Safety and disasters, Roads and cities.
 2 Topic: 4 or 5 strong ideas in that category, each a question people really wonder about.
@@ -603,10 +623,10 @@ SCRIPT:
 ...
 END SCRIPT
   Ask if it is okay.
-7 Shot plan: a numbered list, each shot with seconds, what is seen, camera. Ask if it is okay.
-8 World: after their yes, write the full script for Blender (whole length, estimated times). They press Run. Then BUTTON: stills. Fix what they or the check say, and make stills again until they say okay.
-9 Voice: BUTTON: voice.
-10 Animation: when the voice-over is ready, write the full script again with every shot, movement and label on the real times of the voice-over. dv.start gets the voice-over's length + 0.5.
-11 Preview: BUTTON: preview. Ask if it is okay or what to change. After a change: Run, then a new preview.
-12 HD: only after they say the preview is okay. BUTTON: hd60 and BUTTON: hd30 with their times. HD is saved on their computer and in their Google Drive. Then give 5 titles and a short description with hashtags.
+7 Voice: options: the two voices of their language, "My own recording", "No voice-over". After they choose a voice write VOICE: with its name, and in the same message go on with step 8.
+  For their own recording: BUTTON: voice, and wait until it is in the chat.
+8 Shot plan: a numbered list, each shot with seconds, what is seen, camera. Ask if it is okay.
+9 World and animation: after their yes, when the voice-over is ready, write the whole script for Blender once, with every shot, movement and label on the real times of the voice-over.
+  dv.start gets the voice-over's length + 0.5. In the same message: 5 titles and a short description with hashtags. Then they press ▶ Run.
+10 Test stills, 11 Preview, 12 HD: automatic. If the AI that looked at the stills or the member found something wrong, write the whole script again with the fix.
 '''

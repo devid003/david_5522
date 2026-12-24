@@ -63,6 +63,7 @@ import prompt_creator  # noqa: E402  (video -> prompts, Google Gemini)
 import slotkeys  # noqa: E402  (first-come slot keys for the Discord server)
 import chatbox  # noqa: E402  (members' AI chat)
 import studio  # noqa: E402  (Studio Link: Blender / Roblox Studio driven from the website)
+import studio_auto  # noqa: E402
 import studio_video  # noqa: E402
 import memskills
 import gdrive
@@ -8768,7 +8769,8 @@ async def member_studio_api(request):
     target = request.query_params.get("target", "blender")
     if what == "state":
         return JSONResponse({"ok": True, "status": await run(studio.status, user), "guide": await run(studio.guide, user, target),
-                             "video": {"est": await run(studio_video.estimate, user), "now": studio_video.for_page(p) if (p := studio_video.progress(user)) else None} if target == "blender" else None,
+                             "video": {"est": await run(studio_video.estimate, user), "now": studio_video.for_page(p) if (p := studio_video.progress(user)) else None,
+                                       "auto": await run(studio_auto.view, user)} if target == "blender" else None,
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
     if what == "wait":                                   # answers when something changed, so the page never has to keep asking
         return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
@@ -8794,9 +8796,12 @@ async def member_studio_api(request):
             return JSONResponse({"ok": False, "message": "Still working on the last one. Wait a moment."})
         _ST_SAVING.add(user)
         try:
-            return JSONResponse(await studio_video.make_voice(user, run_slow, str(form.get("script", "")), str(form.get("voice", "")), up if hasattr(up, "read") else None))
+            res = await studio_video.make_voice(user, run_slow, str(form.get("script", "")), str(form.get("voice", "")), up if hasattr(up, "read") else None)
         finally:
             _ST_SAVING.discard(user)
+        if res["ok"]:
+            _bg_task(_studio_go_on(user, "The voice-over is ready. Go on with the next step.", str(form.get("model", ""))[:20], "The AI is reading your voice-over…"))
+        return JSONResponse(res)
     if what == "guide":                                  # a prompt, README or ZIP the AI has to follow
         if (parse_int(request.headers.get("content-length")) or 0) > 26 * 1024 * 1024:
             return JSONResponse({"ok": False, "message": "That file is too big (max 25 MB). Leave out videos and pictures."})
@@ -8819,17 +8824,15 @@ async def member_studio_api(request):
     target = str(data.get("target", "blender"))
     if what == "press":                                  # test stills, preview, HD, stop …
         do = str(data.get("do", ""))
-        if do.startswith("hd") and not await run(gdrive.verified, user):
-            return JSONResponse({"ok": False, "need_drive": True, "message": "Link your Google Drive first. Your finished video is saved there."})
-        if do in ("facts", "check"):
-            acct = await run(db.get_web_user, user)
-            if int(getattr(acct, "discord_user_id", 0) or 0) not in OWNER_IDS and _too_many("stvis:" + user, limit=20, window=86400):
+        if do == "caps":
+            await run(studio_auto.captions, user, bool(data.get("on")))
+            return JSONResponse({"ok": True})
+        if do == "facts":
+            if not await _studio_eyes(user):
                 return JSONResponse({"ok": False, "message": "You used this 20 times today. Come back tomorrow."})
-            return JSONResponse(await run_slow(studio_video.facts, user, str(data.get("text", ""))) if do == "facts" else await run_slow(studio_video.look, user))
-        return JSONResponse(await run(studio_video.press, user, do, data.get("captions") is not False))
-    if what == "mypc":
-        await run(studio_video.pick_pc, user, str(data.get("kind", "")))
-        return JSONResponse({"ok": True})
+            _bg_task(_studio_orders(user, {"facts": str(data.get("text", ""))[:400]}, str(data.get("model", ""))[:20], True))
+            return JSONResponse({"ok": True})
+        return JSONResponse(await run(studio_video.press, user, do))
     if what == "unguide":
         return JSONResponse(await run(studio.guide_remove, user, target, str(data.get("name", ""))[:120]))
     if what == "send":
@@ -8851,6 +8854,8 @@ async def member_studio_api(request):
         try:
             res = await run_slow(studio.ask_ai, user, target, text, str(data.get("model", ""))[:20], bool(data.get("auto")),
                                  str(data.get("mode")) if data.get("mode") in ("ask", "talk", "write") else "build")
+            if todo := res.pop("todo", None):            # the AI asked the website to do something: nothing to press for the member
+                _bg_task(_studio_orders(user, todo, str(data.get("model", ""))[:20]))
         except Exception as e:  # noqa: BLE001
             log.warning("studio ai failed: %s", e)
             if "cut off" in str(e):
@@ -8865,6 +8870,7 @@ async def member_studio_api(request):
         await run(studio.clear, user, target)
         if target == "blender":
             await run(studio_video.forget, user)
+            await run(studio_auto.clear, user)
         return JSONResponse({"ok": True})
     if what == "save":                                   # the chat and every script -> the member's Google Drive
         if not await run(gdrive.verified, user):
@@ -8876,6 +8882,8 @@ async def member_studio_api(request):
             res = await run_slow(_studio_save, user, target)
             if res["ok"] and data.get("clear"):          # only after the copy is safely in Drive
                 await run(studio.clear, user, target, res["last"])
+                if target == "blender":
+                    await run(studio_auto.clear, user)
         except Exception as e:  # noqa: BLE001
             log.warning("studio history to drive: %s", str(e)[:200])
             return JSONResponse({"ok": False, "message": "Google Drive didn't accept it, so nothing was cleared. Check your Drive space, then try again."})
@@ -8886,6 +8894,62 @@ async def member_studio_api(request):
         await run(studio.link_key, user, True)
         return JSONResponse({"ok": True})
     return JSONResponse({"ok": False}, status_code=404)
+
+
+async def _studio_eyes(user: str) -> bool:
+    """The free look at the web or at the stills: 20 times a day for each member, no limit for the owner."""
+    acct = await run(db.get_web_user, user)
+    return int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS or not _too_many("stvis:" + user, limit=20, window=86400)
+
+
+async def _studio_go_on(user: str, text: str, model: str, wait: str = "The AI is writing…") -> None:
+    """The website finished something for the AI: let it go on with the next step, without a message from the member."""
+    await run(studio_auto.busy, user, wait)
+    try:
+        res = await run_slow(studio.ask_ai, user, "blender", "(auto) " + text, model, False, "talk")
+    except Exception as e:  # noqa: BLE001
+        log.warning("studio go on: %s", str(e)[:200])
+        await run(studio_video.note, user, "The AI is busy right now. Say \"continue\" to go on.")
+        return
+    finally:
+        await run(studio_auto.busy, user)
+    if todo := res.get("todo"):
+        await _studio_orders(user, todo, model)
+
+
+_ST_FACTS: dict = {}                 # user -> when the web was searched, so an AI that keeps asking can't go round in circles
+
+
+async def _studio_orders(user: str, todo: dict, model: str, pressed: bool = False) -> None:
+    """What the AI asked the website to do (studio_auto.take_orders)."""
+    if todo.get("voice"):
+        await run(studio_auto.busy, user, "Making the voice-over…")
+        try:
+            res = await studio_video.make_voice(user, run_slow, todo["script"], todo["voice"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("studio voice: %s", str(e)[:200])
+            res = {"ok": False, "message": "The voice-over could not be made."}
+        await run(studio_auto.busy, user)
+        if not res["ok"]:
+            await run(studio_video.note, user, "⚠️ " + res["message"], None, ["voice"])
+    if todo.get("facts"):
+        now = time.time()
+        _ST_FACTS[user] = [t for t in _ST_FACTS.get(user, []) if now - t < 600] + [now]
+        if len(_ST_FACTS[user]) > 3 and not pressed:
+            await run(studio_video.note, user, "I looked things up a few times already. Tell me which facts to use, or say \"continue\".")
+            return
+        await run(studio_auto.busy, user, "Searching the web for facts…")
+        res = {"ok": False}
+        if pressed or await _studio_eyes(user):
+            res = await run_slow(studio_video.facts, user, todo["facts"])
+        await run(studio_auto.busy, user)
+        await _studio_go_on(user, "The facts are in the chat. Go on with the next step and use only those." if res["ok"] else
+                            "The web check is not available right now. Do not write FACTS again. Ask me for the facts, or go on with only what is common knowledge and tell me which numbers I have to check myself.",
+                            model, "The AI is reading the facts…")
+    if todo.get("do"):
+        res = await run(studio_auto.order, user, todo["do"])
+        if not res["ok"]:
+            await run(studio_video.note, user, "ℹ️ " + res.get("message", "That is not possible right now."))
 
 
 async def _studio_media(request):
@@ -8940,7 +9004,8 @@ async def studio_bridge(request):
         elif what == "progress":
             studio_video.set_progress(user, data)
         elif what == "finished":
-            await run(studio_video.finished, user, data)
+            if await run(studio_video.finished, user, data):       # test stills: an AI looks at them, then the preview starts by itself
+                _bg_task(run_slow(studio_auto.look, user, await _studio_eyes(user)))
         elif what == "voice":
             p = await run(studio_video.path_of, user, str(data.get("name", "")))
             return FileResponse(p) if p else JSONResponse({"ok": False}, status_code=404)

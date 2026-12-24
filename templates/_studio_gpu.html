@@ -40,7 +40,8 @@
 </style>
 <script>
 (function(){
-  var $=function(i){return document.getElementById(i);}, W=284, H=84, N=60, STEP=W/N, calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  var $=function(i){return document.getElementById(i);}, W=284, H=84, N=60, STEP=W/N, less=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  function calm(){ return less||document.documentElement.classList.contains('calm'); }
   var es=null, queue=[], hist=[], ch={}, order='', beat=0, state='', spin=null, whoWas='', whoN=0, shownWho=null;
   function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
   function short(n){ return String(n).replace(/\((R|TM|C)\)/gi,'').replace(/\s+(Laptop GPU|with Max-Q Design)$/i,' Laptop').replace(/\s+/g,' ').trim(); }
@@ -58,8 +59,9 @@
     d.innerHTML='<div class="gct"><span>'+esc(short(g.name))+'</span><em>'+t+'</em><strong><span>0</span><small>%</small></strong></div>'+
       '<svg viewBox="0 0 '+W+' '+(H+16)+'" role="img"><defs><clipPath id="gc_'+esc(g.id.replace(/\W/g,''))+'"><rect width="'+W+'" height="'+(H+1)+'"/></clipPath></defs>'+
       [0,.5,1].map(function(f){ return '<line class="gl" x1="0" x2="'+W+'" y1="'+(2+f*(H-3))+'" y2="'+(2+f*(H-3))+'"/>'; }).join('')+
+      '<line x1="0" x2="'+W+'" y1="'+Y(90)+'" y2="'+Y(90)+'" stroke="#ff6b7d" stroke-width="1.2" stroke-dasharray="4 4" opacity=".85"/>'+
       '<g clip-path="url(#gc_'+esc(g.id.replace(/\W/g,''))+')"><g class="mv"><path class="ga"/><path class="gb"/><path class="gn2"/></g><circle class="gd2" r="4" cx="'+(W-4)+'" cy="'+(H-1)+'"/></g><line class="hx" y1="0" y2="'+H+'" stroke="#fff8" hidden/>'+
-      '<text x="4" y="12">100%</text><text x="4" y="'+(H+12)+'">60 seconds ago</text><text x="'+(W-4)+'" y="'+(H+12)+'" text-anchor="end">now</text></svg><div class="gcs"></div>';
+      '<text x="4" y="12">100%</text><text x="'+(W-4)+'" y="'+(Y(90)-3)+'" text-anchor="end" style="fill:#ff9aa6">90% limit</text><text x="4" y="'+(H+12)+'">60 seconds ago</text><text x="'+(W-4)+'" y="'+(H+12)+'" text-anchor="end">now</text></svg><div class="gcs"></div>';
     var q=function(s){return d.querySelector(s);}, o={el:d,svg:q('svg'),mv:q('.mv'),ga:q('.ga'),gb:q('.gb'),ln:q('.gn2'),dot:q('.gd2'),num:q('strong span'),sub:q('.gcs'),hx:q('.hx'),y:H-1,v:0,hover:-1,id:g.id};
     o.svg.addEventListener('pointermove',function(e){ var r=o.svg.getBoundingClientRect(); o.hover=Math.max(0,Math.min(N,Math.round((1-(e.clientX-r.left)/r.width)*N))); sub(o); });
     o.svg.addEventListener('pointerleave',function(){ o.hover=-1; sub(o); });
@@ -71,7 +73,7 @@
       o.sub.innerHTML=g?'<b style="color:var(--t)">'+(o.hover?o.hover+' s ago':'Now')+': '+Math.round(g.use)+'%</b>'+(g.blender>=0?' · Blender '+Math.round(g.blender)+'%':''):'No numbers yet for that moment'; return; }
     o.hx.setAttribute('hidden',''); var n=at(o.id,0); if(!n) return;
     o.sub.textContent=[n.blender>=0?'Blender '+Math.round(n.blender)+'%':'',n.memtotal>=512&&n.kind!=='igpu'?'Memory '+gb(n.mem)+' of '+gb(n.memtotal)+' GB':'',n.temp?Math.round(n.temp)+' °C':''].filter(Boolean).join(' · '); }
-  function count(o,to){ var from=o.v, n=0; o.v=to; clearInterval(o.t); if(calm||document.hidden||Math.abs(to-from)<2){ o.num.textContent=Math.round(to); return; }
+  function count(o,to){ var from=o.v, n=0; o.v=to; clearInterval(o.t); if(calm()||document.hidden||Math.abs(to-from)<2){ o.num.textContent=Math.round(to); return; }
     o.t=setInterval(function(){ n++; o.num.textContent=Math.round(from+(to-from)*n/8); if(n>=8) clearInterval(o.t); },60); }
   function paint(ms){                                       // the newest point starts outside on the right and slides in
     var s=hist[hist.length-1], key=s.gpus.map(function(g){return g.id;}).join();
@@ -81,9 +83,9 @@
       var x0=(W+STEP-(n-1)*STEP).toFixed(1), end='L'+(W+STEP)+' '+(H-1)+'L'+x0+' '+(H-1)+'Z';
       o.ln.setAttribute('d','M'+p.join('L')); o.ga.setAttribute('d','M'+p.join('L')+end); o.gb.setAttribute('d','M'+b.join('L')+end);
       var y=Y(g.use);
-      if(calm||!o.mv.animate) o.mv.style.transform='translateX(-'+STEP+'px)';
+      if(calm()||!o.mv.animate){ if(o.mv.getAnimations) o.mv.getAnimations().concat(o.dot.getAnimations()).forEach(function(x){ x.cancel(); }); o.mv.style.transform='translateX(-'+STEP+'px)'; }
       else { o.mv.animate([{transform:'translateX(0)'},{transform:'translateX(-'+STEP+'px)'}],{duration:ms,easing:'steps(12,end)',fill:'forwards'}); o.dot.animate([{transform:'translateY('+(o.y-H+1)+'px)'},{transform:'translateY('+(y-H+1)+'px)'}],{duration:ms,easing:'steps(12,end)',fill:'forwards'}); }
-      if(calm) o.dot.style.transform='translateY('+(y-H+1)+'px)';
+      if(calm()) o.dot.style.transform='translateY('+(y-H+1)+'px)';
       o.y=y; count(o,g.use); sub(o);
       o.svg.setAttribute('aria-label',short(g.name)+' use in the last minute, now '+Math.round(g.use)+' percent'); });
     verdict(s); [['gcpu',s.cpu],['gram',s.ram]].forEach(function(a){ $(a[0]).style.transform='scaleX('+a[1]/100+')'; $(a[0]+'t').textContent=Math.round(a[1])+'%'; }); }

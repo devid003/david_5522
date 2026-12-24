@@ -11,7 +11,7 @@ html body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:non
     radial-gradient(800px 560px at 92% 30%,rgba(124,92,255,.22),transparent 62%),
     radial-gradient(900px 700px at 50% 110%,rgba(0,212,255,.10),transparent 60%),
     linear-gradient(180deg,rgba(7,6,13,.80),rgba(7,6,13,.90) 45%,rgba(7,6,13,.95));
-  background-size:140% 140%,140% 140%,140% 140%,100% 100%;animation:skTint 24s ease-in-out infinite alternate}
+  background-size:140% 140%,140% 140%,140% 140%,100% 100%;animation:skTint 24s steps(72) infinite alternate}   /* 3 small moves a second look the same and cost 20 times less */
 @keyframes skKen{0%{transform:scale(1.02) translate(0,0)}50%{transform:scale(1.12) translate(-2%,1.4%)}100%{transform:scale(1.07) translate(2%,-1.4%)}}
 @keyframes skTint{0%{background-position:0% 0%,100% 0%,50% 100%,0 0}100%{background-position:30% 20%,70% 30%,40% 80%,0 0}}
 

@@ -1,7 +1,9 @@
-{# Studio Link: the pop-up while something renders (time left, animated bar, hardware protection). Fed by renderNews() from the open line in _studio_gpu.html. #}
+{# Studio Link: the pop-up while something renders or is about to (time left, animated bar, hardware protection) and the line of automatic steps.
+   renderNews() = the render, from the open line in _studio_gpu.html. autoNews() = what comes next, from studio_auto.view(). #}
 <style>
-.rd{position:fixed;right:18px;bottom:18px;z-index:80;width:390px;max-width:calc(100vw - 20px);border-radius:20px;padding:1.5px;background:linear-gradient(120deg,#ff2d95,#7c6cff,#27c4e8,#ff2d95);background-size:300% 100%;animation:rdin .55s cubic-bezier(.2,1.3,.4,1),rdedge 7s linear infinite;box-shadow:0 18px 50px #000b}
-.rd[hidden]{display:none}@keyframes rdin{from{opacity:0;transform:translateY(40px) scale(.94)}}@keyframes rdedge{to{background-position:-300% 0}}
+.rd{position:fixed;right:18px;bottom:18px;z-index:80;width:390px;max-width:calc(100vw - 20px);border-radius:20px;padding:1.5px;overflow:hidden;background:#7c6cff;animation:rdin .55s cubic-bezier(.2,1.3,.4,1);filter:drop-shadow(0 16px 30px #000a)}
+.rd::before{content:"";position:absolute;left:50%;top:50%;width:640px;height:640px;margin:-320px;background:conic-gradient(#ff2d95,#7c6cff,#27c4e8,#7c6cff,#ff2d95);animation:rdedge 6s linear infinite}
+.rd[hidden]{display:none}@keyframes rdin{from{opacity:0;transform:translateY(40px) scale(.94)}}@keyframes rdedge{to{transform:rotate(360deg)}}
 .rd>div{background:#0d1020;border-radius:18.5px;padding:15px 16px 13px;position:relative;overflow:hidden}
 .rdh{display:flex;align-items:center;gap:11px}.rdh>div{min-width:0;flex:1}.rdh b{display:block;font-size:15px;line-height:1.3}.rdh span{display:block;font-size:12.5px;color:var(--mut)}
 .rdh button{border:1px solid var(--line);background:#ffffff0d;color:#cfd5e2;border-radius:10px;padding:7px 11px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}.rdh button:hover{border-color:#ff2d95}
@@ -24,10 +26,16 @@
 .rdg.l1{border-color:#b98a2b;background:#2a2110;color:#ffe9bd}.rdg.l1 svg{color:#ffc24d}.rdg.l2{border-color:#d9742b;background:#2d1a0d;color:#ffdcc0}.rdg.l2 svg{color:#ff9a4d}.rdg.l3{border-color:#ef4b5f;background:#32121a;color:#ffd3d8}.rdg.l3 svg{color:#ff6b7d}
 .rdg.l1 span,.rdg.l2 span,.rdg.l3 span{color:inherit;opacity:.75}
 .rdf{display:flex;align-items:center;gap:10px;margin-top:11px;font-size:12px;color:var(--mut)}.rdf button{border:1px solid #6b2a35;background:#2a1218;color:#ffb0ba;border-radius:10px;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap}.rdf button.go{border-color:transparent;background:linear-gradient(90deg,#ff2d95,#7c6cff);color:#fff}
+.rdq{display:block;height:7px;border-radius:5px;background:#ffffff1a;position:relative;margin:7px 0 13px}.rdq u{position:absolute;inset:0;border-radius:5px;overflow:hidden}.rdq u i{position:absolute;inset:0;border-radius:5px;background:#3ccf7a;transform-origin:0 50%;transform:scaleX(0);transition:transform .9s linear,background .4s}
+.rdq.hi u i{background:#ffc24d}.rdq.no u i{background:#ef4b5f}.rdq em{position:absolute;left:90%;top:-3px;width:2px;height:13px;background:#ff6b7d;border-radius:2px}.rdq em::after{content:"90% limit";position:absolute;right:-2px;top:13px;font:700 10px/1 system-ui,sans-serif;font-style:normal;color:#ff9aa6;white-space:nowrap}
+.rd.next .rdg,.rd.next .rdb .hd s{display:none}.rd.next .rdb .in u{background:linear-gradient(90deg,#4aa8f5,#7c6cff)}.rd.next .rdm strong{color:#9fd2ff}
 .rd.wait .rdb .in u::before,.rd.wait .rdb .hd s,.rd.wait .rdi *{animation-play-state:paused}.rd.wait .rdb .in u{filter:saturate(.45)}
 .rd.end .rdb .hd,.rd.end .rds,.rd.end .rdg{display:none}.rd.good .rdb .in u{background:linear-gradient(90deg,#1fa86a,#3ccf7a)}.rd.good .rdm strong{color:#7ff0ac}.rd.end .rdb .in u::before{animation:none}.rd.bad .rdb .in u{background:#7a3440}
 .rdc{position:absolute;inset:0;pointer-events:none;overflow:hidden}.rdc i{position:absolute;left:50%;top:46%;width:8px;height:12px;border-radius:2px;background:var(--c);animation:rconf 1.7s cubic-bezier(.15,.7,.4,1) forwards}@keyframes rconf{to{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
 .safe{display:flex;gap:9px;align-items:flex-start;margin-top:11px;border:1px solid #2f7a5266;background:#0f2219;border-radius:12px;padding:9px 11px;font-size:12.5px;line-height:1.4;color:#d8f5e3}.safe svg{flex:0 0 20px;width:20px;height:23px;color:#3ccf7a;margin-top:1px}
+/* something renders: the moving background of the site rests. The member works in Blender (this window is not in front): everything rests, the numbers go on */
+.busy body::before,.busy body::after{animation-play-state:paused!important}
+.calm *,.calm *::before,.calm *::after{animation-play-state:paused!important;transition:none!important}
 @media(max-width:760px){.rd{right:10px;bottom:72px}}
 @media (prefers-reduced-motion:reduce){.rd,.rd *{animation:none!important;transition:none!important}}
 </style>
@@ -37,50 +45,82 @@
   <div class="rdm"><strong><span id="rdp">0</span><small>%</small></strong><div><b id="rdl"></b><span id="rde"></span></div></div>
   <div class="rdb" id="rdbar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="in"><u id="rdu"></u></div><div class="hd" id="rdhd"><i></i><s style="--x:-26px;--y:-15px;--d:0s"></s><s style="--x:-34px;--y:9px;--d:.25s"></s><s style="--x:-18px;--y:17px;--d:.5s"></s><s style="--x:-40px;--y:-6px;--d:.75s"></s><s style="--x:-14px;--y:-20px;--d:.95s"></s></div></div>
   <ol class="rds" id="rds"></ol><div class="rdn" id="rdn"></div>
-  <div class="rdg" id="rdg" aria-live="polite"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.500 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path class="sc" d="M7 14h12" stroke-linecap="round"/></svg><div><b id="rdgt"></b><span id="rdgs"></span></div></div>
+  <div class="rdg" id="rdg" aria-live="polite"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.500 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path class="sc" d="M7 14h12" stroke-linecap="round"/></svg><div style="flex:1;min-width:0"><b id="rdgt"></b><div class="rdq" id="rdq" aria-hidden="true"><u><i></i></u><em></em></div><span id="rdgs"></span></div></div>
   <div class="rdf"><button type="button" id="rdstop">⏹ Stop</button><span id="rdft"></span></div><div class="rdc" id="rdc" aria-hidden="true"></div></div></div>
 <script>
 (function(){
-  var $=function(i){return document.getElementById(i);}, P=null, eta=0, hide=false, title=document.title, beat=0, seen=false, got=0;
-  var NAME={stills:'📸 Test stills',preview:'▶️ Preview',hd30:'🎬 HD video · 30 fps',hd60:'🎬 HD video · 60 fps'};
-  var STEPS={stills:['Pictures','Measure speed'],preview:['Frames','Put together','Send'],hd30:['Frames','Put together','Google Drive'],hd60:['Frames','Put together','Google Drive']};
+  var $=function(i){return document.getElementById(i);}, P=null, A={stage:''}, eta=0, hide=false, title=document.title, beat=0, seen=false, got=0, begin=0, total=1, late=0;
+  var NAME={stills:'📸 Test stills',preview:'▶️ Preview',hd:'🎬 HD video',hd30:'🎬 HD video · 30 fps',hd60:'🎬 HD video · 60 fps'};
+  var ALL=['📸 Stills','▶️ Preview','🎬 HD','☁️ Drive'], ONE={stills:['Pictures','Measure speed'],preview:['Frames','Put together','Send'],hd30:['Frames','Put together','Google Drive'],hd60:['Frames','Put together','Google Drive']};
   function span(s){ s=Math.max(0,Math.round(s)); var h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h?h+' h '+(m<10?'0':'')+m+' min':m+':'+(x<10?'0':'')+x; }
   function clock(t){ return new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}); }
+  function on(){ return P&&!P.end; }
   function at(){ return P.kind==='drive'?2:/together/.test(P.step)?1:/Measuring/.test(P.step)?1:0; }
   function share(){                                         // moves on between two reports, but never past the next one
     if(!P.total) return 0; var d=P.done; if(P.spf&&P.guard.level<3&&at()===0) d+=Math.min(4,(Date.now()-got)/1000)/P.spf; return Math.min(at()===0?99.9:100,100*d/P.total); }
   function text(id,t){ if($(id).textContent!==t) $(id).textContent=t; }
-  function safe(){
-    var g=P.guard, l=g.level, heat=g.temp?'GPU '+g.temp+' °C':g.body>=60?'computer '+g.body+' °C':'', hot=g.temp>=80||!g.body?g.temp:g.body;
-    $('rdg').className='rdg'+(l>0?' l'+l:'');
-    text('rdgt',l===3?'Hot ('+hot+' °C): waiting until it is cooler':l===2?'Getting warm ('+hot+' °C): going much slower':l===1?g.what+' reached '+Math.max(90,g.use)+'%: slowing down for a moment':l===0?'Hardware protection is on':'Basic protection is on');
-    text('rdgs',(l===3?'It continues by itself. ':l<0?'A small rest after every frame. ':'')+(l>=0&&l<3?[heat,g.what+' '+g.use+'% used'].filter(Boolean).join(' · ')+'. ':'')+'Made by david_5522 against overheating.'); }
-  function draw(){
-    if(!P||P.end) return; var k=P.job||P.kind, i=at(), pct=share(), long=P.total>400&&i===0, t=long?(Math.floor(pct*10)/10).toFixed(1):String(Math.floor(pct)), left=(eta-Date.now())/1000;
-    text('rdt',NAME[k]||'Rendering'); text('rdk',P.guard.level===3&&i===0?'Paused to cool down':P.step); text('rdp',t);
-    $('rdu').style.transform='translateX('+(pct-100)+'%)'; $('rdhd').style.transform='translateX('+pct+'%)'; $('rdbar').setAttribute('aria-valuenow',Math.floor(pct));
-    var busy=i>0&&k!=='stills';
+  function bar(pct){ $('rdu').style.transform='translateX('+(pct-100)+'%)'; $('rdhd').style.transform='translateX('+pct+'%)'; $('rdbar').setAttribute('aria-valuenow',Math.floor(pct)); }
+  function list(names,i){ var s=names.map(function(n,j){ return '<li class="'+(j<i?'ok':j===i?'on':'')+'">'+(j<i?'✓ ':'')+n+'</li>'; }).join(''); if($('rds').dataset.v!==s){ $('rds').dataset.v=s; $('rds').innerHTML=s; } }
+  function safe(){                                          // hardware protection: always on, nothing to press
+    var g=P.guard, l=g.level, heat=g.temp?'GPU '+g.temp+' °C':g.body>=60?'computer '+g.body+' °C':'', hot=g.temp>=80||!g.body?g.temp:g.body, u=Math.min(100,g.use||0);
+    $('rdg').className='rdg'+(l>1?' l'+l:l===0&&u>=90?' l1':'');
+    text('rdgt',l===3?'Hot ('+hot+' °C): waiting until it is cooler':l===2?'Getting warm ('+hot+' °C): going much slower':l===0?(u>=90?g.what+' reached '+u+'%: slowing down now':g.brake>=3?'Held under 90% by itself':'Hardware protection is on'):'Protection is on: a rest after every frame');
+    $('rdq').style.display=l<0?'none':''; $('rdq').className='rdq'+(u>=90?' no':u>=86?' hi':''); $('rdq').querySelector('i').style.transform='scaleX('+u/100+')';
+    text('rdgs',(l===3?'It continues by itself. ':'')+(l>=0?[g.what+' '+u+'% now',heat].filter(Boolean).join(' · ')+'. ':'')+'Made by david_5522 against overheating.'); }
+  function still(x){ document.documentElement.classList.toggle('busy',x); }              // the moving background of the site rests while something renders
+  function show(cls,name,sub){ $('rd').hidden=hide; $('rd').className='rd'+(cls?' '+cls:''); text('rdt',name); text('rdk',sub); }
+  function buttons(stop,note,go){ $('rdstop').hidden=!stop; $('rdstop').textContent=stop||''; $('rdstop').className=go?'go':''; text('rdft',note); }
+  function rendering(){
+    var k=P.job||P.kind, i=at(), pct=share(), long=P.total>400&&i===0, t=long?(Math.floor(pct*10)/10).toFixed(1):String(Math.floor(pct)), left=(eta-Date.now())/1000, busy=i>0&&k!=='stills', cold=P.guard.level===3&&i===0;
+    show(cold?'wait':'',NAME[k]||'Rendering',cold?'Paused to cool down':P.step); text('rdp',t); $('rdp').nextElementSibling.textContent='%'; bar(pct);
     text('rdl',busy?(i===2?'Uploading':'Almost done'):P.secs?span(Math.max(1,left)):'…'); text('rde',busy?(i===2?'to your Google Drive':'joining frames and voice'):P.secs?'left · ready about '+clock(eta):'measuring the time');
-    var s=(STEPS[k]||['Frames']).map(function(n,j){ return '<li class="'+(j<i?'ok':j===i?'on':'')+'">'+(j<i?'✓ ':'')+n+'</li>'; }).join(''); if($('rds').dataset.v!==s){ $('rds').dataset.v=s; $('rds').innerHTML=s; }
-    $('rdn').innerHTML=i===2?P.done.toLocaleString()+' of '+P.total.toLocaleString()+' MB':P.done.toLocaleString()+' of '+P.total.toLocaleString()+(k==='stills'?' pictures':' frames')+(P.spf?' · '+P.spf+' s each':'')+(P.two?' · <em>⚡ CPU + GPU: 2 at a time</em>':'');
-    safe(); $('rdg').hidden=i===2; $('rdg').style.display=i===2?'none':''; $('rdstop').hidden=i===2; $('rdstop').textContent='⏹ Stop'; $('rdstop').className=''; text('rdft',i===2?'Keep Blender open until this is done.':'Keep Blender open and the computer awake.');
-    $('rd').className='rd'+(P.guard.level===3&&i===0?' wait':''); document.title=Math.floor(pct)+'% · '+title;
+    if(A.whole) list(ALL,k==='stills'?0:k==='preview'?1:i===2?3:2); else list(ONE[k]||['Frames'],i);
+    $('rdn').innerHTML=P.total<2?'Getting ready…':i===2?P.done.toLocaleString()+' of '+P.total.toLocaleString()+' MB':P.done.toLocaleString()+' of '+P.total.toLocaleString()+(k==='stills'?' pictures':' frames')+(P.spf?' · '+P.spf+' s each':'')+(P.two?' · <em>⚡ CPU + GPU: 2 at a time</em>':'');
+    safe(); $('rdg').style.display=i===2?'none':''; buttons(i===2?'':'⏹ Stop',i===2?'Keep Blender open until this is done.':(window.PCOS==='Windows'?'The computer stays awake by itself. ':'Keep the computer awake. ')+'Keep Blender open.');
+    document.title=Math.floor(pct)+'% · '+title;
     $('prog').hidden=!hide; if(hide){ $('pgt').textContent=(NAME[k]||'')+' · '+P.step; $('pgl').textContent=Math.floor(pct)+'%'+(P.secs&&!busy?' · '+span(Math.max(1,left))+' left':''); $('pgb').style.width=pct+'%'; $('pgs').hidden=i===2; } }
+  function next(){                                          // between two renders: a countdown, or an AI that looks at the stills
+    var look=A.stage==='look', left=Math.max(0,(begin-Date.now())/1000), k=A.next;
+    show('next',look?'🔎 Checking the stills':'Next: '+(NAME[k]||''),look?'An AI looks at every picture':'It starts by itself'); $('rdc').innerHTML=late?$('rdc').innerHTML:'';
+    text('rdp',look?'…':span(left)); $('rdp').nextElementSibling.textContent=''; bar(look?100:100*(1-left/total)); text('rdl',look?'':k==='hd'?'Preview is ready':'Stills are ready'); text('rde',look?'':k==='hd'?'watch it in the chat':'');
+    list(ALL,k==='hd'?2:look?0:1); $('rdn').textContent=look?'This takes up to a minute.':k==='hd'?'Want a change? Just type it in the chat. The computer rests until then.':'Want a change? Just type it in the chat.';
+    $('rdg').style.display='none'; buttons(look?'':'⏸ Wait',''); document.title=title; $('prog').hidden=true; }
+  function draw(){
+    line(); still(on()); if(on()) return rendering();
+    if(A.stage==='look'||A.stage==='wait') return next();
+    if(!late){ clearInterval(beat); beat=0; } }
+  function tick(){ if(!beat) beat=setInterval(draw,1000); draw(); }
   function party(){ var c=['#ff2d95','#7c6cff','#27c4e8','#ffc24d','#3ccf7a'], h=''; for(var i=0;i<34;i++){ var a=Math.random()*6.283, r=90+Math.random()*170; h+='<i style="--c:'+c[i%5]+';--x:'+Math.round(Math.cos(a)*r)+'px;--y:'+Math.round(Math.sin(a)*r*.8+40)+'px;--r:'+Math.round(Math.random()*900-450)+'deg;animation-delay:'+Math.round(Math.random()*160)+'ms"></i>'; } $('rdc').innerHTML=h; setTimeout(function(){ $('rdc').innerHTML=''; },2200); }
-  function over(p){
-    clearInterval(beat); beat=0; document.title=title; $('prog').hidden=true; if(!seen){ return; } seen=false; hide=false;
-    var ok=p.end==='ok', st=p.end==='stopped'; $('rd').hidden=false; $('rd').className='rd end '+(ok?'good':st?'':'bad'); $('rdc').innerHTML=''; $('rdt').textContent=(NAME[p.job]||'Render'); text('rdk',ok?'Finished':st?'Stopped':'It could not finish');
-    if(ok){ text('rdp','100'); $('rdu').style.transform='translateX(0)'; document.title='✅ '+title; setTimeout(function(){ document.title=title; },15000); }
-    text('rdl',ok?'Done!':st?'Stopped':'Stopped'); text('rde',p.ran>4?'after '+span(p.ran):''); $('rdn').textContent=ok?(p.job==='stills'?'Look at the pictures in the chat.':p.job==='preview'?'Watch it in the chat.':'It is on your computer. The Google Drive link is in the chat.'):st?'Press the same button again to continue from where it stopped.':'The reason is in the chat. Say "fix this" there.';
-    $('rdstop').hidden=false; $('rdstop').textContent=ok?'Show me':'Open the chat'; $('rdstop').className='go'; text('rdft',''); if(ok) party(); }
+  function over(p){                                         // a render ended and nothing follows
+    late=0; document.title=title; $('prog').hidden=true; if(!seen) return; seen=false; hide=false;
+    var ok=p.end==='ok', st=p.end==='stopped'; show('end '+(ok?'good':st?'':'bad'),NAME[p.job]||'Render',ok?'Finished':st?'Stopped':'It could not finish');
+    if(ok){ text('rdp','100'); $('rdp').nextElementSibling.textContent='%'; bar(100); document.title='✅ '+title; setTimeout(function(){ document.title=title; },15000); party(); }
+    text('rdl',ok?'Done!':'Stopped'); text('rde',p.ran>4?'after '+span(p.ran):''); $('rdn').textContent=ok?(p.job==='stills'?'Look at the pictures in the chat.':p.job==='preview'?'Watch it in the chat.':'It is on your computer. The Google Drive link is in the chat.'):st?'Say "continue" in the chat to go on from where it stopped.':'The reason is in the chat. Say "fix this" there.';
+    buttons(ok?'Show me':'Open the chat','',true); $('rdstop').dataset.show='1'; }
+  function line(){                                          // Run → Stills → Check → Preview → HD → Drive
+    var st=A.stage, r=on(), k=r?(P.kind==='drive'?'drive':/^hd/.test(P.job)?'hd':P.job):st==='wait'||st==='hold'||st==='drive'?(st==='drive'?'drive':''):st, all=['run','stills','look','preview','hd','drive'], n=/^hd/.test(A.next)?'hd':A.next;
+    var i=k?all.indexOf(k):n?all.indexOf(n):-1, moving=!!k||st==='wait';
+    if(st==='drive') i=4;
+    [].forEach.call($('flow').children,function(e,j){ var c=j/2; if(e.tagName==='SPAN') e.className=i<0?'':c<i?'ok':c===i&&(k||st==='wait')?'on':''; else e.className=i<0?'':(j+1)/2<i?'ok':(j+1)/2===i&&moving?'go':''; });
+    var left=Math.max(0,(begin-Date.now())/1000), t=st==='wait'?'The '+(n==='hd'?'HD video':n)+' starts by itself in '+span(left)+'.':st==='look'?'An AI is looking at the stills.':r?(NAME[P.job]||'').replace(/^\S+ /,'')+': '+P.step.toLowerCase()+'.':st==='drive'?'Link your Google Drive, then HD starts by itself.':st==='hold'?(A.why||'On hold.'):st?'Starting…':A.why||'Press ▶ Run once. Everything after it is automatic.';
+    var b=st==='wait'?['wait','⏸ Wait']:st==='hold'&&A.next?['go','▶ Continue']:st==='drive'?['drive','Link Google Drive']:null, h=esc(t)+(b?' <button type="button" class="lk" data-do="'+b[0]+'">'+b[1]+'</button>':'');
+    if($('flowt').dataset.v!==h){ $('flowt').dataset.v=h; $('flowt').innerHTML=h; } }
   window.renderNews=function(p){
-    if(!p){ if(P&&!P.end){ P=null; clearInterval(beat); beat=0; $('rd').hidden=true; $('prog').hidden=true; document.title=title; seen=false; } return; }
-    if(p.end){ var was=P; P=p; if(!was||!was.end) over(p); return; }
-    if(!P||P.end||P.job!==p.job) { hide=false; eta=0; }
-    var next=Date.now()+(p.secs-p.age)*1000; eta=!eta||Math.abs(next-eta)>Math.max(20000,p.secs*250)?next:eta+(next-eta)*.3;
-    P=p; got=Date.now()-p.age*1000; seen=true; $('rd').hidden=hide; draw(); if(!beat) beat=setInterval(draw,1000); };
-  $('rdx').onclick=function(){ if(P&&P.end){ $('rd').hidden=true; return; } hide=true; $('rd').hidden=true; draw(); };
-  $('rdstop').onclick=function(){ if(P&&P.end){ $('rd').hidden=true; $('log').scrollTop=$('log').scrollHeight; $('log').scrollIntoView({behavior:'smooth',block:'center'}); return; } if(confirm('Stop the render? You can continue it later.')) press('stop'); };
-  $('pgo').onclick=function(){ hide=false; $('rd').hidden=false; draw(); };
+    if(!p){ if(on()){ P=null; seen=false; document.title=title; $('rd').hidden=true; $('prog').hidden=true; draw(); } return; }
+    if(p.end){ var was=P; P=p; if(!was||!was.end){ if(p.end==='ok'&&!/^hd/.test(p.job)&&seen){ late=setTimeout(function(){ if(late&&A.stage!=='look'&&A.stage!=='wait') over(p); late=0; draw(); },2500); if(p.job==='preview') party(); } else over(p); } draw(); return; }
+    clearTimeout(late); late=0; if(!P||P.end||P.job!==p.job){ hide=false; eta=0; } delete $('rdstop').dataset.show;
+    var t=Date.now()+(p.secs-p.age)*1000; eta=!eta||Math.abs(t-eta)>Math.max(20000,p.secs*250)?t:eta+(t-eta)*.3;
+    P=p; got=Date.now()-p.age*1000; seen=true; tick(); };
+  window.autoNews=function(a){
+    var was=A.stage, old=A.next; A=a; begin=Date.now()+a.left*1000; if(a.stage==='wait'&&(was!=='wait'||old!==a.next||a.left>total)) total=Math.max(1,a.left);
+    if(a.stage==='look'||a.stage==='wait'){ if(was!==a.stage) hide=false; delete $('rdstop').dataset.show; tick(); } else { if((was==='look'||was==='wait')&&!on()) $('rd').hidden=true; draw(); } };
+  $('rdx').onclick=function(){ if(!on()&&A.stage!=='look'&&A.stage!=='wait'){ $('rd').hidden=true; return; } hide=true; $('rd').hidden=true; draw(); };
+  $('rdstop').onclick=function(){
+    if(this.dataset.show){ $('rd').hidden=true; $('log').scrollTop=$('log').scrollHeight; $('log').scrollIntoView({behavior:'smooth',block:'center'}); return; }
+    if(!on()) return press('wait'); if(confirm('Stop the render? You can continue it later.')) press('stop'); };
+  $('pgo').onclick=function(){ hide=false; draw(); };
+  function calm(){ document.documentElement.classList.toggle('calm',!document.hasFocus()); }
+  addEventListener('focus',calm); addEventListener('blur',calm); calm();
+  line();
 })();
 </script>

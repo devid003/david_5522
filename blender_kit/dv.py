@@ -821,19 +821,17 @@ def _place_labels():
     _labels.clear()
 
 
-def finish():
-    """Call this last: puts the labels in place, checks the shots and shows the first picture."""
+_done = {"ready": False}
+
+
+def finish(voice=True, hd=0):
+    """Call this last: puts the labels in place, checks the shots and shows the first picture.
+    voice=False: this video has no voice-over on purpose. hd=60: the member asked for 60 frames a second."""
     s = _scene()
     shots = json.loads(s.get("dv_shots", "[]"))
     if not shots:
         shot(0, s.frame_end / s.render.fps, (0, -12, 6), (0, 0, 1.5))
-        shots = json.loads(s["dv_shots"])
     _place_labels()
-    gaps, end = [], 0.0
-    for a, b, _c, _n in shots:
-        if a - end > 0.1:
-            gaps.append(f"{end:g}-{a:g} s")
-        end = max(end, b)
     s.frame_set(1)
     try:
         for win in bpy.context.window_manager.windows:
@@ -843,9 +841,37 @@ def finish():
                     area.spaces[0].shading.type = "MATERIAL"
     except Exception:
         pass
+    s["dv_quiet"], s["dv_hd"] = 0 if voice else 1, int(hd) if hd in (30, 60) else 0
+    if not voice:
+        for k in ("dv_voice", "dv_words", "dv_voice_name"):
+            if k in s:
+                del s[k]
+    _ready()
+
+
+def _ready():
+    """The line the website waits for: after it, the test stills, the preview and the HD video start by themselves."""
+    s = _scene()
+    shots, gaps, end = json.loads(s.get("dv_shots", "[]")), [], 0.0
+    for a, b, _c, _n in shots:
+        if a - end > 0.1:
+            gaps.append(f"{end:g}-{a:g} s")
+        end = max(end, b)
     total = s.frame_end / s.render.fps
+    _done["ready"] = True
     print(f"Ready: {total:g} seconds, {len(shots)} shots, {len(s.objects)} objects." + (" No camera shot for: " + ", ".join(gaps) + "." if gaps else "")
-          + (f" The last shot ends at {end:g} s but the video is {total:g} s." if abs(end - total) > 0.5 else "") + " Next: press Test stills.")
+          + (f" The last shot ends at {end:g} s but the video is {total:g} s." if abs(end - total) > 0.5 else "")
+          + (" No voice-over on purpose." if s.get("dv_quiet") else "") + (f" HD at {s['dv_hd']} fps." if s.get("dv_hd") else ""))
+
+
+def _after():
+    """Runs after every script from the chat: a small change to a video (a colour, a label) also counts as a new version of it."""
+    s = _scene()
+    if _done["ready"] or "dv_name" not in s or not json.loads(s.get("dv_shots", "[]")):
+        return
+    if _labels:
+        _place_labels()
+    _ready()
 
 
 # ---------------------------------------------------------------- this computer
@@ -930,40 +956,73 @@ def _guard():
     return os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_guard.json")
 
 
-def _touch(path):
+def _put_json(path, d):
     try:
-        with open(path, "w") as f:
-            f.write("1")
-    except OSError:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(path + ".tmp", path)
+    except OSError:                                          # the other program is reading it: next time
         pass
 
 
+def _wake(pids):
+    """The hardware protection gives a renderer short rests. If the watching program was closed in the middle of one, let the renderer go on."""
+    for pid in pids:
+        try:
+            if os.name == "nt":
+                import ctypes as c
+                k, n = c.WinDLL("kernel32"), c.WinDLL("ntdll")
+                k.OpenProcess.argtypes, k.OpenProcess.restype = [c.c_ulong, c.c_int, c.c_ulong], c.c_void_p
+                k.CloseHandle.argtypes = n.NtResumeProcess.argtypes = [c.c_void_p]
+                h = k.OpenProcess(0x0800, 0, pid)
+                if h:
+                    n.NtResumeProcess(h)
+                    k.CloseHandle(h)
+            else:
+                import signal
+                os.kill(pid, signal.SIGCONT)
+        except Exception:
+            pass
+
+
 def monitor(src):
-    """Start the small program that tells the page how busy the graphics chips are (its own process, so Blender never waits)."""
-    import subprocess
+    """Start the small program that tells the page how busy the graphics chips are and protects them (its own process, so Blender never waits)."""
     import sys
     import threading
-    p = _mon["p"]
-    if p and p.poll() is None:                           # the website asks again only when it hears nothing
-        p.kill()
     path = os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_gpu.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
-    env = dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()), DV_GUARD=_guard())
-    flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
     v = f"python{sys.version_info[0]}.{sys.version_info[1]}"
     own = [os.path.join(sys.prefix, *x) for x in (("bin", "python.exe"), ("python.exe",), ("bin", v), ("bin", "python3"))] + [sys.executable or ""]
     tries = [[x, "-I", path] for x in own if os.path.isfile(x) and os.path.basename(x).lower().startswith("python")][:1]
     if bpy.app.binary_path:
         tries.append([bpy.app.binary_path, "-b", "--factory-startup", "-P", path])          # Blender itself can run it too
-    err = "Python was not found"
-    for cmd in tries:
+    _mon["how"] = tries, dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()), DV_GUARD=_guard(), DV_PIPE="1")
+    err = _look_again()
+    if err:
+        threading.Thread(target=lambda: _post("gpu", {"samples": [], "error": err[:150]}), daemon=True).start()
+
+
+def _look_again():
+    """(Re)start it. Also called while something renders, when it stopped for any reason."""
+    import subprocess
+    p = _mon["p"]
+    if p and p.poll() is None:                           # the website asks again only when it hears nothing
         try:
-            _mon["p"] = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
-            return
+            p.stdin.close()                              # asks it to stop properly
+            p.wait(4)
+        except Exception:
+            p.kill()
+            p.wait()
+        _wake(_run.get("pids", []))
+    err, flags = "Python was not found", {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
+    for cmd in _mon["how"][0]:
+        try:
+            _mon["p"] = subprocess.Popen(cmd, env=_mon["how"][1], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+            return ""
         except OSError as e:
             err = str(e)
-    threading.Thread(target=lambda: _post("gpu", {"samples": [], "error": err[:150]}), daemon=True).start()
+    return err
 
 
 def voice(name, words):
@@ -975,7 +1034,7 @@ def voice(name, words):
     with open(path, "wb") as f:
         f.write(raw)
     s = _scene()
-    s["dv_voice"], s["dv_words"] = path, json.dumps(words)
+    s["dv_voice"], s["dv_words"], s["dv_voice_name"] = path, json.dumps(words), name
     end = words[-1][2] if words else 0
     print(f"Voice-over saved: {path} ({end:.1f} s)")
 
@@ -997,40 +1056,59 @@ def _sig():
 _run = {"p": None, "stop": False}
 
 
-def cancel():
+def _halt(why):
+    """Stop the hidden Blender. why: "member" = the member stopped it, "new" = a newer version of the video takes its place."""
     p = _run["p"]
+    if not p or p.poll() is not None:
+        return False
     _run["stop"] = True
-    if p and p.poll() is None:
-        p.terminate()
-        print("Stopped. Press the same button again to continue from where it stopped.")
-    else:
-        print("Nothing is rendering.")
+    if _run.get("job"):
+        _run["job"]["why"] = why
+    p.terminate()
+    _wake(_run.get("pids", []))
+    try:
+        p.wait(10)
+    except Exception:
+        p.kill()
+    return True
 
 
-def render(kind, captions=True):
-    """kind: stills, preview, hd30, hd60. Works in the background; Blender stays free to use."""
+def cancel():
+    print("Stopped. It can go on later from where it stopped." if _halt("member") else "Nothing is rendering.")
+
+
+def render(kind, captions=True, again=False, rev=0):
+    """kind: stills, preview, hd30, hd60. Works in the background; Blender stays free to use.
+    again: takes the place of a render that is still running. rev: only when the open scene is still that version of the video."""
+    import shutil
     import subprocess
     import threading
+    import zlib
     if _run["p"] and _run["p"].poll() is None:
-        raise RuntimeError("A render is already running. Wait for it, or press Stop.")
+        if not again:
+            raise RuntimeError("A render is already running. Wait for it, or press Stop.")
+        _halt("new")
     exe = bpy.app.binary_path or CTX.get("exe", "")
     if not exe:
         raise RuntimeError("Blender's own program was not found.")
-    s, home = _scene(), _home()
+    s = _scene()
+    if rev and s.get("dv_rev") != rev:
+        raise RuntimeError("Another scene is open in Blender now, so this video was not rendered. Open the video again, or run its script again.")
     if s.camera is None and not s.timeline_markers:
         raise RuntimeError("There is no camera yet. Run the script of your video first.")
+    v = CTX.get("voice")
+    if v and not s.get("dv_quiet") and (s.get("dv_voice_name") != v[0] or not os.path.exists(s.get("dv_voice", ""))):      # Blender was closed in between
+        voice(*v)
+    home = _home()
     work = os.path.join(home, "work")
     os.makedirs(work, exist_ok=True)
-    sig = kind + "-" + _sig()
-    frames = os.path.join(work, kind)
-    old = os.path.join(frames, "sig.txt")
-    go_on = kind != "stills" and os.path.exists(old) and open(old).read() == sig
-    if not go_on:
-        import shutil
-        shutil.rmtree(frames, ignore_errors=True)
+    name = f"{kind}-{zlib.crc32(_sig().encode()):08x}"       # frames of another version of the video are never mixed in
+    frames = os.path.join(work, name)
+    go_on = kind != "stills" and os.path.isdir(frames)
+    for old in os.listdir(work):
+        if os.path.isdir(os.path.join(work, old)) and old.split("-")[0] == kind and (old != name or not go_on):
+            shutil.rmtree(os.path.join(work, old), ignore_errors=True)
     os.makedirs(frames, exist_ok=True)
-    with open(old, "w") as f:
-        f.write(sig)
     blend, src, job = (os.path.join(work, n) for n in ("render.blend", "dv_render.py", "job.json"))
     now = s.frame_current
     bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True, compress=False)
@@ -1054,11 +1132,13 @@ def render(kind, captions=True):
     info["cmd"] = cmd
     with open(job, "w", encoding="utf-8") as f:
         json.dump(info, f)
-    _touch(info["guard"] + ".on")                        # the hardware protection watches while this renders
-    if CTX.get("watch") and time.time() - _read(info["guard"]).get("at", 0) > 5:
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, **flags)
+    ticket = {"why": ""}
+    _run.update(p=p, stop=False, job=ticket, pids=[p.pid])
+    _put_json(info["guard"] + ".on", {"pids": [p.pid], "job": CTX["id"]})               # from here on the hardware protection watches it
+    if CTX.get("watch") and (time.time() - _read(info["guard"]).get("at", 0) > 5 or "brake" not in _read(info["guard"])):
         monitor(CTX["watch"])
-    _run["p"], _run["stop"] = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **flags), False
-    threading.Thread(target=_watch, args=(_run["p"], info, dict(CTX), log.name), daemon=True).start()
+    threading.Thread(target=_watch, args=(p, info, dict(CTX), log.name, ticket), daemon=True).start()
     print({"stills": "Rendering the test stills", "preview": "Rendering the preview"}.get(kind, "Rendering the HD video")
           + " in the background" + (" (continuing the render that was stopped)" if go_on else "") + ". You can keep using Blender. Files: " + home)
 
@@ -1071,49 +1151,55 @@ def _read(path):
         return {}
 
 
-def _watch(p, info, ctx, log):
+def _watch(p, info, ctx, log, ticket):
     """Follows the hidden Blender and tells the website. Runs in a thread: never touches Blender's own data."""
-    sent, last, hot, slow, was = set(), 0.0, 0, 0, 0
+    sent, last, hot, looked = set(), 0.0, 0, time.time()
 
-    def tell(what, data, raw=None, timeout=60):
-        for n in range(4):
+    def tell(what, data, raw=None, timeout=60, tries=4):
+        for n in range(tries):
             try:
                 return _post(what, data, raw, timeout)
             except Exception as e:
-                if n == 3:
+                if n == tries - 1:
                     print("Devinity:", str(e)[:120])
-                time.sleep(1 + 2 * n)
+                time.sleep(min(20, 1 + 2 * n))
         return b""
     while True:
         alive = p.poll() is None
-        d, g = _read(info["progress"]), _read(info["guard"])
-        _touch(info["guard"] + ".on")
-        known = time.time() - g.get("at", 0) < 12
-        hot, slow, was = max(hot, g.get("temp", 0) if known else 0), slow + (known and g["level"] > was), g["level"] if known else 0
+        d, g, now = _read(info["progress"]), _read(info["guard"]), time.time()
+        if _run["p"] is p:
+            _run["pids"] = [p.pid] + ([d["second"]] if d.get("second") else [])
+            _put_json(info["guard"] + ".on", {"pids": _run["pids"] if alive else [], "job": ctx["id"]})
+        known = now - g.get("at", 0) < 8
+        if known:
+            hot = max(hot, g.get("temp", 0))
+        elif alive and _run["p"] is p:                       # the protection is not answering: wake the renderer and start it again
+            _wake(_run["pids"])
+            if _mon.get("how") and now - looked > 15:
+                looked = now
+                _look_again()
         for f in d.get("files", []):
             if f not in sent and os.path.exists(f):
                 sent.add(f)
                 with open(f, "rb") as h:
                     tell("media", {"id": ctx["id"], "kind": "still", "name": os.path.basename(f), "n": len(sent)}, h.read())
-        if time.time() - last > 3 and d and alive:
-            last = time.time()
+        if now - last > 3 and d and alive:
+            last = now
             tell("progress", {"id": ctx["id"], "kind": info["kind"], **{k: d.get(k, 0) for k in ("done", "total", "spf", "left", "step", "two")},
-                              "guard": {k: g.get(k, 0) for k in ("level", "what", "use", "temp", "body")} if known else {"level": -1}})
+                              "guard": {k: g.get(k, 0) for k in ("level", "what", "use", "temp", "body", "brake")} if known else {"level": -1}}, tries=1)
         if not alive:
             break
         time.sleep(1.2)
+    if ticket["why"] == "new":                               # a newer version of the video is rendering now: nothing to tell
+        return
     d = _read(info["progress"])
-    end = {"id": ctx["id"], "kind": info["kind"], "times": d.get("times", {}), "seconds": info["seconds"], "stopped": _run["stop"], "link": "", "error": "",
-           "hot": hot, "slow": slow}
-    try:
-        os.remove(info["guard"] + ".on")
-    except OSError:
-        pass
+    end = {"id": ctx["id"], "kind": info["kind"], "times": d.get("times", {}), "seconds": info["seconds"], "stopped": ticket["why"] == "member", "link": "", "error": "",
+           "hot": hot, "avg": g.get("avg", 0) if known else 0, "top": g.get("top", 0) if known else 0}
     if d.get("ok") and info["kind"] == "preview":
         with open(info["out"], "rb") as h:
             raw = h.read()
         if len(raw) < 90e6:
-            tell("media", {"id": ctx["id"], "kind": "preview", "name": "preview.mp4"}, raw, 900)
+            tell("media", {"id": ctx["id"], "kind": "preview", "name": "preview.mp4"}, raw, 900, 8)
         end["file"] = info["out"]
     elif d.get("ok") and info["kind"].startswith("hd"):
         end["file"] = info["out"]
@@ -1121,14 +1207,14 @@ def _watch(p, info, ctx, log):
             end["link"] = _to_drive(info["out"], ctx["id"], tell)
         except Exception as e:
             end["error"] = "The video is on your computer, but Google Drive did not take it: " + str(e)[:150]
-    elif not d.get("ok") and not _run["stop"]:
+    elif not d.get("ok") and not ticket["why"]:
         try:
             with open(log, encoding="utf-8", errors="replace") as f:
                 lines = [x.strip() for x in f.read().splitlines() if x.strip()]
             end["error"] = (d.get("error") or next((x for x in reversed(lines) if "Error" in x), lines[-1] if lines else "The render stopped."))[:300]
         except Exception:
             end["error"] = "The render stopped."
-    tell("finished", end)
+    tell("finished", end, tries=25)                          # the website may be restarting right now: the next step waits for this
 
 
 def _to_drive(path, cid, tell):
@@ -1187,21 +1273,21 @@ def _quality(s, kind):
 
 
 def _cool(info, took, save=None):
-    """Hardware protection, between two frames: 90% use = a short rest, warm = a long rest, hot = wait until it is cooler."""
+    """Hardware protection, between two frames. The short rests inside a frame are given by gpu_watch.py; here only what they can't do."""
     g = _read(info.get("guard", ""))
-    if time.time() - g.get("at", 0) > 12:                    # no numbers from this computer: always a small rest
-        time.sleep(min(1.0, took * 0.08))
-        return 0
-    level = g["level"]
-    if level in (1, 2):
-        time.sleep(max(0.05, min(1.5, took * 0.18)) if level == 1 else max(0.3, min(5.0, took * 0.7)))
-    while level == 3:
+    if time.time() - g.get("at", 0) > 12:                    # no numbers from this computer: always a rest, so the average stays under 90%
+        time.sleep(min(3.0, took * 0.18))
+        return
+    level = g.get("level", 0)
+    rest = max(g.get("rest", 0), 0.5 if level == 2 else 0)
+    if rest:
+        time.sleep(max(0.05, min(6.0, took * rest)))
+    while level == 3:                                        # hot: wait until it is cooler
         if save:
             save(step="Cooling down")
         time.sleep(1)
         g = _read(info["guard"])
         level = g.get("level", 0) if time.time() - g.get("at", 0) < 12 else 0
-    return g.get("level", 0)
 
 
 class _Second:
@@ -1238,7 +1324,7 @@ class _Second:
             self.stop()
             return True
         if self.state == "wait" and n >= 10 and rate:
-            room = level == 0 and 0 <= g.get("gpu", -1) < 80 and g.get("free", -1) > 1600 and g.get("ram", 100) < 75 and g.get("cpu", 100) < 70 and (os.cpu_count() or 1) >= 8
+            room = level == 0 and g.get("brake", 99) < 3 and 0 <= g.get("gpu", -1) < 70 and g.get("free", -1) > 1600 and g.get("ram", 100) < 75 and g.get("cpu", 100) < 70 and (os.cpu_count() or 1) >= 8
             if left > 90 and room or self.i.get("two") == "force":
                 self.before, self.state, self.t = rate, "try", 0.0
                 self.start()
@@ -1254,18 +1340,23 @@ class _Second:
         return False
 
 
-def _help(s, info):
-    """The second renderer: takes the next frame nobody took. Ends when the first one ends."""
+def _ears():
+    """The Blender that started this hidden one holds the other end of the line. When it closes, this one closes too: a render nobody
+    sees and nobody protects must not go on. The finished frames stay, so it can continue later."""
     import threading
 
-    def ears():
+    def wait():
         try:
             while os.read(0, 1):
                 pass
         except OSError:
             pass
-        os._exit(0)                                          # the first Blender is gone (stopped or closed)
-    threading.Thread(target=ears, daemon=True).start()
+        os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def _help(s, info):
+    """The second renderer: takes the next frame nobody took. Ends when the first one ends."""
     t = {"n": 0, "a": time.time()}
 
     def wrote(*_a):
@@ -1297,6 +1388,7 @@ def _setup(s, info):
 
 def _worker(job):
     info = _read(job)
+    _ears()
     if info.get("helper"):
         return _help(_scene(), info)
     s, kind = _scene(), info["kind"]
@@ -1394,7 +1486,7 @@ def _video(s, info, save, st):
             if two.look(t["own"], rate, left):
                 marks.clear()
                 marks.append((now, t["n"]))
-            save(done=min(t["n"], last), total=last, spf=round(1 / rate, 2) if rate else 0, left=round(left) if rate else st["left"], step="Rendering frames", two=two.state == "yes" and two.on())
+            save(done=min(t["n"], last), total=last, spf=round(1 / rate, 2) if rate else 0, left=round(left) if rate else st["left"], step="Rendering frames", two=two.state == "yes" and two.on(), second=two.p.pid if two.on() else 0)
         _cool(info, time.time() - t["a"], save)
         t["a"] = time.time()
     save(done=begin, total=last, step="Rendering frames")
@@ -1425,7 +1517,7 @@ def _video(s, info, save, st):
         bpy.app.handlers.render_write.remove(wrote)
     if t["own"] > 1:
         st["times"] = {kind: round((time.time() - t["from"]) / max(1, last - t["first"]), 3)}
-    save(done=last, total=last, left=0, step="Putting the video together", two=False)
+    save(done=last, total=last, left=0, step="Putting the video together", two=False, second=0)
     _join(s, info, fps, last)
     if not os.path.exists(info["out"]) or os.path.getsize(info["out"]) < 1000:
         raise RuntimeError("The video file was not written.")

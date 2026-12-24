@@ -68,6 +68,12 @@ html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important
 #prog .bar{height:8px;border-radius:8px;background:#ffffff14;overflow:hidden;margin:8px 0}#prog .bar u{display:block;height:100%;background:linear-gradient(90deg,#ff2d95,#7c6cff);transition:width .6s}
 .vt{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}.vt .btn{font-size:13px;padding:7px 11px}
 #vbox{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px;background:#0f1420}#vbox textarea{width:100%;min-height:120px;resize:vertical;display:block}
+.flow{display:flex;align-items:center;margin-top:12px;font-size:12.5px;font-weight:700;color:#8b94a9}.flow span{border:1px solid var(--line);background:#141a28;border-radius:999px;padding:5px 10px;white-space:nowrap;transition:color .3s,border-color .3s,background .3s}
+.flow i{flex:1;min-width:6px;height:2px;background:#ffffff1a;position:relative;overflow:hidden}.flow i.ok{background:#3ccf7a88}.flow i.go::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ff2d95,transparent);animation:flgo 1.3s linear infinite}@keyframes flgo{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.flow .ok{color:#7ff0ac;border-color:#2f7a52;background:#0f2219}.flow .on{color:#fff;border-color:#ff2d95;background:#2c1230}
+.flowt{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:12.5px;color:var(--mut)}.flowo{margin-left:auto;display:flex;gap:14px;align-items:center}.lk{border:0;background:none;color:#ff7ac0;font:inherit;padding:4px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.think{display:flex;gap:9px;align-items:center;font-size:13.5px;color:#cfd5e2;padding:4px 0 12px}.think i{width:7px;height:7px;border-radius:50%;background:#ff2d95;animation:thk 1.1s ease-in-out infinite}.think i+i{animation-delay:.15s}.think i+i+i{animation-delay:.3s;margin-right:3px}@keyframes thk{50%{transform:translateY(-5px);opacity:.4}}
+@media(max-width:760px){.flow{flex-wrap:wrap;gap:6px}.flow i{flex:0 0 8px}}@media (prefers-reduced-motion:reduce){.flow i.go::after,.think i{animation:none}}
 .tt{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.tt td{padding:6px 0;border-top:1px solid var(--line)}
 #zoom{background:#000e;border:0;padding:0;max-width:100vw;max-height:100vh}#zoom::backdrop{background:#000c}#zoom img{display:block;max-width:96vw;max-height:94vh}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
@@ -109,8 +115,8 @@ html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important
       <div id="log"></div>
       <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Paste your whole prompt or say what you want. The AI talks with you first."></textarea><button class="btn btnp" id="send">Send</button></form>
       <div id="prog" hidden aria-live="polite"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b id="pgt"></b><span id="pgl" style="margin-left:auto;font-weight:800;color:#ffb3d8"></span><button type="button" class="btn" id="pgo" style="padding:4px 11px;font-size:12.5px">Show</button><button type="button" class="btn" id="pgs" style="padding:4px 11px;font-size:12.5px;color:#ff9aa6">⏹ Stop</button></div><div class="bar"><u id="pgb" style="width:0"></u></div><div class="gn" id="pgn" style="margin:0"></div></div>
-      <div class="vt" id="vt"><button type="button" class="btn" data-do="stills">📸 Test stills</button><button type="button" class="btn" data-do="voice">🎙 Voice-over</button><button type="button" class="btn" data-do="preview">▶️ Preview</button><button type="button" class="btn" data-do="hd60">🎬 HD 60 fps</button><button type="button" class="btn" data-do="hd30">🎬 HD 30 fps</button>
-        <label style="font-size:13px;color:var(--mut)"><input type="checkbox" id="caps" checked> Captions</label></div>
+      <div id="vt"><div class="flow" id="flow"><span data-s="run">▶ Run</span><i></i><span data-s="stills">📸 Stills</span><i></i><span data-s="look">🔎 Check</span><i></i><span data-s="preview">▶️ Preview</span><i></i><span data-s="hd">🎬 HD</span><i></i><span data-s="drive">☁️ Drive</span></div>
+        <div class="flowt"><span id="flowt" role="status">Press ▶ Run once. Everything after it is automatic.</span><span class="flowo"><button type="button" class="lk" data-do="voice">🎙 Use my own voice</button><label><input type="checkbox" id="caps" checked> Captions</label></span></div></div>
       <div id="vbox" hidden><b>🎙 Voice-over</b>
         <div class="gn" style="margin:4px 0 8px">Use a free AI voice, or upload your own recording. The video is timed to it.</div>
         <textarea id="vtxt" maxlength="6000" aria-label="Narration" placeholder="The narration. It is filled in by itself when the AI writes the script."></textarea>
@@ -126,7 +132,7 @@ html .wrap .btn.btnp{background:linear-gradient(90deg,#ff2d95,#7c6cff)!important
         <label id="autol" hidden><input type="checkbox" id="auto"> Run right away</label>
         <span style="flex:1"></span><button class="btn" id="save" type="button">💾 Save history</button><button class="btn" id="clear" type="button">🗑 Clear history</button>
       </div>
-      <div id="okrow" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btnp" id="okgo">✅ Plan is okay, write the script</button><span class="gn" style="margin:0">Nothing runs until you press ▶ Run.</span></div>
+      <div id="okrow" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btnp" id="okgo">✅ Plan is okay, write the script</button><span class="gn" style="margin:0">Nothing runs until you press ▶ Run. After that, everything is automatic.</span></div>
       <div class="gn" id="hnote" role="status"></div>
       <dialog id="cdlg" aria-labelledby="cdt"><b id="cdt" style="font-size:17px">Clear this history?</b>
         <p class="sub" style="margin:6px 0 14px">All messages and scripts in this chat are removed from the website. Your scene does not change.</p>
@@ -152,7 +158,7 @@ Make the roof blue</pre>
 What does the Subdivision Surface modifier do?
 Why is my character falling through the floor? (Roblox)</pre>
         <h4>3D explainer video 🎬</h4>
-        <div class="sub">Works only on a laptop or PC with Blender. Press <b>Make a 3D explainer video</b> and answer the questions: topic, length, script, shots. Then: <b>▶ Run</b> → <b>Test stills</b> (also measures how fast your computer is) → <b>Voice-over</b> → <b>Preview</b> → <b>HD</b>. Rendering runs in the background. The files are in <b>Videos → Devinity</b>, and the HD video is also saved in your Google Drive.</div>
+        <div class="sub">Works only on a laptop or PC with Blender. Press <b>Make a 3D explainer video</b> and answer the questions: topic, length, script, voice, shots. Then press <b>▶ Run</b> once. The rest is automatic: test stills, an AI that checks them, the preview, a few minutes for you to watch it, then the HD video and your Google Drive. Want a change? Just type it at any time. Rendering runs in the background, always under 90% of your computer. The files are in <b>Videos → Devinity</b>.</div>
         <h4>4. Your own prompt, README or ZIP 📦</h4>
         <div class="sub">Above the chat, choose <b>Prompt</b>, <b>README / text file</b> or <b>ZIP</b>, then press <b>Start with my files</b>. The AI keeps following them in every message until you remove them. It reads text files only (.md, .txt, .json, .csv, .py). Pictures, 3D models and sound in a ZIP are not used. A good prompt lists each shot:</div>
         <pre>Style: low poly, warm sunset, 24 fps
@@ -206,9 +212,8 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
       </div>
       <div class="card" id="pccard" style="margin-top:14px"><b><svg class="sw" viewBox="0 0 20 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="11.5" r="7.5"/><path d="M8 1.5h4M10 1.5V4"/><line class="h" x1="10" y1="11.5" x2="10" y2="6.8"/></svg>Render time on your computer</b>
         <div id="pcname" class="sub" style="margin:4px 0 8px;font-size:13px"></div>
-        <label style="font-size:13px;color:var(--mut)">Graphics <select id="pcpick" style="padding:6px 8px;font-size:13px"><option value="">Detect by itself</option><option value="gpu">GPU (NVIDIA, AMD RX, Intel Arc)</option><option value="integrated">No GPU (integrated graphics)</option></select></label>
         <table class="tt" id="pctab"></table><div class="gn" id="pcnote"></div><div class="warn" id="pcbetter" hidden></div>
-        <div class="safe"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.5 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path d="M8.5 14.5l3.2 3.2 6-6.4" stroke-linecap="round"/></svg><div><b>Hardware protection is on.</b> This system, made by david_5522, guards your GPU, iGPU and CPU while rendering. At 90% it slows down for a moment. If it gets hot, it waits until it is cooler.</div></div></div>
+        <div class="safe"><svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2l10 4v8c0 7-4.5 11.5-10 14C7.5 25.5 3 21 3 14V6z" fill="currentColor" fill-opacity=".16"/><path d="M8.5 14.5l3.2 3.2 6-6.4" stroke-linecap="round"/></svg><div><b>Hardware protection is always on.</b> This system, made by david_5522, holds your GPU, iGPU and CPU under 90% while rendering. If it gets hot, it waits until it is cooler. Nothing to switch on.</div></div></div>
       <div class="card gcard" id="gpucard"><h3>📊 Live graphics use <span class="gpill" id="gpill"><i></i><span>Starting…</span></span></h3>
         <div class="gwho" id="gwho" aria-live="polite"></div><div id="ggraphs"></div>
         <div class="gkey" id="gkey" hidden><span><i class="l"></i>All programs</span><span><i class="f"></i>Blender only</span></div>
@@ -235,7 +240,7 @@ function renderCon(h){
   var on=document.getElementById('d-'+T).className.indexOf('on')>=0;
   L(new Date().toISOString(),'Devinity Studio Link · '+NAMES[T]+' · '+(on?'connected':'not connected'),'d');
   h.forEach(function(x){
-    var name = x.model==='console' ? esc(x.ask) : x.model==='Studio Link' ? (x.code?esc(x.ask):'') : (x.ask.indexOf('📄')===0 ? 'Running your script: '+esc(x.ask.slice(2).trim()) : (x.code?'Running the AI\'s script #'+x.id:''));
+    var name = x.model==='console' ? esc(x.ask) : x.model==='Studio Link' ? (x.code?esc(x.ask||x.reply.split('\n')[0]):'') : (x.ask.indexOf('📄')===0 ? 'Running your script: '+esc(x.ask.slice(2).trim()) : (x.code?'Running the AI\'s script #'+x.id:''));
     if(!name) return;
     if(x.status==='hold'){ L(x.at,'Script #'+x.id+' is ready, not run yet. Check it in the chat, then press ▶ Run','d'); return; }
     L(x.at, x.model==='console' ? name : '==> '+name, 'c');
@@ -249,18 +254,21 @@ function renderCon(h){
 }
 function render(h){
   renderCon(h); h=h.filter(function(x){ return x.model!=='console'; });
-  var sig=JSON.stringify(h); if(sig===last) return; last=sig;
+  var sig=JSON.stringify(h)+BUSYT; if(sig===last||busy) return; last=sig;
   var L=document.getElementById('log'), atEnd=L.scrollHeight-L.scrollTop-L.clientHeight<60;
   L.innerHTML=h.length?h.map(function(x,i){ var own=x.model==='Studio Link', z=i===h.length-1;
-    return (x.ask?'<div class="m me"><div class="b">'+esc(x.ask)+'</div></div>':'')+'<div class="m ai">'+say(x.reply,z)
+    if(own&&x.code&&!x.ask) return '<div class="m ai"><div class="meta">'+esc(x.reply)+' · '+tm(x.at)+(x.status==='error'?'</div><div class="res">'+esc(x.result)+'</div>':x.status==='queued'?' · waiting for Blender</div>':'</div>')+'</div>';
+    return (x.ask&&x.ask.indexOf('(auto)')!==0?'<div class="m me"><div class="b">'+esc(x.ask)+'</div></div>':'')+'<div class="m ai">'+say(x.reply,z)
       +(x.code&&!own?'<pre class="code" contenteditable="'+(x.status==='hold'||x.status==='error')+'" data-id="'+x.id+'">'+esc(x.code)+'</pre>':'')
       +'<div class="meta">'+(x.code?'<span class="st '+x.status+'">'+({hold:'Not run yet',queued:'Waiting for '+NAMES[T],sent:'Running…',done:'✅ Done',error:'❌ Error'}[x.status]||x.status)+'</span> ':'')
       +(x.code&&!own&&x.status!=='queued'&&(x.status!=='sent'||(x.sent&&Date.now()-new Date(x.sent)>90000))?'<button class="btn" style="padding:3px 10px;font-size:12px" data-run="'+x.id+'">▶ '+(x.status==='hold'?'Run':'Run again')+'</button> ':'')
       +(x.code&&!own?'<button class="btn" style="padding:3px 10px;font-size:12px" data-copy="'+x.id+'">Copy</button> ':'')
       +esc(x.model)+' · '+tm(x.at)+'</div>'+(x.result?'<div class="res">'+esc(x.result)+'</div>':'')+'</div>';
   }).join(''):'<div class="sub" style="text-align:center;margin-top:12vh">'+(T==='blender'?'<button type="button" class="btn btnp" data-start="1" style="font-size:16px;padding:13px 20px;margin-bottom:14px">🎬 Make a 3D explainer video</button><br>':'')+'Connect '+NAMES[T]+', then paste your prompt or say what you want.<br>The AI talks with you first, writes the script when you say okay, and you press ▶ Run.</div>';
+  if(BUSYT) L.insertAdjacentHTML('beforeend','<div class="think"><i></i><i></i><i></i>'+esc(BUSYT)+'</div>');
   if(atEnd) L.scrollTop=L.scrollHeight;
 }
+var BUSYT='';
 function load(){
   fetch('/watch/studio/api/state?target='+T).then(function(r){return r.json();}).then(function(d){
     if(!d.ok) return;
@@ -271,7 +279,7 @@ function load(){
     var up=document.getElementById('upd'); up.hidden=!d.status[T].old; up.querySelector('a').href='/watch/studio/api/'+T;
     var sc=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.', se=$('scene');
     if(se.dataset.v!==sc){ se.dataset.v=sc; se.innerHTML=sc.split('\n').map(function(l,i){ return '<span style="animation-delay:'+Math.min(i,14)*45+'ms">'+esc(l||' ')+'</span>'; }).join(''); }
-    guide(d.guide); render(d.history); video(d.video);
+    guide(d.guide); BUSYT=d.video&&d.video.auto?d.video.auto.busy:''; render(d.history); video(d.video);
   });
 }
 document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
@@ -292,7 +300,7 @@ document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) 
   .catch(function(){ busy=false; var w=document.getElementById('wait'); if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">The connection was lost while the AI was writing. Wait a moment: the answer appears here if it finished. If not, send it again.</div>'; });
 };
 // ---- the video maker: answers to press, test stills, voice-over, preview, HD ----
-var DO={stills:'📸 Make test stills',voice:'🎙 Open voice-over',preview:'▶️ Make the preview',hd60:'🎬 HD video, 60 fps',hd30:'🎬 HD video, 30 fps',check:'🔎 Let an AI check the stills',animate:'🎞 Time the animation to the voice',fix:'🛠 Fix these'};
+var DO={voice:'🎙 Upload my recording',go:'▶ Continue',fix:'🛠 Fix these',drive:'☁️ Link Google Drive',stills:'📸 Test stills',preview:'▶️ Preview',hd60:'🎬 HD video, 60 fps',hd30:'🎬 HD video, 30 fps'};
 function link(t){ return esc(t).replace(/https:\/\/[^\s<]+/g,function(u){ return '<a href="'+u+'" target="_blank" rel="noopener noreferrer" style="color:#ff7ac0;overflow-wrap:anywhere">'+u+'</a>'; }); }
 function say(t,z){ t=String(t||''); var top='', end='', m;
   if((m=t.match(/^\s*\**STEP:?\**\s*(\d+)\s*\/\s*(\d+)\s*(.*)$/m))){ t=t.replace(m[0],''); top='<div class="stp">Step '+m[1]+' of '+m[2]+' · '+esc(m[3].replace(/\*/g,''))+'<i><u style="width:'+Math.min(100,100*m[1]/m[2])+'%"></u></i></div>'; }
@@ -303,7 +311,7 @@ function say(t,z){ t=String(t||''); var top='', end='', m;
   if((m=t.match(/^\**OPTIONS:?\**\s*\n((?:\s*(?:[*\-•]|\d+[.)]).+\n?)+)/m))){ t=t.replace(m[0],'');
     end+='<div class="ops">'+m[1].trim().split('\n').map(function(l,i){ var rec=/^\s*\*/.test(l); l=l.replace(/^\s*(?:[*\-•]|\d+[.)])\s*/,'').replace(/\*\*/g,''); var p=l.split('::'), name=p[0].trim();
       return '<button type="button" class="op" data-say="'+esc(name)+'"'+(z?'':' disabled')+'><u>'+String.fromCharCode(65+i)+'</u><span style="color:inherit;font-size:inherit"><b>'+esc(name)+(rec?'<em>Recommended</em>':'')+'</b>'+(p[1]?'<span>'+esc(p.slice(1).join('::').trim())+'</span>':'')+'</span></button>'; }).join('')+'</div>'; }
-  var acts='', b=/^\**BUTTON:\**\s*(\w+).*$/gm; while((m=b.exec(t))) if(DO[m[1]]) acts+='<button type="button" class="btn'+(z?' btnp':'')+'" data-do="'+m[1]+'">'+DO[m[1]]+'</button>'; t=t.replace(b,'');
+  var acts='', b=/^\**BUTTON:\**\s*(\w+).*$/gm; while((m=b.exec(t))) if(DO[m[1]]&&(z||m[1]==='voice')) acts+='<button type="button" class="btn'+(z?' btnp':'')+'" data-do="'+m[1]+'">'+DO[m[1]]+'</button>'; t=t.replace(b,'');
   if((m=t.match(/^\**FACTS:\**\s*(.+)$/m))){ t=t.replace(m[0],''); acts+='<button type="button" class="btn'+(z?' btnp':'')+'" data-facts="'+esc(m[1])+'">🔎 Check the facts on the web</button>'; }
   if(acts) end+='<div class="acts">'+acts+'</div>';
   var s=t.match(/^\**SCRIPT:\**\s*\n([\s\S]*?)\n\s*\**END SCRIPT\**\s*$/m), body;
@@ -311,30 +319,29 @@ function say(t,z){ t=String(t||''); var top='', end='', m;
   return top+(body?'<div class="b">'+body.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')+'</div>':'')+end; }
 var NARR='', VOICEON=null;
 function vnote(t,bad){ $('vnote').innerHTML=t||''; $('vnote').className='gn'+(bad?' bad':''); }
-function video(v){ var on=T==='blender'; $('vt').style.display=on?'flex':'none'; $('pccard').hidden=!on; if(!on||!v){ $('prog').hidden=true; $('vbox').hidden=true; return; }
-  var e=v.est, p=v.now, K={gpu:'✅ GPU',integrated:'⚠️ Integrated graphics (slow)',none:'❌ No graphics card (very slow)',unknown:e.blender?'Not recognized: choose below':'Not checked yet: connect Blender'};
-  $('pcname').textContent=(e.gpu?e.gpu.split('/')[0].slice(0,60)+' · ':'')+K[e.kind]; if(document.activeElement!==$('pcpick')) $('pcpick').value=e.pick;
+function video(v){ var on=T==='blender'; $('vt').hidden=!on; $('pccard').hidden=!on; if(!on||!v){ $('prog').hidden=true; $('vbox').hidden=true; return; }
+  var e=v.est, p=v.now; window.PCOS=e.os; var K={gpu:'✅ GPU, found by itself',integrated:'⚠️ iGPU inside the processor (slow), found by itself',none:'❌ No graphics card (very slow)',unknown:e.blender?'Finding your graphics…':'Not checked yet: connect Blender'};
+  $('pcname').textContent=(e.gpu?e.gpu.split('/')[0].slice(0,60)+' · ':'')+K[e.kind];
   var mx=Math.max.apply(0,e.rows.map(function(r){ return r.total||1; })), tb=e.rows.map(function(r,i){ return '<tr'+(p&&p.kind===r.kind?' class="now"':'')+'><td colspan="2"><span style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.label)+'</span><b>'+(r.measured?'':'≈ ')+esc(r.time)+'</b></span><u><i style="width:'+Math.max(3,100*(r.total||1)/mx).toFixed(1)+'%;animation-delay:'+i*140+'ms"></i></u></td></tr>'; }).join('');
   if($('pctab').dataset.v!==tb){ $('pctab').dataset.v=tb; $('pctab').innerHTML=tb; } $('pccard').classList.toggle('busy',!!p);
   var real=e.rows.some(function(r){ return r.measured; });
-  $('pcnote').textContent='For '+(e.real?'your '+e.seconds+'-second video':'a 1-minute video')+'. '+(real?'Measured on your computer.':'Rough guess. Test stills measure the real speed.')+' Scenes with many moving things take longer.';
+  $('pcnote').textContent='For '+(e.real?'your '+e.seconds+'-second video':'a 1-minute video')+'. '+(real?'Measured on your computer.':'Rough guess. The test stills measure the real speed.')+' Scenes with many moving things take longer.';
   $('pcbetter').hidden=!e.better; if(e.better) $('pcbetter').innerHTML='⚡ This computer has <b>'+esc(e.better)+'</b>, but Blender uses the slow graphics. Windows: Settings → System → Display → Graphics → add Blender → Options → <b>High performance</b>. Then restart Blender.';
-  if(p&&window.renderNews) renderNews(p); }
+  if(document.activeElement!==$('caps')) $('caps').checked=v.auto.caps; if(window.autoNews) autoNews(v.auto); if(p&&window.renderNews) renderNews(p); }
 function sayIt(t){ if(busy) return; $('in').value=t; if(MODE==='ask') setMode('talk'); $('f').requestSubmit(); }
-function press(w,text){ vnote(w==='facts'?'Searching the web…':w==='check'?'Looking at the stills…':''); api('press',{target:'blender',do:w,text:text||'',captions:$('caps').checked}).then(function(d){
-    if(d.need_drive) return vnote(esc(d.message)+' <a href="/watch/drive/start?next=/watch/studio" style="color:#ff7ac0">Link Google Drive</a>',true); vnote(d.ok?'':esc(d.message||'Could not do that.'),!d.ok); last=''; load(); }).catch(function(){ vnote('The connection was lost. Try again.',true); }); }
+function press(w,text){ vnote(''); api('press',{target:'blender',do:w,text:text||'',model:$('model').value}).then(function(d){
+    vnote(d.ok?'':esc(d.message||'Could not do that.'),!d.ok); last=''; load(); }).catch(function(){ vnote('The connection was lost. Try again.',true); }); }
 document.addEventListener('click',function(e){ var b=e.target.closest('[data-do],[data-say],[data-facts],[data-zoom],[data-start]'); if(!b||b.disabled) return; var d=b.dataset;
   if(d.start) return sayIt('I want to make a 3D explainer video.'); if(d.say) return sayIt(d.say); if(d.facts) return press('facts',d.facts);
   if(d.zoom){ $('zoom').firstElementChild.src=d.zoom; return $('zoom').showModal(); }
   if(d.do==='voice'){ $('vbox').hidden=false; if(NARR&&!$('vtxt').value.trim()) $('vtxt').value=NARR; $('vtxt').focus(); return; }
-  if(d.do==='animate') return sayIt('The voice-over is okay. Time the whole animation to it and write the script.'); if(d.do==='fix') return sayIt('Fix the problems found in the stills.');
-  if(d.do.indexOf('hd')===0&&!confirm('Render the HD video now? It runs in the background on this computer. Make sure the preview is okay first.')) return; press(d.do); });
+  if(d.do==='drive'){ location.href='/watch/drive/start?next=/watch/studio'; return; } if(d.do==='fix') return sayIt('Fix the problems found in the stills.'); press(d.do); });
+$('caps').onchange=function(){ api('press',{target:'blender',do:'caps',on:this.checked}); };
 $('zoom').onclick=function(){ this.close(); }; $('pgs').onclick=function(){ if(confirm('Stop the render? You can continue it later.')) press('stop'); };
-$('pcpick').onchange=function(){ api('mypc',{target:'blender',kind:this.value}).then(load); this.blur(); };
 function vsend(fd,t){ $('vgo').disabled=$('vup').disabled=true; vnote(t); fetch('/watch/studio/api/voice',{method:'POST',headers:{'x-csrf':CS},body:fd}).then(function(r){ return r.json(); }).then(function(d){ $('vgo').disabled=$('vup').disabled=false;
     vnote(d.ok?'':esc(d.message||'Could not make the voice-over.'),!d.ok); if(d.ok){ $('vbox').hidden=true; last=''; load(); } }).catch(function(){ $('vgo').disabled=$('vup').disabled=false; vnote('The connection was lost. Try again.',true); }); }
-$('vgo').onclick=function(){ var fd=new FormData(); fd.append('script',$('vtxt').value); fd.append('voice',$('vsel').value); vsend(fd,'Making the voice-over…'); };
-$('vup').onclick=function(){ $('vf').click(); }; $('vf').onchange=function(){ var f=this.files[0]; this.value=''; if(!f) return; if(f.size>25*1024*1024) return vnote('That recording is too big (max 25 MB). Save it as MP3.',true); var fd=new FormData(); fd.append('file',f); vsend(fd,'Listening to your recording…'); };
+$('vgo').onclick=function(){ var fd=new FormData(); fd.append('script',$('vtxt').value); fd.append('voice',$('vsel').value); fd.append('model',$('model').value); vsend(fd,'Making the voice-over…'); };
+$('vup').onclick=function(){ $('vf').click(); }; $('vf').onchange=function(){ var f=this.files[0]; this.value=''; if(!f) return; if(f.size>25*1024*1024) return vnote('That recording is too big (max 25 MB). Save it as MP3.',true); var fd=new FormData(); fd.append('file',f); fd.append('model',$('model').value); vsend(fd,'Listening to your recording…'); };
 $('vx').onclick=function(){ $('vbox').hidden=true; };
 // the member's own instructions: prompt, README, ZIP
 function kb(n){ return n<1000?n+' characters':(n/1000).toFixed(n<10000?1:0)+'k characters'; }
