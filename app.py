@@ -3850,6 +3850,7 @@ async def join_page(request):
                    "and network. Log in to that account instead.")
     left = await run(gateway.cooldown_left, dev_hash, ip)
     resp = templates.TemplateResponse(request=request, name="join.html", context={
+        "editors": not os.getenv("RENDER"),
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
         "blocked": blocked, "cooldown": _hours(left) if left else "", "cooldown_s": int(left or 0),
@@ -3989,10 +3990,31 @@ async def member_login_submit(request):
         await _record_member_login(request, username, "login_failed")
         flash(request, "Your account is disabled. Contact the owner.")
         return redirect("/members/login")
+    pas = await run(_poster_pass, username, password)
+    if pas:                                        # one login box for everybody: posters go on to their own pages
+        return redirect("/editors/enter?t=" + pas)
     if u is not None:
         await _record_member_login(request, username, "login_failed")
     flash(request, "Wrong username or password.")
     return redirect("/members/login")
+
+
+def _poster_pass(username: str, password: str) -> str:
+    """A short-lived pass when this is a poster's (/editors) name and password, else ''. The posters' pages are only on the VPS."""
+    if os.getenv("RENDER"):
+        return ""
+    import editor_app
+    try:
+        return editor_app.ticket_for(username, password)
+    except Exception as e:  # noqa: BLE001  (the editors' tables may not be there yet)
+        log.warning("poster login: %s", str(e)[:150])
+        return ""
+
+
+def _posters() -> list:
+    """Accepted posters' Discord accounts: [{"id", "joined"}]."""
+    import editor_app
+    return editor_app.linked_posters()
 
 
 async def member_logout(request):
@@ -6490,6 +6512,10 @@ async def gateway_discord_start(request):
 
 
 async def gateway_discord_callback(request):
+    if str(request.query_params.get("state", "")).startswith("ed."):
+        # A poster linking Discord: their pages live under /editors, but Discord only knows this one address.
+        return RedirectResponse("/editors/discord/back?" + urllib.parse.urlencode(
+            {k: request.query_params[k] for k in ("code", "state", "error") if k in request.query_params}), status_code=303)
     username = request.session.get("member")
     if not username:
         return redirect("/members/login")
@@ -6861,7 +6887,8 @@ async def _purge_loop(site_url: str):
         cfg = dict(guild_id=guild, protect_role=await run(db.get_setting, "gw_protect_role", ""),
                    require_role=(await run(db.get_setting, "gw_require_role", "0")) == "1",
                    no_account=(await run(db.get_setting, "gw_noacct_kick", "0")) == "1",
-                   approved=[str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id],
+                   approved=[str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
+                   + [p["id"] for p in await run(_posters)],                    # only means "keep" here
                    accounts=await run(_account_discord_ids), owners=[str(x) for x in OWNER_IDS], site_url=site_url)
         if not cfg["require_role"] and not cfg["no_account"]:
             cfg["require_role"] = bool(cfg["protect_role"])
@@ -7368,6 +7395,7 @@ def _account_discord_ids() -> list:
     for r in gateway.list_requests(None, 100000):
         if r.discord_user_id:
             ids.add(str(r.discord_user_id))
+    ids |= {p["id"] for p in _posters()}
     with db.Session() as s:
         from sqlalchemy import select
         for (k, v) in s.execute(select(db.Setting.key, db.Setting.value).where(db.Setting.key.like("gw_joined:%"))):
@@ -7689,12 +7717,15 @@ async def bridge_config(request):
     approved = [str(r.discord_user_id) for r in await run(gateway.list_requests, "approved", 100000) if r.discord_user_id]
     approved += [str(x) for x in OWNER_IDS]
     banned = [str(b.discord_user_id) for b in await run(gateway.list_bans) if b.discord_user_id]
+    posters = [p["id"] for p in await run(_posters)]
+    import editor_app
     return JSONResponse({
+        "posters": posters, "poster_role": await run(editor_app.poster_role),
         "ok": True, "guild_id": await run(bridge.setting, bridge.GUILD_KEY),
         "role_id": await run(bridge.setting, bridge.ROLE_KEY),
         "channels": {k: await run(bridge.setting, v) for k, v in bridge.CH_KEYS.items()},
         "approved": sorted(set(approved)), "banned": banned,
-        "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id],
+        "linked": [str(r.discord_user_id) for r in await run(gateway.list_requests, None, 100000) if r.discord_user_id] + posters,
         "auto_kick_hours": int(await run(db.get_setting, "gw_auto_kick_hours", "0") or 0),
         "auto_mode": await run(db.get_setting, "gw_auto_mode", "kick") or "kick",
         "role_keep_before": await run(_role_keep_before),

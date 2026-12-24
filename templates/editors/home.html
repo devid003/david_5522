@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% import "parts.html" as x with context %}{% block main %}
 {{ x.sign(cfg) }}
+{% if not me.dc_joined %}<section class="row end"><div><h2 style="margin:0">Join the Discord server</h2><span class="soft small">You get your poster role there. You join as {{ me.discord }}.</span></div><form method="post" action="{{ B }}/discord/go">{{ x.c(csrf) }}<button class="dc">{% include "_dc.html" %} Join server</button></form></section>{% endif %}
 {% if cfg.news %}<div class="flash good">{{ cfg.news }}</div>{% endif %}
 <section class="hero"><div><span>Earnings, {{ month }}</span><div class="big">{{ money(st.cents) }}</div><div class="small soft">{{ money([st.due,0]|max) }} still to be paid to you</div></div><div><span>Views this month</span><div class="big">{{ st.views|short }}</div></div><div><span>Your standing</span><div class="big">{{ '#%d'|format(my.rank) if my.rank else '–' }}</div><div class="small soft">of {{ total }}</div></div><div><span>Approved posts</span><div class="big">{{ st.posts }}</div><div class="small soft">{{ st.waiting }} waiting</div></div></section>
 <div class="two"><section><div class="row end"><h2>Standings, {{ month }}</h2><a href="{{ B }}/standings">See all</a></div><p></p>{{ x.tracks(table, me.id) }}</section>

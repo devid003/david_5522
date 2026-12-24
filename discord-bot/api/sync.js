@@ -70,7 +70,7 @@ export async function GET(request) {
             : (cfg.web_inviters || {})[j.user_id]
               ? ` · 🌐 joined through the website${cfg.web_inviters[j.user_id][0] ? ` · invited by **${cfg.web_inviters[j.user_id][0]}**${cfg.web_inviters[j.user_id][1] ? ` (<@${cfg.web_inviters[j.user_id][1]}>)` : ""}` : ""}`
               : " · invite unknown") +
-          (approved.has(String(j.user_id)) ? " · ✅ approved on the website" : " · 🔒 not approved yet (sees nothing)");
+          (approved.has(String(j.user_id)) ? " · ✅ approved on the website" : (cfg.posters || []).includes(String(j.user_id)) ? " · 🎬 accepted poster" : " · 🔒 not approved yet (sees nothing)");
         for (const ch of [cfg.channels.hopin, cfg.channels.invites]) {
           if (ch) await post(ch, { content: line, allowed_mentions: { parse: [] } }).catch((e) => notes.push("post: " + e.message));
         }
@@ -86,6 +86,7 @@ export async function GET(request) {
       // 3. role sync + bans (at most 25 changes per run, the rest next time)
       const role = cfg.role_id;
       const banned = new Set(cfg.banned || []);
+      const posters = new Set(cfg.posters || []);      // accepted posters (/editors): their own role, never kicked for having no member account
       let changes = 0;
       for (const m of members) {
         if (changes >= 15) break;
@@ -95,6 +96,10 @@ export async function GET(request) {
           await discord("PUT", `/guilds/${guild}/bans/${id}`, { delete_message_seconds: 0 }, { reason: "Banned on the website" })
             .then(() => changes++).catch((e) => notes.push(`ban ${id}: ${e.message}`));
           continue;
+        }
+        if (cfg.poster_role && posters.has(id) && !m.roles.includes(cfg.poster_role)) {
+          await discord("PUT", `/guilds/${guild}/members/${id}/roles/${cfg.poster_role}`, undefined, { reason: "Accepted poster" })
+            .then(() => changes++).catch((e) => notes.push(`poster role ${id}: ${e.message}`));
         }
         if (!role) continue;
         const has = m.roles.includes(role), should = approved.has(id);
@@ -147,7 +152,7 @@ export async function GET(request) {
         let out = 0;
         for (const m of members) {
           if (out >= 8 || changes >= 15) break;
-          if (m.user.bot || (cfg.owners || []).includes(m.user.id)) continue;
+          if (m.user.bot || posters.has(m.user.id) || (cfg.owners || []).includes(m.user.id)) continue;
           if (staff ? (m.roles || []).some((r) => staff.has(r)) : (m.roles || []).some((r) => r !== cfg.role_id && r !== cfg.protect_role)) continue;   // staff stay
           const approved = (cfg.approved || []).includes(m.user.id);                // approved get the role from the website
           const noRole = cfg.require_role && cfg.protect_role && !(m.roles || []).includes(cfg.protect_role) && !approved;
@@ -170,7 +175,7 @@ export async function GET(request) {
       // 3a. website-only join: people who got in with a Discord invite link (not approved on the website) are removed.
       //     Approved members join through the website's "Authorize & join" button, so they are in cfg.approved.
       if (cfg.web_only) {
-        const ok = new Set([...(cfg.approved || []), ...(cfg.owners || [])]);
+        const ok = new Set([...(cfg.approved || []), ...(cfg.owners || []), ...posters]);
         const since = Date.parse(cfg.web_only_since || 0) || 0;
         let out = 0;
         for (const m of members) {

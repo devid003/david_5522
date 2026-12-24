@@ -45,6 +45,7 @@ from starlette.templating import Jinja2Templates
 import bridge
 import clipfinder
 import db
+import gateway
 
 log = logging.getLogger("editors")
 SECRET_KEY = os.getenv("SECRET_KEY", "") or secrets.token_hex(32)
@@ -77,6 +78,16 @@ class Editor(db.Base):
     tiktok: Mapped[str] = mapped_column(String(60), default="")
     youtube: Mapped[str] = mapped_column(String(60), default="")
     about: Mapped[str] = mapped_column(String(600), default="")
+    # the gateway: the Discord account (proved with a Discord login; it can never be changed) and where they came from
+    dc_id: Mapped[str | None] = mapped_column(String(22), unique=True, nullable=True, default=None)
+    dc_pic: Mapped[str] = mapped_column(String(300), default="")
+    dc_joined: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    place: Mapped[str] = mapped_column(String(300), default="")
+    isp: Mapped[str] = mapped_column(String(200), default="")
+    device: Mapped[str] = mapped_column(String(200), default="")
+    dev: Mapped[str] = mapped_column(String(64), default="", index=True)
+    hwid: Mapped[str] = mapped_column(String(64), default="")
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
@@ -184,10 +195,15 @@ def make_tables() -> None:
                              ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
                              ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
                              ("ed_posts", "proof_new", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "tier_said", "INTEGER NOT NULL DEFAULT -1"),
-                             ("ed_posts", "tier", "INTEGER NOT NULL DEFAULT -1")):
+                             ("ed_posts", "tier", "INTEGER NOT NULL DEFAULT -1"),
+                             ("ed_users", "dc_id", "VARCHAR(22) NULL"), ("ed_users", "dc_joined", "TIMESTAMP NULL"),
+                             *(("ed_users", c, f"VARCHAR({n}) NOT NULL DEFAULT ''") for c, n in (("dc_pic", 300), ("ip", 64), ("place", 300),
+                               ("isp", 200), ("device", 200), ("dev", 64), ("hwid", 64)))):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
+    with db.engine.begin() as c:
+        c.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ed_users_dc_id_one ON ed_users (dc_id)"))
     with db.Session.begin() as s:          # details once typed in the note get their own fields
         for c in s.scalars(select(EdClip).where(EdClip.note.like("%escription:%"), EdClip.ig == "", EdClip.tt == "", EdClip.yt == "")):
             d = split_note(c.note)
@@ -299,7 +315,7 @@ def cfg() -> dict:
         c = {}
     return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
-            "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40),
+            "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
@@ -450,7 +466,7 @@ def _taken(s, plat: str, name: str, uid: int) -> bool:
                                                EdAccount.user_id != uid)) is not None
 
 
-_SWEPT = {"at": 0.0}
+_SWEPT = {"at": -1e9}
 
 
 def sweep(force: bool = False) -> None:
@@ -862,7 +878,7 @@ async def form_of(request: Request):
 async def page(request: Request, name: str, status: int = 200, **kw):
     c = await run(cfg)
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
-              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), path=request.url.path.removeprefix(B))
+              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), guild=await run(bridge.setting, bridge.GUILD_KEY), path=request.url.path.removeprefix(B))
     return templates.TemplateResponse(request, name, kw, status_code=status)
 
 
@@ -890,6 +906,8 @@ def editor_page(fn):
         u = await me(request)
         if u is None:
             return go("/login")
+        if not u.dc_id:
+            return go("/link")
         if u.status != "approved":
             return go("/waiting")
         f = None
@@ -911,6 +929,246 @@ def owner_page(fn):
     return inner
 
 
+# ---------------- the gateway: device, place and Discord, the same rules and ban lists as the main website ----------------
+DEV_COOKIE = "sdev"         # the main website's device cookie (same address, so it is one device for both)
+
+
+def linked_posters() -> list[dict]:
+    """Accepted posters with their Discord. The main website gives this to the bot, so it never kicks them."""
+    from sqlalchemy import inspect
+    look = inspect(db.engine)
+    if not look.has_table("ed_users") or "dc_id" not in {c["name"] for c in look.get_columns("ed_users")}:
+        return []           # this server doesn't have the editors' tables (yet)
+    with db.Session() as s:
+        return [{"id": i, "joined": bool(j)} for i, j in s.execute(select(Editor.dc_id, Editor.dc_joined).where(
+            Editor.status == "approved", Editor.dc_id.is_not(None)))]
+
+
+def poster_role() -> str:
+    return cfg()["role"]
+
+
+_ROLES: dict = {"at": -1e9, "v": []}
+
+
+def server_roles() -> list[dict]:
+    """The Discord server's roles for the Settings page (asked at most every 5 minutes)."""
+    if time.monotonic() - _ROLES["at"] > 300 and bridge.ready():
+        ok, got = bridge.call("roles", 8, guild_id=bridge.setting(bridge.GUILD_KEY))
+        mine = bridge.setting(bridge.ROLE_KEY)
+        _ROLES.update(at=time.monotonic(), v=[x for x in got if x.get("id") != mine] if ok and isinstance(got, list) else [])
+    return _ROLES["v"]
+
+
+def set_poster_role(dc_id: str, give: bool) -> None:
+    role, guild = poster_role(), bridge.setting(bridge.GUILD_KEY)
+    if dc_id and role and guild and bridge.ready():
+        ok, why = bridge.send("add_role" if give else "remove_role", guild_id=guild, user_id=dc_id, role_id=role)
+        if not ok:
+            log.warning("poster role: %s", str(why)[:150])
+
+
+def device_of(request: Request) -> dict:
+    """Who is asking: address, device cookie (made when missing), hardware ID and a readable name."""
+    tok, new = request.cookies.get(DEV_COOKIE, ""), ""
+    if not 20 <= len(tok) <= 100:
+        tok = new = secrets.token_urlsafe(32)
+    hw = request.cookies.get("shw", "")
+    ua = request.headers.get("user-agent", "")[:500]
+    kind = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Mac", "Mac"), ("Linux", "Linux")) if k in ua), "Other")
+    seen = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari")) if k in ua), "Browser")
+    m = re.search(r"Android[^;)]*;\s*([^;)]+)", ua)
+    return {"ip": who(request)[:64], "dev": hashlib.sha256(tok.encode()).hexdigest(), "new": new, "hw": hw if re.fullmatch(r"[0-9a-f]{40}", hw) else "",
+            "ua": ua, "platform": kind, "browser": seen, "label": f"{m[1].strip() if m else kind} · {seen}"[:200]}
+
+
+def keep_device(resp, d: dict):
+    if d["new"]:
+        resp.set_cookie(DEV_COOKIE, d["new"], max_age=60 * 60 * 24 * 400, httponly=True, secure=PUBLIC_URL.startswith("https://"), samesite="lax", path="/")
+    return resp
+
+
+def barred(d: dict) -> bool:
+    """This device or network is on the owner's ban list."""
+    return gateway.is_device_banned(d["dev"], d["ip"]) or bool(gateway.hw_ban_reason(d["hw"], d["ip"]))
+
+
+def seen(d: dict, what: str, text: str) -> None:
+    """A line in Device logs on the owner's dashboard."""
+    db.add_device_log(d["platform"], d["browser"], d["label"], what, text[:300], "/editors", d["ua"], d["ip"])
+
+
+def same_device(d: dict, but: int = 0) -> str:
+    """The poster account already made on this phone or PC, or ''."""
+    with db.Session() as s:
+        q = select(Editor.username).where(Editor.id != but, (Editor.dev == d["dev"]) | ((Editor.hwid == d["hw"]) & (Editor.hwid != "") & (Editor.ip == d["ip"])))
+        return s.scalar(q.limit(1)) or ""
+
+
+def link_discord(uid: int, me: dict, d: dict) -> str:
+    """Tie this Discord account to the poster, for good. Returns '' or why not."""
+    geo = gateway.geolocate(d["ip"])
+    place = gateway.location_text(geo)
+    try:
+        with db.Session.begin() as s:
+            u = s.get(Editor, uid)
+            if u is None:
+                return "Your account is gone. Apply again."
+            if u.dc_id:
+                return "" if u.dc_id == str(me["id"]) else "Your account is already linked to another Discord account. It can't be changed."
+            u.dc_id, u.dc_pic, u.discord = str(me["id"]), str(me.get("avatar") or "")[:300], str(me.get("username") or me["name"])[:60]
+            u.ip, u.place, u.isp, u.device, u.dev, u.hwid = d["ip"], place[:300], str(geo.get("isp") or "")[:200], d["label"], d["dev"], d["hw"]
+            name = u.username
+    except IntegrityError:
+        return "That Discord account already belongs to another poster account. One person, one account."
+    seen(d, "poster_linked", f"Poster {name} linked Discord {me['id']} ({me['name']}) · {place or 'location unknown'}")
+    return ""
+
+
+def dc_banned(uid: int) -> bool:
+    if uid in OWNER_IDS:
+        return False
+    if db.discord_user_is_banned(uid) or gateway.is_banned(uid):
+        return True
+    if bridge.ready():          # Discord's own ban list too
+        ok, got = bridge.call("ban_check", 8, guild_id=bridge.setting(bridge.GUILD_KEY), user_id=str(uid))
+        return bool(ok and isinstance(got, dict) and got.get("banned"))
+    return False
+
+
+async def banned_page(request: Request):
+    for k in ("ed", "ver"):
+        request.session.pop(k, None)
+    return await page(request, "banned.html", 403)
+
+
+async def link_page(request: Request):
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    return go("/") if u.dc_id else await page(request, "link.html", me=u, ready=await run(gateway.oauth_ready))
+
+
+async def discord_go(request: Request):
+    """To Discord's login. ?join: also ask to add them to the server (accepted posters only)."""
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    if await form_of(request) is None:
+        return go("/link")
+    join = bool(u.dc_id)
+    if join and u.status != "approved":
+        return go("/waiting")
+    if not await run(gateway.oauth_ready):
+        flash(request, "Discord linking isn't set up yet. Tell the owner.")
+        return go("/link" if not join else "/")
+    st = "ed." + secrets.token_urlsafe(24)          # the main website's callback sends "ed." answers here
+    request.session["dc"] = [st, join, int(time.time())]
+    return RedirectResponse("https://discord.com/oauth2/authorize?" + urllib.parse.urlencode({
+        "client_id": await run(gateway.client_id), "response_type": "code", "scope": "identify guilds.join" if join else "identify",
+        "redirect_uri": gateway.redirect_uri(str(request.base_url)), "state": st, "prompt": "consent"}), 303)
+
+
+async def discord_back(request: Request):
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    st, join, at = request.session.pop("dc", None) or ("", False, 0)
+    q, back = request.query_params, "/" if join else "/link"
+    if q.get("error"):
+        flash(request, "Discord was cancelled. Press the button to try again.")
+        return go(back)
+    if not st or not hmac.compare_digest(q.get("state", "").encode(), st.encode()) or not q.get("code") or time.time() - at > 900:
+        flash(request, "That took too long. Press the button to try again.")
+        return go(back)
+    if limited(f"dc:{u.id}", 10, 600):
+        flash(request, "Too many tries. Wait a few minutes.")
+        return go(back)
+    try:
+        dc = await run(gateway.exchange_code, q["code"], str(request.base_url))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Discord login: %s", str(e)[:150])
+        flash(request, "Discord didn't answer correctly. Try again in a minute.")
+        return go(back)
+    d = device_of(request)
+    if await run(dc_banned, dc["id"]):
+        why = f"Banned Discord account {dc['id']} tried to come back with poster account '{u.username}'"
+        await run(gateway.ban_device, d["dev"], d["ip"], u.username, dc["id"], d["label"], why)
+        await run(gateway.hw_record, d["hw"], u.username, d["ip"], True, why)
+        await run(change, u.id, status="rejected", ver=u.ver + 1)
+        await run(seen, d, "device_banned", why)
+        return await banned_page(request)
+    if join:
+        if str(dc["id"]) != u.dc_id:
+            flash(request, "That is another Discord account. Use the one you linked.")
+            return go("/")
+        role = await run(poster_role)
+        ok, msg = await run(bridge.call, "join_guild", guild_id=await run(bridge.setting, bridge.GUILD_KEY), user_id=u.dc_id,
+                            access_token=(dc.get("token") or {}).get("access_token", ""), role_id=role or None)
+        if ok:
+            await run(change, u.id, dc_joined=db.utcnow())
+        else:
+            log.warning("join server: %s", str(msg)[:200])
+        flash(request, "You're in the Discord server" + (" with your poster role." if role else ".") if ok else
+              "Couldn't add you to the server. Try again in a minute, or tell the owner.", ok)
+        return go("/")
+    why = await run(link_discord, u.id, dc, d)
+    if why:
+        flash(request, why)
+        return go("/link")
+    if u.status == "pending":
+        tell_owner("🆕 New poster application", f"{u.full_name} ({u.username}), Discord {dc['name']}\nAccept or reject: {PUBLIC_URL}{B}/owner")
+    else:
+        await run(set_poster_role, str(dc["id"]), True)
+    flash(request, "Discord linked. It stays linked to this account.", True)
+    return go("/")
+
+
+_TICKETS: dict[str, float] = {}
+
+
+def ticket_for(username: str, password: str) -> str:
+    """The main login page took a poster's name and password: a pass for /editors/enter, good for 30 seconds. '' = no such poster."""
+    u = by_name(username.lower()[:30])
+    if u is None or not check_pw(u.password_hash, password[:200]):
+        return ""
+    body = f"{u.id}.{u.ver}.{int(time.time())}.{secrets.token_hex(8)}"
+    return f"{body}.{hmac.new(SECRET_KEY.encode(), ('ed-enter:' + body).encode(), hashlib.sha256).hexdigest()}"
+
+
+async def enter(request: Request):
+    t = request.query_params.get("t", "")
+    body, _, sig = t.rpartition(".")
+    good = hmac.new(SECRET_KEY.encode(), ("ed-enter:" + body).encode(), hashlib.sha256).hexdigest()
+    now = time.time()
+    for k in [k for k, v in _TICKETS.items() if now - v > 60]:
+        _TICKETS.pop(k, None)
+    p = body.split(".")
+    if len(p) != 4 or not hmac.compare_digest(sig.encode(), good.encode()) or now - int(p[2]) > 30 or body in _TICKETS:
+        flash(request, "That login expired. Log in again.")
+        return go("/login")
+    _TICKETS[body] = now            # works once
+    u = await run(get_editor, int(p[0]))
+    if u is None or u.ver != int(p[1]):
+        return go("/login")
+    return await let_in(request, u)
+
+
+async def let_in(request: Request, u):
+    """A right name and password: check the device, note the login, open the session."""
+    d = device_of(request)
+    if await run(barred, d):
+        return await banned_page(request)
+    if u.status in ("rejected", "paused"):
+        flash(request, "Your application was not accepted." if u.status == "rejected" else "Your account is paused. Ask the owner.")
+        return go("/login")
+    request.session.clear()
+    request.session.update(ed=u.id, ver=u.ver)
+    await run(change, u.id, last_login_at=db.utcnow())
+    await run(seen, d, "poster_login", f"Poster: {u.username}")
+    return keep_device(go("/"), d)
+
+
 # ---------------- login and apply ----------------
 async def login(request: Request):
     if request.method == "GET":
@@ -928,13 +1186,7 @@ async def login(request: Request):
     if not u or not ok:
         flash(request, "Wrong username or password.")
         return go("/login")
-    if u.status in ("rejected", "paused"):
-        flash(request, "Your application was not accepted." if u.status == "rejected" else "Your account is paused. Ask the owner.")
-        return go("/login")
-    request.session.clear()
-    request.session.update(ed=u.id, ver=u.ver)
-    await run(change, u.id, last_login_at=db.utcnow())
-    return go("/")
+    return await let_in(request, u)
 
 
 async def logout(request: Request):
@@ -946,10 +1198,10 @@ async def logout(request: Request):
 def read_info(f) -> tuple[dict, str]:
     """The details an editor gives about themself."""
     d = {"full_name": clean(f.get("full_name"), 30), "country": clean(f.get("country"), 60),
-         "discord": clean(f.get("discord"), 60).lstrip("@"), "about": clean(f.get("about"), 600),
+         "about": clean(f.get("about"), 600),
          **{p: handle(f.get(p)) for p in PLATFORMS}}
-    if len(d["full_name"]) < 2 or not d["country"] or not d["discord"]:
-        return d, "Fill in your nickname, country and Discord username."
+    if len(d["full_name"]) < 2 or not d["country"]:
+        return d, "Fill in your nickname and country."
     if not any(d[p] for p in PLATFORMS):
         return d, "Add at least one account you post on: Instagram, TikTok or YouTube."
     return d, ""
@@ -981,12 +1233,18 @@ async def apply(request: Request):
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
+    dv = device_of(request)
+    if not why and await run(barred, dv):
+        return await banned_page(request)
+    if not why and (other := await run(same_device, dv)):
+        why = f"This phone or PC already has a poster account ({other}). Log in to that one. One person, one account."
     if not why and limited("apply:" + who(request), 4, 3600):
         why = "Too many applications from here. Try again in an hour."
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")), **d)
+                u = Editor(username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")),
+                           ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
                 return u.id
@@ -999,14 +1257,16 @@ async def apply(request: Request):
         return await page(request, "apply.html", 400, v=v)
     request.session.clear()
     request.session.update(ed=uid, ver=0)
-    tell_owner("🆕 New poster application", f"{name} wants to post clips.\nAccept or reject: {PUBLIC_URL}{B}/owner")
-    return go("/waiting")
+    await run(seen, dv, "poster_signup", f"Poster account made: {name}")
+    return keep_device(go("/link"), dv)
 
 
 async def waiting(request: Request):
     u = await me(request)
     if u is None:
         return go("/login")
+    if not u.dc_id:
+        return go("/link")
     return go("/") if u.status == "approved" else await page(request, "waiting.html", me=u)
 
 
@@ -1363,12 +1623,18 @@ async def owner_home(request: Request, f):
         with db.Session() as s:
             everyone = list(s.scalars(select(Editor).order_by(Editor.id.desc()).limit(1000)))
             s.expunge_all()
-        return ([u for u in everyone if u.status == "pending"],
+            nets: dict = {}
+        for u in everyone:
+            if u.ip:
+                nets.setdefault(u.ip, []).append(u.username)
+        for u in everyone:
+            u.near = [n for n in nets.get(u.ip, []) if n != u.username][:5]
+        return ([u for u in everyone if u.status == "pending" and u.dc_id], [u for u in everyone if u.status == "pending" and not u.dc_id],
                 sorted(({"u": u, **table.get(u.id, {"views": 0, "cents": 0, "rank": 0})} for u in everyone if u.status in ("approved", "paused")),
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
-    wait, eds, no = await run(load)
-    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    wait, nolink, eds, no = await run(load)
+    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -1380,7 +1646,13 @@ async def owner_editor(request: Request, f):
     if f is not None:
         do, back = f.get("do"), f"/owner/editor/{uid}"
         if do in ("approved", "rejected", "paused"):
+            if do == "approved" and not u.dc_id:
+                flash(request, f"{u.username} hasn't linked Discord yet. You can accept them after that.")
+                return go(back if u.status != "pending" else "/owner")
             await run(change, uid, status=do, ver=u.ver + (do != "approved"))
+            await run(set_poster_role, u.dc_id or "", do == "approved")
+            if do == "approved" and u.status == "pending" and bridge.ready():
+                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press the Discord button to join the server.")
             flash(request, f"{u.username}: {do}.", True)
             return go("/owner" if u.status == "pending" else back)
         if do == "pages":
@@ -1425,6 +1697,7 @@ async def owner_editor(request: Request, f):
                         for t in (EdViews, EdPost, EdPay, EdAccount):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
+                await run(set_poster_role, u.dc_id or "", False)
                 await run(gone)
                 flash(request, f"{u.username} and everything saved about them is deleted.", True)
                 return go("/owner")
@@ -1553,15 +1826,20 @@ async def owner_clips(request: Request, f):
 async def owner_settings(request: Request, f):
     if f is not None:
         rate, whop = cents_of(f.get("rate") or "0"), clean(f.get("whop"), 80)
-        if rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
+        role = clean(f.get("role"), 22)
+        if role and not re.fullmatch(r"\d{15,22}", role):
+            flash(request, "The poster role must be a role ID (17 to 20 digits). In Discord: Developer Mode on, right-click the role, Copy Role ID.")
+        elif role and role == await run(bridge.setting, bridge.ROLE_KEY):
+            flash(request, "That is the member role. Make another role for posters, or they would count as members.")
+        elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
             await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400),
-                      hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200),
+                      hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
         return go("/owner/settings")
-    return await page(request, "owner_settings.html", back=back_url(), yt=bool(await run(clipfinder.api_key)))
+    return await page(request, "owner_settings.html", roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
 
 
 # ---------------- app ----------------
@@ -1591,7 +1869,7 @@ async def _life(app):
 
 class Headers:
     CSP = ("default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-           "font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com")
+           "font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com https://discord.com")
 
     def __init__(self, app):
         self.app = app
@@ -1613,7 +1891,8 @@ app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
             Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
-            Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
+            Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
+            Route("/discord/back", discord_back), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
