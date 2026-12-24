@@ -382,3 +382,21 @@ def mega_chat(hist: list) -> tuple:
         head, brief = reply.split("BRIEF:", 1)
         reply, brief = head.strip() or "Ready! Check the plan below.", brief.strip()[:3000]
     return reply, brief
+
+
+def explainer_script(topic: str, lang: str, secs: int) -> str:
+    """A spoken script for the Explainer video page: plain sentences only. '' when no AI answers."""
+    words = int(secs * 2.4)
+    system = (f"You write voice-over scripts for short, funny, clear cartoon explainer videos. Write in {lang}. About {words} words "
+              f"({secs} seconds spoken). Start with a hook question or a surprising TRUE fact, explain the idea in simple steps with one everyday example, "
+              "and end with a short takeaway. Short sentences, one idea each, easy to say aloud. Only facts you are sure of: never invent numbers, studies or quotes. "
+              "Return ONLY the words to speak: no title, no scene notes, no emojis, no markdown, no quotation marks around it.")
+    for fn in (_gemini, _groq):
+        try:
+            text, _m = fn([{"role": "user", "text": "Topic: " + topic}], system)
+            text = re.sub(r"[*_#`>]+", "", text).strip().strip('"')
+            if len(text.split()) >= 15:
+                return text[:6000]
+        except Exception:  # noqa: BLE001
+            continue
+    return ""

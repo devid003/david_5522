@@ -1,0 +1,8 @@
+file '/home/claude/david_5522/explainer_work/p000000.mp4'
+file '/home/claude/david_5522/explainer_work/p000240.mp4'
+file '/home/claude/david_5522/explainer_work/p000480.mp4'
+file '/home/claude/david_5522/explainer_work/p000720.mp4'
+file '/home/claude/david_5522/explainer_work/p000960.mp4'
+file '/home/claude/david_5522/explainer_work/p001200.mp4'
+file '/home/claude/david_5522/explainer_work/p001440.mp4'
+file '/home/claude/david_5522/explainer_work/p001680.mp4'

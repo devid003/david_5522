@@ -1204,6 +1204,29 @@ def run(job):
             raise RuntimeError("The pictures and the animation could not be made right now. Your credits are back; try again in a few minutes.")
         save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
         return
+    if opts.get("style") == "explainer":
+        import explainer
+        update(job, status="downloading", progress=5, message="Getting your voice-over…")
+        src = download(job, kind, url)
+        total = duration(src)
+        if total < 3:
+            raise RuntimeError("That voice-over is too short.")
+        if total > 180.5:
+            cut_to = os.path.abspath("vo_cut.wav")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-t", "180", "-af", "afade=t=out:st=178.8:d=1.2", cut_to], check=True)
+            src, total = cut_to, 180.0
+        update(job, status="transcribing", progress=12, message="Listening to the voice…")
+        segs, lang = transcribe(src, opts.get("lang", "auto"))
+        if opts.get("script_text"):
+            try:
+                segs = align_to_script(segs, opts["script_text"])
+            except Exception as e:  # noqa: BLE001
+                print("caption alignment skipped:", e)
+        if not segs:
+            raise RuntimeError("No speech was found in that voice-over.")
+        done = explainer.build(job, os.path.abspath(src), opts, segs, total, ask_gemini, update, os.path.abspath(OUT))
+        save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done, source_seconds=int(total), language=lang)
+        return
     if opts.get("style") == "megaeditzz":
         import megaeditzz
         update(job, status="downloading", progress=5, message="Getting your clip…")

@@ -334,7 +334,7 @@ def remember(j) -> None:
         clips = json.loads(j.clips or "[]")
     except ValueError:
         return
-    if j.status != "done" or o.get("style", "normal") in ("skillvideo", "megaeditzz"):
+    if j.status != "done" or o.get("style", "normal") in ("skillvideo", "megaeditzz", "explainer"):
         return
     key = o.get("srckey") or (link_key(j.source_url) if j.source_type == "link" else "")
     old = made_before(j.username, key)
@@ -415,6 +415,9 @@ def _label(j) -> str:
     if o.get("style") == "megaeditzz":
         t = " ".join(str(o.get("brief") or "").split())
         return "Long Form: " + (t[:55] + ("…" if len(t) > 55 else "")) if t else "Long Form"
+    if o.get("style") == "explainer":
+        t = " ".join(str(o.get("topic") or o.get("script_text") or "").split())
+        return "Explainer: " + (t[:60] + ("…" if len(t) > 60 else "")) if t else "Explainer video"
     if o.get("style") == "skillvideo":
         t = " ".join(str(o.get("topic") or o.get("script_text") or o.get("script") or "").split())
         return "Video: " + (t[:60] + ("…" if len(t) > 60 else "")) if t else "Skill video"
@@ -433,7 +436,7 @@ def as_dict(j) -> dict:
             "message": ("The clip server never started or couldn't log in to the website. Owner: check that CLIPPER_SECRET in "
                         "GitHub matches the one on Auto clipper settings." if j.status == "queued" else
                         "The clip server didn't answer. Try again.") if stuck else
-                       ("Your video is ready." if j.status == "done" and ('"skillvideo"' in (j.options or "") or '"megaeditzz"' in (j.options or ""))
+                       ("Your video is ready." if j.status == "done" and ('"skillvideo"' in (j.options or "") or '"megaeditzz"' in (j.options or "") or '"style": "explainer"' in (j.options or ""))
                         else (j.message or "")),
             "clips": clips, "source": _label(j), "created": j.created_at,
             "seconds": j.source_seconds or 0}
@@ -544,7 +547,7 @@ def lite_free_for(jid) -> bool:
         if (b and time.time() - float(b) < 1500) or _q("lite_queue"):
             return False
         j = get(jid)
-        return json.loads((j.options if j else "") or "{}").get("style", "normal") not in ("skillvideo", "megaeditzz")
+        return json.loads((j.options if j else "") or "{}").get("style", "normal") not in ("skillvideo", "megaeditzz", "explainer")
     except Exception:  # noqa: BLE001
         return False
 

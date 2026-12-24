@@ -11,7 +11,7 @@ import time
 import db
 
 DAY = 24 * 3600
-POOLS = {"sv": "Skill video", "lf": "Long Form", "ac": "Auto clip"}      # separate credits for each tool
+POOLS = {"sv": "Skill video", "lf": "Long Form", "ac": "Auto clip", "ex": "Explainer"}      # separate credits for each tool
 
 
 def _ck(pool: str) -> str:

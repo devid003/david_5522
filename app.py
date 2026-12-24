@@ -123,6 +123,7 @@ async def health_db(request):
 FEATURES = [
     ("skill-video", "🎬 Skill video", ("/watch/skill-video",)),
     ("animation", "🧸 Animation", ("/watch/animation",)),
+    ("explainer", "✏️ Explainer video", ("/watch/explainer",)),
     ("studio", "🧩 Studio Link", ("/watch/studio", "/bridge/studio")),
     ("long-form", "🎞 Long Form", ("/watch/long-form",)),
     ("autoclip", "✂️ Auto clip", ("/watch/autoclip",)),
@@ -1055,7 +1056,7 @@ async def member_accounts_page(request):
         return redirect("/login")
     return templates.TemplateResponse(request=request, name="member_accounts.html", context={
         "chat_daily": await run(chatbox.daily_limit),
-        "credits_cfg": await run(credits.cfg), "credits_cfg_lf": await run(credits.cfg, "lf"), "credits_cfg_ac": await run(credits.cfg, "ac"),
+        "credits_cfg": await run(credits.cfg), "credits_cfg_lf": await run(credits.cfg, "lf"), "credits_cfg_ac": await run(credits.cfg, "ac"), "credits_cfg_ex": await run(credits.cfg, "ex"),
         "crmap_ac": await run(lambda: {u.username: credits.status(u.username, "ac") for u in db.list_web_users()}),
         "crmap": await run(lambda: {u.username: credits.status(u.username) for u in db.list_web_users()}),
         "crmap_lf": await run(lambda: {u.username: credits.status(u.username, "lf") for u in db.list_web_users()}),
@@ -3067,7 +3068,7 @@ def _is_member_path(p: str) -> bool:
 
 
 _MNAV = [("/watch", "📚 Lessons"), ("/watch/chat", "💬 AI Chat"), ("/watch/prompts", "🧠 Prompts"),
-         ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/studio", "🧩 Studio Link"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
+         ("/watch/skill-video", "🎬 Skill video"), ("/watch/animation", "🧸 Animation"), ("/watch/explainer", "✏️ Explainer video"), ("/watch/studio", "🧩 Studio Link"), ("/watch/long-form", "🎞 Long Form"), ("/watch/autoclip", "✂️ Auto clip"), ("/watch/autoedit-pro", "🔥 Auto edit"),
          ("/voiceover", "🎙 Voice-over"), ("/prompt-creator", "✍️ Prompt creator"), ("/image-studio", "🖼 Image AI"),
          ("/video-studio", "🎥 Video AI"), ("/watch/clips", "🎞 Clips"), ("/watch/sfx", "🔊 SFX"), ("/watch/files", "📁 Files")]
 _MNAV_SKIP = ("/watch/chat", "/watch/go/", "/watch/api/")
@@ -4643,8 +4644,8 @@ _TK_TRIES: dict = {}
 
 
 _TOOL_PAGE = {"pg": "/watch/prompts", "ac": "/watch/autoclip", "me": "/watch/long-form", "sv": "/watch/skill-video",
-              "an": "/watch/animation", "st": "/watch/studio"}
-_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form", "sv": "Skill video", "an": "Animation", "st": "Studio Link"}
+              "an": "/watch/animation", "st": "/watch/studio", "ex": "/watch/explainer"}
+_TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form", "sv": "Skill video", "an": "Animation", "st": "Studio Link", "ex": "Explainer video"}
 
 
 async def member_toolkey_redeem(request):
@@ -8358,10 +8359,10 @@ async def clipper_callback(request):
         stl = json.loads(j.options or "{}").get("style")
     except ValueError:
         stl = ""
-    sv = stl in ("skillvideo", "megaeditzz")
-    what = "Long Form video" if stl == "megaeditzz" else "Skill video"
+    sv = stl in ("skillvideo", "megaeditzz", "explainer")
+    what = {"megaeditzz": "Long Form video", "explainer": "Explainer video"}.get(stl, "Skill video")
     base = _site_url(request)
-    page = f"{base}/watch/long-form" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
+    page = f"{base}/watch/explainer" if stl == "explainer" else f"{base}/watch/long-form" if stl == "megaeditzz" else (f"{base}/watch/skill-video" if sv else f"{base}/watch/autoclip")
     done = data.get("status") == "done"
     if done and not sv:
         try:
@@ -8397,7 +8398,7 @@ async def clipper_callback(request):
         acct = await run(db.get_web_user, j.username)
         uid = int(getattr(acct, "discord_user_id", 0) or 0)
         who = f"**{j.username}**" + (f" (<@{uid}>)" if uid else "")
-        kind = "Long Form" if stl == "megaeditzz" else ("Skill video" if sv else ("Auto edit" if stl not in ("", "normal", None) else "Auto clip"))
+        kind = "Explainer video" if stl == "explainer" else "Long Form" if stl == "megaeditzz" else ("Skill video" if sv else ("Auto edit" if stl not in ("", "normal", None) else "Auto clip"))
         took = ""
         try:
             t0 = dt.datetime.strptime(str(j.created_at)[:19], "%Y-%m-%d %H:%M:%S")
@@ -9283,6 +9284,49 @@ async def member_mega_page(request):
     return resp
 
 
+async def member_explainer_page(request):
+    ok, new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    rdy, _why = await run(autoclipper.ready)
+    acct = await run(db.get_web_user, user)
+    owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
+    resp = templates.TemplateResponse(request=request, name="explainer.html", context={
+        "username": user, "csrf": csrf_token(request), "ready": rdy, "need_key": not owner and not await run(toolkeys.has_access, "ex", user),
+        "cr": await run(credits.status, user, "ex"), "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
+        "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+    _set_dev_cookie(resp, new)
+    return resp
+
+
+_EXS: dict = {}
+
+
+async def member_explainer_script(request):
+    """Topic -> a short script the member can edit before the video is made."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return JSONResponse({"ok": False, "message": "Please log in again."}, status_code=401)
+    form = await request.form()
+    if str(form.get("csrf", "")) != request.session.get("csrf"):
+        return JSONResponse({"ok": False, "message": "Refresh the page and try again."}, status_code=403)
+    user, topic = request.session.get("member", ""), " ".join(str(form.get("topic", "")).split())[:500]
+    acct = await run(db.get_web_user, user)
+    if int(getattr(acct, "discord_user_id", 0) or 0) not in OWNER_IDS and not await run(toolkeys.has_access, "ex", user):
+        return JSONResponse({"ok": False, "message": "Explainer video needs its own access code from the owner."})
+    if len(topic) < 4:
+        return JSONResponse({"ok": False, "message": "Type your topic first."})
+    now = time.time()
+    _EXS[user] = [t for t in _EXS.get(user, []) if now - t < 3600]
+    if len(_EXS[user]) >= 20:
+        return JSONResponse({"ok": False, "message": "That's a lot of scripts in one hour. Try again later."})
+    _EXS[user].append(now)
+    secs = max(20, min(170, parse_int(form.get("secs")) or 40))
+    text = await run_slow(chatbox.explainer_script, topic, "Filipino (natural Tagalog, simple Taglish is fine)" if form.get("lang") == "fil" else "English", secs)
+    return JSONResponse({"ok": bool(text), "script": text, "message": "" if text else "The AI is busy right now. Try again in a minute, or write your own script."})
+
+
 async def member_mega_chat(request):
     ok, _new = await _watch_device_ok(request)
     if not ok:
@@ -9406,8 +9450,9 @@ async def _member_autoclip_start(request):
     acct = await run(db.get_web_user, user)
     uid = int(getattr(acct, "discord_user_id", 0) or 0)
     is_mega = form.get("style") == "megaeditzz"
-    tool = "me" if is_mega else ("an" if form.get("anim") == "blocky" else "sv") if form.get("style") == "skillvideo" else "ac"
-    fkey = {"me": "long-form", "an": "animation", "sv": "skill-video"}.get(tool) or (
+    is_ex = form.get("style") == "explainer"
+    tool = "ex" if is_ex else "me" if is_mega else ("an" if form.get("anim") == "blocky" else "sv") if form.get("style") == "skillvideo" else "ac"
+    fkey = {"ex": "explainer", "me": "long-form", "an": "animation", "sv": "skill-video"}.get(tool) or (
         "autoedit" if form.get("style") in ("whop", "meme") else "autoclip")
     if await run(feature_down, fkey):
         return JSONResponse({"ok": False, "message": f"{FEATURE_NAME[fkey]} is under maintenance. Please try again later."})
@@ -9489,6 +9534,11 @@ async def _member_autoclip_start(request):
         if len(skill_txt.strip()) < 20 and opts["anim"] in ("ai", "skill"):
             return JSONResponse({"ok": False, "message": "Pick or add your skill first."})
         opts["skill"] = skill_txt
+    if is_ex:
+        opts = {"style": "explainer", "anim": "stickman" if form.get("look") == "stickman" else "doodle",
+                "aspect": str(form.get("aspect")) if form.get("aspect") in ("9:16", "16:9", "1:1") else "9:16",
+                "quality": opts["quality"], "captions": form.get("captions") == "1", "music": form.get("music") == "1",
+                "topic": str(form.get("topic", ""))[:2000], "script_text": str(form.get("script_text", ""))[:6000], "lang": opts["lang"], "ai": opts["ai"], "voice": "upload"}
     if is_mega:
         opts = {"style": "megaeditzz", "brief": str(form.get("brief", ""))[:3000],
                 "variations": max(0, min(30, parse_int(form.get("variations")) or 0))}
@@ -9511,6 +9561,8 @@ async def _member_autoclip_start(request):
                                     "motherless", "rule34", "hentai", "stripchat", "bongacams", "camsoda", "myfreecams",
                                     "livejasmin", "porn", "xxx", "javhd")):
             return JSONResponse({"ok": False, "message": "Adult sites are not allowed."})
+    if is_ex and not has_file:
+        return JSONResponse({"ok": False, "message": "The voice didn't come through. Try again."})
     if opts.get("style") == "skillvideo" and not has_file and opts.get("voice") != "kokoro":
         return JSONResponse({"ok": False, "message": "Upload your voice-over (max 1:30)."})
     if opts.get("voice") == "kokoro":
@@ -9522,8 +9574,8 @@ async def _member_autoclip_start(request):
         if await run(autoclipper.active_count, user) >= lim:
             return JSONResponse({"ok": False, "message": f"You already have {lim} video{'s' if lim > 1 else ''} being made. "
                                  "Wait for it to finish, then make the next one."})
-    cpool = "lf" if opts.get("style") == "megaeditzz" else "sv"
-    if opts.get("style") in ("skillvideo", "megaeditzz"):
+    cpool = {"megaeditzz": "lf", "explainer": "ex"}.get(opts.get("style"), "sv")
+    if opts.get("style") in ("skillvideo", "megaeditzz", "explainer"):
         okc, st = await run(credits.spend, user, cpool)
         if not okc:
             h = st["reset_in"] // 3600
@@ -9571,7 +9623,7 @@ async def _member_autoclip_start(request):
                 written += len(chunk)
                 f.write(chunk)
     known = 0
-    if opts.get("style") not in ("skillvideo", "megaeditzz"):      # clipped before? then other moments this time
+    if opts.get("style") not in ("skillvideo", "megaeditzz", "explainer"):      # clipped before? then other moments this time
         try:
             key = await run_slow(autoclipper.file_key, autoclipper.src_path(jid)) if has_file else autoclipper.link_key(link)
             avoid = await run(autoclipper.avoid_for, user, key)
@@ -9590,11 +9642,13 @@ async def _member_autoclip_start(request):
     await _gen_log("auto-clip", user, "github", fname if has_file else link[:80], True, "started")
     def _startlog():
         L = autoclipper.log_line
-        L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Long Form"}.get(opts.get("style"), "Auto clip"))
+        L(jid, "==> Job created: " + {"skillvideo": "Skill video", "megaeditzz": "Long Form", "explainer": "Explainer video"}.get(opts.get("style"), "Auto clip"))
         if opts.get("style") == "megaeditzz":
             L(jid, "==> Effects from: " + ("your reference video + notes" if opts.get("has_ref") else "your notes")
               + f" · variations: {opts.get('variations') or 'auto'} · max 3 min")
-        if opts.get("anim"):
+        if is_ex:
+            L(jid, f"==> Style: {opts['anim'].title()} · {opts['aspect']} · max 3 min")
+        elif opts.get("anim"):
             L(jid, f"==> Style: {opts.get('anim')} · voice: {opts.get('voice', 'upload')} · length: auto (follows the voice, max 1:30)")
         if known:
             L(jid, f"==> You already have {known} clip{'s' * (known != 1)} from this video. The AI picks other moments.")
@@ -9641,7 +9695,7 @@ async def member_autoclip_job_action(request):
             if not okc:
                 return JSONResponse({"ok": False, "message": f"Not enough credits: you have {st['left']}, a video needs {st['cost']}."})
             await run(db.set_setting, f"cr_ref:{jid}", "")          # a failed retry gives credits back again
-        if j.status == "done" and o.get("style", "normal") not in ("skillvideo", "megaeditzz"):       # it has clips already: other moments now
+        if j.status == "done" and o.get("style", "normal") not in ("skillvideo", "megaeditzz", "explainer"):       # it has clips already: other moments now
             key = o.get("srckey") or (autoclipper.link_key(j.source_url) if j.source_type == "link" else "")
             await run(autoclipper._set_opt, jid, "avoid", await run(autoclipper.avoid_for, user, key))
         await run(autoclipper.log_line, jid, "==> Retry: starting again from the beginning" + (f" (credits -{o.get('credits')})" if o.get("credits") else ""))
@@ -10135,7 +10189,7 @@ def _job_kind(j) -> str:
         st = json.loads(j.options or "{}").get("style", "normal")
     except ValueError:
         st = "normal"
-    return {"skillvideo": "skill", "megaeditzz": "mega"}.get(st) or ("edit" if st != "normal" else "clip")
+    return {"skillvideo": "skill", "megaeditzz": "mega", "explainer": "explainer"}.get(st) or ("edit" if st != "normal" else "clip")
 
 
 async def member_autoclip_feed(request):
@@ -10805,6 +10859,8 @@ app = Starlette(
         Route("/watch/raw-clips-skill/history/{hid}", member_skill_history_download),
         Route("/watch/raw-clips-skill/job/{jid}", member_skill_job),
         Route("/watch/autoclip", member_autoclip_page),
+        Route("/watch/explainer", member_explainer_page),
+        Route("/watch/explainer/script", member_explainer_script, methods=["POST"]),
         Route("/watch/long-form", member_mega_page),
         Route("/watch/mega-editzz", lambda r: RedirectResponse("/watch/long-form", status_code=301)),
         Route("/watch/long-form/chat", member_mega_chat, methods=["POST"]),

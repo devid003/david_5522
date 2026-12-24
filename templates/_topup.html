@@ -31,7 +31,7 @@
       <div style="color:#a59cc9;font-size:13px;margin-top:6px">1. Scan and pay.<br>2. Take a screenshot of the receipt.<br>3. Send it below.</div></div>
   </div>{% endfor %}
   <form class="tpf" id="tpform">
-    <label>Credits for<select id="tppool"><option value="Skill video">🎬 Skill video</option><option value="Long Form">🎞 Long Form</option><option value="Auto clip">✂️ Auto clip</option></select></label>
+    <label>Credits for<select id="tppool"><option value="Skill video">🎬 Skill video</option><option value="Long Form">🎞 Long Form</option><option value="Auto clip">✂️ Auto clip</option><option value="Explainer">✏️ Explainer video</option></select></label>
     <label>How you paid<select id="tpmethod">{% for m in topup.methods %}<option value="{{ m.key }}">{{ m.label }}</option>{% endfor %}</select></label>
     <label>Amount you paid<input id="tpamount" maxlength="40" placeholder="₱100"></label>
     <label>Reference no. (optional)<input id="tpref" maxlength="60"></label>
