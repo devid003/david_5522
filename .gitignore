@@ -7,3 +7,4 @@ data.db
 jobs.json
 *.backup
 data_editors/
+explainer_work/
