@@ -25,3 +25,12 @@ http://{$DOMAIN} {
 		}
 	}
 }
+
+# The editors' website. Without EDITOR_DOMAIN in .env it stays on editors.localhost, which nobody outside can open.
+{$EDITOR_DOMAIN:editors.localhost} {
+	encode gzip
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy editors:8000
+}

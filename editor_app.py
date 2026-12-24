@@ -1,0 +1,1043 @@
+"""Devinity Editors: a separate website for clip editors / posters.
+
+Runs next to the main website from this same repo (the "editors" service in deploy/docker-compose.yml):
+    uvicorn editor_app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+    Environment: DATABASE_URL, SECRET_KEY, ADMIN_PASSWORD, the same values as the main website.
+
+People apply on the login page, the owner approves them, then they see raw clips, send the link of every
+post (Instagram, TikTok, YouTube), and see views, earnings this month and the standings.
+The owner's side is /owner (same password as the admin dashboard).
+
+Money: this site only counts. It never sends, holds or asks for money. "Paid" is a note the owner writes.
+Views: YouTube is read from the official API. TikTok and Instagram give no public view count, so the
+editor types the number and it counts only after the owner confirms it.
+"""
+import asyncio
+import base64
+import contextlib
+import datetime as dt
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import time
+import urllib.parse
+import urllib.request
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import BigInteger, Date, DateTime, Integer, String, UniqueConstraint, delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Mapped, mapped_column
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, RedirectResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+from starlette.templating import Jinja2Templates
+
+import clipfinder
+import db
+
+log = logging.getLogger("editors")
+SECRET_KEY = os.getenv("SECRET_KEY", "") or secrets.token_hex(32)
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+SITE = os.getenv("EDITOR_SITE_NAME", "Devinity Editors")
+DOMAIN = os.getenv("EDITOR_DOMAIN", "").strip().strip("/")
+TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
+MIN_AGE = 18
+PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
+MAX_VIEWS = 5_000_000_000
+TAKE_MAX = 10          # raw clips one editor can hold without a post yet
+
+
+# ---------------- tables (new ones only; created by create_all) ----------------
+class Editor(db.Base):
+    __tablename__ = "ed_users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    full_name: Mapped[str] = mapped_column(String(80), default="")
+    born: Mapped[dt.date] = mapped_column(Date)
+    country: Mapped[str] = mapped_column(String(60), default="")
+    discord: Mapped[str] = mapped_column(String(60), default="")
+    instagram: Mapped[str] = mapped_column(String(60), default="")
+    tiktok: Mapped[str] = mapped_column(String(60), default="")
+    youtube: Mapped[str] = mapped_column(String(60), default="")
+    about: Mapped[str] = mapped_column(String(600), default="")
+    whop_name: Mapped[str] = mapped_column(String(60), default="")
+    whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected paused
+    rate: Mapped[int] = mapped_column(Integer, default=0)      # cents per 1,000 views; 0 = the site's rate
+    ver: Mapped[int] = mapped_column(Integer, default=0)       # goes up to log every device out
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+    last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+    @property
+    def age(self) -> int:
+        return age_of(self.born)
+
+
+class EdClip(db.Base):
+    __tablename__ = "ed_clips"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    url: Mapped[str] = mapped_column(String(600))
+    thumb: Mapped[str] = mapped_column(String(400), default="")
+    note: Mapped[str] = mapped_column(String(400), default="")
+    taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone
+    taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+class EdPost(db.Base):
+    __tablename__ = "ed_posts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    clip_id: Mapped[int] = mapped_column(Integer, default=0)
+    platform: Mapped[str] = mapped_column(String(12))
+    key: Mapped[str] = mapped_column(String(80), unique=True)      # one post can be sent only once, by anyone
+    url: Mapped[str] = mapped_column(String(600))
+    title: Mapped[str] = mapped_column(String(300), default="")
+    channel: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    views: Mapped[int] = mapped_column(BigInteger, default=0)      # confirmed: these count
+    said: Mapped[int] = mapped_column(BigInteger, default=0)       # typed by the editor, waiting for the owner
+    rate: Mapped[int] = mapped_column(Integer, default=0)          # cents per 1,000 views, fixed when approved
+    checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+class EdViews(db.Base):
+    """Views a post won in one month, so a clip that keeps going next month is counted in the right month."""
+    __tablename__ = "ed_views"
+    __table_args__ = (UniqueConstraint("post_id", "month"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    post_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)
+    views: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class EdPay(db.Base):
+    __tablename__ = "ed_pay"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    cents: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
+TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay)]
+
+
+# ---------------- small helpers ----------------
+async def run(fn, *a, **kw):
+    return await asyncio.to_thread(fn, *a, **kw)
+
+
+def age_of(born: dt.date, today: dt.date | None = None) -> int:
+    t = today or dt.datetime.now(TZ).date()
+    return t.year - born.year - ((t.month, t.day) < (born.month, born.day))
+
+
+def month_now() -> str:
+    return dt.datetime.now(TZ).strftime("%Y-%m")
+
+
+def months_back(n: int) -> list[str]:
+    y, m = map(int, month_now().split("-"))
+    out = []
+    for _ in range(n):
+        out.append(f"{y}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return out[::-1]
+
+
+def month_name(m: str, short: bool = False) -> str:
+    return dt.date(int(m[:4]), int(m[5:]), 1).strftime("%b" if short else "%B %Y")
+
+
+def cfg() -> dict:
+    try:
+        c = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
+    except ValueError:
+        c = {}
+    return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or "")}
+
+
+def money(cents: int, cur: str = "₱") -> str:
+    return f"{'-' if cents < 0 else ''}{cur}{abs(int(cents)) / 100:,.2f}"
+
+
+def short(n: int) -> str:
+    n = int(n or 0)
+    for size, mark in ((10**9, "B"), (10**6, "M"), (10**3, "K")):
+        if n >= size:
+            return f"{int(n / size * 10) / 10:g}{mark}"
+    return str(n)
+
+
+def cents_of(text: str) -> int | None:
+    """'1,250.50' -> 125050. None when it isn't an amount."""
+    t = str(text or "").strip().replace(",", "").lstrip("₱$").strip()
+    return round(float(t) * 100) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", t) else None
+
+
+def count_of(text: str) -> int | None:
+    """'12,400', '12.4K', '1.2m' -> a number of views."""
+    m = re.fullmatch(r"(\d{1,12}(?:\.\d+)?)\s*([kmb]?)", str(text or "").strip().replace(",", "").lower())
+    if not m:
+        return None
+    n = round(float(m[1]) * {"": 1, "k": 10**3, "m": 10**6, "b": 10**9}[m[2]])
+    return n if n <= MAX_VIEWS else None
+
+
+def clean(v, n: int) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+
+
+def handle(v) -> str:
+    """An @name or a profile link -> just the name."""
+    t = clean(v, 200).split("?")[0].rstrip("/")
+    t = t.rsplit("/", 1)[-1].lstrip("@")
+    return t[:60] if re.fullmatch(r"[\w.\-]{1,60}", t) else ""
+
+
+def web_link(v) -> str:
+    t = str(v or "").strip()[:600]
+    try:
+        u = urllib.parse.urlsplit(t)
+        return t if u.scheme == "https" and "." in (u.hostname or "") and not re.search(r"[\s<>\"']", t) else ""
+    except ValueError:
+        return ""
+
+
+def hash_pw(password: str) -> str:
+    salt = secrets.token_hex(16)
+    return f"pbkdf2${salt}${hashlib.pbkdf2_hmac('sha256', password.encode(), salt.encode(), 240000).hex()}"
+
+
+_NOBODY = hash_pw(secrets.token_hex(8))     # checked when the name doesn't exist, so both answers take as long
+
+
+def check_pw(stored: str, password: str) -> bool:
+    try:
+        _, salt, want = stored.split("$", 2)
+        got = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 240000).hex()
+        return hmac.compare_digest(got, want)
+    except ValueError:
+        return False
+
+
+# ---------------- data ----------------
+def get_editor(uid: int):
+    with db.Session() as s:
+        u = s.get(Editor, uid)
+        if u is not None:
+            s.expunge(u)
+        return u
+
+
+def by_name(name: str):
+    with db.Session() as s:
+        u = s.scalars(select(Editor).where(Editor.username == name.lower())).first()
+        if u is not None:
+            s.expunge(u)
+        return u
+
+
+def change(uid: int, **kw) -> None:
+    with db.Session.begin() as s:
+        u = s.get(Editor, uid)
+        if u is not None:
+            for k, v in kw.items():
+                setattr(u, k, v)
+
+
+def set_views(s, p: EdPost, total: int) -> None:
+    """The post now has `total` confirmed views: the difference goes to the current month."""
+    total = max(0, min(int(total), MAX_VIEWS))
+    diff = total - int(p.views or 0)
+    p.views, p.checked_at = total, db.utcnow()
+    if not diff:
+        return
+    m = month_now()
+    row = s.scalars(select(EdViews).where(EdViews.post_id == p.id, EdViews.month == m)).first()
+    if row is None:
+        s.add(EdViews(post_id=p.id, user_id=p.user_id, month=m, views=diff))
+    else:
+        row.views += diff
+
+
+def _counted():
+    """(user, month, views, cents) for approved posts."""
+    return (select(EdViews.user_id, EdViews.month, EdPost.platform, EdViews.views, EdPost.rate)
+            .join(EdPost, EdPost.id == EdViews.post_id).where(EdPost.status == "approved"))
+
+
+def _worth(views: int, rate: int) -> int:
+    return int(views) * int(rate) // 1000
+
+
+def stats(uid: int) -> dict:
+    """One editor's numbers: this month, every month, every platform, and what is still to be paid."""
+    m, months = month_now(), months_back(6)
+    out = {"views": 0, "cents": 0, "all_views": 0, "all_cents": 0, "plat": dict.fromkeys(PLATFORMS, 0),
+           "months": {k: [0, 0] for k in months}}
+    with db.Session() as s:
+        for _, mon, plat, v, rate in s.execute(_counted().where(EdViews.user_id == uid)):
+            c = _worth(v, rate)
+            out["all_views"] += v
+            out["all_cents"] += c
+            if mon in out["months"]:
+                out["months"][mon][0] += v
+                out["months"][mon][1] += c
+            if mon == m:
+                out["views"] += v
+                out["cents"] += c
+                out["plat"][plat] = out["plat"].get(plat, 0) + v
+        out["paid"] = int(s.scalar(select(func.coalesce(func.sum(EdPay.cents), 0)).where(EdPay.user_id == uid)) or 0)
+        out["posts"] = int(s.scalar(select(func.count()).select_from(EdPost).where(
+            EdPost.user_id == uid, EdPost.status == "approved")) or 0)
+        out["waiting"] = int(s.scalar(select(func.count()).select_from(EdPost).where(
+            EdPost.user_id == uid, EdPost.status == "pending")) or 0)
+    out["due"] = out["all_cents"] - out["paid"]
+    top = max([v[0] for v in out["months"].values()] + [1])
+    out["bars"] = [{"m": month_name(k, True), "full": month_name(k), "views": v[0], "cents": v[1],
+                    "h": max(0, round(v[0] / top * 100)), "now": k == m} for k, v in out["months"].items()]
+    return out
+
+
+def standings(month: str = "") -> list[dict]:
+    """Approved editors by confirmed views this month. Usernames and views only: earnings stay private."""
+    month = month or month_now()
+    with db.Session() as s:
+        got: dict = {}
+        for uid, _, _, v, rate in s.execute(_counted().where(EdViews.month == month)):
+            g = got.setdefault(uid, [0, 0])
+            g[0] += v
+            g[1] += _worth(v, rate)
+        rows = [{"id": i, "name": n, "views": max(0, got.get(i, [0, 0])[0]), "cents": got.get(i, [0, 0])[1]}
+                for i, n in s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved"))]
+    rows.sort(key=lambda r: (-r["views"], r["name"]))
+    top, rank, last = max([r["views"] for r in rows] + [1]), 0, None
+    for n, r in enumerate(rows, 1):
+        if r["views"] != last:
+            rank, last = n, r["views"]
+        r["rank"], r["w"] = (rank if r["views"] else 0), round(r["views"] / top * 100, 1)
+    return rows
+
+
+def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
+    q = select(EdPost, Editor.username).join(Editor, Editor.id == EdPost.user_id)
+    if uid:
+        q = q.where(EdPost.user_id == uid)
+    if status == "check":       # new posts, and new numbers typed for approved ones
+        q = q.where((EdPost.status == "pending") | ((EdPost.status == "approved") & (EdPost.said > 0)))
+    with db.Session() as s:
+        return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
+                 "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
+                 "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
+                 "at": p.created_at} for p, n in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+
+
+def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
+    """Save a post. Returns '' or why not."""
+    plat, key, url = clipfinder.parse_link(link)
+    if plat not in PLATFORMS or not web_link(url if url.startswith("http") else "https://" + url):
+        return "Paste the link of your Instagram reel, TikTok or YouTube post."
+    url = url if url.startswith("http") else "https://" + url
+    uniq = f"{plat[:2]}:{hashlib.sha1(key.encode()).hexdigest()}"
+    title = channel = ""
+    views = 0
+    if plat == "youtube":
+        got = youtube([key])
+        if got is not None:
+            if key not in got:
+                return "YouTube can't find that video. Make sure it is public, then send it again."
+            title, channel, views = got[key]
+    elif plat == "tiktok":
+        d = clipfinder._tiktok_oembed(url)
+        title, channel = d.get("title", ""), d.get("channel", "")
+    try:
+        with db.Session.begin() as s:
+            c = s.get(EdClip, clip_id) if clip_id else None
+            s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, platform=plat, key=uniq,
+                         url=url[:600], title=title[:300], channel=channel[:200], said=views or said))
+    except IntegrityError:
+        return "That post was already sent."
+    return ""
+
+
+def youtube(ids: list[str]):
+    """{video id: (title, channel, views)} from the official API, or None when it can't be asked."""
+    if not clipfinder.api_key():
+        return None
+    out = {}
+    try:
+        for i in range(0, len(ids), 50):
+            d = clipfinder._get("videos", {"part": "snippet,statistics", "id": ",".join(ids[i:i + 50])})
+            clipfinder._spend(1)
+            for v in d.get("items", []):
+                out[v["id"]] = (v["snippet"].get("title", ""), v["snippet"].get("channelTitle", ""),
+                                int(v.get("statistics", {}).get("viewCount", 0) or 0))
+    except Exception as e:  # noqa: BLE001
+        log.warning("YouTube views: %s", str(e)[:150])
+        return None
+    return out
+
+
+def refresh_youtube() -> int:
+    """New view counts for every YouTube post of the last 90 days."""
+    since = db.utcnow() - dt.timedelta(days=90)
+    with db.Session() as s:
+        rows = [(p.id, clipfinder.parse_link(p.url)[1]) for p in s.scalars(select(EdPost).where(
+            EdPost.platform == "youtube", EdPost.status != "rejected", EdPost.created_at > since).limit(5000))]
+    got = youtube([k for _, k in rows]) if rows else {}
+    n = 0
+    for pid, k in rows:
+        if got and k in got:
+            with db.Session.begin() as s:
+                p = s.get(EdPost, pid)
+                if p is None:
+                    continue
+                if p.status == "approved":
+                    set_views(s, p, got[k][2])
+                else:
+                    p.said = got[k][2]
+                n += 1
+    return n
+
+
+def rate_for(s, uid: int) -> int:
+    u = s.get(Editor, uid)
+    return (u.rate if u is not None and u.rate else 0) or cfg()["rate"]
+
+
+# ---------------- web ----------------
+templates = Jinja2Templates(directory="templates/editors")
+templates.env.filters.update(short=short, commas=lambda n: f"{int(n or 0):,}",
+                             day=lambda v: v.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%b %d, %Y") if v else "—")
+templates.env.globals.update(site=SITE, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
+
+_HITS: dict[str, list[float]] = {}
+
+
+def limited(key: str, most: int, per: int) -> bool:
+    now = time.time()
+    if len(_HITS) > 5000:
+        for k in [k for k, v in _HITS.items() if not v or now - v[-1] > 3600]:
+            _HITS.pop(k, None)
+    got = [t for t in _HITS.get(key, []) if now - t < per]
+    full = len(got) >= most
+    if not full:
+        got.append(now)
+    _HITS[key] = got
+    return full
+
+
+def who(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def csrf(request: Request) -> str:
+    if not request.session.get("csrf"):
+        request.session["csrf"] = secrets.token_urlsafe(24)
+    return request.session["csrf"]
+
+
+def flash(request: Request, text: str, good: bool = False) -> None:
+    request.session["flash"] = [text, good]
+
+
+def go(path: str) -> RedirectResponse:
+    return RedirectResponse(path, 303)
+
+
+async def form_of(request: Request):
+    f = await request.form()
+    ok = request.session.get("csrf", "")
+    if not ok or not hmac.compare_digest(str(f.get("csrf", "")).encode(), ok.encode()):
+        flash(request, "The page was open too long. Please try again.")
+        return None
+    return f
+
+
+async def page(request: Request, name: str, status: int = 200, **kw):
+    c = await run(cfg)
+    kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
+              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), path=request.url.path)
+    return templates.TemplateResponse(request, name, kw, status_code=status)
+
+
+def owner_mark() -> str:
+    return hmac.new(SECRET_KEY.encode(), ("editors-owner:" + ADMIN_PASSWORD).encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def is_owner(request: Request) -> bool:
+    return bool(ADMIN_PASSWORD) and hmac.compare_digest(str(request.session.get("owner", "")), owner_mark())
+
+
+async def me(request: Request):
+    uid = request.session.get("ed")
+    u = await run(get_editor, uid) if uid else None
+    if u is None or u.ver != request.session.get("ver") or u.status not in ("approved", "pending"):
+        for k in ("ed", "ver"):
+            request.session.pop(k, None)
+        return None
+    return u
+
+
+def editor_page(fn):
+    """Only for approved editors; people still waiting see the waiting page."""
+    async def inner(request: Request):
+        u = await me(request)
+        if u is None:
+            return go("/login")
+        if u.status != "approved":
+            return go("/waiting")
+        f = None
+        if request.method == "POST":
+            if (f := await form_of(request)) is None:
+                return go(request.headers.get("x-back", "/"))
+        return await fn(request, u, f)
+    return inner
+
+
+def owner_page(fn):
+    async def inner(request: Request):
+        if not is_owner(request):
+            return go("/owner/login")
+        f = None
+        if request.method == "POST" and (f := await form_of(request)) is None:
+            return go("/owner")
+        return await fn(request, f)
+    return inner
+
+
+# ---------------- login and apply ----------------
+async def login(request: Request):
+    if request.method == "GET":
+        if await me(request):
+            return go("/")
+        return await page(request, "login.html")
+    if (f := await form_of(request)) is None:
+        return go("/login")
+    name = clean(f.get("username"), 30).lower()
+    if limited("in:" + who(request), 10, 600) or limited("name:" + name, 10, 600):
+        flash(request, "Too many tries. Wait 10 minutes, then try again.")
+        return go("/login")
+    u = await run(by_name, name)
+    ok = await run(check_pw, u.password_hash if u else _NOBODY, str(f.get("password", ""))[:200])
+    if not u or not ok:
+        flash(request, "Wrong username or password.")
+        return go("/login")
+    if u.status in ("rejected", "paused"):
+        flash(request, "Your application was not accepted." if u.status == "rejected" else "Your account is paused. Ask the owner.")
+        return go("/login")
+    request.session.clear()
+    request.session.update(ed=u.id, ver=u.ver)
+    await run(change, u.id, last_login_at=db.utcnow())
+    return go("/")
+
+
+async def logout(request: Request):
+    if await form_of(request) is not None:
+        request.session.clear()
+    return go("/login")
+
+
+def read_info(f) -> tuple[dict, str]:
+    """The details an editor gives about themself."""
+    d = {"full_name": clean(f.get("full_name"), 80), "country": clean(f.get("country"), 60),
+         "discord": clean(f.get("discord"), 60).lstrip("@"), "about": clean(f.get("about"), 600),
+         **{p: handle(f.get(p)) for p in PLATFORMS}}
+    if len(d["full_name"]) < 2 or not d["country"] or not d["discord"]:
+        return d, "Fill in your name, country and Discord username."
+    if not any(d[p] for p in PLATFORMS):
+        return d, "Add at least one account you post on: Instagram, TikTok or YouTube."
+    return d, ""
+
+
+async def apply(request: Request):
+    if request.method == "GET":
+        return await page(request, "apply.html", v={})
+    if (f := await form_of(request)) is None:
+        return go("/apply")
+    if not (await run(cfg))["open"]:
+        return go("/apply")
+    v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf") and isinstance(x, str)}
+    name, pw = clean(f.get("username"), 30).lower(), str(f.get("password", ""))
+    d, why = read_info(f)
+    try:
+        born = dt.date.fromisoformat(str(f.get("born", "")))
+        age = age_of(born)
+    except ValueError:
+        born, age = None, -1
+    if not re.fullmatch(r"[a-z0-9_.]{3,30}", name):
+        why = "Your username needs 3 to 30 letters, numbers, dots or underscores."
+    elif not 10 <= len(pw) <= 200:
+        why = "Your password needs at least 10 characters."
+    elif born is None or not 0 <= age <= 100:
+        why = "Check your birth date."
+    elif not f.get("agree"):
+        why = "Tick the box to agree before you send it."
+    if not why and age < MIN_AGE:
+        flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
+        return go("/apply")
+    if not why and limited("apply:" + who(request), 4, 3600):
+        why = "Too many applications from here. Try again in an hour."
+    if not why:
+        def save():
+            with db.Session.begin() as s:
+                u = Editor(username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")), **d)
+                s.add(u)
+                s.flush()
+                return u.id
+        try:
+            uid = await run(save)
+        except IntegrityError:
+            why = "That username is taken. Pick another one."
+    if why:
+        request.session["flash"] = [why, False]
+        return await page(request, "apply.html", 400, v=v)
+    request.session.clear()
+    request.session.update(ed=uid, ver=0)
+    return go("/waiting")
+
+
+async def waiting(request: Request):
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    return go("/") if u.status == "approved" else await page(request, "waiting.html", me=u)
+
+
+# ---------------- editor pages ----------------
+@editor_page
+async def home(request: Request, u, f):
+    st, table, mine = await run(stats, u.id), await run(standings), await run(posts, u.id, "", 6)
+    my = next((r for r in table if r["id"] == u.id), {"rank": 0})
+    return await page(request, "home.html", me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
+
+
+@editor_page
+async def clips_page(request: Request, u, f):
+    if f is not None:
+        cid, back = int(f.get("id") or 0) if str(f.get("id", "")).isdigit() else 0, f.get("do") == "back"
+
+        def act():
+            with db.Session.begin() as s:
+                if back:
+                    s.execute(EdClip.__table__.update().where(EdClip.id == cid, EdClip.taken_by == u.id,
+                              ~select(EdPost.id).where(EdPost.clip_id == cid).exists()).values(taken_by=0, taken_at=None))
+                    return ""
+                held = s.scalar(select(func.count()).select_from(EdClip).where(
+                    EdClip.taken_by == u.id, ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()))
+                if held >= TAKE_MAX:
+                    return f"You already hold {TAKE_MAX} clips without a post. Post one or give one back first."
+                got = s.execute(EdClip.__table__.update().where(EdClip.id == cid, EdClip.taken_by == 0)
+                                .values(taken_by=u.id, taken_at=db.utcnow())).rowcount
+                return "" if got else "Someone else took that clip first."
+        why = await run(act)
+        flash(request, why or ("The clip is free again." if back else "The clip is yours. Nobody else can take it now."), not why)
+        return go("/clips")
+
+    def load():
+        with db.Session() as s:
+            row = lambda c: {"id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "at": c.created_at}  # noqa: E731
+            used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
+            mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
+                EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
+            return mine, [row(c) for c in s.scalars(select(EdClip).where(EdClip.taken_by == 0).order_by(EdClip.id.desc()).limit(90))]
+    mine, free = await run(load)
+    return await page(request, "clips.html", me=u, mine=mine, free=free)
+
+
+@editor_page
+async def posts_page(request: Request, u, f):
+    if f is not None:
+        if limited(f"post:{u.id}", 60, 3600):
+            flash(request, "That's a lot of posts in one hour. Try again later.")
+            return go("/posts")
+        said = count_of(f.get("views")) if str(f.get("views", "")).strip() else 0
+        pid = str(f.get("id", ""))
+        if said is None:
+            flash(request, "Type the views as a number, like 12400 or 12.4K.")
+        elif pid.isdigit():           # a new number for a post already sent
+            def up():
+                with db.Session.begin() as s:
+                    p = s.get(EdPost, int(pid))
+                    if p is None or p.user_id != u.id or p.status == "rejected" or p.platform == "youtube":
+                        return False
+                    p.said = said
+                    return True
+            ok = await run(up)
+            flash(request, "Sent. The new views count after the owner checks them." if ok else "That post can't be changed.", ok)
+        else:
+            cid = str(f.get("clip", ""))
+            why = await run(add_post, u.id, str(f.get("url", ""))[:600], int(cid) if cid.isdigit() else 0, said)
+            flash(request, why or "Post sent. It counts after the owner approves it.", not why)
+        return go("/posts")
+
+    def load():
+        with db.Session() as s:
+            return [(c.id, c.title or "Raw clip") for c in s.scalars(select(EdClip).where(
+                EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
+    return await page(request, "posts.html", me=u, posts=await run(posts, u.id), clips=await run(load),
+                      pick=request.query_params.get("clip", ""))
+
+
+@editor_page
+async def standings_page(request: Request, u, f):
+    m = request.query_params.get("m", "")
+    ms = months_back(6)[::-1]
+    m = m if m in ms else ms[0]
+    return await page(request, "standings.html", me=u, table=await run(standings, m), m=m,
+                      months=[(k, month_name(k)) for k in ms])
+
+
+@editor_page
+async def profile(request: Request, u, f):
+    if f is not None:
+        do = f.get("do")
+        if do == "info":
+            d, why = read_info(f)
+            if not why:
+                if not u.whop_id:
+                    d["whop_name"] = handle(f.get("whop"))
+                await run(change, u.id, **d)
+            flash(request, why or "Saved.", not why)
+        elif do == "password":
+            new = str(f.get("new", ""))
+            if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
+                flash(request, "Your current password isn't right.")
+            elif not 10 <= len(new) <= 200:
+                flash(request, "Your new password needs at least 10 characters.")
+            else:
+                await run(change, u.id, password_hash=await run(hash_pw, new), ver=u.ver + 1)
+                request.session["ver"] = u.ver + 1
+                flash(request, "Password changed. Your other devices were logged out.", True)
+        elif do == "whop_off":
+            await run(change, u.id, whop_id=None, whop_name="")
+            flash(request, "Whop disconnected.", True)
+        return go("/profile")
+
+    def pays():
+        with db.Session() as s:
+            return [{"cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
+                select(EdPay).where(EdPay.user_id == u.id).order_by(EdPay.id.desc()).limit(50))]
+    return await page(request, "profile.html", me=u, st=await run(stats, u.id), pays=await run(pays))
+
+
+# ---------------- Whop: "Sign in with Whop" (OAuth 2.1 + PKCE) proves whose account it is ----------------
+WHOP = "https://api.whop.com/oauth/"
+
+
+def back_url() -> str:
+    return f"https://{DOMAIN}/whop/back" if DOMAIN else ""
+
+
+def _whop(path: str, body: dict | None = None, token: str = "") -> dict:
+    req = urllib.request.Request(WHOP + path, data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json", "Accept": "application/json",
+                                          "User-Agent": "DevinityEditors/1.0", **({"Authorization": "Bearer " + token} if token else {})})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read(200_000).decode())
+
+
+@editor_page
+async def whop_go(request: Request, u, f):
+    cid = (await run(cfg))["whop"]
+    if not cid or not back_url():
+        flash(request, "Whop sign-in isn't set up yet. Type your Whop username for now.")
+        return go("/profile")
+    ver = secrets.token_urlsafe(48)
+    st, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(16)
+    request.session["whop"] = [st, ver, int(time.time())]
+    q = {"response_type": "code", "client_id": cid, "redirect_uri": back_url(), "scope": "openid profile", "state": st, "nonce": nonce,
+         "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode(),
+         "code_challenge_method": "S256"}
+    return RedirectResponse(WHOP + "authorize?" + urllib.parse.urlencode(q), 303)
+
+
+@editor_page
+async def whop_back(request: Request, u, f):
+    st, ver, at = request.session.pop("whop", None) or ("", "", 0)
+    q = request.query_params
+    if not st or not hmac.compare_digest(q.get("state", "").encode(), st.encode()) or time.time() - at > 900 or not q.get("code"):
+        flash(request, "Whop wasn't connected. Try again.")
+        return go("/profile")
+    try:
+        cid = (await run(cfg))["whop"]
+        body = {"grant_type": "authorization_code", "code": q["code"], "redirect_uri": back_url(), "client_id": cid, "code_verifier": ver}
+        if os.getenv("WHOP_CLIENT_SECRET"):
+            body["client_secret"] = os.getenv("WHOP_CLIENT_SECRET")
+        tok = await run(_whop, "token", body)
+        info = await run(_whop, "userinfo", None, tok["access_token"])     # used once; the token is never saved
+        await run(change, u.id, whop_id=str(info["sub"])[:60], whop_name=clean(info.get("preferred_username") or info.get("name") or info["sub"], 60))
+        flash(request, "Whop connected.", True)
+    except IntegrityError:
+        flash(request, "That Whop account is already connected to another editor.")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Whop sign-in: %s", str(e)[:150])
+        flash(request, "Whop didn't answer correctly. Try again in a minute.")
+    return go("/profile")
+
+
+# ---------------- owner ----------------
+async def owner_login(request: Request):
+    if request.method == "GET":
+        return go("/owner") if is_owner(request) else await page(request, "owner_login.html")
+    if (f := await form_of(request)) is None:
+        return go("/owner/login")
+    if limited("owner:" + who(request), 5, 900) or limited("owner:all", 30, 900):
+        flash(request, "Too many tries. Wait 15 minutes.")
+    elif ADMIN_PASSWORD and hmac.compare_digest(str(f.get("password", "")).encode(), ADMIN_PASSWORD.encode()):
+        request.session.clear()
+        request.session["owner"] = owner_mark()
+        return go("/owner")
+    else:
+        flash(request, "Wrong password.")
+    return go("/owner/login")
+
+
+@owner_page
+async def owner_home(request: Request, f):
+    def load():
+        table = {r["id"]: r for r in standings()}
+        with db.Session() as s:
+            everyone = list(s.scalars(select(Editor).order_by(Editor.id.desc()).limit(1000)))
+            s.expunge_all()
+        return ([u for u in everyone if u.status == "pending"],
+                sorted(({"u": u, **table.get(u.id, {"views": 0, "cents": 0, "rank": 0})} for u in everyone if u.status in ("approved", "paused")),
+                       key=lambda r: -r["views"]),
+                len([1 for u in everyone if u.status == "rejected"]))
+    wait, eds, no = await run(load)
+    return await page(request, "owner.html", wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60))
+
+
+@owner_page
+async def owner_editor(request: Request, f):
+    uid = request.path_params["uid"]
+    u = await run(get_editor, uid)
+    if u is None:
+        return go("/owner")
+    if f is not None:
+        do, back = f.get("do"), f"/owner/editor/{uid}"
+        if do in ("approved", "rejected", "paused"):
+            await run(change, uid, status=do, ver=u.ver + (do != "approved"))
+            flash(request, f"{u.username}: {do}.", True)
+            return go("/owner" if u.status == "pending" else back)
+        if do == "rate":
+            c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
+            if c is not None:
+                await run(change, uid, rate=c)
+            flash(request, "Type an amount like 50 or 1.25." if c is None else "Rate saved. It is used for posts you approve from now on.", c is not None)
+        elif do == "pay":
+            c = cents_of(f.get("amount"))
+            if not c:
+                flash(request, "Type the amount you paid, like 500.")
+            else:
+                def pay():
+                    with db.Session.begin() as s:
+                        s.add(EdPay(user_id=uid, cents=c, note=clean(f.get("note"), 120)))
+                await run(pay)
+                flash(request, "Payment noted.", True)
+        elif do == "unpay" and str(f.get("id", "")).isdigit():
+            def undo():
+                with db.Session.begin() as s:
+                    s.execute(delete(EdPay).where(EdPay.id == int(f["id"]), EdPay.user_id == uid))
+            await run(undo)
+            flash(request, "Payment note removed.", True)
+        elif do == "password":
+            new = secrets.token_urlsafe(9)
+            await run(change, uid, password_hash=await run(hash_pw, new), ver=u.ver + 1)
+            flash(request, f"New password for {u.username}: {new} (shown only once)", True)
+        elif do == "delete":
+            if clean(f.get("sure"), 30).lower() != u.username:
+                flash(request, "Type the username to delete the account.")
+            else:
+                def gone():
+                    with db.Session.begin() as s:
+                        s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None))
+                        for t in (EdViews, EdPost, EdPay):
+                            s.execute(delete(t).where(t.user_id == uid))
+                        s.execute(delete(Editor).where(Editor.id == uid))
+                await run(gone)
+                flash(request, f"{u.username} and everything saved about them is deleted.", True)
+                return go("/owner")
+        return go(back)
+
+    def pays():
+        with db.Session() as s:
+            return [{"id": p.id, "cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
+                select(EdPay).where(EdPay.user_id == uid).order_by(EdPay.id.desc()).limit(50))]
+    table = await run(standings)
+    return await page(request, "owner_editor.html", u=u, st=await run(stats, uid), posts=await run(posts, uid), pays=await run(pays),
+                      rank=next((r["rank"] for r in table if r["id"] == uid), 0))
+
+
+@owner_page
+async def owner_post(request: Request, f):
+    pid, do = request.path_params["pid"], f.get("do")
+    n = count_of(f.get("views")) if str(f.get("views", "")).strip() else None
+
+    def act():
+        with db.Session.begin() as s:
+            p = s.get(EdPost, pid)
+            if p is None:
+                return "That post is gone.", False
+            if do == "no":
+                p.status, p.reason, p.said = "rejected", clean(f.get("reason"), 200), 0
+                return "Post not accepted.", True
+            if do != "ok" or n is None:
+                return "Type the views as a number, like 12400 or 12.4K.", False
+            if p.status != "approved":
+                p.rate = rate_for(s, p.user_id)
+            p.status, p.reason, p.said = "approved", "", 0
+            set_views(s, p, n)
+            return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
+    flash(request, *(await run(act)))
+    back = str(f.get("back", ""))
+    return go(back if re.fullmatch(r"/owner(/editor/\d+)?", back) else "/owner")
+
+
+@owner_page
+async def owner_clips(request: Request, f):
+    if f is not None:
+        do = f.get("do")
+        uid = int(f["uid"]) if str(f.get("uid", "")).isdigit() else 0
+
+        def act():
+            if do == "delete" and str(f.get("id", "")).isdigit():
+                with db.Session.begin() as s:
+                    s.execute(delete(EdClip).where(EdClip.id == int(f["id"])))
+                return "Clip removed.", True
+            rows = []
+            if do == "found":
+                ids = [int(i) for i in f.getlist("found") if str(i).isdigit()][:60]
+                with db.Session() as s:
+                    rows = [(c.title, c.url, c.thumb) for c in s.scalars(select(clipfinder.FoundClip).where(clipfinder.FoundClip.id.in_(ids)))]
+            elif do == "links":
+                for line in str(f.get("links", "")).splitlines()[:60]:
+                    m = re.search(r"https://\S+", line)
+                    if m and web_link(m[0]):
+                        t = clean(line.replace(m[0], "").strip(" -|:"), 300)
+                        yt = clipfinder.parse_link(m[0])
+                        gd = re.search(r"^https://drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})", m[0])
+                        rows.append((t, m[0], f"https://i.ytimg.com/vi/{yt[1]}/hqdefault.jpg" if yt[0] == "youtube" else
+                                     f"https://drive.google.com/thumbnail?id={gd[1]}&sz=w480" if gd else ""))
+            if not rows:
+                return "Nothing to add. Links must start with https://", False
+            new = 0
+            with db.Session.begin() as s:
+                have = set(s.scalars(select(EdClip.url).where(EdClip.url.in_([r[1] for r in rows]))))
+                for t, url, th in rows:
+                    if url not in have:
+                        have.add(url)
+                        new += 1
+                        s.add(EdClip(title=t[:300], url=url, thumb=web_link(th), note=clean(f.get("note"), 400), taken_by=uid,
+                                     taken_at=db.utcnow() if uid else None))
+            return f"{new} clip{'s' if new != 1 else ''} added." + (f" {len(rows) - new} were already here." if new < len(rows) else ""), True
+        flash(request, *(await run(act)))
+        return go("/owner/clips")
+
+    def load():
+        with db.Session() as s:
+            names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "who": names.get(c.taken_by, "") if c.taken_by else "", "at": c.created_at}
+                    for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
+            urls = {c["url"] for c in have}
+            try:
+                F = clipfinder.FoundClip
+                found = [{"id": c.id, "title": c.title, "views": c.views, "thumb": c.thumb, "url": c.url, "len": c.seconds} for c in s.scalars(
+                    select(F).where(F.raw == 1, F.approved == 1, F.hidden == 0, F.claimed_by == "").order_by(F.id.desc()).limit(80)) if c.url not in urls][:40]
+            except Exception:  # noqa: BLE001
+                found = []
+        return names, have, found
+    names, have, found = await run(load)
+    return await page(request, "owner_clips.html", names=names, clips=have, found=found)
+
+
+@owner_page
+async def owner_settings(request: Request, f):
+    if f is not None:
+        rate, whop = cents_of(f.get("rate") or "0"), clean(f.get("whop"), 80)
+        if rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
+            flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
+        else:
+            await run(db.set_setting, "ed_cfg", json.dumps({"rate": rate, "cur": "$" if f.get("cur") == "$" else "₱", "open": bool(f.get("open")),
+                                                            "whop": whop, "news": clean(f.get("news"), 400)}))
+            flash(request, "Saved.", True)
+        return go("/owner/settings")
+    return await page(request, "owner_settings.html", back=back_url(), yt=bool(await run(clipfinder.api_key)))
+
+
+# ---------------- app ----------------
+async def health(request: Request):
+    return PlainTextResponse("ok")
+
+
+async def robots(request: Request):
+    return PlainTextResponse("User-agent: *\nDisallow: /\n")
+
+
+async def _views_loop() -> None:
+    await asyncio.sleep(60)
+    while True:
+        try:
+            if n := await run(refresh_youtube):
+                log.info("YouTube views updated for %s posts", n)
+        except Exception as e:  # noqa: BLE001
+            log.warning("views loop: %s", str(e)[:200])
+        await asyncio.sleep(3 * 3600)
+
+
+@contextlib.asynccontextmanager
+async def _life(app):
+    await run(lambda: db.Base.metadata.create_all(db.engine, tables=TABLES))
+    t = asyncio.create_task(_views_loop())
+    yield
+    t.cancel()
+
+
+class Headers:
+    CSP = ("default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+           "font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def out(m):
+            if m["type"] == "http.response.start":
+                h = m.setdefault("headers", [])
+                h += [(b"content-security-policy", self.CSP.encode()), (b"x-content-type-options", b"nosniff"),
+                      (b"referrer-policy", b"no-referrer"), (b"x-robots-tag", b"noindex")]
+                if not scope.get("path", "").startswith("/static"):
+                    h.append((b"cache-control", b"no-store"))
+            await send(m)
+        await self.app(scope, receive, out if scope["type"] == "http" else send)
+
+
+GP = ["GET", "POST"]
+app = Starlette(
+    routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
+            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/posts", posts_page, methods=GP),
+            Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
+            Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home),
+            Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),
+            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
+            Route("/health", health), Route("/robots.txt", robots), Mount("/static", StaticFiles(directory="static/editors"))],
+    middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
+                                                https_only=bool(DOMAIN), same_site="lax", max_age=14 * 86400)],
+    lifespan=_life,
+)

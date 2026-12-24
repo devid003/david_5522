@@ -27,4 +27,4 @@ jobs:
           SECRET_KEY: ci-test-secret
           ADMIN_PASSWORD: ci-test-password
         run: |
-          python -c "import sys, app, db, gateway, webtimes; assert 'discord' not in sys.modules; print('Website imports OK, no Discord bot')"
+          python -c "import sys, app, db, gateway, webtimes, editor_app; assert 'discord' not in sys.modules; print('Website imports OK, no Discord bot')"
