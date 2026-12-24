@@ -1,0 +1,10 @@
+import http.server, json, threading
+got=[]
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.1"
+    def log_message(self,*a): pass
+    def do_POST(self):
+        d=json.loads(self.rfile.read(int(self.headers["Content-Length"]))); d["key"]="ok" if d["key"]=="k"*24 else "BAD"; d["path"]=self.path; got.append(d)
+        b=json.dumps({"ok":True,"go":len(got)<4}).encode(); self.send_response(200); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+s=http.server.ThreadingHTTPServer(("127.0.0.1",0),H); threading.Thread(target=s.serve_forever,daemon=True).start()
+url=f"http://127.0.0.1:{s.server_port}"

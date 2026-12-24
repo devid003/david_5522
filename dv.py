@@ -1,0 +1,1352 @@
+"""dv: Devinity's helpers inside Blender (3.6 and newer). The website sends this with every script, so it is always the newest.
+
+1. Building blocks for low-poly 3D explainer videos: people, houses, trees, animals, flowing air / water / heat, labels, camera shots.
+2. Rendering in a second, hidden Blender, so the open Blender never freezes: test stills, a quick preview, the HD video.
+Times are always SECONDS. Z is up, the ground is z = 0, the front of a thing looks to -Y.
+"""
+import bpy
+import bmesh
+import json
+import math
+import os
+import random
+import sys
+import time
+from mathutils import Vector
+
+CTX = {"site": "", "key": "", "id": 0, "src": ""}            # filled in by the website's script
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
+COLORS = {"white": "#F4F1EA", "black": "#22252B", "gray": "#9AA0A6", "dark": "#3B3F46", "red": "#E5483A", "orange": "#F08A33", "yellow": "#F7C843",
+          "green": "#6DB552", "darkgreen": "#3F7F3B", "lime": "#A5CF57", "blue": "#3E8EDE", "sky": "#8CC9F0", "navy": "#27476E", "teal": "#2FA79B",
+          "purple": "#8A63C9", "pink": "#EE86A7", "brown": "#8A5A3A", "wood": "#B9834F", "sand": "#DDBE8B", "soil": "#A9744A", "grass": "#8CC063",
+          "concrete": "#C9C6BF", "metal": "#AEB6BF", "skin": "#C98E63", "water": "#4FB3E0", "hot": "#F2553D", "cold": "#58B7F0", "cream": "#F3DFB6"}
+MOODS = {"day": ("#4C9FE0", "#CFE8F7", "#FFF3DC", 3.6, 48, 0.75), "morning": ("#7FB8E6", "#FFE1BD", "#FFDDA8", 3.2, 24, 0.7),
+         "sunset": ("#5E6FB5", "#FFB27A", "#FFB878", 3.4, 14, 0.6), "night": ("#0B1330", "#233765", "#9DB8FF", 0.9, 50, 0.35),
+         "storm": ("#4A5765", "#8E9AA5", "#D5DEE8", 1.3, 60, 0.6), "studio": ("#E9EDF2", "#F7F8FA", "#FFFFFF", 2.8, 50, 0.9)}
+_labels = []
+
+
+# ---------------------------------------------------------------- small tools
+def _scene():
+    return bpy.context.scene
+
+
+def _fps():
+    return _scene().render.fps
+
+
+def _f(t):
+    return 1 + float(t) * _fps()
+
+
+def rgb(c, a=1.0):
+    """A colour name, "#RRGGBB" or (r, g, b) → what Blender wants."""
+    if not isinstance(c, str):
+        return tuple(c[:3]) + (a,)
+    h = COLORS.get(c.lower(), c).lstrip("#")
+    if len(h) != 6:
+        h = "9AA0A6"
+    v = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v) + (a,)
+
+
+def mat(color="white", rough=0.75, glow=0.0, alpha=1.0, metal=0.0):
+    """A plain colour material (made once, then reused)."""
+    name = f"dv {color} {rough:.2f} {glow:.2f} {alpha:.2f} {metal:.2f}"
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+
+    def put(keys, v):
+        for k in keys:
+            if k in b.inputs:
+                b.inputs[k].default_value = v
+                return
+    put(["Base Color"], rgb(color))
+    put(["Roughness"], rough)
+    put(["Metallic"], metal)
+    put(["Specular IOR Level", "Specular"], 0.25)
+    if glow:
+        put(["Emission Color", "Emission"], rgb(color))
+        put(["Emission Strength"], glow)
+    if alpha < 1:
+        put(["Alpha"], alpha)
+        try:
+            m.surface_render_method = "BLENDED"
+        except (AttributeError, TypeError):
+            m.blend_method = "BLEND"
+    m.diffuse_color = rgb(color, alpha)
+    return m
+
+
+def _put(o, loc, rot, parent):
+    _scene().collection.objects.link(o)
+    o.location = loc
+    o.rotation_euler = [math.radians(a) for a in rot]
+    if parent is not None:
+        o.parent = parent
+    return o
+
+
+def _obj(name, bm, material, loc=(0, 0, 0), rot=(0, 0, 0), parent=None, smooth=False, bevel=0.0):
+    me = bpy.data.meshes.new(name)
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    if smooth:
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    if material is not None:
+        me.materials.append(material if not isinstance(material, (str, tuple, list)) else mat(material))
+    o = _put(bpy.data.objects.new(name, me), loc, rot, parent)
+    if bevel:
+        b = o.modifiers.new("soft edges", "BEVEL")
+        b.width, b.segments, b.limit_method = bevel, 2, "ANGLE"
+    return o
+
+
+def group(name="group", loc=(0, 0, 0), rot=(0, 0, 0), parent=None):
+    """An empty that holds other things: move, turn or show the group and everything in it follows."""
+    o = bpy.data.objects.new(name, None)
+    o.empty_display_size = 0.2
+    return _put(o, loc, rot, parent)
+
+
+def box(size=(1, 1, 1), loc=(0, 0, 0), color="white", rot=(0, 0, 0), parent=None, name="box", bevel=None, **k):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1)
+    bmesh.ops.scale(bm, vec=size, verts=bm.verts)
+    return _obj(name, bm, mat(color, **k), loc, rot, parent, bevel=min(size) * 0.12 if bevel is None else bevel)
+
+
+def cylinder(r=0.5, h=1, loc=(0, 0, 0), color="white", rot=(0, 0, 0), parent=None, name="cylinder", top=None, sides=24, **k):
+    """loc is its middle. top = radius at the top (0 = a cone)."""
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=sides, radius1=r, radius2=r if top is None else max(top, 0.0001), depth=h)
+    for f in bm.faces:
+        f.smooth = len(f.verts) == 4
+    return _obj(name, bm, mat(color, **k), loc, rot, parent)
+
+
+def ball(r=0.5, loc=(0, 0, 0), color="white", squash=(1, 1, 1), rot=(0, 0, 0), parent=None, name="ball", low=False, **k):
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2 if low else 4, radius=r)
+    bmesh.ops.scale(bm, vec=squash, verts=bm.verts)
+    return _obj(name, bm, mat(color, **k), loc, rot, parent, smooth=not low)
+
+
+def text(words, loc=(0, 0, 0), size=0.4, color="black", rot=(90, 0, 0), parent=None, depth=0.01, name="text", **k):
+    """Words standing in the world, readable from the front (-Y)."""
+    c = bpy.data.curves.new(name, "FONT")
+    c.body, c.size, c.extrude, c.align_x, c.align_y = str(words), size, depth, "CENTER", "CENTER"
+    c.offset = size * 0.012
+    c.materials.append(mat(color, **k))
+    return _put(bpy.data.objects.new(name, c), loc, rot, parent)
+
+
+def _tube(points, r, material, name="line", parent=None):
+    c = bpy.data.curves.new(name, "CURVE")
+    c.dimensions, c.bevel_depth, c.bevel_resolution, c.use_fill_caps = "3D", r, 3, True
+    s = c.splines.new("BEZIER")
+    s.bezier_points.add(len(points) - 1)
+    for p, xyz in zip(s.bezier_points, points):
+        p.co = xyz
+        p.handle_left_type = p.handle_right_type = "AUTO"
+    c.materials.append(material)
+    return _put(bpy.data.objects.new(name, c), (0, 0, 0), (0, 0, 0), parent)
+
+
+def line(points, color="white", r=0.03, parent=None, **k):
+    """A smooth pipe / wire / rope through the points."""
+    return _tube(points, r, mat(color, **k), parent=parent)
+
+
+# ---------------------------------------------------------------- the stage
+def start(seconds, size="9:16", mood="day", name="My video", ground="grass", clear=True):
+    """Call this first: an empty stage with sky, sun and ground, the right size and length (30 frames a second)."""
+    s = _scene()
+    if clear:
+        for o in list(s.objects):
+            bpy.data.objects.remove(o, do_unlink=True)
+        for m in list(s.timeline_markers):
+            s.timeline_markers.remove(m)
+        for store in (bpy.data.meshes, bpy.data.curves, bpy.data.cameras, bpy.data.lights, bpy.data.materials, bpy.data.actions):
+            for d in list(store):
+                if d.users == 0:
+                    store.remove(d)
+        _labels.clear()
+    s.render.fps, s.render.fps_base = 30, 1.0
+    s.render.frame_map_old = s.render.frame_map_new = 100
+    s.frame_start, s.frame_end = 1, max(2, int(round(seconds * 30)))
+    s.render.resolution_x, s.render.resolution_y = SIZES.get(size, SIZES["9:16"])
+    s.render.resolution_percentage = 100
+    s["dv_name"], s["dv_shots"] = str(name)[:60], "[]"
+    _engine(s)
+    sky(mood)
+    if ground:
+        g = cylinder(80, 0.4, (0, 0, -0.2), ground, sides=64, name="ground")
+        g["dv_ground"] = 1
+    return s
+
+
+def _engine(s):
+    for e in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
+        try:
+            s.render.engine = e
+            break
+        except TypeError:
+            continue
+    s.view_settings.view_transform = "Standard"
+    try:
+        s.view_settings.look = "None"
+    except TypeError:
+        pass
+    ev = s.eevee
+    for k, v in (("use_gtao", True), ("gtao_distance", 0.6), ("use_shadows", True), ("use_soft_shadows", True), ("use_fast_gi", True),
+                 ("use_raytracing", True), ("taa_samples", 8)):
+        if hasattr(ev, k):
+            try:
+                setattr(ev, k, v)
+            except Exception:
+                pass
+
+
+def sky(mood="day"):
+    top, low, sun, power, angle, fill = MOODS.get(mood, MOODS["day"])
+    s = _scene()
+    w = bpy.data.worlds.get("dv sky") or bpy.data.worlds.new("dv sky")
+    s.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    nt.nodes.clear()
+    N = nt.nodes.new
+    co, sep, ramp, bg, out = N("ShaderNodeTexCoord"), N("ShaderNodeSeparateXYZ"), N("ShaderNodeValToRGB"), N("ShaderNodeBackground"), N("ShaderNodeOutputWorld")
+    nt.links.new(co.outputs["Generated"], sep.inputs[0])
+    nt.links.new(sep.outputs["Z"], ramp.inputs[0])
+    nt.links.new(ramp.outputs[0], bg.inputs[0])
+    nt.links.new(bg.outputs[0], out.inputs[0])
+    ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = rgb(low), rgb(top)
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.0, 0.45
+    bg.inputs[1].default_value = fill
+    for o in [o for o in s.objects if o.type == "LIGHT" and o.name.startswith("sun")]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    l = bpy.data.lights.new("sun", "SUN")
+    l.color, l.energy, l.angle = rgb(sun)[:3], power, math.radians(2.5)
+    return _put(bpy.data.objects.new("sun", l), (0, 0, 30), (90 - angle, 0, 35), None)
+
+
+def lamp(loc, color="#FFD9A0", power=200, size=0.5):
+    l = bpy.data.lights.new("lamp", "POINT")
+    l.color, l.energy, l.shadow_soft_size = rgb(color)[:3], power, size
+    return _put(bpy.data.objects.new("lamp", l), loc, (0, 0, 0), None)
+
+
+# ---------------------------------------------------------------- ready-made things
+def patch(loc=(0, 0, 0), size=(6, 4), color="soil", round_=True, name="patch"):
+    """A flat piece of ground (soil, sand, concrete, a yard)."""
+    bm = bmesh.new()
+    n = 28 if round_ else 4
+    rnd = random.Random(str(loc))
+    vs = []
+    for i in range(n):
+        a = 2 * math.pi * (i + (0 if round_ else 0.5)) / n
+        k = 1 + (rnd.uniform(-0.05, 0.05) if round_ else 0)
+        e = 1 if round_ else math.sqrt(2)
+        vs.append(bm.verts.new((math.cos(a) * size[0] / 2 * k * e, math.sin(a) * size[1] / 2 * k * e, 0)))
+    top = bm.faces.new(vs)
+    r = bmesh.ops.extrude_face_region(bm, geom=[top])
+    bmesh.ops.translate(bm, vec=(0, 0, 0.03), verts=[v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _obj(name, bm, mat(color, 0.95), (loc[0], loc[1], loc[2] + 0.002))
+
+
+def pond(loc=(0, 0, 0), size=(6, 4)):
+    g = group("pond", loc)
+    a = patch((0, 0, 0), (size[0] + 0.8, size[1] + 0.8), "sand")
+    b = patch((0, 0, 0.03), size, "water")
+    b.data.materials[0] = mat("water", 0.08, 0.05)
+    a.parent = b.parent = g
+    return g
+
+
+def road(a=(-10, 0, 0), b=(10, 0, 0), width=3):
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    g = group("road", (a + b) / 2, (0, 0, math.degrees(math.atan2(d.y, d.x))))
+    box((d.length, width, 0.05), (0, 0, 0.02), "dark", parent=g, bevel=0)
+    for i in range(int(d.length // 1.6)):
+        box((0.8, 0.12, 0.02), (-d.length / 2 + 0.8 + i * 1.6, 0, 0.052), "yellow", parent=g, bevel=0)
+    return g
+
+
+def tree(loc=(0, 0, 0), h=4, color="green"):
+    g, rnd = group("tree", loc), random.Random(str(loc))
+    cylinder(h * 0.05, h * 0.5, (0, 0, h * 0.25), "brown", parent=g, top=h * 0.035, sides=8)
+    for x, y, z, r in ((0, 0, 0.72, 0.26), (0.16, 0.05, 0.6, 0.19), (-0.15, -0.06, 0.58, 0.2), (0.02, 0.14, 0.86, 0.17)):
+        ball(h * r, (h * x, h * y, h * z), color, (1, 1, 0.9), (0, 0, rnd.uniform(0, 90)), g, low=True)
+    return g
+
+
+def palm(loc=(0, 0, 0), h=5):
+    g, rnd = group("palm", loc), random.Random(str(loc))
+    lean = rnd.uniform(-0.12, 0.12) * h
+    top = Vector((lean, 0, h))
+    _tube([(0, 0, 0), (lean * 0.3, 0, h * 0.5), top], h * 0.026, mat("wood", 0.9), "trunk", g)
+    for i in range(9):
+        a, bm = 2 * math.pi * i / 9 + rnd.uniform(-0.15, 0.15), bmesh.new()
+        L, prev = h * 0.42, None
+        for k in range(6):
+            u = k / 5
+            x, z, w = L * u, L * (0.34 * u - 0.72 * u * u), L * 0.13 * math.sin(math.pi * min(1, u * 0.86 + 0.14))
+            row = [bm.verts.new((x, -w, z - w * 0.45)), bm.verts.new((x, 0, z)), bm.verts.new((x, w, z - w * 0.45))]
+            if prev:
+                bm.faces.new((prev[0], row[0], row[1], prev[1]))
+                bm.faces.new((prev[1], row[1], row[2], prev[2]))
+            prev = row
+        _obj("leaf", bm, mat("darkgreen" if i % 2 else "green", 0.8), top, (0, 0, math.degrees(a)), g)
+    for i in range(3):
+        ball(h * 0.028, top + Vector((math.cos(i * 2.1) * h * 0.04, math.sin(i * 2.1) * h * 0.04, -h * 0.03)), "brown", parent=g, low=True)
+    return g
+
+
+def bush(loc=(0, 0, 0), size=0.8, color="green"):
+    g, rnd = group("bush", loc), random.Random(str(loc))
+    for i in range(4):
+        ball(size * rnd.uniform(0.4, 0.6), (rnd.uniform(-0.5, 0.5) * size, rnd.uniform(-0.4, 0.4) * size, size * 0.3), color, (1, 1, 0.85), parent=g, low=True)
+    return g
+
+
+def rock(loc=(0, 0, 0), size=0.6, color="gray"):
+    rnd = random.Random(str(loc))
+    return ball(size, (loc[0], loc[1], loc[2] + size * 0.25), color, (rnd.uniform(0.8, 1.2), rnd.uniform(0.7, 1), 0.6), (0, 0, rnd.uniform(0, 180)), low=True, name="rock")
+
+
+def cloud(loc=(0, 10, 12), size=2):
+    g, rnd = group("cloud", loc), random.Random(str(loc))
+    for i in range(5):
+        ball(size * rnd.uniform(0.45, 0.75), ((i - 2) * size * 0.55, rnd.uniform(-0.2, 0.2) * size, rnd.uniform(0, 0.25) * size), "#FFFFFF", (1, 0.8, 0.62), parent=g, glow=0.25)
+    return g
+
+
+def fence(a=(-4, 0, 0), b=(4, 0, 0), h=1, color="wood"):
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    g = group("fence", a, (0, 0, math.degrees(math.atan2(d.y, d.x))))
+    n = max(1, int(d.length // 1.2))
+    for i in range(n + 1):
+        box((0.1, 0.1, h), (d.length * i / n, 0, h / 2), color, parent=g)
+    for z in (0.4, 0.8):
+        box((d.length, 0.05, 0.1), (d.length / 2, 0, h * z), color, parent=g)
+    return g
+
+
+def nature(spread=16, count=14, keep=6, seed=1, palms=True):
+    """Trees, bushes and rocks around the stage; nothing nearer than `keep` metres from the middle, and the front stays open for the camera."""
+    rnd, g = random.Random(seed), group("nature")
+    for i in range(count):
+        a, r = rnd.uniform(math.radians(-15), math.radians(195)), rnd.uniform(keep, spread)
+        p = (math.cos(a) * r, math.sin(a) * r, 0)
+        o = (palm(p, rnd.uniform(4, 6.5)) if palms and i % 3 == 0 else tree(p, rnd.uniform(2.6, 4.4), rnd.choice(("green", "darkgreen", "lime"))) if i % 3 == 1
+             else bush(p, rnd.uniform(0.6, 1.1)) if i % 2 else rock(p, rnd.uniform(0.3, 0.7)))
+        o.parent = g
+    return g
+
+
+def _roof(w, d, rise, over, color, parent, z, front=True):
+    bm = bmesh.new()
+    x, y, t = w / 2 + over, d / 2 + over, 0.12
+    drop = rise * over / (w / 2)
+    for side in (-1, 1):
+        if side == 1 and not front:
+            continue
+        pts = [(0, -y, rise), (0, y, rise), (side * x, y, -drop), (side * x, -y, -drop)]
+        lo = [bm.verts.new(p) for p in pts]
+        hi = [bm.verts.new((p[0], p[1], p[2] + t)) for p in pts]
+        for q in ((lo[0], lo[1], lo[2], lo[3]), (hi[3], hi[2], hi[1], hi[0]), *[(lo[i], hi[i], hi[(i + 1) % 4], lo[(i + 1) % 4]) for i in range(4)]):
+            bm.faces.new(q)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _obj("roof", bm, mat(color, 0.6), (0, 0, z), parent=parent)
+
+
+def house(loc=(0, 0, 0), w=4, d=5, h=2.6, wall="cream", roof="red", kind="house", cut=False, rot=0):
+    """kind: "house" (walls, door, windows) or "open" (posts, low wall and wire: a coop, a shed, a market stall).
+    cut = True takes away the front wall, to look inside. The gable (triangle) side is the front."""
+    g = group("house", loc, (0, 0, rot))
+    box((w + 0.5, d + 0.5, 0.2), (0, 0, 0.1), "concrete", parent=g, name="floor")
+    z0, rise, t = 0.2, w * 0.32, 0.12
+    if kind == "open":
+        for x in (-1, 1):
+            for i in range(4):
+                box((0.14, 0.14, h), (x * w / 2, -d / 2 + d * i / 3, z0 + h / 2), "wood", parent=g)
+            box((t, d, 0.6), (x * w / 2, 0, z0 + 0.3), wall, parent=g)
+            for i in range(3):
+                box((0.03, d, 0.03), (x * w / 2, 0, z0 + 0.95 + i * (h - 1) / 3), "metal", parent=g, bevel=0)
+        for y in ((1,) if cut else (-1, 1)):
+            box((w, t, 0.6), (0, y * d / 2, z0 + 0.3), wall, parent=g)
+        for y in (-1, 1):
+            box((w, 0.12, 0.14), (0, y * d / 2, z0 + h), "wood", parent=g)
+    else:
+        for x in (-1, 1):
+            box((t, d, h), (x * w / 2, 0, z0 + h / 2), wall, parent=g)
+            for y in (-0.22, 0.22):
+                box((0.04, d * 0.18, h * 0.32), (x * (w / 2 + t / 2), y * d, z0 + h * 0.58), "sky", parent=g, rough=0.15)
+        for y in ((1,) if cut else (-1, 1)):
+            box((w, t, h), (0, y * d / 2, z0 + h / 2), wall, parent=g)
+            bm = bmesh.new()
+            v = [bm.verts.new(p) for p in ((-w / 2, 0, 0), (w / 2, 0, 0), (0, 0, rise))]
+            bm.faces.new(v)
+            _obj("gable", bm, mat(wall), (0, y * d / 2, z0 + h), parent=g)
+        if not cut:
+            box((w * 0.24, 0.06, h * 0.72), (0, -d / 2 - t / 2, z0 + h * 0.36), "brown", parent=g, name="door")
+            for x in (-0.33, 0.33):
+                box((w * 0.18, 0.05, h * 0.3), (x * w, -d / 2 - t / 2, z0 + h * 0.6), "sky", parent=g, rough=0.15)
+    r = _roof(w, d, rise, 0.45, roof, g, z0 + h)
+    g["dv_top"] = z0 + h + rise
+    r["dv_part"] = "roof"
+    return g
+
+
+def person(loc=(0, 0, 0), shirt="blue", pants="navy", skin="skin", hair="black", h=1.7, rot=0, hat=None, name="person"):
+    """A simple friendly character. Use walk(), wave() and point() to make it act."""
+    g = group(name, loc, (0, 0, rot))
+    k = h / 1.7
+    for side, tag in ((-1, "R"), (1, "L")):
+        leg = group("leg" + tag, (side * 0.11 * k, 0, 0.78 * k), parent=g)
+        cylinder(0.085 * k, 0.7 * k, (0, 0, -0.36 * k), pants, parent=leg, top=0.1 * k, sides=14)
+        ball(0.11 * k, (0, -0.05 * k, -0.71 * k), "black", (0.85, 1.45, 0.62), parent=leg)
+        arm = group("arm" + tag, (side * 0.26 * k, 0, 1.24 * k), (0, side * -10, 0), g)
+        cylinder(0.055 * k, 0.24 * k, (0, 0, -0.11 * k), shirt, parent=arm, top=0.075 * k, sides=12)
+        cylinder(0.045 * k, 0.26 * k, (0, 0, -0.33 * k), skin, parent=arm, top=0.05 * k, sides=12)
+        ball(0.065 * k, (0, 0, -0.48 * k), skin, parent=arm)
+        ball(0.076 * k, (0, 0, 0), shirt, parent=arm)
+        g["arm" + tag], g["leg" + tag] = arm.name, leg.name
+    cylinder(0.2 * k, 0.5 * k, (0, 0, 1.03 * k), shirt, parent=g, top=0.235 * k)
+    ball(0.235 * k, (0, 0, 1.28 * k), shirt, (1, 0.98, 0.42), parent=g)
+    ball(0.2 * k, (0, 0, 0.79 * k), pants, (1, 1, 0.45), parent=g)
+    cylinder(0.07 * k, 0.12 * k, (0, 0, 1.38 * k), skin, parent=g)
+    head = group("head", (0, 0, 1.56 * k), parent=g)
+    g["head"] = head.name
+    ball(0.2 * k, (0, 0, 0), skin, (0.94, 0.94, 1.06), parent=head)
+    ball(0.208 * k, (0, 0.035 * k, 0.05 * k), hair, (0.99, 0.95, 0.98), parent=head)
+    ball(0.03 * k, (0, -0.195 * k, -0.02 * k), skin, parent=head)
+    for x in (-1, 1):
+        ball(0.027 * k, (x * 0.07 * k, -0.172 * k, 0.025 * k), "black", (0.9, 0.6, 1.25), parent=head, rough=0.2)
+    box((0.075 * k, 0.012, 0.014 * k), (0, -0.183 * k, -0.082 * k), "#8C4A3A", parent=head)
+    if hat:
+        cylinder(0.36 * k, 0.2 * k, (0, 0, 0.17 * k), hat, parent=head, top=0.02)
+    return g
+
+
+def chicken(loc=(0, 0, 0), size=0.5, color="white", rot=0):
+    g, s = group("chicken", loc, (0, 0, rot)), size / 0.5
+    ball(0.2 * s, (0, 0, 0.3 * s), color, (0.82, 1.12, 0.85), parent=g)
+    ball(0.15 * s, (0, 0.2 * s, 0.42 * s), color, (0.5, 0.75, 1.0), (-35, 0, 0), g)
+    for x in (-1, 1):
+        ball(0.13 * s, (x * 0.15 * s, 0.02 * s, 0.32 * s), color, (0.4, 1.1, 0.72), (12, 0, 0), g)
+        cylinder(0.014 * s, 0.17 * s, (x * 0.07 * s, 0, 0.085 * s), "orange", parent=g, sides=6)
+        box((0.07 * s, 0.12 * s, 0.015 * s), (x * 0.07 * s, -0.03 * s, 0.01 * s), "orange", parent=g)
+    head = group("head", (0, -0.17 * s, 0.47 * s), parent=g)
+    g["head"] = head.name
+    cylinder(0.1 * s, 0.2 * s, (0, 0.03 * s, -0.05 * s), color, (18, 0, 0), head, top=0.07 * s)
+    ball(0.088 * s, (0, 0, 0.07 * s), color, parent=head)
+    cylinder(0.034 * s, 0.09 * s, (0, -0.115 * s, 0.06 * s), "orange", (90, 0, 0), head, top=0.0, sides=8)
+    for i, z in enumerate((0.15, 0.17, 0.15)):
+        ball(0.032 * s, (0, (-0.045 + i * 0.045) * s, z * s), "red", (0.5, 1, 1.2), parent=head)
+    ball(0.028 * s, (0, -0.09 * s, 0.0), "red", (0.6, 0.7, 1.4), parent=head)
+    for x in (-1, 1):
+        ball(0.016 * s, (x * 0.072 * s, -0.045 * s, 0.085 * s), "black", parent=head, rough=0.1)
+    return g
+
+
+def fish(loc=(0, 0, 0), size=0.5, color="orange", rot=0):
+    g, s = group("fish", loc, (0, 0, rot)), size
+    ball(0.5 * s, (0, 0, 0), color, (0.36, 1, 0.56), parent=g)
+    cylinder(0.3 * s, 0.34 * s, (0, 0.58 * s, 0), color, (90, 0, 0), g, top=0.03 * s, sides=4).scale = (0.18, 1, 1)
+    cylinder(0.2 * s, 0.24 * s, (0, 0.02 * s, 0.32 * s), color, (-20, 0, 0), g, top=0.02, sides=4).scale = (0.15, 1, 1)
+    for x in (-1, 1):
+        ball(0.05 * s, (x * 0.13 * s, -0.33 * s, 0.07 * s), "black", parent=g, rough=0.1)
+    return g
+
+
+def car(loc=(0, 0, 0), color="red", rot=0):
+    g = group("car", loc, (0, 0, rot))
+    box((1.7, 3.8, 0.6), (0, 0, 0.62), color, parent=g, bevel=0.14)
+    box((1.45, 1.9, 0.58), (0, 0.2, 1.15), "sky", parent=g, bevel=0.16, rough=0.15)
+    box((1.4, 1.5, 0.08), (0, 0.2, 1.45), color, parent=g)
+    for x in (-1, 1):
+        for y in (-1.15, 1.15):
+            cylinder(0.36, 0.26, (x * 0.8, y, 0.36), "black", (0, 90, 0), g)
+            cylinder(0.18, 0.28, (x * 0.8, y, 0.36), "metal", (0, 90, 0), g)
+        ball(0.12, (x * 0.58, -1.9, 0.68), "cream", (1, 0.4, 0.8), parent=g, glow=1.0)
+    return g
+
+
+def drum(loc=(0, 0, 0), color="blue", h=0.9, words=""):
+    g = group("drum", loc)
+    cylinder(h * 0.33, h, (0, 0, h / 2), color, parent=g)
+    for z in (0.02, 0.35, 0.65, 0.98):
+        cylinder(h * 0.35, h * 0.04, (0, 0, h * z), color, parent=g)
+    if words:
+        box((h * 0.52, 0.02, h * 0.2), (0, -h * 0.34, h * 0.5), "white", parent=g)
+        text(words, (0, -h * 0.355, h * 0.5), h * 0.52 / max(4, len(words)) * 1.5, "navy", parent=g)
+    return g
+
+
+def sign(words, loc=(0, 0, 0), size=1.0, color="white", ink="navy", rot=0):
+    """A board on two posts (the channel name, a shop name, a place)."""
+    g = group("sign", loc, (0, 0, rot))
+    w = max(1.2, 0.3 * len(str(words))) * size
+    for x in (-1, 1):
+        box((0.08 * size, 0.08 * size, 1.3 * size), (x * w * 0.38, 0.05, 0.65 * size), "wood", parent=g)
+    box((w, 0.07 * size, 0.62 * size), (0, 0, 1.25 * size), color, parent=g, bevel=0.03)
+    text(words, (0, -0.045 * size, 1.25 * size), 0.42 * size, ink, parent=g)
+    return g
+
+
+def thermometer(loc=(0, 0, 0), h=2.0, level=0.4, color="hot"):
+    """fill(it, t0, t1, level) makes it rise or fall (0 to 1)."""
+    g = group("thermometer", loc)
+    box((h * 0.3, 0.06, h * 1.12), (0, 0.05, h * 0.56), "white", parent=g, bevel=0.05)
+    cylinder(h * 0.05, h * 0.86, (0, -0.03, h * 0.6), "gray", parent=g)
+    ball(h * 0.1, (0, -0.04, h * 0.15), color, parent=g, glow=0.4)
+    f = group("level", (0, -0.05, h * 0.17), parent=g)
+    cylinder(h * 0.054, h * 0.84, (0, 0, h * 0.42), color, parent=f, glow=0.4)
+    f.scale = (1, 1, max(0.01, level))
+    for i in range(6):
+        box((h * 0.05, 0.02, 0.015), (h * 0.1, 0.0, h * (0.24 + i * 0.14)), "dark", parent=g, bevel=0)
+    g["level"] = f.name
+    return g
+
+
+# ---------------------------------------------------------------- movement
+class _ease:
+    """Keys made inside use this kind of movement."""
+
+    def __init__(self, kind):
+        self.kind = {"smooth": "BEZIER", "even": "LINEAR", "pop": "BACK", "bounce": "BOUNCE", "cut": "CONSTANT"}.get(kind, "BEZIER")
+
+    def __enter__(self):
+        self.e = bpy.context.preferences.edit
+        self.old, self.e.keyframe_new_interpolation_type = self.e.keyframe_new_interpolation_type, self.kind
+
+    def __exit__(self, *a):
+        self.e.keyframe_new_interpolation_type = self.old
+
+
+def _all(o):
+    return [o, *o.children_recursive]
+
+
+def move(o, t0, t1, to, ease="smooth"):
+    """Go from where it is to `to` between t0 and t1."""
+    with _ease(ease):
+        o.keyframe_insert("location", frame=_f(t0))
+        o.location = to
+        o.keyframe_insert("location", frame=_f(t1))
+    return o
+
+
+def turn(o, t0, t1, deg, axis="z", ease="smooth"):
+    """Turn BY this many degrees."""
+    with _ease(ease):
+        o.keyframe_insert("rotation_euler", frame=_f(t0))
+        o.rotation_euler["xyz".index(axis)] += math.radians(deg)
+        o.keyframe_insert("rotation_euler", frame=_f(t1))
+    return o
+
+
+def resize(o, t0, t1, scale, ease="smooth"):
+    with _ease(ease):
+        o.keyframe_insert("scale", frame=_f(t0))
+        o.scale = scale if hasattr(scale, "__len__") else (scale,) * 3
+        o.keyframe_insert("scale", frame=_f(t1))
+    return o
+
+
+def pop(o, t, dur=0.45):
+    """Appear with a little bounce at time t (hidden before)."""
+    full = tuple(o.scale)
+    show(o, t)
+    with _ease("pop"):
+        o.scale = [v * 0.01 for v in full]
+        o.keyframe_insert("scale", frame=_f(t))
+        o.scale = full
+        o.keyframe_insert("scale", frame=_f(t + dur))
+    return o
+
+
+def show(o, t0, t1=None):
+    """Only visible from t0 to t1 (the whole group)."""
+    for x in _all(o):
+        for t, hid in ((0, t0 > 0), (t0, False), (t1, True)):
+            if t is None:
+                continue
+            x.hide_render = x.hide_viewport = hid
+            x.keyframe_insert("hide_render", frame=_f(t))
+            x.keyframe_insert("hide_viewport", frame=_f(t))
+        x.hide_render = x.hide_viewport = False
+    return o
+
+
+def hide(o, t):
+    for x in _all(o):
+        for tt, hid in ((0, False), (t, True)):
+            x.hide_render = x.hide_viewport = hid
+            x.keyframe_insert("hide_render", frame=_f(tt))
+            x.keyframe_insert("hide_viewport", frame=_f(tt))
+        x.hide_render = x.hide_viewport = False
+    return o
+
+
+def bob(o, t0, t1, height=0.08, every=1.0):
+    """Gently up and down (breathing, floating, pecking about)."""
+    z, t, up = o.location.z, t0, False
+    while t <= t1:
+        o.location.z = z + (height if up else 0)
+        o.keyframe_insert("location", index=2, frame=_f(t))
+        t, up = t + every / 2, not up
+    o.location.z = z
+    return o
+
+
+def fill(o, t0, t1, level):
+    """A thermometer (or anything with a "level") rises or falls to level (0 to 1)."""
+    f = bpy.data.objects.get(o.get("level", "")) or o
+    with _ease("smooth"):
+        f.keyframe_insert("scale", frame=_f(t0))
+        f.scale = (1, 1, max(0.01, level))
+        f.keyframe_insert("scale", frame=_f(t1))
+    return o
+
+
+def _limb(p, part):
+    return bpy.data.objects[p[part]]
+
+
+def _swing(o, t, deg, axis=0):
+    o.rotation_euler[axis] = math.radians(deg)
+    o.keyframe_insert("rotation_euler", index=axis, frame=_f(t))
+
+
+def walk(p, t0, t1, to, face=True):
+    """A person walks to `to`: turns that way, legs and arms swing."""
+    d = Vector(to) - p.location
+    if face and d.xy.length > 0.01:
+        with _ease("smooth"):
+            p.keyframe_insert("rotation_euler", index=2, frame=_f(max(0, t0 - 0.25)))
+            p.rotation_euler[2] = math.atan2(d.y, d.x) + math.pi / 2
+            p.keyframe_insert("rotation_euler", index=2, frame=_f(t0))
+    move(p, t0, t1, to, "even")
+    n = max(2, int(round((t1 - t0) / 0.36)))
+    for i in range(n + 1):
+        t, a = t0 + (t1 - t0) * i / n, 0 if i in (0, n) else (30 if i % 2 else -30)
+        for part, k in (("legL", 1), ("legR", -1), ("armL", -0.8), ("armR", 0.8)):
+            _swing(_limb(p, part), t, a * k)
+    return p
+
+
+def wave(p, t0, t1, arm="R"):
+    """Raise a hand and wave."""
+    a, side = _limb(p, "arm" + arm), 1 if arm == "R" else -1
+    rest = math.degrees(a.rotation_euler[1])
+    _swing(a, t0, rest, 1)
+    n = max(2, int((t1 - t0) / 0.3))
+    for i in range(1, n):
+        _swing(a, t0 + (t1 - t0) * i / n, side * (140 if i % 2 else 165), 1)
+    _swing(a, t1, rest, 1)
+    return p
+
+
+def point(p, t0, t1, arm="R", up=85):
+    """Hold an arm out to the front (to point at or to use something) from t0 to t1."""
+    a = _limb(p, "arm" + arm)
+    for t, v in ((t0, 0), (t0 + 0.35, -up), (t1 - 0.35, -up), (t1, 0)):
+        _swing(a, t, v)
+    return p
+
+
+def nod(p, t0, t1, deg=14, every=0.8):
+    """Head goes up and down (a person agrees, a chicken pecks with deg=60)."""
+    h, t, i = _limb(p, "head"), t0, 0
+    while t <= t1:
+        _swing(h, t, deg if i % 2 else 0)
+        t, i = t + every / 2, i + 1
+    _swing(h, t1, 0)
+    return p
+
+
+def flow(points, t0, t1, color="cold", count=7, speed=2.0, size=0.16, trail=True):
+    """Arrows that keep moving along a path: wind, heat, water, electricity. speed = seconds one arrow needs for the path."""
+    g = group("flow")
+    c = _tube(points, size * 0.13, mat(color, 0.5, 0.6, 0.45), "path", g)
+    c.data.use_path = True
+    if not trail:
+        c.hide_render = c.hide_viewport = True
+    for i in range(count):
+        a = cylinder(size * 0.55, size * 1.35, (0, 0, 0), color, parent=g, top=0.0, sides=12, glow=0.7, name="arrow")
+        k = a.constraints.new("FOLLOW_PATH")
+        k.target, k.use_fixed_location, k.use_curve_follow, k.forward_axis, k.up_axis = c, True, True, "FORWARD_Z", "UP_Y"
+        t = t0 - speed * i / count
+        while t < t1:
+            with _ease("even"):
+                k.offset_factor = 0.0
+                k.keyframe_insert("offset_factor", frame=_f(t))
+                k.offset_factor = 1.0
+                k.keyframe_insert("offset_factor", frame=_f(t + speed) - 0.02)
+            t += speed
+    return show(g, t0, t1)
+
+
+def arrow(a, b, color="yellow", t=0, r=0.07):
+    """One solid arrow from a to b that pops in at time t."""
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    g = group("arrow", a)
+    g.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+    L = d.length
+    cylinder(r, L * 0.72, (0, 0, L * 0.36), color, parent=g, glow=0.4)
+    cylinder(r * 2.6, L * 0.3, (0, 0, L * 0.85), color, parent=g, top=0.0, glow=0.4)
+    return pop(g, t) if t else g
+
+
+def smoke(loc, t0, t1, color="white", size=0.25, height=2.0, count=6):
+    """Puffs that rise and fade: steam, smoke, dust."""
+    g, rnd = group("smoke", loc), random.Random(str(loc))
+    for i in range(count):
+        b = ball(size, (0, 0, 0), color, parent=g, alpha=0.5, low=False)
+        t = t0 + i * 0.35
+        while t < t1:
+            with _ease("cut"):
+                b.location, b.scale = (rnd.uniform(-0.2, 0.2) * size, 0, 0), (0.1,) * 3
+                b.keyframe_insert("location", frame=_f(t) - 0.5)
+            with _ease("even"):
+                b.keyframe_insert("location", frame=_f(t))
+                b.keyframe_insert("scale", frame=_f(t))
+                b.location, b.scale = (rnd.uniform(-1, 1) * size * 2, rnd.uniform(-1, 1) * size, height), (1.5,) * 3
+                b.scale = (1.1,) * 3
+                b.keyframe_insert("scale", frame=_f(t + 1.3))
+                b.keyframe_insert("location", frame=_f(t + 2.1))
+                b.scale = (0.02,) * 3
+                b.keyframe_insert("scale", frame=_f(t + 2.1))
+            t += count * 0.35
+    return show(g, t0, t1)
+
+
+# ---------------------------------------------------------------- camera and labels
+def shot(t0, t1, cam, look, cam2=None, look2=None, lens=35, name=""):
+    """One camera shot from t0 to t1. cam / look: where the camera is and what it looks at; cam2 / look2: where it slowly goes."""
+    s = _scene()
+    d = bpy.data.cameras.new("shot")
+    d.lens, d.sensor_fit, d.clip_end = lens, "VERTICAL" if s.render.resolution_y > s.render.resolution_x else "AUTO", 400
+    if d.sensor_fit == "VERTICAL":
+        d.sensor_height = 36
+    c = _put(bpy.data.objects.new(f"shot {t0:g}s", d), cam, (0, 0, 0), None)
+    aim = group("look", look)
+    k = c.constraints.new("TRACK_TO")
+    k.target, k.track_axis, k.up_axis = aim, "TRACK_NEGATIVE_Z", "UP_Y"
+    if cam2:
+        move(c, t0, t1, cam2)
+        c.location = cam
+    if look2:
+        move(aim, t0, t1, look2)
+        aim.location = look
+    m = s.timeline_markers.new((name or f"shot {t0:g}s")[:60], frame=int(round(_f(t0))))
+    m.camera = c
+    if s.camera is None or t0 == 0:
+        s.camera = c
+    lst = json.loads(s.get("dv_shots", "[]"))
+    lst.append([t0, t1, c.name, name])
+    s["dv_shots"] = json.dumps(sorted(lst))
+    return c
+
+
+def label(words, at, t0, t1, color="yellow", ink="black", size=1.0):
+    """A name tag next to the thing at `at`. It always faces the camera, stays inside the picture and above the captions."""
+    _labels.append((str(words), Vector(at), t0, t1, color, ink, size))
+
+
+def _place_labels():
+    from bpy_extras.object_utils import world_to_camera_view as view
+    s = _scene()
+    shots = json.loads(s.get("dv_shots", "[]"))
+    now, used = s.frame_current, {}
+    for words, at, t0, t1, color, ink, size in _labels:
+        for a, b, cname, _n in shots:
+            lo, hi = max(a, t0), min(b, t1)
+            c = bpy.data.objects.get(cname)
+            if hi - lo < 0.15 or c is None:
+                continue
+            s.frame_set(int(_f((lo + hi) / 2)))
+            bpy.context.view_layer.update()
+            u, v, _z = view(s, c, at)
+            f = [p for p in c.data.view_frame(scene=s)]
+            w, h = max(p.x for p in f) * 2, max(p.y for p in f) * 2
+            dist, k = 1.0, 1.0 / -f[0].z                        # one metre in front of the camera
+            w, h = w * k, h * k
+            ts = w * 0.062 * size
+            bw = min(w * 0.86, ts * (0.62 * len(words) + 1.1))
+            ts = min(ts, bw / (0.62 * len(words) + 1.1))
+            bh = ts * 1.75
+            u, v = min(1 - bw / w / 2 - 0.05, max(bw / w / 2 + 0.05, u)), min(0.9, max(0.36, v + 0.07))
+            for uu, vv, ww, aa, bb in used.get(cname, []):       # two tags must not cover each other
+                if aa < hi and bb > lo and abs(vv - v) < bh / h * 1.15 and abs(uu - u) < (ww + bw / w) / 2:
+                    v = vv - bh / h * 1.25 if vv - bh / h * 1.25 > 0.34 else vv + bh / h * 1.25
+            used.setdefault(cname, []).append((u, v, bw / w, lo, hi))
+            g = group("label", ((u - 0.5) * w, (v - 0.5) * h, -dist), parent=c)
+            p = box((bw, bh, 0.004), (0, 0, -0.004), color, parent=g, bevel=0.0, glow=0.75, name="tag")
+            b_ = p.modifiers.new("round", "BEVEL")
+            b_.width, b_.segments, b_.affect = bh * 0.3, 5, "EDGES"
+            b_.limit_method = "WEIGHT"
+            try:
+                at_ = p.data.attributes.new("bevel_weight_edge", "FLOAT", "EDGE")
+                for e in p.data.edges:
+                    q, r_ = p.data.vertices[e.vertices[0]].co, p.data.vertices[e.vertices[1]].co
+                    at_.data[e.index].value = 1.0 if abs(q.z - r_.z) > 1e-6 else 0.0
+            except Exception:
+                p.modifiers.remove(b_)
+            x = text(words, (0, -ts * 0.04, 0.001), ts, ink, (0, 0, 0), g, 0.0003, glow=0.0)
+            for o in (p, x):
+                o.visible_shadow = False if hasattr(o, "visible_shadow") else None
+            pop(g, lo + 0.05, 0.3)
+            if hi < shots[-1][1]:
+                hide_at = [hi]
+                for o in _all(g):
+                    o.hide_render = o.hide_viewport = True
+                    o.keyframe_insert("hide_render", frame=_f(hide_at[0]))
+                    o.keyframe_insert("hide_viewport", frame=_f(hide_at[0]))
+                    o.hide_render = o.hide_viewport = False
+    s.frame_set(now)
+    _labels.clear()
+
+
+def finish():
+    """Call this last: puts the labels in place, checks the shots and shows the first picture."""
+    s = _scene()
+    shots = json.loads(s.get("dv_shots", "[]"))
+    if not shots:
+        shot(0, s.frame_end / s.render.fps, (0, -12, 6), (0, 0, 1.5))
+        shots = json.loads(s["dv_shots"])
+    _place_labels()
+    gaps, end = [], 0.0
+    for a, b, _c, _n in shots:
+        if a - end > 0.1:
+            gaps.append(f"{end:g}-{a:g} s")
+        end = max(end, b)
+    s.frame_set(1)
+    try:
+        for win in bpy.context.window_manager.windows:
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.spaces[0].region_3d.view_perspective = "CAMERA"
+                    area.spaces[0].shading.type = "MATERIAL"
+    except Exception:
+        pass
+    total = s.frame_end / s.render.fps
+    print(f"Ready: {total:g} seconds, {len(shots)} shots, {len(s.objects)} objects." + (" No camera shot for: " + ", ".join(gaps) + "." if gaps else "")
+          + (f" The last shot ends at {end:g} s but the video is {total:g} s." if abs(end - total) > 0.5 else "") + " Next: press Test stills.")
+
+
+# ---------------------------------------------------------------- this computer
+def pc():
+    """What renders on this computer: a real graphics card, or the small one inside the processor."""
+    import platform
+    out = {"os": platform.system(), "blender": bpy.app.version_string, "threads": os.cpu_count() or 0, "gpu": "", "kind": "unknown", "better": ""}
+    try:
+        import gpu
+        out["gpu"] = str(gpu.platform.renderer_get())
+    except Exception:
+        pass
+    out["kind"] = gpu_kind(out["gpu"])
+    try:                                                 # a laptop with two: Blender may be using the slow one
+        import addon_utils
+        addon_utils.enable("cycles")
+        pr = bpy.context.preferences.addons["cycles"].preferences
+        names = []
+        for t in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+            try:
+                names += [d.name for d in pr.get_devices_for_type(t)]
+            except Exception:
+                pass
+        big = next((n for n in names if gpu_kind(n) == "gpu"), "")
+        if out["kind"] != "gpu" and big:
+            out["better"] = big
+    except Exception:
+        pass
+    return out
+
+
+def gpu_kind(name):
+    n = str(name).lower()
+    if not n:
+        return "unknown"
+    if any(w in n for w in ("llvmpipe", "softpipe", "software", "basic render", "swiftshader")):
+        return "none"
+    if any(w in n for w in ("nvidia", "geforce", "quadro", "rtx", "gtx", "tesla", "radeon rx", "radeon pro", "apple m")) or ("arc" in n.split("/")[0] and any(
+            w in n for w in ("a310", "a350", "a370", "a380", "a550", "a580", "a730", "a750", "a770", "b570", "b580"))):
+        return "gpu"
+    if any(w in n for w in ("intel", "uhd", "iris", "radeon", "vega", "adreno", "mali")):
+        return "integrated"
+    return "unknown"
+
+
+# ---------------------------------------------------------------- talking to the website
+def _post(what, data, raw=None, timeout=60):
+    import urllib.request
+    head = {"User-Agent": "devinity-blender"}
+    if raw is None:
+        body, head["Content-Type"] = json.dumps(dict(data, key=CTX["key"])).encode(), "application/json"
+    else:
+        body = raw
+        head.update({"Content-Type": "application/octet-stream", "X-Studio-Key": CTX["key"], "X-Studio-Info": json.dumps(data)})
+    with urllib.request.urlopen(urllib.request.Request(CTX["site"] + "/bridge/studio/" + what, data=body, headers=head), timeout=timeout) as r:
+        return r.read()
+
+
+def _home():
+    name = "".join(c if c.isalnum() or c in " -_" else "" for c in str(_scene().get("dv_name", "My video"))).strip() or "My video"
+    base = os.path.join(os.path.expanduser("~"), "Videos")
+    d = os.path.join(base if os.path.isdir(base) else os.path.expanduser("~"), "Devinity", name)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def hello():
+    """Tell the website about this computer."""
+    p = pc()
+    s = _scene()
+    p["seconds"], p["size"] = round(s.frame_end / s.render.fps, 1) if "dv_name" in s else 0, [s.render.resolution_x, s.render.resolution_y]
+    _post("pc", {"pc": p})
+    print(f"{p['gpu'] or 'Unknown graphics'} · {p['threads']} CPU threads · Blender {p['blender']}")
+    if p["better"]:
+        print(f"This computer also has {p['better']}, but Blender is not using it.")
+
+
+_mon = {"p": None}
+
+
+def monitor(src):
+    """Start the small program that tells the page how busy the graphics chips are (its own process, so Blender never waits)."""
+    import subprocess
+    import sys
+    import threading
+    p = _mon["p"]
+    if p and p.poll() is None:                           # the website asks again only when it hears nothing
+        p.kill()
+    path = os.path.join(bpy.app.tempdir or os.path.expanduser("~"), "devinity_gpu.py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(src)
+    env = dict(os.environ, DV_SITE=CTX["site"], DV_KEY=CTX["key"], DV_PID=str(os.getpid()))
+    flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}
+    v = f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    own = [os.path.join(sys.prefix, *x) for x in (("bin", "python.exe"), ("python.exe",), ("bin", v), ("bin", "python3"))] + [sys.executable or ""]
+    tries = [[x, "-I", path] for x in own if os.path.isfile(x) and os.path.basename(x).lower().startswith("python")][:1]
+    if bpy.app.binary_path:
+        tries.append([bpy.app.binary_path, "-b", "--factory-startup", "-P", path])          # Blender itself can run it too
+    err = "Python was not found"
+    for cmd in tries:
+        try:
+            _mon["p"] = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+            return
+        except OSError as e:
+            err = str(e)
+    threading.Thread(target=lambda: _post("gpu", {"samples": [], "error": err[:150]}), daemon=True).start()
+
+
+def voice(name, words):
+    """Download the voice-over made on the website and put its length on the video."""
+    raw = _post("voice", {"name": name}, timeout=180)
+    if len(raw) < 1000:
+        raise RuntimeError("The voice-over could not be downloaded.")
+    path = os.path.join(_home(), "voice" + os.path.splitext(name)[1])
+    with open(path, "wb") as f:
+        f.write(raw)
+    s = _scene()
+    s["dv_voice"], s["dv_words"] = path, json.dumps(words)
+    end = words[-1][2] if words else 0
+    print(f"Voice-over saved: {path} ({end:.1f} s)")
+
+
+# ---------------------------------------------------------------- rendering in a hidden second Blender
+def _sig():
+    """A short number that changes when the scene changes, so an interrupted render only continues for the same video."""
+    import zlib
+    s, h = _scene(), 0
+    dg = bpy.context.evaluated_depsgraph_get()
+    for o in s.objects:
+        e = o.evaluated_get(dg)
+        bits = o.name + "".join(f"{v:.2f}" for row in e.matrix_world for v in row) + str(len(o.data.vertices) if o.type == "MESH" else 0) \
+            + ",".join(m.name for m in getattr(o.data, "materials", None) or [] if m) + (o.data.body if o.type == "FONT" else "")
+        h = zlib.crc32(bits.encode(), h)
+    return f"{h:x}-{s.frame_end}-{s.render.resolution_x}-{len(bpy.data.actions)}-{s.get('dv_rev', 0)}"
+
+
+_run = {"p": None, "stop": False}
+
+
+def cancel():
+    p = _run["p"]
+    _run["stop"] = True
+    if p and p.poll() is None:
+        p.terminate()
+        print("Stopped. Press the same button again to continue from where it stopped.")
+    else:
+        print("Nothing is rendering.")
+
+
+def render(kind, captions=True):
+    """kind: stills, preview, hd30, hd60. Works in the background; Blender stays free to use."""
+    import subprocess
+    import threading
+    if _run["p"] and _run["p"].poll() is None:
+        raise RuntimeError("A render is already running. Wait for it, or press Stop.")
+    exe = bpy.app.binary_path or CTX.get("exe", "")
+    if not exe:
+        raise RuntimeError("Blender's own program was not found.")
+    s, home = _scene(), _home()
+    if s.camera is None and not s.timeline_markers:
+        raise RuntimeError("There is no camera yet. Run the script of your video first.")
+    work = os.path.join(home, "work")
+    os.makedirs(work, exist_ok=True)
+    sig = kind + "-" + _sig()
+    frames = os.path.join(work, kind)
+    old = os.path.join(frames, "sig.txt")
+    go_on = kind != "stills" and os.path.exists(old) and open(old).read() == sig
+    if not go_on:
+        import shutil
+        shutil.rmtree(frames, ignore_errors=True)
+    os.makedirs(frames, exist_ok=True)
+    with open(old, "w") as f:
+        f.write(sig)
+    blend, src, job = (os.path.join(work, n) for n in ("render.blend", "dv_render.py", "job.json"))
+    now = s.frame_current
+    bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True, compress=False)
+    s.frame_set(now)
+    with open(src, "w", encoding="utf-8") as f:
+        f.write(CTX["src"])
+    n = 1
+    out = os.path.join(home, {"stills": "stills", "preview": "preview"}.get(kind, "HD") + f"_v{n}.mp4")
+    while os.path.exists(out):
+        n += 1
+        out = os.path.join(home, os.path.basename(out).rsplit("_v", 1)[0] + f"_v{n}.mp4")
+    info = {"kind": kind, "frames": frames, "out": out, "progress": os.path.join(work, "progress.json"), "captions": bool(captions),
+            "seconds": round(s.frame_end / s.render.fps, 2)}
+    with open(job, "w", encoding="utf-8") as f:
+        json.dump(info, f)
+    if os.path.exists(info["progress"]):
+        os.remove(info["progress"])
+    log = open(os.path.join(work, "log.txt"), "w", encoding="utf-8", errors="replace")
+    flags = {"creationflags": 0x08000000 | 0x00004000} if os.name == "nt" else {}       # no black window, lower priority
+    cmd = [exe] + ([] if CTX.get("exe") else ["-b", "--factory-startup", blend, "--python-exit-code", "1", "-P"]) + [src, "--", job]
+    if CTX.get("exe"):
+        cmd.append(blend)
+    _run["p"], _run["stop"] = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **flags), False
+    threading.Thread(target=_watch, args=(_run["p"], info, dict(CTX), log.name), daemon=True).start()
+    print({"stills": "Rendering the test stills", "preview": "Rendering the preview"}.get(kind, "Rendering the HD video")
+          + " in the background" + (" (continuing the render that was stopped)" if go_on else "") + ". You can keep using Blender. Files: " + home)
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _watch(p, info, ctx, log):
+    """Follows the hidden Blender and tells the website. Runs in a thread: never touches Blender's own data."""
+    sent, last = set(), 0.0
+
+    def tell(what, data, raw=None, timeout=60):
+        for n in range(4):
+            try:
+                return _post(what, data, raw, timeout)
+            except Exception as e:
+                if n == 3:
+                    print("Devinity:", str(e)[:120])
+                time.sleep(1 + 2 * n)
+        return b""
+    while True:
+        alive = p.poll() is None
+        d = _read(info["progress"])
+        for f in d.get("files", []):
+            if f not in sent and os.path.exists(f):
+                sent.add(f)
+                with open(f, "rb") as h:
+                    tell("media", {"id": ctx["id"], "kind": "still", "name": os.path.basename(f), "n": len(sent)}, h.read())
+        if time.time() - last > 3 and d and alive:
+            last = time.time()
+            tell("progress", {"id": ctx["id"], "kind": info["kind"], **{k: d.get(k, 0) for k in ("done", "total", "spf", "left", "step")}})
+        if not alive:
+            break
+        time.sleep(1.2)
+    d = _read(info["progress"])
+    end = {"id": ctx["id"], "kind": info["kind"], "times": d.get("times", {}), "seconds": info["seconds"], "stopped": _run["stop"], "link": "", "error": ""}
+    if d.get("ok") and info["kind"] == "preview":
+        with open(info["out"], "rb") as h:
+            raw = h.read()
+        if len(raw) < 90e6:
+            tell("media", {"id": ctx["id"], "kind": "preview", "name": "preview.mp4"}, raw, 900)
+        end["file"] = info["out"]
+    elif d.get("ok") and info["kind"].startswith("hd"):
+        end["file"] = info["out"]
+        try:
+            end["link"] = _to_drive(info["out"], ctx["id"], tell)
+        except Exception as e:
+            end["error"] = "The video is on your computer, but Google Drive did not take it: " + str(e)[:150]
+    elif not d.get("ok") and not _run["stop"]:
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                lines = [x.strip() for x in f.read().splitlines() if x.strip()]
+            end["error"] = (d.get("error") or next((x for x in reversed(lines) if "Error" in x), lines[-1] if lines else "The render stopped."))[:300]
+        except Exception:
+            end["error"] = "The render stopped."
+    tell("finished", end)
+
+
+def _to_drive(path, cid, tell):
+    """The website asks Google for an upload address; the video goes straight from this computer to the member's Drive."""
+    import http.client
+    import urllib.parse
+    size = os.path.getsize(path)
+    r = json.loads(_post("drive", {"id": cid, "name": os.path.basename(path), "size": size}) or b"{}")
+    if not r.get("url"):
+        raise RuntimeError(r.get("message") or "no upload address")
+    u = urllib.parse.urlsplit(r["url"])
+    c = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.netloc, timeout=600)
+    c.putrequest("PUT", u.path + "?" + u.query)
+    c.putheader("Content-Type", "video/mp4")
+    c.putheader("Content-Length", str(size))
+    c.endheaders()
+    done, last = 0, 0.0
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            c.send(b)
+            done += len(b)
+            if time.time() - last > 4:
+                last = time.time()
+                tell("progress", {"id": cid, "kind": "drive", "done": done >> 20, "total": size >> 20, "spf": 0, "left": 0, "step": "Saving to your Google Drive"})
+    a = c.getresponse()
+    raw = a.read()
+    if a.status not in (200, 201):
+        raise RuntimeError(f"Google answered {a.status}")
+    return json.loads(raw).get("webViewLink", "")
+
+
+# ---------------------------------------------------------------- this part runs inside the hidden Blender
+QUALITY = {"stills": (0.4, 12, 30), "preview": (0.5, 8, 15), "hd30": (1.0, 32, 30), "hd60": (1.0, 32, 60)}       # size, samples, frames a second
+
+
+def _quality(s, kind):
+    k, samples, fps = QUALITY[kind]
+    s.render.resolution_percentage = int(k * 100)
+    ev = s.eevee
+    for name in ("taa_render_samples",):
+        if hasattr(ev, name):
+            setattr(ev, name, samples)
+    if hasattr(ev, "use_raytracing"):
+        ev.use_raytracing = kind.startswith("hd")
+    s.render.use_persistent_data = True
+    s.render.use_motion_blur = False
+    im = s.render.image_settings
+    if hasattr(im, "media_type"):
+        im.media_type = "IMAGE"
+    im.file_format, im.color_mode, im.quality = "JPEG", "RGB", 92
+    s.render.use_file_extension = True
+    return fps
+
+
+def _worker(job):
+    info = _read(job)
+    s, kind = _scene(), info["kind"]
+    st = {"ok": False, "done": 0, "total": 1, "spf": 0, "left": 0, "step": "Starting", "files": [], "times": {}}
+
+    def save(**k):
+        st.update(k)
+        tmp = info["progress"] + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        for _ in range(20):
+            try:
+                os.replace(tmp, info["progress"])
+                return
+            except PermissionError:              # Windows: the other Blender is reading it right now
+                time.sleep(0.05)
+    save()
+    try:
+        if kind == "stills":
+            _stills(s, info, save)
+        else:
+            _video(s, info, save, st)
+        save(ok=True, step="Done")
+    except Exception as e:
+        save(error=f"{type(e).__name__}: {e}"[:300])
+        raise
+
+
+def _one(s, frame, path):
+    s.frame_set(int(frame))
+    cams = [m for m in s.timeline_markers if m.camera and m.frame <= frame]
+    if cams:
+        s.camera = max(cams, key=lambda m: m.frame).camera
+    s.render.filepath = path
+    t = time.time()
+    bpy.ops.render.render(write_still=True)
+    return time.time() - t
+
+
+def _stills(s, info, save):
+    shots = json.loads(s.get("dv_shots", "[]"))
+    if shots:
+        at = [1 + (a + (b - a) * 0.6) * s.render.fps for a, b, *_ in shots]
+        if len(at) < 5:
+            at = sorted(at + [1 + (a + (b - a) * 0.15) * s.render.fps for a, b, *_ in shots])
+        if len(at) > 12:
+            at = [at[round(i * (len(at) - 1) / 11)] for i in range(12)]
+    else:
+        at = [s.frame_start + (s.frame_end - s.frame_start) * (i + 0.5) / 8 for i in range(8)]
+    _quality(s, "stills")
+    files, times = [], []
+    for i, f in enumerate(at):
+        p = os.path.join(info["frames"], f"still_{i + 1:02d}.jpg")
+        times.append(_one(s, min(s.frame_end, f), p))
+        files.append(p)
+        save(done=i + 1, total=len(at) + 1, step="Rendering test stills", files=list(files), left=round((len(at) - i) * times[-1]))
+    out = {}
+    for kind in ("preview", "hd30"):                       # really measure one frame of each quality on this computer
+        _quality(s, kind)
+        tmp, mid = os.path.join(info["frames"], "measure.jpg"), at[len(at) // 2]
+        _one(s, mid, tmp)
+        out[kind] = round(min(_one(s, mid + 1, tmp), _one(s, mid + 2, tmp)), 3)
+        save(done=len(at) + 1, total=len(at) + 1, step="Measuring the speed of this computer", times=out)
+
+
+def _video(s, info, save, st):
+    kind, fps = info["kind"], None
+    base = s.render.fps
+    fps = _quality(s, kind)
+    first, last = 1, max(1, int(s.frame_end * fps / base))
+    s.render.frame_map_old, s.render.frame_map_new = base, fps          # same movement, other frame rate
+    s.frame_start, s.frame_end, s.frame_step = first, last, 1
+    s.render.filepath = os.path.join(info["frames"], "f_#####")
+    s.render.use_overwrite, s.render.use_placeholder = False, False      # frames that are already there are kept
+    have = [f for f in os.listdir(info["frames"]) if f.startswith("f_") and f.endswith(".jpg")]
+    for f in have:
+        if os.path.getsize(os.path.join(info["frames"], f)) < 500:       # cut off in the middle
+            os.remove(os.path.join(info["frames"], f))
+    t = {"n": len(have), "a": 0.0, "m": 0, "last": 0.0}
+
+    def wrote(*_a):
+        t["n"] += 1
+        now = time.time()
+        if not t["a"]:
+            t["a"] = now
+            return
+        t["m"] += 1
+        spf = (now - t["a"]) / t["m"]
+        if now - t["last"] > 1:
+            t["last"] = now
+            save(done=min(t["n"], last), total=last, spf=round(spf, 2), left=round((last - t["n"]) * spf * 1.04), step="Rendering frames")
+    save(done=t["n"], total=last, step="Rendering frames")
+    bpy.app.handlers.render_write.append(wrote)
+    bpy.ops.render.render(animation=True)
+    bpy.app.handlers.render_write.remove(wrote)
+    if t["m"]:
+        st["times"] = {kind: round((time.time() - t["a"]) / t["m"], 3)}
+    save(done=last, total=last, left=0, step="Putting the video together")
+    _join(s, info, fps, last)
+    if not os.path.exists(info["out"]) or os.path.getsize(info["out"]) < 1000:
+        raise RuntimeError("The video file was not written.")
+    import shutil
+    shutil.rmtree(info["frames"], ignore_errors=True)
+
+
+def _phrases(words):
+    """2 or 3 words at a time, like short videos."""
+    out, cur = [], []
+    for w, a, b in words:
+        if cur and (len(cur) >= 3 or len(" ".join(x[0] for x in cur)) + len(w) > 17 or a - cur[-1][2] > 0.45 or cur[-1][0][-1:] in ".!?"):
+            out.append(cur)
+            cur = []
+        cur.append((w, a, b))
+    if cur:
+        out.append(cur)
+    return [(" ".join(x[0] for x in c), c[0][1], max(c[-1][2], c[0][1] + 0.25)) for c in out]
+
+
+def _join(src, info, fps, last):
+    words = json.loads(src.get("dv_words", "[]"))
+    snd = src.get("dv_voice", "")
+    k = QUALITY[info["kind"]][0]
+    w, h = int(src.render.resolution_x * k) // 2 * 2, int(src.render.resolution_y * k) // 2 * 2
+    s = bpy.data.scenes.new("join")
+    s.render.fps, s.render.fps_base = fps, 1.0
+    s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100
+    s.frame_start, s.frame_end = 1, last
+    s.view_settings.view_transform = "Standard"
+    ed = s.sequence_editor_create()
+    strips = ed.strips if hasattr(ed, "strips") else ed.sequences
+    d = info["frames"]
+    im = strips.new_image("frames", os.path.join(d, "f_00001.jpg"), 1, 1)
+    for i in range(2, last + 1):
+        im.elements.append(f"f_{i:05d}.jpg")
+    im.frame_final_duration = last
+    if snd and os.path.exists(snd):
+        strips.new_sound("voice", snd, 2, 1)
+    font = None
+    try:
+        font = bpy.data.fonts.load(os.path.join(bpy.utils.system_resource("DATAFILES", path="fonts"), "Inter.woff2"))
+    except Exception:
+        pass
+    if info.get("captions") and words:
+        for i, (t, a, b) in enumerate(_phrases(words)):
+            f0, f1 = 1 + int(a * fps), max(2 + int(a * fps), 1 + int(b * fps))
+            if f0 >= last:
+                break
+            try:
+                x = strips.new_effect("cap", "TEXT", 3, f0, length=f1 - f0)
+            except TypeError:
+                x = strips.new_effect("cap", "TEXT", 3, f0, frame_end=f1)
+            x.text, x.font_size, x.color = t, w * 0.075, (1, 1, 1, 1)
+            x.location = (0.5, 0.24)
+            if font:
+                x.font = font
+            for a_, v in (("align_x", "CENTER"), ("anchor_x", "CENTER"), ("alignment_x", "CENTER"), ("anchor_y", "CENTER"), ("align_y", "CENTER"), ("use_bold", True),
+                          ("use_outline", True), ("outline_color", (0.02, 0.02, 0.03, 1)), ("outline_width", 0.09), ("use_shadow", True), ("wrap_width", 0.9)):
+                try:
+                    setattr(x, a_, v)
+                except Exception:
+                    pass
+            x.blend_type = "ALPHA_OVER"
+    r = s.render
+    if hasattr(r.image_settings, "media_type"):
+        r.image_settings.media_type = "VIDEO"
+    r.image_settings.file_format = "FFMPEG"
+    f = r.ffmpeg
+    f.format, f.codec = "MPEG4", "H264"
+    f.constant_rate_factor = "HIGH" if info["kind"].startswith("hd") else "MEDIUM"
+    f.ffmpeg_preset = "GOOD"
+    f.gopsize = fps
+    f.audio_codec, f.audio_bitrate, f.audio_channels = "AAC", 192, "STEREO"
+    f.audio_mixrate = 48000
+    r.use_file_extension = False
+    r.use_sequencer, r.use_compositing = True, False
+    r.filepath = info["out"]
+    try:
+        bpy.context.window.scene = s
+    except Exception:
+        pass
+    with bpy.context.temp_override(scene=s):
+        bpy.ops.render.render(animation=True, scene="join")
+
+
+if __name__ == "__main__" and "--" in sys.argv:
+    _args = sys.argv[sys.argv.index("--") + 1:]
+    if len(_args) > 1:                                   # tests only: a Blender that is a Python package
+        bpy.ops.wm.open_mainfile(filepath=_args[1])
+    _worker(_args[0])
