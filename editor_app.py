@@ -36,7 +36,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -377,6 +377,22 @@ def accounts(uid: int = 0, status: str = "") -> list[dict]:
 def _taken(s, plat: str, name: str, uid: int) -> bool:
     return s.scalar(select(EdAccount.id).where(EdAccount.platform == plat, EdAccount.name == name, EdAccount.status == "ok",
                                                EdAccount.user_id != uid)) is not None
+
+
+_LIVE: dict = {"at": 0.0, "v": None}
+
+
+def live_clips() -> dict:
+    """Free clips and who took the latest ones. Asked by every open page, so the database is read at most once a second."""
+    if _LIVE["v"] is None or time.monotonic() - _LIVE["at"] > 1:
+        with db.Session() as s:
+            free = [[i, k] for i, k in s.execute(select(EdClip.id, EdClip.kind).where(EdClip.taken_by == 0).order_by(EdClip.id.desc()).limit(3000))]
+            # taken_at > created_at: clips the owner gave to one person were never on the list, so they stay private
+            took = [{"id": i, "title": t or "Raw clip", "by": n, "mins": max(0, int((db.utcnow() - at).total_seconds() // 60))} for i, t, n, at in s.execute(
+                select(EdClip.id, EdClip.title, Editor.username, EdClip.taken_at).join(Editor, Editor.id == EdClip.taken_by)
+                .where(EdClip.taken_at > EdClip.created_at).order_by(EdClip.taken_at.desc()).limit(40))]
+        _LIVE.update(at=time.monotonic(), v={"free": free, "took": took})
+    return _LIVE["v"]
 
 
 def link_account(uid: int, link: str, theme: str) -> str:
@@ -841,8 +857,12 @@ async def clips_page(request: Request, u, f):
                     return f"You already hold {TAKE_MAX} clips without a post. Post one or give one back first."
                 got = s.execute(EdClip.__table__.update().where(EdClip.id == cid, EdClip.taken_by == 0)
                                 .values(taken_by=u.id, taken_at=db.utcnow())).rowcount
-                return "" if got else "Someone else took that clip first."
+                if got:
+                    return ""
+                n = s.scalar(select(Editor.username).join(EdClip, EdClip.taken_by == Editor.id).where(EdClip.id == cid))
+                return "You already have that clip." if n == u.username else f"Too late: {n} got that clip first." if n else "That clip is gone."
         why = await run(act)
+        _LIVE["v"] = None
         flash(request, why or ("The clip is free again." if back else "The clip is yours. Nobody else can take it now."), not why)
         k = clean(f.get("k"), 40)
         return go("/clips" + ("?" + urllib.parse.urlencode({"k": k}) if k and not back else ""))
@@ -859,7 +879,12 @@ async def clips_page(request: Request, u, f):
                 q = q.where(EdClip.kind == ("" if pick == "other" else pick))
             return mine, [row(c) for c in s.scalars(q.order_by(EdClip.id.desc()).limit(90))]
     mine, free = await run(load)
-    return await page(request, "clips.html", me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick)
+    return await page(request, "clips.html", me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, took=(await run(live_clips))["took"][:12])
+
+
+@editor_page
+async def clips_live(request: Request, u, f):
+    return JSONResponse(await run(live_clips))
 
 
 @editor_page
@@ -1300,7 +1325,7 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),

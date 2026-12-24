@@ -8,3 +8,17 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-copy
  navigator.clipboard?navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function(){done('Copied')},function(){done('Not copied')}):done('Not copied')});
 // pages that wait for news load again by themselves, but never while something is being typed
 if(document.body.hasAttribute('data-wait')){var touched=0;document.addEventListener('input',function(){touched=1});setInterval(function(){if(!touched&&!document.hidden)location.reload()},30000)}
+// raw clips, live: a clip somebody got shows who has it, then leaves the page
+(function(){var box=document.querySelector('[data-live]');if(!box)return;var pick=box.dataset.pick,known=null,busy=0,list=document.getElementById('took'),fresh=document.getElementById('fresh'),seen=null;
+ function el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e}
+ function ago(m){return m<1?'just now':m<60?m+' min ago':Math.floor(m/60)+' h ago'}
+ function draw(took){if(!took.length)return;list.textContent='';took.slice(0,12).forEach(function(t){var l=el('li',null,seen&&!seen[t.id+t.by]?'hot':''),s=el('span','taken by ','soft');s.append(el('em',t.by),', '+ago(t.mins));l.append(el('b',t.title),s);list.append(l)});seen={};took.forEach(function(t){seen[t.id+t.by]=1})}
+ function leave(c,by){if(c.dataset.gone)return;c.dataset.gone=1;c.querySelectorAll('button').forEach(function(b){b.disabled=true});
+  if(by){var o=el('div','Clip taken by','over');o.append(el('b',by));c.append(o)}setTimeout(function(){c.classList.add('bye');setTimeout(function(){c.remove()},420)},by?3000:0)}
+ function look(){if(busy||document.hidden)return;busy=1;fetch(box.dataset.live,{headers:{Accept:'application/json'}}).then(function(r){if(!r.ok||r.redirected)throw 0;return r.json()}).then(function(d){
+  var free={},n={'':0},who={};d.took.forEach(function(t){who[t.id]=t.by});d.free.forEach(function(f){var k=f[1]||'other';free[f[0]]=1;n['']++;n[k]=(n[k]||0)+1});
+  document.querySelectorAll('[data-k]').forEach(function(a){a.querySelector('span').textContent=n[a.dataset.k]||0});
+  box.querySelectorAll('.clip[data-id]').forEach(function(c){if(!free[c.dataset.id])leave(c,who[c.dataset.id])});
+  if(!known)known=free;for(var i in known)if(!free[i])delete known[i];var m=d.free.filter(function(f){return!known[f[0]]&&(!pick||(f[1]||'other')==pick)}).length;
+  fresh.hidden=!m;fresh.textContent=m+(m==1?' new clip':' new clips')+'. Show';draw(d.took)}).catch(function(){}).then(function(){busy=0})}
+ fresh.addEventListener('click',function(){location.reload()});document.addEventListener('visibilitychange',look);look();setInterval(look,2500)})();

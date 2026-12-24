@@ -61,3 +61,8 @@ nav.kinds{gap:8px;margin:0 0 14px!important}nav.kinds a{border:1px solid var(--l
 .sign{display:flex;gap:12px;align-items:center;border:1px solid #6d3036;background:#2b181b;border-radius:10px;padding:11px 15px}.sign b{margin-right:6px}.sign i{width:11px;height:11px;border-radius:50%;background:var(--bad);flex:none}.sign.here{border-color:#2f6650;background:#15291f}.sign.here i{background:var(--ok);animation:beat 1.6s ease-out infinite}
 @keyframes beat{from{box-shadow:0 0 0 0 #4fcf9a88}to{box-shadow:0 0 0 11px #4fcf9a00}}
 .rules{margin:0 0 12px;padding-left:18px;color:var(--soft);font-size:14px;display:grid;gap:3px}.fields>label.tick{margin:0}
+.took{list-style:none;margin:0;padding:0;display:grid;gap:9px}.took li{border-left:3px solid var(--line);padding-left:10px;font-size:14px}.took b{display:block;font-weight:600;overflow-wrap:anywhere}.took em{font-style:normal;font-weight:600;color:var(--ink)}.took .hot{border-color:var(--head);animation:slide .35s ease-out}
+@keyframes slide{from{opacity:0;transform:translateX(14px)}}#fresh{width:100%;margin-bottom:12px}#free .grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.clip{position:relative;transition:opacity .4s,transform .4s}.clip .over{position:absolute;inset:0;background:#10131ceb;display:grid;place-content:center;text-align:center;padding:12px;gap:2px;font-weight:600;z-index:2}.clip .over b{color:#ffb3a3;font-size:19px;overflow-wrap:anywhere}.clip.bye{opacity:0;transform:scale(.94)}
+@media(max-width:560px){#free .grid{grid-template-columns:1fr 1fr}}
+[hidden]{display:none!important}
