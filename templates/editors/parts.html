@@ -11,3 +11,5 @@
 {% macro sign(cfg) %}<div class="sign{{ ' here' if cfg.here }}"><i></i><div>{% if cfg.here %}<b>Open until {{ clock(cfg.until) }}</b> Post now and send the link right away.{% else %}<b>Closed</b> Don't post now. The owner is away and a link must be submitted within 30 minutes.{% endif %}</div></div>{% endmacro %}
 {% macro mypages(u) %}{% for g in pages_of(u.pages) %}<a class="tag ok" href="{{ g.url }}" target="_blank" rel="noopener">{{ g.platform }} @{{ g.name }}</a> {% endfor %}{% endmacro %}
 {% macro by(p) %}{% if p.handle %}, on @{{ p.handle }}{% elif p.channel %}, posted by {{ p.channel }}{% endif %}{% if p.wrong %} <span class="tag rejected">Not their page</span>{% endif %}{% endmacro %}
+{% macro rules(cfg) %}<ul class="rules">{% for t in cfg.rules.splitlines() if t.strip() %}<li>{{ t }}</li>{% endfor %}</ul>{% endmacro %}
+{% macro themes() %}<datalist id="themes">{% for t in ("Mixed clips","Funny","Sports","Podcast","Movies","Streamers","Gaming","Music","Motivation","Business") %}<option value="{{ t }}">{% endfor %}</datalist>{% endmacro %}

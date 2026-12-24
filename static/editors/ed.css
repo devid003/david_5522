@@ -60,3 +60,4 @@ details summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summa
 nav.kinds{gap:8px;margin:0 0 14px!important}nav.kinds a{border:1px solid var(--line);border-radius:8px;white-space:nowrap}nav.kinds a.on{background:var(--clip);border-color:var(--clip);color:#07122e}
 .sign{display:flex;gap:12px;align-items:center;border:1px solid #6d3036;background:#2b181b;border-radius:10px;padding:11px 15px}.sign b{margin-right:6px}.sign i{width:11px;height:11px;border-radius:50%;background:var(--bad);flex:none}.sign.here{border-color:#2f6650;background:#15291f}.sign.here i{background:var(--ok);animation:beat 1.6s ease-out infinite}
 @keyframes beat{from{box-shadow:0 0 0 0 #4fcf9a88}to{box-shadow:0 0 0 11px #4fcf9a00}}
+.rules{margin:0 0 12px;padding-left:18px;color:var(--soft);font-size:14px;display:grid;gap:3px}.fields>label.tick{margin:0}

@@ -151,7 +151,8 @@ class EdAccount(db.Base):
     platform: Mapped[str] = mapped_column(String(12))
     name: Mapped[str] = mapped_column(String(60))
     code: Mapped[str] = mapped_column(String(16))
-    status: Mapped[str] = mapped_column(String(8), default="new", index=True)     # new (code not placed yet), check (the owner looks), ok
+    theme: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(8), default="new", index=True)     # new (code not placed yet), check (the owner looks), seen (code found on YouTube, the owner looks at the page), ok
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
@@ -165,7 +166,8 @@ def make_tables() -> None:
     for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
-                             ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''")):
+                             ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
+                             ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''")):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
@@ -213,13 +215,21 @@ def month_name(m: str, short: bool = False) -> str:
     return dt.date(int(m[:4]), int(m[5:]), 1).strftime("%b" if short else "%B %Y")
 
 
+RULES = """A theme page that posts one kind of clip or mixed clips, not your personal account
+Public, with a clear name, a photo and a bio
+You own it and can log in to it
+No bought followers, likes or views
+Your own edits, without another page's watermark
+Keep the same username while a campaign is running"""
+
+
 def cfg() -> dict:
     try:
         c = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
     except ValueError:
         c = {}
     return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""),
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
@@ -358,9 +368,9 @@ def accounts(uid: int = 0, status: str = "") -> list[dict]:
     if uid:
         q = q.where(EdAccount.user_id == uid)
     if status:
-        q = q.where(EdAccount.status == status)
+        q = q.where(EdAccount.status.in_(("check", "seen") if status == "check" else (status,)))
     with db.Session() as s:
-        return [{**pages_of(f"{a.platform}:{a.name}")[0], "id": a.id, "uid": a.user_id, "user": n, "code": a.code, "status": a.status}
+        return [{**pages_of(f"{a.platform}:{a.name}")[0], "id": a.id, "uid": a.user_id, "user": n, "code": a.code, "theme": a.theme, "status": a.status}
                 for a, n in s.execute(q.limit(500))]
 
 
@@ -369,7 +379,7 @@ def _taken(s, plat: str, name: str, uid: int) -> bool:
                                                EdAccount.user_id != uid)) is not None
 
 
-def link_account(uid: int, link: str) -> str:
+def link_account(uid: int, link: str, theme: str) -> str:
     """Start linking an account. Returns '' or why not."""
     got, bad = read_pages(link)
     if bad or not got or " " in got:
@@ -383,7 +393,7 @@ def link_account(uid: int, link: str) -> str:
             return f"You can link up to {MAX_ACCOUNTS} accounts."
         if _taken(s, plat, name, uid):
             return "Another editor already linked that account."
-        s.add(EdAccount(user_id=uid, platform=plat, name=name, code="DEV-" + "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(6))))
+        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="DEV-" + "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(6))))
     return ""
 
 
@@ -391,7 +401,7 @@ def check_account(uid: int, aid: int) -> tuple[str, bool, bool]:
     """The editor says the code is in the bio. YouTube is read here; the others wait for the owner. (text, good, tell the owner)"""
     with db.Session() as s:
         a = s.get(EdAccount, aid)
-        if a is None or a.user_id != uid or a.status == "ok":
+        if a is None or a.user_id != uid or a.status != "new":
             return "That account isn't waiting for a check.", False, False
         plat, name, code = a.platform, a.name, a.code
     status = "check"
@@ -401,7 +411,7 @@ def check_account(uid: int, aid: int) -> tuple[str, bool, bool]:
             clipfinder._spend(1)
             if not any(code in x["snippet"].get("description", "") for x in d.get("items", [])):
                 return f"The code {code} isn't in the channel description yet. YouTube can take a few minutes to show it.", False, False
-            status = "ok"
+            status = "seen"
         except Exception as e:  # noqa: BLE001
             log.warning("channel check: %s", str(e)[:150])
     with db.Session.begin() as s:
@@ -411,8 +421,8 @@ def check_account(uid: int, aid: int) -> tuple[str, bool, bool]:
         if a is None:
             return "That account is gone.", False, False
         a.status = status
-    if status == "ok":
-        return "Linked. You can take the code out of your description now.", True, False
+    if status == "seen":
+        return "Code found. The owner now looks at the page. You can take the code out.", True, True
     return "Sent. Keep the code in your bio until the owner confirms it.", True, True
 
 
@@ -932,7 +942,9 @@ async def profile(request: Request, u, f):
                 await run(change, u.id, gcash=no, gcash_at=db.utcnow())
                 flash(request, "GCash number saved." if no else "GCash number removed.", True)
         elif do == "link":
-            why = await run(link_account, u.id, str(f.get("link", ""))[:300])
+            theme = clean(f.get("theme"), 40)
+            why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
+                   if not f.get("agree") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
             flash(request, why or "Now put the code in the bio of that account.", not why)
             return go("/profile#accounts")
         elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
@@ -948,7 +960,7 @@ async def profile(request: Request, u, f):
             else:
                 text, good, tell = await run(check_account, u.id, aid)
                 if tell:
-                    tell_owner("🔎 Account to check", f"{u.username} put the code in the bio.\nCheck it: {PUBLIC_URL}{B}/owner")
+                    tell_owner("🔎 Account to check", f"{u.username} wants to link a page.\nCheck it: {PUBLIC_URL}{B}/owner")
                 flash(request, text, good)
             return go("/profile#accounts")
         elif do == "whop_off":
@@ -1042,7 +1054,7 @@ async def owner_home(request: Request, f):
             def act():
                 with db.Session.begin() as s:
                     a = s.get(EdAccount, int(f["id"]))
-                    if a is None or a.status != "check":
+                    if a is None or a.status not in ("check", "seen"):
                         return "That account isn't waiting anymore.", False
                     if f["do"] == "acc_no":
                         a.status = "new"
@@ -1235,7 +1247,8 @@ async def owner_settings(request: Request, f):
         if rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400))
+            await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400),
+                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
         return go("/owner/settings")
     return await page(request, "owner_settings.html", back=back_url(), yt=bool(await run(clipfinder.api_key)))
