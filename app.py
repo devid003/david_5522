@@ -8498,6 +8498,25 @@ def _drive_catch_up(user: str) -> None:
             _save_ai_video(user, x["id"])
 
 
+def _drive_resume() -> None:
+    """The website restarted (an update) while videos were on their way to Google Drive: go on with what is still on this server."""
+    time.sleep(20)
+    for j in autoclipper.recent(60):
+        try:
+            if j.status != "done" or not os.path.isdir(os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(j.id))) or not gdrive.status(j.username)["linked"]:
+                continue
+            clips = json.loads(j.clips or "[]")
+            if _paywalled(j):
+                for i, c in enumerate(clips):
+                    if c.get("paid") and not c.get("drive"):
+                        _save_clip_to_drive(j.id, i)
+            elif any(len(c.get("drive") or []) < len(_clip_names(c)) for c in clips):
+                autoclipper.log_line(j.id, "==> The website was updated. Going on with Google Drive…")
+                _save_to_drive(j.id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("drive resume %s: %s", j.id, str(e)[:150])
+
+
 def _save_ai_video(user: str, vid: str) -> None:
     """A finished AI Video → the member's Google Drive (Devinity / AI Video)."""
     x = next((v for v in video_ai.history(user) if v.get("id") == vid), None)
@@ -10536,6 +10555,7 @@ async def lifespan(app):
     beat_task = asyncio.create_task(_server_beat_loop())
     vyro_task = asyncio.create_task(_vyro_loop())
     log.info("Startup: website ready (no Discord bot).")
+    _bg_task(run_slow(_drive_resume))
     yield
     for t in (clipfinder_task, ytch_task, ping_task, beat_task, vyro_task):
         t.cancel()
