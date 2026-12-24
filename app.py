@@ -3932,6 +3932,7 @@ async def member_login_page(request):
     if member_authed(request):
         return redirect("/gateway")
     return templates.TemplateResponse(request=request, name="member_login.html", context={
+        "editors": not os.getenv("RENDER"),      # /editors lives on the VPS only
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
     })

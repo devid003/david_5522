@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}Apply as poster{% endblock %}{% block size %} class="mid"{% endblock %}{% block main %}
-<div><h1>Apply as poster</h1><p class="soft">Already have an account? <a href="/login">Log in</a></p></div>
+<div><h1>Apply as poster</h1><p class="soft">Already have an account? <a href="{{ B }}/login">Log in</a></p></div>
 {% if not cfg.open %}<section><p class="empty">Applications are closed right now. Check back later.</p></section>{% else %}
 <form method="post" style="display:grid;gap:18px">{{ x.c(csrf) }}
 <section><h2>Your account</h2><div class="fields"><div><label for="un">Username <em>shown in the standings</em></label><input id="un" name="username" required minlength="3" maxlength="30" autocapitalize="none" autocomplete="username" value="{{ v.username or '' }}"></div><div><label for="pw">Password <em>10 characters or more</em></label><input id="pw" name="password" type="password" required minlength="10" autocomplete="new-password"></div></div></section>

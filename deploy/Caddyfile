@@ -15,6 +15,14 @@ http://{$DOMAIN} {
 
 {$DOMAIN} {
 	encode gzip
+	# the editors' / posters' website: its own program behind /editors
+	redir /editors /editors/ 308
+	handle /editors/* {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy editors:8000
+	}
 	request_body {
 		max_size 1100MB
 	}
@@ -24,13 +32,4 @@ http://{$DOMAIN} {
 			write_timeout 30m
 		}
 	}
-}
-
-# The editors' website. Without EDITOR_DOMAIN in .env it stays on editors.localhost, which nobody outside can open.
-{$EDITOR_DOMAIN:editors.localhost} {
-	encode gzip
-	request_body {
-		max_size 1MB
-	}
-	reverse_proxy editors:8000
 }

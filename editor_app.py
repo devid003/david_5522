@@ -1,12 +1,13 @@
 """Devinity Editors: a separate website for clip editors / posters.
 
-Runs next to the main website from this same repo (the "editors" service in deploy/docker-compose.yml):
+Lives at /editors on the main website's address (Caddy sends /editors here), as its own program from this same repo
+(the "editors" service in deploy/docker-compose.yml), so it has its own accounts and can't slow the website down:
     uvicorn editor_app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
     Environment: DATABASE_URL, SECRET_KEY, ADMIN_PASSWORD, the same values as the main website.
 
 People apply on the login page, the owner approves them, then they see raw clips, send the link of every
 post (Instagram, TikTok, YouTube), and see views, earnings this month and the standings.
-The owner's side is /owner (same password as the admin dashboard).
+The owner's side is /editors/owner (same password as the admin dashboard).
 
 Money: this site only counts. It never sends, holds or asks for money. "Paid" is a note the owner writes.
 Views: YouTube is read from the official API. TikTok and Instagram give no public view count, so the
@@ -47,7 +48,8 @@ log = logging.getLogger("editors")
 SECRET_KEY = os.getenv("SECRET_KEY", "") or secrets.token_hex(32)
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 SITE = os.getenv("EDITOR_SITE_NAME", "Devinity Editors")
-DOMAIN = os.getenv("EDITOR_DOMAIN", "").strip().strip("/")
+PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+B = "/editors"          # every page is under this path
 TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
 MIN_AGE = 18
 PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
@@ -449,7 +451,7 @@ def rate_for(s, uid: int) -> int:
 templates = Jinja2Templates(directory="templates/editors")
 templates.env.filters.update(short=short, commas=lambda n: f"{int(n or 0):,}",
                              day=lambda v: v.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%b %d, %Y") if v else "—")
-templates.env.globals.update(site=SITE, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
+templates.env.globals.update(site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
 
 _HITS: dict[str, list[float]] = {}
 
@@ -482,7 +484,7 @@ def flash(request: Request, text: str, good: bool = False) -> None:
 
 
 def go(path: str) -> RedirectResponse:
-    return RedirectResponse(path, 303)
+    return RedirectResponse(B + path, 303)
 
 
 async def form_of(request: Request):
@@ -497,7 +499,7 @@ async def form_of(request: Request):
 async def page(request: Request, name: str, status: int = 200, **kw):
     c = await run(cfg)
     kw.update(csrf=csrf(request), flash=request.session.pop("flash", None), cfg=c, owner=is_owner(request),
-              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), path=request.url.path)
+              money=lambda v: money(v, c["cur"]), month=month_name(month_now()), path=request.url.path.removeprefix(B))
     return templates.TemplateResponse(request, name, kw, status_code=status)
 
 
@@ -771,7 +773,7 @@ WHOP = "https://api.whop.com/oauth/"
 
 
 def back_url() -> str:
-    return f"https://{DOMAIN}/whop/back" if DOMAIN else ""
+    return f"{PUBLIC_URL}{B}/whop/back" if PUBLIC_URL.startswith("https://") else ""
 
 
 def _whop(path: str, body: dict | None = None, token: str = "") -> dict:
@@ -1020,10 +1022,6 @@ async def health(request: Request):
     return PlainTextResponse("ok")
 
 
-async def robots(request: Request):
-    return PlainTextResponse("User-agent: *\nDisallow: /\n")
-
-
 async def _views_loop() -> None:
     await asyncio.sleep(60)
     while True:
@@ -1056,7 +1054,7 @@ class Headers:
                 h = m.setdefault("headers", [])
                 h += [(b"content-security-policy", self.CSP.encode()), (b"x-content-type-options", b"nosniff"),
                       (b"referrer-policy", b"no-referrer"), (b"x-robots-tag", b"noindex")]
-                if not scope.get("path", "").startswith("/static"):
+                if not scope.get("path", "").startswith(B + "/static"):
                     h.append((b"cache-control", b"no-store"))
             await send(m)
         await self.app(scope, receive, out if scope["type"] == "http" else send)
@@ -1064,14 +1062,14 @@ class Headers:
 
 GP = ["GET", "POST"]
 app = Starlette(
-    routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
+    routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
             Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
-            Route("/health", health), Route("/robots.txt", robots), Mount("/static", StaticFiles(directory="static/editors"))],
+            Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
-                                                https_only=bool(DOMAIN), same_site="lax", max_age=14 * 86400)],
+                                                https_only=PUBLIC_URL.startswith("https://"), same_site="lax", path=B, max_age=14 * 86400)],
     lifespan=_life,
 )
