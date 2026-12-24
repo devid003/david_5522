@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -121,6 +122,7 @@ class EdClip(db.Base):
     tt: Mapped[str] = mapped_column(Text, default="")
     yt: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[str] = mapped_column(String(400), default="")
+    hd: Mapped[str] = mapped_column(String(24), default="")        # what the file really is, "1080x1920@60"; "" = not looked at yet, "-" = can't be read
     taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone, -1 = its time ran out
     taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -192,7 +194,7 @@ TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccoun
 def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
-    for table, col, kind in (("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
+    for table, col, kind in (("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
                              ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
@@ -256,6 +258,63 @@ def captions(c: EdClip) -> list[dict]:
     """What to paste on every platform: the description with the hashtags under it."""
     first = c.ig or c.tt or c.yt
     return [{"plat": n, "text": "\n\n".join(x for x in (t or first, c.tags) if x)} for n, t in (("Instagram", c.ig), ("TikTok", c.tt), ("YouTube", c.yt))] if first else []
+
+
+def drive_id(url: str) -> str:
+    m = re.search(r"^https://drive\.google\.com/(?:file/(?:u/\d+/)?d/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})", url or "")
+    return m[1] if m else ""
+
+
+def direct(url: str) -> str:
+    """The address that downloads the original file as it is (Drive's own player shows a smaller copy). "" when it isn't a Drive file."""
+    i = drive_id(url)
+    if not i:
+        return ""
+    key = re.search(r"[?&]resourcekey=([\w-]+)", url)
+    return f"https://drive.usercontent.google.com/download?id={i}&export=download&confirm=t" + (f"&resourcekey={key[1]}" if key else "")
+
+
+def read_hd(address: str) -> str:
+    """Size and frames per second of a video, from its header only: "1080x1920@60", or "-"."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "json", address],
+                             capture_output=True, timeout=40, check=True).stdout
+        v = json.loads(out)["streams"][0]
+        a, b = (v.get("avg_frame_rate") or "0/1").split("/")
+        return f"{int(v['width'])}x{int(v['height'])}@{round(int(a) / (int(b) or 1))}"
+    except Exception:  # noqa: BLE001
+        return "-"
+
+
+def hd_of(text: str) -> dict | None:
+    """What to show for a clip: {"name": "1080p 60fps", "full": True}."""
+    m = re.fullmatch(r"(\d+)x(\d+)@(\d+)", text or "")
+    if not m:
+        return None
+    w, h, fps = map(int, m.groups())
+    return {"name": f"{min(w, h)}p" + (f" {fps}fps" if fps else ""), "full": min(w, h) >= 1080 and fps >= 59}
+
+
+def check_hd() -> None:
+    """Look at the files of new clips, one by one. A file that couldn't be read is tried again for a day."""
+    with db.Session() as s:
+        todo = s.execute(select(EdClip.id, EdClip.url).where((EdClip.hd == "") | (EdClip.hd == "-") & (EdClip.created_at > db.utcnow() - dt.timedelta(days=1)))
+                         .order_by(EdClip.id.desc()).limit(60)).all()
+    for i, url in todo:
+        hd = read_hd(direct(url)) if direct(url) else "none"
+        with db.Session.begin() as s:
+            s.execute(EdClip.__table__.update().where(EdClip.id == i).values(hd=hd))
+
+
+_HD: set = set()
+
+
+async def look_hd() -> None:
+    """Check new clips without making the page wait. Only one check runs at a time."""
+    if not _HD:
+        t = asyncio.create_task(run(check_hd))
+        _HD.add(t)
+        t.add_done_callback(_HD.discard)
 
 
 def kinds(free: bool = False) -> list[tuple[str, int]]:
@@ -1453,7 +1512,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "caps": captions(c), "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -1952,7 +2011,7 @@ async def owner_clips(request: Request, f):
             info = details_of(f)
             if do == "edit" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
-                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind, **info))
+                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind, hd="", **info))
                 return "Saved.", True
             rows = []
             if do == "found":
@@ -1965,9 +2024,9 @@ async def owner_clips(request: Request, f):
                     if m and web_link(m[0]):
                         t = clean(line.replace(m[0], "").strip(" -|:"), 300)
                         yt = clipfinder.parse_link(m[0])
-                        gd = re.search(r"^https://drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})", m[0])
+                        gd = drive_id(m[0])
                         rows.append((t, m[0], f"https://i.ytimg.com/vi/{yt[1]}/hqdefault.jpg" if yt[0] == "youtube" else
-                                     f"https://drive.google.com/thumbnail?id={gd[1]}&sz=w480" if gd else "", ""))
+                                     f"https://drive.google.com/thumbnail?id={gd}&sz=w480" if gd else "", ""))
             if not rows:
                 return "Nothing to add. Links must start with https://", False
             new = 0
@@ -1984,13 +2043,14 @@ async def owner_clips(request: Request, f):
                                      taken_at=db.utcnow() if uid else None))
             return f"{new} clip{'s' if new != 1 else ''} added." + (f" {len(rows) - new} were already here." if new < len(rows) else ""), True
         flash(request, *(await run(act)))
+        await look_hd()
         return go("/owner/clips")
 
     def load():
         sweep(True)
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "hd": hd_of(c.hd), "bad": c.hd == "-", "kind": c.kind, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
@@ -2077,6 +2137,7 @@ async def _views_loop() -> None:
     while True:
         try:
             await run(old_files)
+            await look_hd()
             if n := await run(refresh_youtube):
                 log.info("YouTube views updated for %s posts", n)
         except Exception as e:  # noqa: BLE001
