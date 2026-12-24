@@ -8491,7 +8491,7 @@ def _drive_catch_up(user: str) -> None:
             for i, c in enumerate(clips):
                 if c.get("paid") and not c.get("drive"):
                     _save_clip_to_drive(j.id, i)
-        elif clips and not any(c.get("drive") for c in clips):
+        elif any(len(c.get("drive") or []) < len(_clip_names(c)) for c in clips):        # nothing saved yet, or it stopped halfway
             _save_to_drive(j.id)
     for x in video_ai.history(user):
         if x.get("status") == "completed" and x.get("url") and not x.get("drive"):
@@ -8555,24 +8555,49 @@ def _save_to_drive_now(jid: str) -> None:
     except ValueError:
         return
     L = autoclipper.log_line
-    L(jid, "==> Saving to your Google Drive…")
     title = (autoclipper.as_dict(j)["source"] or "Devinity video").replace("/", "-")[:80]
-    saved = 0
+    folder, todo = _drive_title(j), []
+    for n, c in enumerate(clips):
+        have = {d.get("name") for d in c.get("drive") or []}
+        todo += [(name != c.get("file"), n, name) for name in _clip_names(c) if name not in have]
+    todo.sort()                                         # the clips themselves first, the copies without captions after them
+    clean = sum(1 for t in todo if t[0])
+    L(jid, f"==> Saving to your Google Drive: {len(todo) - clean} video{'s' if len(todo) - clean != 1 else ''}"
+      + (f" + {clean} extra version{'s' if clean != 1 else ''}" if clean else "") + ", 3 at a time…")
+    saved, t0 = 0, time.time()
+
+    def one(job):
+        _x, n, name = job
+        c = clips[n]
+        local = os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(jid), os.path.basename(name))
+        data = local if not (c.get("r2") or {}).get(name) and os.path.exists(local) else _clip_bytes(c, jid, name)
+        if not data:
+            return None
+        tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
+        f = _drive_upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"), data, folder_name=folder)
+        return n, {"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")}
     try:
-        for n, c in enumerate(clips):
-            names = [x for x in [c.get("file")] + list(c.get("versions") or []) + [c.get("raw")] if x]
-            c["drive"] = []
-            for name in dict.fromkeys(names):
-                data = _clip_bytes(c, jid, name)
-                if not data:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        bad = None
+        with ThreadPoolExecutor(3) as ex:
+            for fu in as_completed([ex.submit(one, x) for x in todo]):
+                try:
+                    r = fu.result()
+                except Exception as e:  # noqa: BLE001  (the other files still go on)
+                    bad = e
                     continue
-                tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
-                f = _drive_upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"),
-                                  data, folder_name=_drive_title(j))
-                c["drive"].append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
+                if not r:
+                    continue
+                n, info = r
+                order = _clip_names(clips[n])
+                clips[n]["drive"] = sorted((clips[n].get("drive") or []) + [info], key=lambda d: order.index(d["name"]) if d["name"] in order else 99)
                 saved += 1
-        autoclipper.set_status(jid, clips=json.dumps(clips))
-        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive (folder: Devinity / {_drive_title(j)})", "DONE")
+                autoclipper.set_status(jid, clips=json.dumps(clips))          # each one can be opened in Drive right away
+                L(jid, f"Saved {saved} of {len(todo)} to Google Drive")
+        if bad:
+            raise bad
+        took = int(time.time() - t0)
+        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive in {took // 60}m {took % 60:02d}s (folder: Devinity / {folder})", "DONE")
         if saved:
             first = next((d.get("folder") or d["link"] for c in clips for d in (c.get("drive") or [])), "")
             notice_add(j.username, "✅ Your video is ready",
@@ -9232,7 +9257,8 @@ async def member_autoclip_page(request):
         "username": user, "csrf": csrf_token(request), "ready": rdy, "why": why, "left": "∞" if owner else left,
         "can": rdy and not need_key and (owner or left > 0), "need_key": need_key,
         "cr": (await run(credits.status, user)) if request.url.path.startswith(("/watch/skill-video", "/watch/animation"))
-        else (await run(credits.status, user, "ac")) if request.url.path.rstrip("/") == "/watch/autoclip" and not owner else None,
+        else (await run(credits.status, user, "ac")) if request.url.path.rstrip("/") == "/watch/autoclip" else None,
+        "cr_free": owner,
         "drive": await run(gdrive.status, user), "topup": await run(_topup_cfg),
         "monid_tail": ((await run(_monid_get, user))[-4:] if await run(_monid_get, user) else ""),
         "poll_ready": bool(await run(apikeys.get, "pollinations")),

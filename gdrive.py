@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -94,10 +95,19 @@ def finish(user: str, code: str, redirect: str) -> tuple:
     return True, email
 
 
-def _access(user: str) -> str:
+_TOKENS: dict = {}               # user -> (which link, good until, token): several files of one video need only one sign-in
+_FOLDERS: dict = {}              # (user, which link, folder name) -> (checked at, id)
+_MAKING: dict = {}               # one at a time for each member, so two uploads never make the same folder twice
+
+
+def _access(user: str, fresh: bool = False) -> str:
     d = _get(user)
     if not d.get("rt"):
+        _TOKENS.pop(user, None)
         raise RuntimeError("Google Drive is not linked")
+    have = _TOKENS.get(user)
+    if have and not fresh and have[0] == d["rt"] and time.time() < have[1]:
+        return have[2]
     cid, sec = client()
     rt = _fernet().decrypt(d["rt"].encode()).decode()
     try:
@@ -113,6 +123,7 @@ def _access(user: str) -> str:
             _put(user, d)
             raise RuntimeError("Google Drive access was removed. Link Google Drive again.") from e
         raise RuntimeError(f"Google Drive sign-in {e.code} {why}".strip()) from e
+    _TOKENS[user] = (d["rt"], time.time() + min(2400, int(tok.get("expires_in") or 3600) - 600), tok["access_token"])
     return tok["access_token"]
 
 
@@ -127,7 +138,7 @@ def verified(user: str) -> bool:
     if time.time() - _checked.get(user, 0) < 600:
         return True
     try:
-        _access(user)
+        _access(user, True)
         _checked[user] = time.time()
     except Exception:  # noqa: BLE001
         return status(user)["linked"]                # _access cleared it when the member removed our access
@@ -139,8 +150,8 @@ def _api(method: str, url: str, token: str, body=None, headers=None, timeout=60)
     h.update(headers or {})
     data = None
     if body is not None:
-        if isinstance(body, (bytes, bytearray)):
-            data = bytes(body)
+        if isinstance(body, (bytes, bytearray)) or hasattr(body, "read"):       # (an open file is sent bit by bit, never whole in memory)
+            data = body
         else:
             data = json.dumps(body).encode()
             h.setdefault("Content-Type", "application/json")
@@ -197,17 +208,47 @@ def _subfolder(user: str, token: str, parent: str, title: str) -> str:
     return fid
 
 
+def _place(user: str, token: str, folder_name: str) -> str:
+    """The folder for this file. Google is asked about it at most every 10 minutes."""
+    key = (user, _get(user).get("rt", ""), folder_name)
+    with _MAKING.setdefault(user, threading.Lock()):
+        hit = _FOLDERS.get(key)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        fid = _folder(user, token)
+        if folder_name:
+            fid = _subfolder(user, token, fid, folder_name)
+        if len(_FOLDERS) > 3000:
+            _FOLDERS.clear()
+        _FOLDERS[key] = (time.time(), fid)
+        return fid
+
+
+def _forget(user: str) -> None:
+    """Something went wrong: ask Google everything again next time."""
+    _TOKENS.pop(user, None)
+    for k in [k for k in list(_FOLDERS) if k[0] == user]:
+        _FOLDERS.pop(k, None)
+
+
 def upload(user: str, name: str, data: bytes, mime: str = "video/mp4", folder_name: str = "") -> dict:
-    """Put one file in the member's Devinity folder (or in a folder for this video inside it). Returns {id, link, folder}."""
-    token = _access(user)
-    folder = _folder(user, token)
-    if folder_name:
-        folder = _subfolder(user, token, folder, folder_name)
-    meta = {"name": name, "parents": [folder]}
-    hdrs, _r = _api("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink",
-                    token, meta, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(len(data))})
-    loc = hdrs.get("Location")
-    _h, raw = _api("PUT", loc, token, data, {"Content-Type": mime}, timeout=900)
+    """Put one file in the member's Devinity folder (or in a folder for this video inside it). data = the bytes, or the path of a file.
+    Returns {id, link, folder}."""
+    try:
+        token = _access(user)
+        folder = _place(user, token, folder_name)
+        size = os.path.getsize(data) if isinstance(data, str) else len(data)
+        hdrs, _r = _api("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink",
+                        token, {"name": name, "parents": [folder]}, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(size)})
+        put = {"Content-Type": mime, "Content-Length": str(size)}
+        if isinstance(data, str):
+            with open(data, "rb") as f:
+                _h, raw = _api("PUT", hdrs.get("Location"), token, f, put, timeout=900)
+        else:
+            _h, raw = _api("PUT", hdrs.get("Location"), token, data, put, timeout=900)
+    except Exception:
+        _forget(user)
+        raise
     f = json.loads(raw)
     return {"id": f["id"], "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view",
             "folder": f"https://drive.google.com/drive/folders/{folder}"}
