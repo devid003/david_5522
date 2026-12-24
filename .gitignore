@@ -6,3 +6,4 @@ __pycache__/
 data.db
 jobs.json
 *.backup
+data_editors/

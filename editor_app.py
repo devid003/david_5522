@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import time
 import urllib.parse
 import urllib.request
@@ -36,7 +37,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -56,6 +57,9 @@ MIN_AGE = 18
 OWNER_IDS = [int(x) for x in re.findall(r"\d{15,22}", os.getenv("OWNER_IDS", ""))]
 PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 MAX_VIEWS = 5_000_000_000
+FILES = os.getenv("EDITOR_FILES", "data_editors")      # analytics recordings; kept 30 days
+FILE_MAX = 100 * 1024 * 1024
+TYPES = {"mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm", "jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 TAKE_MAX = 10          # raw clips one editor can hold without a post yet
 
 
@@ -97,7 +101,7 @@ class EdClip(db.Base):
     thumb: Mapped[str] = mapped_column(String(400), default="")
     note: Mapped[str] = mapped_column(String(400), default="")
     kind: Mapped[str] = mapped_column(String(40), default="", index=True)     # "Funny", "Podcast"...: the owner's own words
-    taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone
+    taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone, -1 = its time ran out
     taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
@@ -118,6 +122,11 @@ class EdPost(db.Base):
     views: Mapped[int] = mapped_column(BigInteger, default=0)      # confirmed: these count
     said: Mapped[int] = mapped_column(BigInteger, default=0)       # typed by the editor (or read from YouTube), not counted yet
     rate: Mapped[int] = mapped_column(Integer, default=0)          # cents per 1,000 views, fixed when approved
+    proof: Mapped[str] = mapped_column(String(600), default="")   # analytics of this video: a file name in FILES, or an https link
+    proof_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    proof_new: Mapped[int] = mapped_column(Integer, default=0)    # 1 = the owner hasn't looked yet
+    tier_said: Mapped[int] = mapped_column(Integer, default=-1)   # % of viewers in Tier 1 countries, as the editor counted
+    tier: Mapped[int] = mapped_column(Integer, default=-1)        # the same, confirmed by the owner
     whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # the owner submitted it on Whop
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -167,7 +176,10 @@ def make_tables() -> None:
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
-                             ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''")):
+                             ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
+                             ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
+                             ("ed_posts", "proof_new", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "tier_said", "INTEGER NOT NULL DEFAULT -1"),
+                             ("ed_posts", "tier", "INTEGER NOT NULL DEFAULT -1")):
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
@@ -223,6 +235,11 @@ Your own edits, without another page's watermark
 Keep the same username while a campaign is running"""
 
 
+def whole(v, low: int, high: int, other: int) -> int:
+    t = str(v if v is not None else "").strip().rstrip("%").strip()
+    return min(high, max(low, int(float(t)))) if re.fullmatch(r"\d{1,4}(\.\d+)?", t) else other
+
+
 def cfg() -> dict:
     try:
         c = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
@@ -230,6 +247,8 @@ def cfg() -> dict:
         c = {}
     return {"rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
+            "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40),
+            "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
@@ -379,18 +398,48 @@ def _taken(s, plat: str, name: str, uid: int) -> bool:
                                                EdAccount.user_id != uid)) is not None
 
 
+_SWEPT = {"at": 0.0}
+
+
+def sweep(force: bool = False) -> None:
+    """The time limit of clips. On the list too long: it leaves the list. Taken but no post was sent: it goes back on the
+    list for the others (or, if the owner gave it to that one person, it just ends)."""
+    if not force and time.monotonic() - _SWEPT["at"] < 20:
+        return
+    _SWEPT["at"] = time.monotonic()
+    hours = cfg()["hours"]
+    if not hours:
+        return
+    now, T = db.utcnow(), EdClip.__table__
+    old = now - dt.timedelta(hours=hours)
+    late = (EdClip.taken_by > 0) & (EdClip.taken_at < old) & ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()
+    with db.Session.begin() as s:
+        s.execute(T.update().where((EdClip.taken_by == 0) & (EdClip.created_at < old)).values(taken_by=-1))
+        s.execute(T.update().where(late, EdClip.taken_at <= EdClip.created_at).values(taken_by=-1))
+        s.execute(T.update().where(late).values(taken_by=0, taken_at=None, created_at=now))
+
+
+def left(since, hours: int) -> str:
+    """'5 h left' of a clip's time."""
+    if not hours or since is None:
+        return ""
+    m = max(1, int(hours * 60 - (db.utcnow() - since).total_seconds() / 60))
+    return f"{m // 60} h left" if m >= 60 else f"{m} min left"
+
+
 _LIVE: dict = {"at": 0.0, "v": None}
 
 
 def live_clips() -> dict:
     """Free clips and who took the latest ones. Asked by every open page, so the database is read at most once a second."""
     if _LIVE["v"] is None or time.monotonic() - _LIVE["at"] > 1:
+        sweep()
         with db.Session() as s:
             free = [[i, k] for i, k in s.execute(select(EdClip.id, EdClip.kind).where(EdClip.taken_by == 0).order_by(EdClip.id.desc()).limit(3000))]
             # taken_at > created_at: clips the owner gave to one person were never on the list, so they stay private
             took = [{"id": i, "title": t or "Raw clip", "by": n, "mins": max(0, int((db.utcnow() - at).total_seconds() // 60))} for i, t, n, at in s.execute(
                 select(EdClip.id, EdClip.title, Editor.username, EdClip.taken_at).join(Editor, Editor.id == EdClip.taken_by)
-                .where(EdClip.taken_at > EdClip.created_at).order_by(EdClip.taken_at.desc()).limit(40))]
+                .where(EdClip.taken_at > EdClip.created_at, EdClip.taken_at > db.utcnow() - dt.timedelta(hours=cfg()["hours"] or 24)).order_by(EdClip.taken_at.desc()).limit(40))]
         _LIVE.update(at=time.monotonic(), v={"free": free, "took": took})
     return _LIVE["v"]
 
@@ -522,6 +571,8 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         q = q.where(EdPost.user_id == uid)
     if status == "whop":        # links the owner still has to submit on Whop, oldest first
         q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
+    if status == "proof":
+        q = q.where(EdPost.proof_new == 1, EdPost.status != "rejected").order_by(EdPost.proof_at)
     if status == "check":       # submitted posts, and new numbers typed for approved ones
         q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
     linked: dict = {}
@@ -531,9 +582,61 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         return [{"id": p.id, "user": n, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
+                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n, pg in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+
+
+def kind_of_file(head: bytes) -> str:
+    """The real type of an uploaded file, from its first bytes. '' = not a video or picture we take."""
+    if head[4:8] == b"ftyp":
+        return "mov" if head[8:10] == b"qt" else "mp4"
+    if head[:4] == b"\x1aE\xdf\xa3":
+        return "webm"
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    return "webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else ""
+
+
+def drop_file(name: str) -> None:
+    if re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(FILES, name))
+
+
+def keep_proof(uid: int, pid: int, src, link: str, tier: int) -> str:
+    """Save the analytics of one post: an uploaded recording or a link to it. Returns '' or why not."""
+    name = ""
+    if src is not None:
+        ext = kind_of_file(src.read(16))
+        if not ext:
+            return "Send a screen recording (mp4, mov, webm) or a picture (jpg, png, webp)."
+        os.makedirs(FILES, exist_ok=True)
+        if shutil.disk_usage(FILES).free < 3 * 1024**3:
+            return "The server has no room for files right now. Put the recording in Google Drive and paste the link."
+        src.seek(0)
+        name = f"{secrets.token_hex(16)}.{ext}"
+        with open(os.path.join(FILES, name), "wb") as out:
+            shutil.copyfileobj(src, out, 1 << 20)
+    with db.Session.begin() as s:
+        p = s.get(EdPost, pid)
+        if p is None or p.user_id != uid or p.status == "rejected":
+            drop_file(name)
+            return "That post can't take analytics."
+        old = p.proof
+        p.proof, p.proof_at, p.proof_new, p.tier_said, p.tier = name or link, db.utcnow(), 1, tier, -1
+    drop_file(old)
+    return ""
+
+
+def old_files() -> None:
+    """Recordings are kept 30 days, then deleted. The confirmed number stays."""
+    with db.Session.begin() as s:
+        for p in s.scalars(select(EdPost).where(EdPost.proof != "", EdPost.proof_at < db.utcnow() - dt.timedelta(days=30)).limit(500)):
+            drop_file(p.proof)
+            p.proof, p.proof_new = "", 0
 
 
 def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
@@ -849,7 +952,7 @@ async def clips_page(request: Request, u, f):
             with db.Session.begin() as s:
                 if back:
                     s.execute(EdClip.__table__.update().where(EdClip.id == cid, EdClip.taken_by == u.id,
-                              ~select(EdPost.id).where(EdPost.clip_id == cid).exists()).values(taken_by=0, taken_at=None))
+                              ~select(EdPost.id).where(EdPost.clip_id == cid).exists()).values(taken_by=0, taken_at=None, created_at=db.utcnow()))
                     return ""
                 held = s.scalar(select(func.count()).select_from(EdClip).where(
                     EdClip.taken_by == u.id, ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()))
@@ -869,8 +972,10 @@ async def clips_page(request: Request, u, f):
     pick = clean(request.query_params.get("k"), 40)
 
     def load():
+        sweep()
+        hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at if c.taken_by else c.created_at, hours), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -925,6 +1030,56 @@ async def posts_page(request: Request, u, f):
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
     return await page(request, "posts.html", me=u, posts=await run(posts, u.id), clips=await run(load),
                       pick=request.query_params.get("clip", ""))
+
+
+async def analytics(request: Request):
+    """One post's analytics. The size is checked before the file is read."""
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > FILE_MAX:
+        flash(request, "That file is over 100 MB. Record a shorter video, or paste a Google Drive link.")
+        return go("/posts")
+    return await _analytics(request)
+
+
+@editor_page
+async def _analytics(request: Request, u, f):
+    if f is None:
+        return go("/posts")
+    up, link, tier = f.get("file"), web_link(f.get("link")), whole(f.get("tier"), 0, 100, -1)
+    has = hasattr(up, "file") and bool(up.filename) and bool(up.size)
+    if tier < 0:
+        why = "Type the Tier 1 share as a number from 0 to 100."
+    elif not has and not link:
+        why = "Choose the screen recording, or paste an https link to it."
+    elif limited(f"proof:{u.id}", 40, 3600):
+        why = "Too many files in one hour. Try again later."
+    else:
+        why = await run(keep_proof, u.id, request.path_params["pid"], up.file if has else None, link, tier)
+        if not why:
+            tell_owner("📊 Analytics to check", f"From {u.username}: Tier 1 is {tier}%.\nCheck it: {PUBLIC_URL}{B}/owner")
+    flash(request, why or "Analytics sent. The owner checks it.", not why)
+    return go("/posts")
+
+
+async def proof(request: Request):
+    """The recording, only for the owner and the editor who sent it."""
+    u = None if is_owner(request) else await me(request)
+
+    def find():
+        with db.Session() as s:
+            p = s.get(EdPost, request.path_params["pid"])
+            return (p.proof, p.user_id) if p is not None else ("", 0)
+    name, uid = await run(find)
+    if not name or not (is_owner(request) or u is not None and u.id == uid):
+        return PlainTextResponse("Not found", 404)
+    if name.startswith("https://"):
+        return RedirectResponse(name, 303)
+    path = os.path.join(FILES, name)
+    if not os.path.isfile(path):
+        return PlainTextResponse("Not found", 404)
+    ext = name.rsplit(".", 1)[-1]
+    return FileResponse(path, media_type=TYPES[ext], filename=f"analytics-{request.path_params['pid']}.{ext}",
+                        content_disposition_type="attachment" if request.query_params.get("save") else "inline")
 
 
 @editor_page
@@ -1104,7 +1259,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, eds, no = await run(load)
-    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -1155,7 +1310,9 @@ async def owner_editor(request: Request, f):
             else:
                 def gone():
                     with db.Session.begin() as s:
-                        s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None))
+                        for n in s.scalars(select(EdPost.proof).where(EdPost.user_id == uid)):
+                            drop_file(n)
+                        s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None, created_at=db.utcnow()))
                         for t in (EdViews, EdPost, EdPay, EdAccount):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
@@ -1183,6 +1340,12 @@ async def owner_post(request: Request, f):
             p = s.get(EdPost, pid)
             if p is None:
                 return "That post is gone.", False
+            if do == "tier":
+                t = whole(f.get("tier"), 0, 100, -1)
+                if t < 0:
+                    return "Type the Tier 1 share as a number from 0 to 100.", False
+                p.tier, p.proof_new, need = t, 0, cfg()["tier"]
+                return f"Tier 1: {t}%. " + ("It passes." if t >= need else f"It is below {need}%."), True
             if do == "whop":
                 p.whop_at = p.whop_at or db.utcnow()
                 return "Marked as submitted on Whop.", True
@@ -1214,6 +1377,11 @@ async def owner_clips(request: Request, f):
                 with db.Session.begin() as s:
                     s.execute(delete(EdClip).where(EdClip.id == int(f["id"])))
                 return "Clip removed.", True
+            if do == "again" and str(f.get("id", "")).isdigit():
+                with db.Session.begin() as s:
+                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"]), EdClip.taken_by == -1).values(
+                        taken_by=0, taken_at=None, created_at=db.utcnow()))
+                return "The clip is on the list again.", True
             kind = kind_of(f.get("kind"))
             if do == "kind" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
@@ -1237,6 +1405,9 @@ async def owner_clips(request: Request, f):
                 return "Nothing to add. Links must start with https://", False
             new = 0
             with db.Session.begin() as s:
+                now = db.utcnow()
+                new += s.execute(EdClip.__table__.update().where(EdClip.url.in_([r[1] for r in rows]), EdClip.taken_by == -1).values(
+                    taken_by=uid, taken_at=now if uid else None, created_at=now)).rowcount        # its time ran out: post it again
                 have = set(s.scalars(select(EdClip.url).where(EdClip.url.in_([r[1] for r in rows]))))
                 for t, url, th, tag in rows:
                     if url not in have:
@@ -1249,9 +1420,10 @@ async def owner_clips(request: Request, f):
         return go("/owner/clips")
 
     def load():
+        sweep(True)
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "who": names.get(c.taken_by, "") if c.taken_by else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
@@ -1273,6 +1445,7 @@ async def owner_settings(request: Request, f):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
             await run(save_cfg, rate=rate, cur="$" if f.get("cur") == "$" else "₱", open=bool(f.get("open")), whop=whop, news=clean(f.get("news"), 400),
+                      hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
         return go("/owner/settings")
@@ -1288,6 +1461,7 @@ async def _views_loop() -> None:
     await asyncio.sleep(60)
     while True:
         try:
+            await run(old_files)
             if n := await run(refresh_youtube):
                 log.info("YouTube views updated for %s posts", n)
         except Exception as e:  # noqa: BLE001
@@ -1325,7 +1499,7 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=["POST"]), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=["POST"]),

@@ -17,6 +17,12 @@ http://{$DOMAIN} {
 	encode gzip
 	# the editors' / posters' website: its own program behind /editors
 	redir /editors /editors/ 308
+	handle /editors/posts/analytics/* {
+		request_body {
+			max_size 101MB
+		}
+		reverse_proxy editors:8000
+	}
 	handle /editors/* {
 		request_body {
 			max_size 1MB

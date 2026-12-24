@@ -38,6 +38,10 @@ services:
     restart: unless-stopped
     mem_limit: 300m
     env_file: .env
+    environment:
+      EDITOR_FILES: /data/editors
+    volumes:
+      - editor_files:/data/editors
     command: ["uvicorn", "editor_app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
   caddy:
     image: caddy:2
@@ -45,10 +49,10 @@ services:
     ports: ["80:80", "443:443"]
     environment:
       DOMAIN: ${DOMAIN}
-      CADDYFILE_VERSION: "3"      # raise this when Caddyfile changes: Caddy then restarts and reads it on the next auto-update
+      CADDYFILE_VERSION: "4"      # raise this when Caddyfile changes: Caddy then restarts and reads it on the next auto-update
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [web]
-volumes: { clips: {}, kit: {}, caches: {}, npm: {}, caddy_data: {}, caddy_config: {} }
+volumes: { clips: {}, editor_files: {}, kit: {}, caches: {}, npm: {}, caddy_data: {}, caddy_config: {} }
