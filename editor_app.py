@@ -89,6 +89,7 @@ class EdClip(db.Base):
     url: Mapped[str] = mapped_column(String(600))
     thumb: Mapped[str] = mapped_column(String(400), default="")
     note: Mapped[str] = mapped_column(String(400), default="")
+    kind: Mapped[str] = mapped_column(String(40), default="", index=True)     # "Funny", "Podcast"...: the owner's own words
     taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone
     taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -134,6 +135,29 @@ class EdPay(db.Base):
 
 
 TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay)]
+
+
+def make_tables() -> None:
+    db.Base.metadata.create_all(db.engine, tables=TABLES)
+    from sqlalchemy import inspect, text
+    if "kind" not in {c["name"] for c in inspect(db.engine).get_columns("ed_clips")}:      # made before clips had a kind
+        with db.engine.begin() as c:
+            c.execute(text("ALTER TABLE ed_clips ADD COLUMN kind VARCHAR(40) NOT NULL DEFAULT ''"))
+
+
+def kinds(free: bool = False) -> list[tuple[str, int]]:
+    """Every kind of clip and how many there are (free = only those nobody took)."""
+    q = select(EdClip.kind, func.count()).group_by(EdClip.kind)
+    if free:
+        q = q.where(EdClip.taken_by == 0)
+    with db.Session() as s:
+        return sorted([(k, n) for k, n in s.execute(q)], key=lambda r: (not r[0], r[0].lower()))
+
+
+def kind_of(text) -> str:
+    """The kind as typed, or the same one already in use ("funny" -> "Funny")."""
+    t = clean(text, 40)
+    return next((k for k, _ in kinds() if k.lower() == t.lower()), t)
 
 
 # ---------------- small helpers ----------------
@@ -648,17 +672,22 @@ async def clips_page(request: Request, u, f):
                 return "" if got else "Someone else took that clip first."
         why = await run(act)
         flash(request, why or ("The clip is free again." if back else "The clip is yours. Nobody else can take it now."), not why)
-        return go("/clips")
+        k = clean(f.get("k"), 40)
+        return go("/clips" + ("?" + urllib.parse.urlencode({"k": k}) if k and not back else ""))
+    pick = clean(request.query_params.get("k"), 40)
 
     def load():
         with db.Session() as s:
-            row = lambda c: {"id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
-            return mine, [row(c) for c in s.scalars(select(EdClip).where(EdClip.taken_by == 0).order_by(EdClip.id.desc()).limit(90))]
+            q = select(EdClip).where(EdClip.taken_by == 0)
+            if pick:
+                q = q.where(EdClip.kind == ("" if pick == "other" else pick))
+            return mine, [row(c) for c in s.scalars(q.order_by(EdClip.id.desc()).limit(90))]
     mine, free = await run(load)
-    return await page(request, "clips.html", me=u, mine=mine, free=free)
+    return await page(request, "clips.html", me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick)
 
 
 @editor_page
@@ -921,11 +950,16 @@ async def owner_clips(request: Request, f):
                 with db.Session.begin() as s:
                     s.execute(delete(EdClip).where(EdClip.id == int(f["id"])))
                 return "Clip removed.", True
+            kind = kind_of(f.get("kind"))
+            if do == "kind" and str(f.get("id", "")).isdigit():
+                with db.Session.begin() as s:
+                    s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"])).values(kind=kind))
+                return "Kind saved.", True
             rows = []
             if do == "found":
                 ids = [int(i) for i in f.getlist("found") if str(i).isdigit()][:60]
                 with db.Session() as s:
-                    rows = [(c.title, c.url, c.thumb) for c in s.scalars(select(clipfinder.FoundClip).where(clipfinder.FoundClip.id.in_(ids)))]
+                    rows = [(c.title, c.url, c.thumb, c.tag) for c in s.scalars(select(clipfinder.FoundClip).where(clipfinder.FoundClip.id.in_(ids)))]
             elif do == "links":
                 for line in str(f.get("links", "")).splitlines()[:60]:
                     m = re.search(r"https://\S+", line)
@@ -934,17 +968,17 @@ async def owner_clips(request: Request, f):
                         yt = clipfinder.parse_link(m[0])
                         gd = re.search(r"^https://drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})", m[0])
                         rows.append((t, m[0], f"https://i.ytimg.com/vi/{yt[1]}/hqdefault.jpg" if yt[0] == "youtube" else
-                                     f"https://drive.google.com/thumbnail?id={gd[1]}&sz=w480" if gd else ""))
+                                     f"https://drive.google.com/thumbnail?id={gd[1]}&sz=w480" if gd else "", ""))
             if not rows:
                 return "Nothing to add. Links must start with https://", False
             new = 0
             with db.Session.begin() as s:
                 have = set(s.scalars(select(EdClip.url).where(EdClip.url.in_([r[1] for r in rows]))))
-                for t, url, th in rows:
+                for t, url, th, tag in rows:
                     if url not in have:
                         have.add(url)
                         new += 1
-                        s.add(EdClip(title=t[:300], url=url, thumb=web_link(th), note=clean(f.get("note"), 400), taken_by=uid,
+                        s.add(EdClip(title=t[:300], url=url, thumb=web_link(th), note=clean(f.get("note"), 400), kind=kind or clean(tag, 40), taken_by=uid,
                                      taken_at=db.utcnow() if uid else None))
             return f"{new} clip{'s' if new != 1 else ''} added." + (f" {len(rows) - new} were already here." if new < len(rows) else ""), True
         flash(request, *(await run(act)))
@@ -953,7 +987,7 @@ async def owner_clips(request: Request, f):
     def load():
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "who": names.get(c.taken_by, "") if c.taken_by else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "kind": c.kind, "who": names.get(c.taken_by, "") if c.taken_by else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
@@ -964,7 +998,7 @@ async def owner_clips(request: Request, f):
                 found = []
         return names, have, found
     names, have, found = await run(load)
-    return await page(request, "owner_clips.html", names=names, clips=have, found=found)
+    return await page(request, "owner_clips.html", names=names, clips=have, found=found, kinds=[k for k, _ in await run(kinds) if k])
 
 
 @owner_page
@@ -1003,7 +1037,7 @@ async def _views_loop() -> None:
 
 @contextlib.asynccontextmanager
 async def _life(app):
-    await run(lambda: db.Base.metadata.create_all(db.engine, tables=TABLES))
+    await run(make_tables)
     t = asyncio.create_task(_views_loop())
     yield
     t.cancel()
