@@ -6,6 +6,7 @@ GROQ_API_KEY) answers. Conversations are saved per member. Each member has a dai
 """
 import datetime as dt
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -93,20 +94,27 @@ def _post(url, body, headers, timeout=90):
         return json.loads(r.read() or b"{}")
 
 
+_ROOM = threading.local()              # .big = True while a whole script is being written: longer answer, more time
+
+
+def _big() -> bool:
+    return bool(getattr(_ROOM, "big", False))
+
+
 def _gemini(hist, system=None):
     key = apikeys.get("gemini")
     if not key:
         raise RuntimeError("no Gemini key")
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"][:12000]}]} for m in hist]
     body = {"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents,
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 4000}}
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 24000 if _big() else 4000}}
     good = db.get_setting("chat_model", "") or db.get_setting("pc_model", "")
     models = [m for m in dict.fromkeys([good, "gemini-flash-latest", "gemini-flash-lite-latest"]) if m]
     res, last = None, None
     for m in models[:3]:                     # quick: one try each, short timeout, no long retries
         try:
             res = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-                        body, {"x-goog-api-key": key}, timeout=25)
+                        body, {"x-goog-api-key": key}, timeout=150 if _big() else 25)
             if m != good:
                 db.set_setting("chat_model", m)
             break
@@ -130,7 +138,7 @@ def _groq(hist, system=None):
     for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
         try:
             res = _post("https://api.groq.com/openai/v1/chat/completions",
-                        {"model": model, "messages": msgs, "temperature": 0.7, "max_tokens": 3000},
+                        {"model": model, "messages": msgs, "temperature": 0.7, "max_tokens": 8000 if _big() else 3000},
                         {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"})
             return res["choices"][0]["message"]["content"].strip(), "Groq"
         except Exception as e:  # noqa: BLE001
@@ -141,8 +149,14 @@ def _groq(hist, system=None):
 def _oai(url, key, model, hist, system, name, max_tokens=4000):
     msgs = [{"role": "system", "content": system or SYSTEM}] + [
         {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"][:12000]} for m in hist]
-    res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": max_tokens},
-                {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"}, timeout=120)
+    head = {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"}
+    try:
+        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": 16000 if _big() else max_tokens},
+                    head, timeout=200 if _big() else 120)
+    except urllib.error.HTTPError as e:
+        if not _big() or e.code not in (400, 422):
+            raise
+        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": 8000}, head, timeout=200)   # smaller limit
     text = (res["choices"][0]["message"].get("content") or "").strip()
     if not text:
         raise RuntimeError("empty answer")
@@ -206,8 +220,16 @@ def available() -> list:
     return out + off
 
 
-def call(pick: str, hist, system=None):
-    """The member's chosen model first; the others step in when it fails."""
+def call(pick: str, hist, system=None, big: bool = False):
+    """The member's chosen model first; the others step in when it fails. big = a whole script is expected."""
+    _ROOM.big = big
+    try:
+        return _call(pick, hist, system)
+    finally:
+        _ROOM.big = False
+
+
+def _call(pick: str, hist, system=None):
     order = [pick] if pick in PROVIDERS else []
     order += [k for k in ("sandbase", "gemini", "deepseek", "groq", "onemin") if k not in order]
     errs = []

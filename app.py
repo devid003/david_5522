@@ -8569,7 +8569,7 @@ async def member_studio_api(request):
     what = request.path_params["what"]
     target = request.query_params.get("target", "blender")
     if what == "state":
-        return JSONResponse({"ok": True, "status": await run(studio.status, user),
+        return JSONResponse({"ok": True, "status": await run(studio.status, user), "guide": await run(studio.guide, user, target),
                              "history": await run(studio.history, user, target)}, headers={"Cache-Control": "no-store"})
     if what == "wait":                                   # answers when something changed, so the page never has to keep asking
         return JSONResponse({"ok": True, "v": await studio.wait_page(user, request.query_params.get("v", ""))}, headers={"Cache-Control": "no-store"})
@@ -8582,8 +8582,28 @@ async def member_studio_api(request):
                         headers={"Content-Disposition": 'attachment; filename="DevinityStudioLink.lua"'})
     if request.method != "POST" or request.headers.get("x-csrf") != request.session.get("csrf"):
         return JSONResponse({"ok": False, "message": "Refresh the page."}, status_code=403)
+    if what == "guide":                                  # a prompt, README or ZIP the AI has to follow
+        if (parse_int(request.headers.get("content-length")) or 0) > 26 * 1024 * 1024:
+            return JSONResponse({"ok": False, "message": "That file is too big (max 25 MB). Leave out videos and pictures."})
+        form = await request.form()
+        target = str(form.get("target", "blender"))
+        res = {"ok": False, "message": "Choose a file first."}
+        text = str(form.get("prompt", "") or "").strip()
+        if text:
+            res = await run(studio.guide_add, user, target, "PROMPT.md", text.encode())
+        for up in form.getlist("files")[:20]:
+            if hasattr(up, "read"):
+                raw = await up.read(25 * 1024 * 1024 + 1)
+                if len(raw) > 25 * 1024 * 1024:
+                    return JSONResponse({"ok": False, "message": "That file is too big (max 25 MB). Leave out videos and pictures."})
+                res = await run(studio.guide_add, user, target, up.filename or "file", raw)
+                if not res["ok"]:
+                    return JSONResponse(res)
+        return JSONResponse(res)
     data = await request.json()
     target = str(data.get("target", "blender"))
+    if what == "unguide":
+        return JSONResponse(await run(studio.guide_remove, user, target, str(data.get("name", ""))[:120]))
     if what == "send":
         raw = str(data.get("text", "")).strip()
         if data.get("script") or (data.get("mode") != "ask" and studio.looks_like_code(raw, target)):    # a ready script: run it as is, no AI
@@ -8591,9 +8611,11 @@ async def member_studio_api(request):
                 return JSONResponse({"ok": False, "message": "That script is too big (max 200 KB)."})
             res = await run(studio.add_script, user, target, raw, bool(data.get("auto")), str(data.get("name", ""))[:80])
             return JSONResponse(dict(res, ok=True))
-        text = raw[:4000]
+        text = raw
         if not text:
             return JSONResponse({"ok": False, "message": "Type what you want."})
+        if len(text) > 4000:
+            return JSONResponse({"ok": False, "message": "That message is too long. Open ✍️ Prompt above the chat, paste it there, then press Make it."})
         acct = await run(db.get_web_user, user)
         owner = int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS
         if not owner and await run(chatbox.used_today, user) >= await run(chatbox.daily_limit):
@@ -8603,6 +8625,8 @@ async def member_studio_api(request):
                                  "ask" if data.get("mode") == "ask" else "build")
         except Exception as e:  # noqa: BLE001
             log.warning("studio ai failed: %s", e)
+            if "cut off" in str(e):
+                return JSONResponse({"ok": False, "message": "That is too much for one script. Ask for one part at a time, for example \"Make shot 1 and 2 from my files\", then \"Now add shot 3\"."})
             return JSONResponse({"ok": False, "message": "The AI is busy right now. Try again or pick another model."})
         return JSONResponse(dict(res, ok=True))
     if what == "console":

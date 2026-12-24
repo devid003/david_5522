@@ -38,6 +38,15 @@ ol{padding-left:20px;margin:6px 0}li{margin:4px 0;font-size:13.5px;color:#cfd5e2
 details.guide summary{cursor:pointer;font-weight:800}details.guide h4{margin:12px 0 4px}
 details.guide code,.kbd{background:#0a0d14;border:1px solid #273149;border-radius:6px;padding:1px 6px;font:12.5px ui-monospace,Consolas,monospace;color:#d6ffe0}
 details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px;padding:8px 10px;font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fe8a6;white-space:pre-wrap;margin:6px 0}
+.gd{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px;background:#0f1420}
+.gdh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gdh b{margin-right:auto}@media(max-width:560px){.gdh b{width:100%}}
+.gp{border:1px solid var(--line);background:#161b28;color:var(--t);padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit;font-size:13.5px;font-weight:700}
+.gp:hover,.gp.on{border-color:#ff2d95;background:#241430}
+#gdtxt{width:100%;min-height:150px;resize:vertical;margin-top:10px;display:block}
+.gf{display:flex;gap:8px;align-items:center;font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line)}.gf span{overflow-wrap:anywhere}
+.gf i{font-style:normal;color:var(--mut);margin-left:auto;white-space:nowrap}.gf button{background:none;border:0;color:#ff9aa6;cursor:pointer;font:inherit;font-weight:700;padding:4px 8px}
+.gn{color:var(--mut);font-size:12.5px;margin-top:8px}.gn.bad{color:#ff9aa6}
+.gd.drag{border-color:#ff2d95;background:#241430}
 .scene{font:12px/1.5 ui-monospace,Consolas,monospace;color:#9fb0cc;white-space:pre-wrap;max-height:200px;overflow:auto;background:#0a0d14;border-radius:10px;padding:8px}
 </style><link rel="stylesheet" href="/static/studio-skin.css?v=4">
 </head><body>
@@ -60,6 +69,19 @@ details.guide pre{background:#05070c;border:1px solid #1d2a3a;border-radius:10px
   </div>
   <div class="grid">
     <div class="card">
+      <div class="gd" id="gd">
+        <div class="gdh"><b>What should the AI follow?</b>
+          <button type="button" class="gp" id="gpp" aria-expanded="false">✍️ Prompt</button>
+          <button type="button" class="gp" id="gpr">📄 README / text file</button>
+          <button type="button" class="gp" id="gpz">📦 ZIP</button></div>
+        <input type="file" id="gfr" accept=".md,.markdown,.txt,.json,.yaml,.yml,.csv,.toml,.srt,.py,.lua,.luau" multiple hidden>
+        <input type="file" id="gfz" accept=".zip,.skill,application/zip" hidden>
+        <div id="gpbox" hidden><textarea id="gdtxt" maxlength="40000" aria-label="Your full prompt" placeholder="Write or paste the whole prompt: the story, each shot and how many seconds it lasts, characters, colours, camera, style…"></textarea>
+          <div style="margin-top:8px"><button type="button" class="btn btnp" id="gdsave">Save prompt</button></div></div>
+        <div id="gdlist"></div>
+        <div class="gn" id="gdnote" role="status"></div>
+        <div id="gdgo" style="margin-top:10px;display:none;gap:8px;flex-wrap:wrap"><button type="button" class="btn btnp" id="gdmake">🎬 Make it from my files</button><button type="button" class="btn" id="gdclear">Remove all</button></div>
+      </div>
       <div id="log"></div>
       <form id="f"><label class="btn" title="Attach a script (.py for Blender, .lua for Roblox)" style="cursor:pointer">📎<input type="file" id="scriptf" accept=".py,.lua,.luau,.txt" hidden></label><textarea id="in" placeholder="Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua) to run it as is"></textarea><button class="btn btnp" id="send">Send</button></form>
       <div class="row"><span class="mode" id="mode"><button type="button" class="on" data-m="build">🛠 Build</button><button type="button" data-m="ask">💬 Ask</button></span>
@@ -85,9 +107,15 @@ Make the roof blue</pre>
         <pre>How do I render my animation as MP4?
 What does the Subdivision Surface modifier do?
 Why is my character falling through the floor? (Roblox)</pre>
-        <h4>4. Your own script 📎</h4>
+        <h4>4. Your own prompt, README or ZIP 📦</h4>
+        <div class="sub">Above the chat, choose <b>Prompt</b>, <b>README / text file</b> or <b>ZIP</b>, then press <b>Make it from my files</b>. The AI keeps following them in every message until you remove them. It reads text files only (.md, .txt, .json, .csv, .py). Pictures, 3D models and sound in a ZIP are not used. A good prompt lists each shot:</div>
+        <pre>Style: low poly, warm sunset, 24 fps
+Shot 1 (0-4 s): wide view of a small house, camera moves in slowly
+Shot 2 (4-7 s): the door opens, a red ball rolls out
+Shot 3 (7-10 s): close up of the ball, it stops at a tree</pre>
+        <h4>5. Your own script 📎</h4>
         <div class="sub">Paste a whole script in the chat or attach a <code>.py</code> (Blender) / <code>.lua</code> (Roblox). It runs as is, no AI.</div>
-        <h4>5. Console 🖥</h4>
+        <h4>6. Console 🖥</h4>
         <div class="sub">The black box shows everything that runs, live. To run a quick command, type it in the chat starting with <code>pip</code> or <code>$</code>. Blender examples:</div>
         <pre>pip install requests          ← adds a Python package to Blender
 pip list                      ← what is installed
@@ -181,7 +209,7 @@ function load(){
     document.getElementById('conntxt').textContent=NAMES[T]+' is linked. Chat on the left.';
     var up=document.getElementById('upd'); up.hidden=!d.status[T].old; up.querySelector('a').href='/watch/studio/api/'+T;
     document.getElementById('scene').textContent=d.status[T].online?(d.status[T].scene||'Empty scene.'):'Not connected. Follow the steps above.';
-    render(d.history);
+    guide(d.guide); render(d.history);
   });
 }
 document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
@@ -192,14 +220,41 @@ document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
   window.SHOWSETUP=false; load(); }; });
 document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) return;
   var i=document.getElementById('in'), t=i.value.trim(); if(!t) return; busy=true; i.value='';
-  var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">Thinking…</div></div>'); L.scrollTop=L.scrollHeight;
+  var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">'+(document.querySelector('.gf')?'Reading your files and writing the animation. This can take 1 to 3 minutes…':'Thinking…')+'</div></div>'); L.scrollTop=L.scrollHeight;
   if(/^(pip3? |\$ ?)/.test(t)){ var line=t.replace(/^\$ ?/,''); document.getElementById('wait').remove();
     api('console',{target:T,line:line}).then(function(d){ busy=false; if(!d.ok) alert(d.message||'Error'); last=''; load(); }); return; }
   var m=document.getElementById('model').value; try{localStorage.setItem('stmodel',m);}catch(e2){}
   api('send',{target:T,text:t,model:m,mode:MODE,auto:document.getElementById('auto').checked}).then(function(d){
     busy=false; var w=document.getElementById('wait'); if(!d.ok){ if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">'+esc(d.message||'Error')+'</div>'; return; } last=''; load(); })
-  .catch(function(){ busy=false; });
+  .catch(function(){ busy=false; var w=document.getElementById('wait'); if(w) w.innerHTML='<div class="b" style="color:#ff9aa6">The connection was lost while the AI was writing. Wait a moment: the answer appears here if it finished. If not, send it again.</div>'; });
 };
+// the member's own instructions: prompt, README, ZIP
+var $=function(i){ return document.getElementById(i); };
+function kb(n){ return n<1000?n+' characters':(n/1000).toFixed(n<10000?1:0)+'k characters'; }
+function gnote(t,bad){ $('gdnote').textContent=t||''; $('gdnote').className='gn'+(bad?' bad':''); }
+var gsig='';
+function guide(g){ if(!g) return; var sig=T+JSON.stringify(g); if(sig===gsig) return; gsig=sig;
+  var cut=g.files.some(function(f){ return f.used<f.size; });
+  $('gdlist').innerHTML=g.files.map(function(f){ return '<div class="gf"><span>'+(f.used?'✅ ':'⚠️ ')+esc(f.n)+'</span><i>'+(f.used<f.size?(f.used?'first '+kb(f.used)+' used':'not used, no room'):kb(f.size))+'</i><button type="button" data-rm="'+esc(f.n)+'" aria-label="Remove '+esc(f.n)+'">✕</button></div>'; }).join('');
+  $('gdgo').style.display=g.files.length?'flex':'none';
+  gnote(!g.files.length?'Optional. Add your full instructions and the AI follows them. You can also just chat below.':
+    (cut?'The AI reads '+kb(g.max)+' at most. Remove files it does not need. ':'')+(g.other.length?'Not used (not text): '+g.other.slice(0,6).join(', ')+(g.other.length>6?' and '+(g.other.length-6)+' more':'')+'.':''),cut); }
+function gup(fd){ fd.append('target',T); gnote('Reading your file…');
+  return fetch('/watch/studio/api/guide',{method:'POST',headers:{'x-csrf':CS},body:fd}).then(function(r){ if(r.status===413) return {ok:false,message:'That file is too big (max 25 MB). Leave out videos and pictures.'}; return r.json(); })
+    .then(function(d){ if(!d.ok){ gnote(d.message||'Could not read that file.',true); return false; } gsig=''; guide(d.guide); return true; })
+    .catch(function(){ gnote('Upload failed. Try again.',true); return false; }); }
+function gfiles(list){ if(!list.length) return; var fd=new FormData(), n=0; [].forEach.call(list,function(f){ n+=f.size; fd.append('files',f); });
+  if(n>25*1024*1024){ gnote('That is too big (max 25 MB). Leave out videos and pictures.',true); return; } gup(fd); }
+$('gpp').onclick=function(){ var b=$('gpbox'); b.hidden=!b.hidden; this.classList.toggle('on',!b.hidden); this.setAttribute('aria-expanded',String(!b.hidden)); if(!b.hidden) $('gdtxt').focus(); };
+$('gpr').onclick=function(){ $('gfr').click(); }; $('gpz').onclick=function(){ $('gfz').click(); };
+['gfr','gfz'].forEach(function(i){ $(i).onchange=function(){ gfiles(this.files); this.value=''; }; });
+$('gdsave').onclick=function(){ var t=$('gdtxt').value.trim(); if(!t){ gnote('Write your prompt first.',true); return; }
+  var fd=new FormData(); fd.append('prompt',t); gup(fd).then(function(ok){ if(ok) $('gpp').click(); }); };
+$('gdlist').onclick=function(e){ var b=e.target.closest('[data-rm]'); if(b) api('unguide',{target:T,name:b.dataset.rm}).then(function(d){ gsig=''; guide(d.guide); }); };
+$('gdclear').onclick=function(){ if(confirm('Remove all your files from this chat?')) api('unguide',{target:T}).then(function(d){ gsig=''; guide(d.guide); }); };
+$('gdmake').onclick=function(){ if(busy) return; if(MODE!=='build') document.querySelector('#mode [data-m=build]').click();
+  $('in').value='Make the whole animation, following my files exactly.'; $('f').requestSubmit(); };
+['dragover','dragleave','drop'].forEach(function(n){ $('gd').addEventListener(n,function(e){ e.preventDefault(); $('gd').classList.toggle('drag',n==='dragover'); if(n==='drop') gfiles(e.dataTransfer.files); }); });
 document.getElementById('scriptf').onchange=function(){ var fl=this.files[0]; if(!fl) return; this.value='';
   if(fl.size>200000){ alert('That script is too big (max 200 KB).'); return; }
   fl.text().then(function(code){ var L=document.getElementById('log');
