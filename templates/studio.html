@@ -184,13 +184,13 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
         <div style="display:flex;align-items:center;gap:10px"><span class="dot on" style="width:12px;height:12px"></span><b style="font-size:18px;color:#7ff0ac">CONNECTED</b></div>
         <div class="sub" style="margin:6px 0 0" id="conntxt">Blender is linked. Chat on the left.</div>
         <div id="upd" hidden style="margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#2a1430;border:1px solid #ff2d95;font-size:13px"><b>Version 2 is out: no more lag.</b> <a href="#" style="color:#ff7ac0">Download it</a>, remove the old one, install it, then press Connect.</div>
-        <div class="sub" style="margin:8px 0 0;font-size:12px"><a href="#" id="showsetup" style="color:#9aa3b5">Setup help</a></div>
+        <div class="sub" style="margin:8px 0 0;font-size:12px"><a href="#" id="showsetup" style="color:#9aa3b5">Setup help</a> · <a href="#" onclick="howOpen();return false" style="color:#ff7ac0">❔ How to use</a></div>
       </div>
       <div class="card" id="setupcard">
-        <b id="setupTitle">Connect Blender</b>
+        <b id="setupTitle">Connect Blender</b> <a href="#" onclick="howOpen();return false" style="color:#ff7ac0;font-size:13px;float:right">❔ Show me how</a>
         <div id="setup-blender"><ol>
           <li><a class="btn" href="/watch/studio/api/blender">⬇ Download add-on</a></li>
-          <li>Blender → <b>Edit → Preferences → Add-ons → Install</b> → pick the file → tick <b>Devinity Studio Link</b>.</li>
+          <li>Blender → <b>Edit → Preferences → Add-ons</b> → the small arrow <b>⌄</b> at the top right → <b>Install from Disk</b> → pick the file → tick <b>Devinity Studio Link</b>. (Older Blender: the <b>Install</b> button.)</li>
           <li>In the 3D view press <b>N</b> → <b>Devinity</b> tab → <b>Connect to Devinity</b>.</li>
           <li>The dot above turns green. Now chat here.</li></ol></div>
         <div id="setup-roblox" hidden><ol>
@@ -255,6 +255,7 @@ function load(){
   fetch('/watch/studio/api/state?target='+T).then(function(r){return r.json();}).then(function(d){
     if(!d.ok) return;
     ['blender','roblox'].forEach(function(k){ document.getElementById('d-'+k).className='dot'+(d.status[k].online?' on':''); });
+    if(window.howLive) howLive(d.status);
     var on=d.status[T].online; document.getElementById('conncard').hidden=!on || window.SHOWSETUP; document.getElementById('setupcard').hidden=on && !window.SHOWSETUP;
     document.getElementById('conntxt').textContent=NAMES[T]+' is linked. Chat on the left.';
     var up=document.getElementById('upd'); up.hidden=!d.status[T].old; up.querySelector('a').href='/watch/studio/api/'+T;
@@ -394,5 +395,5 @@ function live(){
     if(d.v!==V){ V=d.v; load(); } live(); }).catch(function(){ setTimeout(live,5000); });
 }
 load(); live(); setInterval(function(){ if(!document.hidden) load(); },60000);
-</script>{% endif %}
+</script>{% include '_studio_guide.html' %}{% endif %}
 </body></html>
