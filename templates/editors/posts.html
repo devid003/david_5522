@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}My posts{% endblock %}{% block main %}
 {{ x.sign(cfg) }}
 <div><h1>My posts</h1><p class="soft">Send the link right after you post. The owner submits it on Whop for you, so don't submit it yourself.</p></div>
-{% if me.pages %}<section><h2>Your page</h2><p>Post only here: {{ x.mypages(me) }}</p></section>{% endif %}
+{% if me.pages %}<section><h2>Your page</h2><p>Post only here: {{ x.mypages(me) }}</p></section>{% elif cfg.mine %}<section><h2>No page yet</h2><p>The owner hasn't given you a page to post on. Message David_5522 on Discord.</p></section>{% endif %}
 <section><h2>Send a link</h2><form method="post" action="{{ B }}/posts/analytics/0" enctype="multipart/form-data" class="fields">{{ x.c(csrf) }}<div class="all"><label for="ur">Link of your post <em>Instagram, TikTok or YouTube</em></label><input id="ur" name="url" type="url" required maxlength="600" placeholder="https://"></div>
 <div><label for="cl">Raw clip you used{% if not clips %} <em>optional</em>{% endif %}</label><select id="cl" name="clip"{% if clips %} required{% endif %}><option value="">{{ 'Choose the clip' if clips else 'None' }}</option>{% for i,t in clips %}<option value="{{ i }}"{{ ' selected' if i|string==pick or clips|length==1 }}>{{ t[:70] }}</option>{% endfor %}{% if clips %}<option value="0">Not one of these</option>{% endif %}</select></div>
 <div id="viewbox"><label for="vi">Views now <em>TikTok and Instagram only</em></label><input id="vi" name="views" inputmode="decimal" placeholder="12400 or 12.4K"></div>

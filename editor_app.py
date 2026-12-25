@@ -394,7 +394,7 @@ def cfg() -> dict:
     share = whole(c.get("share"), 0, 100, 40)
     return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", True)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
@@ -487,6 +487,9 @@ def wrong_page(pages: str, plat: str, by: str) -> bool:
     mine = [p["name"] for p in pages_of(pages)]
     here = [p["name"] for p in pages_of(pages) if p["plat"] == plat]
     return bool(mine) and (not here or bool(by) and by.lower() not in here)
+
+
+NO_PAGE = "The owner hasn't given you a page to post on yet. Message David_5522 on Discord."
 
 
 def web_link(v) -> str:
@@ -733,13 +736,14 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     if status == "check":       # submitted posts, and new numbers typed for approved ones
         q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
     linked: dict = {}
-    for a in accounts(uid, "ok"):
+    mine = cfg()["mine"]
+    for a in [] if mine else accounts(uid, "ok"):
         linked[a["uid"]] = linked.get(a["uid"], "") + f" {a['plat']}:{a['name']}"
     with db.Session() as s:
         return [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "wrong": wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
+                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
 
@@ -1377,14 +1381,14 @@ async def logout(request: Request):
     return go("/login")
 
 
-def read_info(f) -> tuple[dict, str]:
+def read_info(f, pages: bool = True) -> tuple[dict, str]:
     """The details an editor gives about themself."""
     d = {"full_name": clean(f.get("full_name"), 30), "country": clean(f.get("country"), 60),
          "about": clean(f.get("about"), 600),
          **{p: handle(f.get(p)) for p in PLATFORMS}}
     if len(d["full_name"]) < 2 or not d["country"]:
         return d, "Fill in your nickname and country."
-    if not any(d[p] for p in PLATFORMS):
+    if pages and not any(d[p] for p in PLATFORMS):
         return d, "Add at least one account you post on: Instagram, TikTok or YouTube."
     return d, ""
 
@@ -1402,7 +1406,8 @@ async def apply(request: Request):
         return go("/apply")
     v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf") and isinstance(x, str)}
     name, pw = clean(f.get("username"), 30).lower(), str(f.get("password", ""))
-    d, why = read_info(f)
+    mine = (await run(cfg))["mine"]          # the owner gives out the pages: nothing to show here
+    d, why = read_info(f, not mine)
     try:
         born = dt.date.fromisoformat(str(f.get("born", "")))
         age = age_of(born)
@@ -1422,7 +1427,9 @@ async def apply(request: Request):
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
     ups = [x for x in f.getlist("shots") if hasattr(x, "file") and x.filename and x.size]
-    if not why and not ups:
+    if mine:
+        ups = []
+    elif not why and not ups:
         why = "Attach the status of your theme page. It is required."
     elif not why and len(ups) > SHOTS:
         why = f"Attach up to {SHOTS} files."
@@ -1518,6 +1525,9 @@ async def home(request: Request, u, f):
 async def clips_page(request: Request, u, f):
     if f is not None:
         cid, back = int(f.get("id") or 0) if str(f.get("id", "")).isdigit() else 0, f.get("do") == "back"
+        if not back and not u.pages and (await run(cfg))["mine"]:
+            flash(request, NO_PAGE)
+            return go("/clips")
 
         def act():
             with db.Session.begin() as s:
@@ -1633,7 +1643,9 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     url, cid, need = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), (await run(cfg))["tier"]
     plat = clipfinder.parse_link(url)[0]
     fresh, old = bool(up or link), None
-    if said is None:
+    if not u.pages and (await run(cfg))["mine"]:
+        why = NO_PAGE
+    elif said is None:
         why = "Type the views as a number, like 12400 or 12.4K."
     elif limited(f"post:{u.id}", 60, 3600):
         why = "That's a lot of posts in one hour. Try again later."
@@ -1722,7 +1734,10 @@ async def profile(request: Request, u, f):
     if f is not None:
         do = f.get("do")
         if do == "info":
-            d, why = read_info(f)
+            d, why = read_info(f, not (await run(cfg))["mine"])
+            if (await run(cfg))["mine"]:           # those fields aren't shown now, so they stay as they were
+                for p in PLATFORMS:
+                    d.pop(p)
             if not why:
                 if not u.whop_id:
                     d["whop_name"] = handle(f.get("whop"))
@@ -1747,6 +1762,8 @@ async def profile(request: Request, u, f):
             else:
                 await run(change, u.id, gcash=no, gcash_at=db.utcnow())
                 flash(request, "GCash number saved." if no else "GCash number removed.", True)
+        elif do == "link" and (await run(cfg))["mine"]:
+            flash(request, "The owner gives you the pages to post on.")
         elif do == "link":
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
@@ -1952,7 +1969,13 @@ async def owner_editor(request: Request, f):
             got, bad = read_pages(f.get("pages"))
             if not bad:
                 await run(change, uid, pages=got)
-            flash(request, f"This isn't a page link: {bad}. Use one like https://www.tiktok.com/@name" if bad else "Pages saved.", not bad)
+
+                def others():
+                    with db.Session() as s:
+                        return sorted({n for n, pg in s.execute(select(Editor.username, Editor.pages).where(Editor.id != uid, Editor.status.in_(("approved", "paused")), Editor.pages != ""))
+                                       if set(pg.split()) & set(got.split())})
+                same = await run(others) if got else []
+            flash(request, f"This isn't a page link: {bad}. Use one like https://www.tiktok.com/@name" if bad else "Pages saved." + (f" {', '.join(same)} also has one of these pages. If you moved it, remove it there and change its password." if same else ""), not bad)
         elif do == "rate":
             c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
             if c is not None:
@@ -2176,7 +2199,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)

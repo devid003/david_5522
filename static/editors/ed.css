@@ -91,3 +91,4 @@ footer{display:flex;gap:18px;justify-content:center;padding:0 18px 34px;font-siz
 dialog.ask>b{display:block;margin-bottom:12px;overflow-wrap:anywhere}dialog.ask>[data-close]{width:100%;margin-top:12px}#free .row{display:grid;grid-template-columns:1fr 1fr;gap:7px}#free .get{grid-column:1/-1}#free .get button,#free .row .btn{width:100%;text-align:center}.keep{margin:0 0 14px}
 .clip .in,.clip .row>*,#free .row{min-width:0}.clip .tag:not(.ok):not(.rejected){background:#0b0813}.grid.wide .pic{aspect-ratio:auto;height:150px}.grid.wide .row>.btn.go{width:100%;text-align:center}@media(max-width:560px){#free .row .sm{padding-left:4px;padding-right:4px;font-size:13px}.clip .in{padding:9px}}
 .camp{display:block;font-size:13px;font-weight:700;color:#ff9ccb;overflow-wrap:anywhere}
+.tick input[type=radio]{width:19px;height:19px;min-height:0;flex:none;margin:2px 0 0;padding:0;accent-color:#ff2d95}
