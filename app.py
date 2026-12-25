@@ -8430,9 +8430,59 @@ async def member_drive_start(request):
         return redirect("/watch/skill-video")
     st = secrets.token_urlsafe(24)
     request.session["gd_state"] = st
+    request.session.pop("gd_pick", None)
     nxt = request.query_params.get("next", "/watch/skill-video")
     request.session["gd_next"] = nxt if nxt.startswith("/watch") or nxt == "/video-studio" else "/watch/skill-video"
     return RedirectResponse(gdrive.auth_url(_site_url(request) + "/watch/drive/callback", st), status_code=303)
+
+
+CLIP_SPOT = "/watch/autoclip#gdfolder"
+
+
+def _spot_says(request, ok: bool, text: str, link: str = ""):
+    """Back to the folder box of Auto clip, with a line in it that says what happened."""
+    request.session["gdf"] = {"ok": ok, "t": text[:300], "v": link[:300]}
+    return redirect(CLIP_SPOT)
+
+
+async def member_drive_folder(request):
+    """Auto clip: the member chooses the Google Drive folder for the clips. Google lets the website save only in folders
+    the member allowed, so a new folder is allowed once on Google's own page (the callback below finishes it)."""
+    ok, _new = await _watch_device_ok(request)
+    if not ok:
+        return redirect("/members/login")
+    user = request.session.get("member", "")
+    form = await request.form()
+    if not valid_csrf(request, form):
+        return _spot_says(request, False, "The page expired. Try again.")
+    what = str(form.get("do", ""))
+    if what == "default":
+        await run(gdrive.use_default, user)
+        return _spot_says(request, True, "Your clips go to the Devinity folder again.")
+    if what == "each":
+        flat = form.get("each") != "1"
+        await run(gdrive.set_flat, user, flat)
+        return _spot_says(request, True, "All clips go straight into the folder." if flat else "Each video gets its own folder inside it.")
+    if not gdrive.ready() or not await run(gdrive.verified, user):
+        flash(request, DRIVE_FIRST)
+        return redirect("/watch/autoclip")
+    link = "" if what == "list" else str(form.get("link", "")).strip()[:300]
+    fid = gdrive.folder_id(link)
+    if not fid and what != "list":
+        return _spot_says(request, False, "Paste your folder's link first." if not link else
+                          "That link opens a file. Open the folder it is in and copy the folder's link." if "/file/d/" in link or "docs.google.com" in link else
+                          "That is not a folder link. Open the folder in Google Drive, copy its link and paste it here.", link)
+    if fid:
+        state, msg = await run_slow(gdrive.use_folder, user, fid)
+        if state == "ok":                                        # the website may already save there (it was allowed before)
+            return _spot_says(request, True, f"Your clips now go to “{msg}”.")
+        if state == "no":
+            return _spot_says(request, False, msg, link)
+    st = secrets.token_urlsafe(24)
+    request.session["gd_state"] = st
+    request.session["gd_pick"] = {"id": fid, "v": link}
+    email = (await run(gdrive.status, user))["email"]
+    return redirect(gdrive.pick_url(_site_url(request) + "/watch/drive/callback", st, fid, email))
 
 
 async def member_drive_callback(request):
@@ -8440,8 +8490,29 @@ async def member_drive_callback(request):
     if not ok:
         return redirect("/members/login")
     user = request.session.get("member", "")
+    pick = request.session.pop("gd_pick", None)
     nxt = request.session.pop("gd_next", "/watch/skill-video")
     st = request.session.pop("gd_state", "")
+    if pick is not None:                                         # they come back from choosing a folder
+        if not st or request.query_params.get("state") != st:
+            return _spot_says(request, False, "That Google page expired. Try again.", pick.get("v", ""))
+        email, bad, got = (await run(gdrive.status, user))["email"], request.query_params.get("error", ""), request.query_params.get("picked_file_ids", "")
+        if bad == "access_denied" or not (bad or request.query_params.get("code")):
+            good, msg = False, ("No folder was selected, so nothing changed. Folder not on Google's list? Use the Google account that "
+                                + (f"is linked here ({email})" if email else "you linked here") + ", or press “Choose from my Drive”.")
+        elif bad:
+            good, msg = False, f"Google couldn't open your folders ({bad[:40]}). Your clips still go where they went before."
+        else:
+            good, msg = await run_slow(gdrive.finish_pick, user, request.query_params.get("code", ""), _site_url(request) + "/watch/drive/callback",
+                                       got, pick.get("id", ""))
+        if good:
+            return _spot_says(request, True, f"Your clips now go to “{msg}”.")
+        if not got and bad != "access_denied":                   # Google never showed its folder list
+            log.warning("drive folder page: no folder came back (%s)", bad or "no error")
+            acct = await run(db.get_web_user, user)
+            if int(getattr(acct, "discord_user_id", 0) or 0) in OWNER_IDS:
+                msg += " Owner: turn on “Google Picker API” in your Google Cloud project."
+        return _spot_says(request, False, msg, pick.get("v", ""))
     if not st or request.query_params.get("state") != st:
         flash(request, "That Google link expired. Try again.")
         return redirect(nxt)
@@ -8451,7 +8522,9 @@ async def member_drive_callback(request):
     good, msg = await run_slow(gdrive.finish, user, request.query_params.get("code", ""),
                                _site_url(request) + "/watch/drive/callback")
     if good:
-        await run(notice_add, user, "✅ Google Drive verified", f"Linked to {msg or 'your Google account'}. Every finished video is saved to the Devinity folder in your Drive.")
+        mine = (await run(gdrive.status, user)).get("home")
+        await run(notice_add, user, "✅ Google Drive verified", f"Linked to {msg or 'your Google account'}. Every finished video is saved to the Devinity folder in your Drive"
+                  + (f", and your Auto clips to “{mine}”." if mine else "."))
         _bg(_drive_catch_up, user)                    # videos that finished while Drive was not linked
     else:
         await run(notice_add, user, "⚠️ Google Drive not linked", msg)
@@ -8623,7 +8696,7 @@ def _save_to_drive_now(jid: str) -> None:
         return
     L = autoclipper.log_line
     title = (autoclipper.as_dict(j)["source"] or "Devinity video").replace("/", "-")[:80]
-    folder, todo = _drive_title(j), []
+    own, todo = _own_folder(j), []
     for n, c in enumerate(clips):
         have = {d.get("name") for d in c.get("drive") or []}
         todo += [(name != c.get("file"), n, name) for name in _clip_names(c) if name not in have]
@@ -8641,7 +8714,8 @@ def _save_to_drive_now(jid: str) -> None:
         if not data:
             return None
         tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
-        f = _drive_upload(j.username, f"{n + 1:02d} - {(c.get('title') or title)[:60]}{tag}.mp4".replace("/", "-"), data, folder_name=folder)
+        fname, folder = _clip_spot(j, n, c.get("title") or title, tag)
+        f = _drive_upload(j.username, fname, data, folder_name=folder, own=own)
         return n, {"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")}
     try:
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -8664,11 +8738,13 @@ def _save_to_drive_now(jid: str) -> None:
         if bad:
             raise bad
         took = int(time.time() - t0)
-        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive in {took // 60}m {took % 60:02d}s (folder: Devinity / {folder})", "DONE")
+        spot, folder = gdrive.where(j.username, own), _clip_spot(j, 0, title, "")[1]
+        L(jid, f"==> ✅ Saved {saved} file{'s' if saved != 1 else ''} to Google Drive in {took // 60}m {took % 60:02d}s (folder: {spot}{' / ' + folder if folder else ''})", "DONE")
+        _drive_lost(j.username)
         if saved:
             first = next((d.get("folder") or d["link"] for c in clips for d in (c.get("drive") or [])), "")
             notice_add(j.username, "✅ Your video is ready",
-                       f"{saved} file{'s' if saved != 1 else ''} saved to your Google Drive, in the Devinity folder.",
+                       f"{saved} file{'s' if saved != 1 else ''} saved to your Google Drive, in the {spot} folder.",
                        about="job:" + jid, link=first or "https://drive.google.com/drive/my-drive", label="Open Google Drive")
             shutil.rmtree(os.path.join(autoclipper.LOCAL_CLIPS, os.path.basename(jid)), ignore_errors=True)  # Drive has it now
             autoclipper.set_status(jid, log="")                                  # keep the databases small
@@ -8686,7 +8762,7 @@ def _save_to_drive_now(jid: str) -> None:
 _PRIV = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Privacy Policy - Devinity</title><style>body{max-width:760px;margin:40px auto;padding:0 20px;font:16px/1.65 system-ui,sans-serif}
 h1{margin-bottom:4px}h2{margin-top:28px}</style></head><body>
-<h1>Privacy Policy</h1><p><i>Devinity · last updated December 20, 2026</i></p>
+<h1>Privacy Policy</h1><p><i>Devinity · last updated December 25, 2026</i></p>
 <p>Devinity is a members-only community website made by David_5522. This page explains what we keep and why.</p>
 <h2>What we keep</h2><ul>
 <li>Your website account: username and a hashed password.</li>
@@ -8695,8 +8771,9 @@ h1{margin-bottom:4px}h2{margin-top:28px}</style></head><body>
 <li>What you make on the website (prompts, chat messages, video jobs, your saved skills).</li></ul>
 <h2>Google Drive</h2>
 <p>If you link Google Drive, Devinity asks only for the <b>drive.file</b> permission and your email address. With it, Devinity can only create and see
-the files it makes for you: your finished videos, saved in a "Devinity" folder in your own Drive. Devinity cannot see, read or change any other file in your
-Drive. Your Google access key is stored encrypted and used only to save your videos. We never sell, share or use Google data for ads, and we do not use it to
+the files it makes for you: your finished videos, saved in a "Devinity" folder in your own Drive. If you choose another folder for your clips, you allow that
+one folder on Google's own page: Devinity can then add clips to it, but not see the files that were already in it. Devinity cannot see, read or change any
+other file in your Drive. Your Google access key is stored encrypted and used only to save your videos. We never sell, share or use Google data for ads, and we do not use it to
 train AI. Devinity's use of information received from Google APIs follows the
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 <p>You can remove Devinity's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
@@ -9376,7 +9453,8 @@ async def member_autoclip_page(request):
         "ai_have": [k for k, v in (("gemini", await run(apikeys.get, "gemini")), ("groq", await run(apikeys.env, "GROQ_API_KEY")),
                                    ("deepseek", await run(apikeys.get, "tokenharbor")),
                                    ("sandbase", await run(apikeys.get, "sandbase"))) if v],
-        "pflash": request.session.pop("flash", None), "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
+        "pflash": request.session.pop("flash", None), "gdf": request.session.pop("gdf", None) if tool == "ac" else None,
+        "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
 
@@ -9889,13 +9967,18 @@ async def member_speedtest(request):
 
 
 # ---------- Auto clip: members pay per clip they keep ----------
-def _paywalled(j) -> bool:
-    """Auto clip jobs (not Skill video / Long Form / Auto edit) charge per clip; the owner never pays."""
+def _own_folder(j) -> bool:
+    """Auto clip jobs are saved in the folder the member chose on that page; every other tool keeps the Devinity folder."""
     try:
         st = json.loads(j.options or "{}").get("style", "normal")
     except ValueError:
         st = "normal"
-    return st in ("", "normal", None) and str(j.discord_id or "") not in {str(x) for x in OWNER_IDS}
+    return st in ("", "normal", None)
+
+
+def _paywalled(j) -> bool:
+    """Auto clip jobs (not Skill video / Long Form / Auto edit) charge per clip; the owner never pays."""
+    return _own_folder(j) and str(j.discord_id or "") not in {str(x) for x in OWNER_IDS}
 
 
 def _clip_names(c: dict) -> list:
@@ -9944,8 +10027,38 @@ def _drive_title(j) -> str:
     return f"{t} · {str(j.created_at)[:10]} · {j.id[:6]}"
 
 
+def _clip_spot(j, n: int, title: str, tag: str = "") -> tuple:
+    """(file name, folder for this video) of one clip in Google Drive. Clips that go straight into the member's folder ("" = no
+    folder for this video) carry the video's name in front, so the clips of one video stay together."""
+    name, video = f"{n + 1:02d} - {title[:60]}{tag}.mp4", _drive_title(j)
+    if _own_folder(j):
+        d = gdrive.status(j.username)
+        if d.get("home") and d.get("flat"):
+            return f"{video.rsplit(' · ', 2)[0][:40].strip()} - {name}".replace("/", "-"), ""
+    return name.replace("/", "-"), video
+
+
+def _drive_lost(user: str) -> None:
+    """The folder the member chose for the clips stopped working: the clips are safe in the Devinity folder. Say so, once."""
+    was = gdrive.lost_now(user)
+    if was:
+        notice_add(user, "⚠️ Choose your clips folder again", f"Your clips could not be saved in “{was}” (the folder was deleted, or the website can't "
+                   "add files to it anymore). They are in the Devinity folder in your Drive. Open Auto clip to choose a folder again.",
+                   about="gdlost", link=CLIP_SPOT, label="Choose a folder")
+
+
 def _save_clip_to_drive(jid: str, idx: int) -> None:
     """One unlocked Auto clip → the member's Drive, in this video's own folder."""
+    if f"{jid}:{idx}" in _GD_BUSY:                       # it is on its way already: never a second copy
+        return
+    _GD_BUSY.add(f"{jid}:{idx}")
+    try:
+        _save_clip_to_drive_now(jid, idx)
+    finally:
+        _GD_BUSY.discard(f"{jid}:{idx}")
+
+
+def _save_clip_to_drive_now(jid: str, idx: int) -> None:
     j = autoclipper.get(jid)
     if j is None:
         return
@@ -9954,22 +10067,25 @@ def _save_clip_to_drive(jid: str, idx: int) -> None:
         c = clips[idx]
     except (ValueError, IndexError):
         return
-    folder, saved = _drive_title(j), []
+    if c.get("drive"):                                   # saved a moment ago
+        return
+    saved = []
     try:
         for name in _clip_names(c):
             data = _clip_bytes(c, jid, name)
             if not data:
                 continue
-            nice = f"{idx + 1:02d} - {(c.get('title') or 'clip')[:60]}".replace("/", "-")
             tag = "" if name == c.get("file") else (" (no captions)" if name == c.get("raw") else f" ({name[:-4]})")
-            f = _drive_upload(j.username, f"{nice}{tag}.mp4", data, folder_name=folder)
+            fname, folder = _clip_spot(j, idx, c.get("title") or "clip", tag)
+            f = _drive_upload(j.username, fname, data, folder_name=folder, own=_own_folder(j))
             saved.append({"name": name, "link": f["link"], "folder": f.get("folder", ""), "id": f.get("id", "")})
         j = autoclipper.get(jid)                     # re-read: another unlock may have changed the list
         clips = json.loads(j.clips or "[]")
         clips[idx]["drive"] = saved
         autoclipper.set_status(jid, clips=json.dumps(clips))
         if saved:
-            autoclipper.log_line(jid, f"==> ✅ Clip {idx + 1} saved to Google Drive (folder: Devinity / {folder})", "DONE")
+            autoclipper.log_line(jid, f"==> ✅ Clip {idx + 1} saved to Google Drive (folder: {gdrive.where(j.username, _own_folder(j))}{' / ' + folder if folder else ''})", "DONE")
+            _drive_lost(j.username)
     except Exception as e:  # noqa: BLE001
         log.warning("drive clip save %s/%s failed: %s", jid, idx, e)
         autoclipper.log_line(jid, f"==> Google Drive save failed: {str(e)[:120]}. Link Google Drive again within 3 days to retry.", "ERROR")
@@ -10886,6 +11002,7 @@ app = Starlette(
         Route("/watch/speedtest", member_speedtest, methods=["GET", "POST"]),
         Route("/watch/monid-key", member_monid_key, methods=["POST"]),
         Route("/watch/drive/start", member_drive_start),
+        Route("/watch/drive/folder", member_drive_folder, methods=["POST"]),
         Route("/privacy", privacy_page),
         Route("/terms", terms_page),
         Route("/watch/drive/callback", member_drive_callback),

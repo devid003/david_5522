@@ -123,6 +123,16 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
 /* cat chasing a mouse along the job progress bar */
 .jact{display:inline-flex;gap:4px;margin-left:6px;opacity:.55;transition:opacity .15s}.job:hover .jact{opacity:1}.jact button{width:26px;height:26px;display:grid;place-items:center;background:transparent;border:1px solid #ffffff1f;color:#c9d1e3;border-radius:50%;font:700 12px/1 system-ui,sans-serif;cursor:pointer;padding:0}.jact button:hover{background:#ffffff12;color:#fff;border-color:#7785ff}.jact .del:hover{border-color:#ef4b5f;color:#ff9a9a}@media (hover:none){.jact{opacity:.85}}.jact button:disabled{opacity:.5}.job .jh b{cursor:pointer}.jact .jtog{font-size:14px}
 .gdok{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8;font-weight:700;font-size:12.5px;white-space:nowrap}
+.gdf{margin:0 0 14px!important;padding:14px!important;scroll-margin-top:16px}.gdf-h{font-weight:800;margin-bottom:8px}.gdf form{margin:0}
+.gdf-on{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.gdf-n{flex:1;min-width:160px}.gdf-n b{display:block;font-size:16px;overflow-wrap:anywhere}.gdf-n span{color:var(--muted);font-size:12.5px}
+.gdf-a,.gdf-l{display:flex;gap:8px;flex-wrap:wrap}.gdf-l{margin-top:10px}
+.gdf-a a,.gdf-a button,.gdf-l button{background:#ffffff0d;border:1px solid #ffffff24;color:#e9e6f7;border-radius:10px;padding:8px 13px;font:inherit;font-size:13px;font-weight:700;text-decoration:none;cursor:pointer}
+.gdf-a a:hover,.gdf-a button:hover,.gdf-l button:hover{border-color:#ff2d95}
+.gdf-c{display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:13.5px;font-weight:600;cursor:pointer}.gdf-c input{width:18px;height:18px;accent-color:#ff2d95}
+.gdf-m{margin-top:12px;padding:9px 12px;border-radius:10px;font-size:13.5px;background:#0f1f17;border:1px solid #1e7a4a;color:#7ee2a8}.gdf-m.bad{background:#2a1a12;border-color:#8a5a2b;color:#ffd38a}
+#gdfpick{margin-top:12px}#gdfpick>label{display:block;font-size:12.5px;font-weight:700;color:#c3c8d8}
+.gdf-r{display:flex;gap:8px;margin:6px 0 8px}.gdf-r .inp{margin:0;flex:1;min-width:0}.gdf-r .btnp{margin:0;white-space:nowrap}
+@media(max-width:640px){.gdf-r{flex-direction:column}.gdf-a{width:100%}.gdf-a a,.gdf-a button{flex:1;text-align:center}}
 .gdgate{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:10px 0 18px;max-width:900px}
 .gdlogo{width:84px;height:84px;border-radius:20px;background:#fff;display:grid;place-items:center;flex:none}
 .gdbtn{display:inline-flex!important;align-items:center;gap:8px;text-decoration:none;padding:12px 18px!important}
@@ -206,7 +216,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
   <div class="fxcard gdgate">
     <div class="gdlogo"><svg width="54" height="48" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg></div>
     <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px;font-size:20px">Link your Google Drive</h2>
-      <div class="s">Needed before you can make a video. Your finished videos are saved to a <b>Devinity</b> folder in your own Drive. The website can only see the files it makes, nothing else in your Drive.<br><b style="color:#ffb3d1">On Google's page, tick "Select all" so Drive is allowed.</b></div></div>
+      <div class="s">Needed before you can make a video. Your finished videos are saved in your own Drive{% if mode == 'clip' %}: in the folder you choose, or in a <b>Devinity</b> folder{% else %}, in a <b>Devinity</b> folder{% endif %}. The website can only see the files it makes{% if mode == 'clip' %} and the folder you choose{% endif %}, nothing else in your Drive.<br><b style="color:#ffb3d1">On Google's page, tick "Select all" so Drive is allowed.</b></div></div>
     {% if drive.ready %}<a class="btnp gdbtn" href="/watch/drive/start?next={{ request.url.path }}"><svg width="18" height="16" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg> Link Google Drive</a>
     {% else %}<div class="s" style="color:#ffb3d1">Google Drive isn't set up on the website yet. Tell the owner.</div>{% endif %}
   </div>
@@ -294,9 +304,32 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
       <div class="s" id="vnote" style="margin-top:6px"></div>
     </div>
     {% endif %}
+    {% if mode == 'clip' %}
+    <div class="fxcard gdf" id="gdfolder">
+      <div class="gdf-h">1. Where should the clips go?</div>
+      {% if drive.home %}
+      <div class="gdf-on"><svg width="38" height="31" viewBox="0 0 38 31" aria-hidden="true"><path d="M3 0h11l4 4h17a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z" fill="#e0a92a"/><path d="M0 10h38v18a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3z" fill="#ffcf52"/></svg>
+        <div class="gdf-n"><b>{{ drive.home }}</b><span>All your clips are saved in this Google Drive folder.</span></div>
+        <div class="gdf-a"><a href="{{ drive.home_link }}" target="_blank" rel="noopener">Open</a><button type="button" id="gdfch" aria-controls="gdfpick">Change</button></div></div>
+      <form method="post" action="/watch/drive/folder"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="do" value="each">
+        <label class="gdf-c"><input type="checkbox" name="each" value="1"{% if not drive.flat %} checked{% endif %} onchange="this.form.requestSubmit?this.form.requestSubmit():this.form.submit()"> Make one folder for each video inside it</label></form>
+      {% else %}
+      <div class="s">Right now they go to the <b>Devinity</b> folder in your Google Drive. Paste a folder's link to save every clip there instead.</div>
+      {% endif %}
+      {% if gdf %}<div class="gdf-m{% if not gdf.ok %} bad{% endif %}" role="status">{{ '✅' if gdf.ok else '⚠️' }} {{ gdf.t }}</div>
+      {% elif drive.lost %}<div class="gdf-m bad" role="status">⚠️ “{{ drive.lost }}” can't be used anymore, so your clips go to the Devinity folder. Paste a folder's link again.</div>{% endif %}
+      <form method="post" action="/watch/drive/folder" id="gdfpick"{% if drive.home and not (gdf and not gdf.ok) %} hidden{% endif %}><input type="hidden" name="csrf" value="{{ csrf }}">
+        <label for="gdfl">Google Drive folder link</label>
+        <div class="gdf-r"><input class="inp" id="gdfl" name="link" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" required value="{{ gdf.v if gdf and gdf.v else '' }}" placeholder="https://drive.google.com/drive/folders/…">
+          <button class="btnp" name="do" value="pick">Use this folder</button></div>
+        <div class="s">Open the folder in Google Drive, copy its link and paste it here. Google opens next: <b>tap the folder, then press Select</b>. You do this once for each folder. If the folder is shared, everyone who can open it can open the clips too.</div>
+        <div class="gdf-l"><button name="do" value="list" formnovalidate>Choose from my Drive</button>{% if drive.home %}<button name="do" value="default" formnovalidate>Use the Devinity folder</button>{% endif %}</div></form>
+    </div>
+    {% endif %}
     {% if mode != 'skill' %}
+    {% set k = 1 if mode == 'clip' else 0 %}
     <div class="fxcard" id="purpose" style="margin:0 0 14px;padding:14px">
-      <div style="font-weight:800;margin-bottom:8px">1. What are the clips for?</div>
+      <div style="font-weight:800;margin-bottom:8px">{{ k + 1 }}. What are the clips for?</div>
       <div class="tabs2" id="ptabs" style="margin:0"><button type="button" class="t2" data-p="whop">💸 Whop clipping</button><button type="button" class="t2" data-p="vyro">🎬 Vyro</button><button type="button" class="t2 on" data-p="own">✂️ My own clips</button></div>
       <div id="reqbox" hidden style="margin-top:10px">
         <div class="s" style="margin-bottom:6px">Paste the <b>campaign requirements</b> (clip length, format, captions, hashtags, what to show or avoid…). The AI reads them and sets everything up to match the campaign.</div>
@@ -305,7 +338,7 @@ pre.md{white-space:pre-wrap;background:#0b101b;border:1px solid #1e2639;border-r
         <div id="reqout" class="s" style="margin-top:8px"></div>
       </div>
     </div>
-    <div style="font-weight:800;margin:0 0 8px">2. Your raw video</div>
+    <div style="font-weight:800;margin:0 0 8px">{{ k + 2 }}. Your raw video</div>
     {% endif %}
     <div class="tabs2" {% if mode == 'skill' %}hidden{% endif %}><button type="button" class="t2 on" data-m="file">📁 Upload file</button><button type="button" class="t2" data-m="link">🔗 Paste link</button></div>
     <div id="m-file">
@@ -517,6 +550,14 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
       else if(e.target===o||e.target.closest('.aicancel')) popClose(o); });
   };
   window._doGo=function(){ return doGo(); };
+  {% if mode == 'clip' %}
+  (function(){ var bx=document.getElementById('gdfolder'), ch=document.getElementById('gdfch'), pk=document.getElementById('gdfpick');
+    if(ch) ch.onclick=function(){ pk.hidden=!pk.hidden; if(!pk.hidden) document.getElementById('gdfl').focus(); };
+    bx.addEventListener('submit',function(e){ var b=e.submitter;
+      if(bar.style.display==='block'){ e.preventDefault(); if(e.target.id!=='gdfpick') e.target.reset(); err.textContent='Your video is still uploading. Wait until it is done, then change the folder.'; err.scrollIntoView({block:'center'}); return; }
+      if(b&&b.value==='pick'){ b.dataset.t=b.textContent; setTimeout(function(){ b.textContent='One moment…'; },0); } });
+    window.addEventListener('pageshow',function(){ bx.querySelectorAll('[data-t]').forEach(function(b){ b.textContent=b.dataset.t; }); }); })();
+  {% endif %}
   {% if mode == 'skill' %}
   // the brief asks for one look but another animation style is picked: ask before spending credits
   function styleClash(){
@@ -655,7 +696,7 @@ document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.
     try{ fetch('/watch/notice/dismiss',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({about:'job:'+j.id})}); }catch(e){}
     var o=document.createElement('div'); o.className='ddone';
     o.innerHTML='<div class="ddbox"><div class="ddcheck">✓</div><div class="ddt">Your video is ready</div>'
-      +'<div class="dds">It is saved in your Google Drive, in the Devinity folder.</div>'
+      +'<div class="dds">It is saved in your Google Drive, in '+esc({{ ('“' ~ drive.home ~ '”' if mode == 'clip' and drive.home else 'the Devinity folder')|tojson }})+'.</div>'
       +'<a class="ddgo" target="_blank" rel="noopener" href="'+(first||'https://drive.google.com/drive/my-drive')+'">Open Google Drive</a>'
       +'<button type="button" class="ddx">Done</button></div>';
     document.body.appendChild(o); o.querySelector('.ddx').onclick=function(){ popClose(o); };
