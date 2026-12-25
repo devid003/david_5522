@@ -2168,7 +2168,7 @@ async def profile(request: Request, u, f):
         elif do == "link":
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
-                   if not f.get("agree") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
+                   if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
             if not why:
                 tell_owner("🔗 Page to link on your Whop", f"{u.username} wants to link {str(f.get('link', ''))[:200]}\nGet its code on your Content Rewards profile (Linked Accounts, Add Account), then paste it here: {PUBLIC_URL}{B}/owner#pages")
             flash(request, why or "Sent. The owner gives you a code for your bio. You get a Discord message.", not why)
@@ -2180,12 +2180,18 @@ async def profile(request: Request, u, f):
                     with db.Session.begin() as s:
                         a = s.get(EdAccount, aid)
                         if a is None or a.user_id != u.id:
-                            return ""
+                            return "", True
+                        if a.status == "ok":
+                            return "", False
                         s.delete(a)
-                        return f"{PLATFORMS[a.platform]} @{a.name}" if a.status == "ok" else ""
-                if was := await run(off):
-                    tell_owner("➖ Page removed", f"{u.username} removed {was}. Remove it from your Content Rewards profile too.")
-                flash(request, "Account removed.", True)
+                        return f"{PLATFORMS[a.platform]} @{a.name}" if a.status in ("check", "seen") else "", True
+                was, free = await run(off)
+                if not free:
+                    flash(request, "This page is linked. Only the owner can unlink it. Message David_5522 on Discord.")
+                    return go("/profile#accounts")
+                if was:             # the owner may have verified it on Whop a moment ago
+                    tell_owner("➖ Page removed", f"{u.username} removed {was}. If you already verified it on your Content Rewards profile, remove it there too.")
+                flash(request, "Page removed.", True)
             elif limited(f"bio:{u.id}", 20, 3600):
                 flash(request, "Too many checks. Try again in an hour.")
             else:
@@ -2322,7 +2328,7 @@ async def owner_home(request: Request, f):
             told: list = []
             flash(request, *(await run(act)))
             for dc, pg in told:
-                later(bridge.dm, dc, "✅ Your page is linked", f"{pg}\nYou can take the code out of your bio and start: {PUBLIC_URL}{B}/clips")
+                later(bridge.dm, dc, "✅ Your page is linked", f"{pg}\nYou can take the code out of your bio and start: {PUBLIC_URL}{B}/clips\n\n🔒 From now on only the owner can unlink this page.")
             return go("/owner#pages")
         if f.get("do") in ("ask_sent", "ask_no") and str(f.get("id", "")).isdigit():
             sent, note = f["do"] == "ask_sent", clean(f.get("note"), 100)
@@ -2435,6 +2441,18 @@ async def owner_editor(request: Request, f):
                                        if set(pg.split()) & set(got.split())})
                 same = await run(others) if got else []
             flash(request, f"This isn't a page link: {bad}. Use one like https://www.tiktok.com/@name" if bad else "Pages saved." + (f" {', '.join(same)} also has one of these pages. If you moved it, remove it there and change its password." if same else ""), not bad)
+        elif do == "acc_unlink" and str(f.get("id", "")).isdigit():
+            def cut():
+                with db.Session.begin() as s:
+                    a = s.get(EdAccount, int(f["id"]))
+                    if a is None or a.user_id != uid:
+                        return ""
+                    s.delete(a)
+                    return f"{PLATFORMS[a.platform]} @{a.name}"
+            was = await run(cut)
+            if was and u.dc_id and bridge.ready():
+                later(bridge.dm, int(u.dc_id), "🔓 Your page is unlinked", f"{was}\nThe owner unlinked it. Link a page again before you take clips: {PUBLIC_URL}{B}/profile#accounts")
+            flash(request, f"{was} is unlinked here. Remove it from Linked Accounts on your Content Rewards profile too, else it stays there." if was else "That page isn't linked anymore.", bool(was))
         elif do == "rate":
             c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
             if c is not None:
