@@ -176,6 +176,21 @@ class EdPay(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
+class EdAsk(db.Base):
+    """An editor asks for their earnings. The site moves no money: the owner sends it on GCash and marks it here."""
+    __tablename__ = "ed_asks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    cents: Mapped[int] = mapped_column(BigInteger)
+    gcash: Mapped[str] = mapped_column(String(11))         # the number at that moment
+    status: Mapped[str] = mapped_column(String(8), default="new", index=True)       # new, sent, no, back (taken back by the editor)
+    one: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)     # the editor's id while it is open: only one open request each
+    note: Mapped[str] = mapped_column(String(120), default="")      # GCash reference, or why not
+    pay_id: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+    done_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class EdAccount(db.Base):
     """A TikTok, Instagram or YouTube account an editor linked. A code in its bio proves that it is theirs: no login, no password."""
     __tablename__ = "ed_accounts"
@@ -190,7 +205,7 @@ class EdAccount(db.Base):
 
 
 MAX_ACCOUNTS = 10
-TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount)]
+TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount, EdAsk)]
 
 
 def make_tables() -> None:
@@ -395,7 +410,7 @@ def cfg() -> dict:
     return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", True)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
-            "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
+            "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
@@ -703,6 +718,56 @@ def stats(uid: int) -> dict:
     out["bars"] = [{"m": month_name(k, True), "full": month_name(k), "views": v[0], "cents": v[1],
                     "h": max(0, round(v[0] / top * 100)), "now": k == m} for k, v in out["months"].items()]
     return out
+
+
+def asks(uid: int = 0, limit: int = 30) -> list[dict]:
+    """Payout requests: one editor's latest, or (for the owner) every open one, oldest first."""
+    q = select(EdAsk, Editor.username, Editor.full_name, Editor.gcash_at).join(Editor, Editor.id == EdAsk.user_id)
+    q = q.where(EdAsk.user_id == uid).order_by(EdAsk.id.desc()) if uid else q.where(EdAsk.status == "new").order_by(EdAsk.id)
+    with db.Session() as s:
+        rows = [{"id": a.id, "uid": a.user_id, "user": n, "nick": nick, "cents": a.cents, "gcash": a.gcash, "status": a.status, "note": a.note, "at": a.created_at,
+                 "fresh": bool(at and a.created_at - at < dt.timedelta(days=2))} for a, n, nick, at in s.execute(q.limit(limit))]
+    if not uid:
+        for r in rows:
+            r["due"] = stats(r["uid"])["due"]
+    return rows
+
+
+def ask_payout(uid: int, cents: int | None) -> str:
+    """Save a payout request. Returns '' or why not."""
+    c, u, due = cfg(), get_editor(uid), stats(uid)["due"]
+    if not u.gcash:
+        return "Save your GCash number in Profile first."
+    if not cents:
+        return "Type an amount like 500."
+    if cents < c["least"]:
+        return f"The smallest payout is {money(c['least'], c['cur'])}."
+    if cents > due:
+        return f"You can ask for up to {money(max(due, 0), c['cur'])}."
+    try:
+        with db.Session.begin() as s:
+            s.add(EdAsk(user_id=uid, cents=cents, gcash=u.gcash, one=uid))
+    except IntegrityError:
+        return "You already have an open request. Wait for the owner or cancel it first."
+    return ""
+
+
+def end_ask(aid: int, status: str, note: str = "", uid: int = 0) -> tuple[str, bool]:
+    """Close a request once: 'sent' also notes the payment, in the same step, so it can't be counted twice."""
+    with db.Session.begin() as s:
+        a = s.get(EdAsk, aid)
+        if a is None or (uid and a.user_id != uid):
+            return "That request isn't there.", False
+        if status == "sent" and a.cents > stats(a.user_id)["due"]:
+            return "They have less than that to be paid now. Decline it, so they can ask again.", False
+        if not s.execute(EdAsk.__table__.update().where(EdAsk.id == aid, EdAsk.status == "new").values(status=status, one=None, note=note, done_at=db.utcnow())).rowcount:
+            return "That request is already closed.", False
+        if status == "sent":
+            p = EdPay(user_id=a.user_id, cents=a.cents, note=("GCash " + note).strip()[:120])
+            s.add(p)
+            s.flush()
+            s.execute(EdAsk.__table__.update().where(EdAsk.id == aid).values(pay_id=p.id))
+    return {"sent": "Marked as sent. It is in their payments now.", "no": "Declined. The editor sees your reason.", "back": "Request cancelled."}[status], True
 
 
 def standings(month: str = "") -> list[dict]:
@@ -1762,6 +1827,21 @@ async def profile(request: Request, u, f):
             else:
                 await run(change, u.id, gcash=no, gcash_at=db.utcnow())
                 flash(request, "GCash number saved." if no else "GCash number removed.", True)
+        elif do == "ask":
+            if limited(f"ask:{u.id}", 10, 3600):
+                why = "Too many tries. Try again in an hour."
+            elif not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
+                why = "Your current password isn't right."
+            else:
+                why = await run(ask_payout, u.id, cents_of(f.get("amount")))
+            if not why:
+                a = (await run(asks, u.id, 1))[0]
+                tell_owner("💸 Payout request", f"{u.full_name} ({u.username}) asks for {money(a['cents'], (await run(cfg))['cur'])}.\nSend it on GCash, then mark it: {PUBLIC_URL}{B}/owner#payouts")
+            flash(request, why or "Request sent. The owner pays you on GCash, then marks it here.", not why)
+            return go("/profile#earnings")
+        elif do == "ask_back" and str(f.get("id", "")).isdigit():
+            flash(request, *(await run(end_ask, int(f["id"]), "back", "", u.id)))
+            return go("/profile#earnings")
         elif do == "link" and (await run(cfg))["mine"]:
             flash(request, "The owner gives you the pages to post on.")
         elif do == "link":
@@ -1797,7 +1877,7 @@ async def profile(request: Request, u, f):
         with db.Session() as s:
             return [{"cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == u.id).order_by(EdPay.id.desc()).limit(50))]
-    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays))
+    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays), asks=await run(asks, u.id, 6))
 
 
 # ---------------- Whop: "Sign in with Whop" (OAuth 2.1 + PKCE) proves whose account it is ----------------
@@ -1899,6 +1979,13 @@ async def owner_home(request: Request, f):
                     return f"@{a.name} is linked.", True
             flash(request, *(await run(act)))
             return go("/owner")
+        if f.get("do") in ("ask_sent", "ask_no") and str(f.get("id", "")).isdigit():
+            sent, note = f["do"] == "ask_sent", clean(f.get("note"), 100)
+            if not note:
+                flash(request, "Type the GCash reference number." if sent else "Type why, so the editor knows.")
+            else:
+                flash(request, *(await run(end_ask, int(f["id"]), "sent" if sent else "no", note)))
+            return go("/owner#payouts")
         if f.get("do") == "apps":
             now = not (await run(cfg))["open"]
             await run(save_cfg, open=now)
@@ -1926,7 +2013,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, nolink, eds, no = await run(load)
-    return await page(request, "owner.html", accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    return await page(request, "owner.html", asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -2012,7 +2099,7 @@ async def owner_editor(request: Request, f):
                         for n in s.scalars(select(EdPost.proof).where(EdPost.user_id == uid)):
                             drop_file(n)
                         s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None, created_at=db.utcnow()))
-                        for t in (EdViews, EdPost, EdPay, EdAccount):
+                        for t in (EdViews, EdPost, EdPay, EdAccount, EdAsk):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
                 await run(set_poster_role, u.dc_id or "", False)
@@ -2199,7 +2286,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
