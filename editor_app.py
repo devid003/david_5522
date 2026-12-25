@@ -100,6 +100,9 @@ class Editor(db.Base):
     gcash_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     pages: Mapped[str] = mapped_column(String(400), default="")     # "tiktok:funnyph instagram:funny.ph": where the owner wants the posts
     status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending approved rejected paused
+    late: Mapped[str] = mapped_column(String(200), default="")     # why the 24-hour rule paused them; "" = it didn't
+    missed: Mapped[int] = mapped_column(Integer, default=0)        # clips taken whose time ran out without a link
+    let_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)     # the owner let them back in: the 24 hours start again
     rate: Mapped[int] = mapped_column(Integer, default=0)      # cents per 1,000 views; 0 = the site's rate
     ver: Mapped[int] = mapped_column(Integer, default=0)       # goes up to log every device out
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -153,6 +156,10 @@ class EdPost(db.Base):
     tier: Mapped[int] = mapped_column(Integer, default=-1)        # the same, confirmed by the owner
     whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # the owner submitted it on Whop
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    freed: Mapped[int] = mapped_column(BigInteger, default=0)      # cents of this post whose money reached the owner: only these can be asked for
+    sent: Mapped[int] = mapped_column(BigInteger, default=0)       # cents of this post that were in the owner's last cash-out
+    said_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)     # somebody typed the views, 0 too
+    warned: Mapped[int] = mapped_column(Integer, default=0)        # 1 = told on Discord that the 24 hours are running out
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
@@ -165,6 +172,34 @@ class EdViews(db.Base):
     user_id: Mapped[int] = mapped_column(Integer, index=True)
     month: Mapped[str] = mapped_column(String(7), index=True)
     views: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class EdDay(db.Base):
+    """The same views by day (counted since Dec 25, 2026)."""
+    __tablename__ = "ed_days"
+    __table_args__ = (UniqueConstraint("post_id", "day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    post_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    views: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class EdLogin(db.Base):
+    """A page of the owner (TikTok, Instagram, YouTube) with its login, encrypted. One editor gets it, once."""
+    __tablename__ = "ed_logins"
+    __table_args__ = (UniqueConstraint("platform", "name"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(String(12))
+    name: Mapped[str] = mapped_column(String(60))
+    login: Mapped[str] = mapped_column(Text, default="")           # encrypted email or username
+    secret: Mapped[str] = mapped_column(Text, default="")          # encrypted password
+    state: Mapped[str] = mapped_column(String(8), default="free", index=True)     # free, used, old (somebody saw the password: needs a new one)
+    user_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    who: Mapped[str] = mapped_column(String(30), default="")       # the last editor, kept after they are gone
+    given_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    seen_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)     # the editor opened the login
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
 class EdPay(db.Base):
@@ -205,13 +240,14 @@ class EdAccount(db.Base):
 
 
 MAX_ACCOUNTS = 10
-TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount, EdAsk)]
+TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount, EdAsk, EdDay, EdLogin)]
 
 
 def make_tables() -> None:
     db.Base.metadata.create_all(db.engine, tables=TABLES)
     from sqlalchemy import inspect, text
-    for table, col, kind in (("ed_clips", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_posts", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
+    for table, col, kind in (("ed_users", "late", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "missed", "INTEGER NOT NULL DEFAULT 0"), ("ed_users", "let_at", "TIMESTAMP NULL"),
+                             ("ed_posts", "freed", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "warned", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "sent", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "said_at", "TIMESTAMP NULL"), ("ed_clips", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_posts", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
                              ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
@@ -226,6 +262,8 @@ def make_tables() -> None:
         if col not in {c["name"] for c in inspect(db.engine).get_columns(table)}:
             with db.engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {kind}"))
+    if not cfg()["since"]:          # the 24-hour rule and the cash-out days count from the first start with them
+        save_cfg(since=time.time(), out=time.time())
     with db.engine.begin() as c:
         c.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ed_users_dc_id_one ON ed_users (dc_id)"))
     with db.Session.begin() as s:          # details once typed in the note get their own fields
@@ -410,7 +448,8 @@ def cfg() -> dict:
     return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", True)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
-            "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
+            "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
+            "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
@@ -590,6 +629,8 @@ def sweep(force: bool = False) -> None:
     old = now - dt.timedelta(hours=hours)
     late = (EdClip.taken_by > 0) & (EdClip.taken_at < old) & ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()
     with db.Session.begin() as s:
+        for (uid,) in s.execute(select(EdClip.taken_by).where(late, EdClip.taken_at > EdClip.created_at)).all():
+            s.execute(Editor.__table__.update().where(Editor.id == uid).values(missed=Editor.missed + 1))
         s.execute(T.update().where(late, EdClip.taken_at <= EdClip.created_at).values(taken_by=-1))
         s.execute(T.update().where(late).values(taken_by=0, taken_at=None, created_at=now))
 
@@ -679,6 +720,36 @@ def set_views(s, p: EdPost, total: int) -> None:
         s.add(EdViews(post_id=p.id, user_id=p.user_id, month=m, views=diff))
     else:
         row.views += diff
+    today = day_now()
+    d = s.scalars(select(EdDay).where(EdDay.post_id == p.id, EdDay.day == today)).first()
+    if d is None:
+        s.add(EdDay(post_id=p.id, user_id=p.user_id, day=today, views=diff))
+    else:
+        d.views += diff
+
+
+def day_now(back: int = 0) -> str:
+    return (dt.datetime.now(TZ) - dt.timedelta(days=back)).strftime("%Y-%m-%d")
+
+
+def spans(uid: int = 0) -> dict:
+    """Views and cents of one editor (0 = everybody): today, this month, this year, all time, and the last 14 days."""
+    m, out = month_now(), {k: [0, 0] for k in ("today", "month", "year", "all")}
+    days = {day_now(i): [0, 0] for i in range(13, -1, -1)}
+    q = select(EdDay.day, EdDay.views, EdPost.rate).join(EdPost, EdPost.id == EdDay.post_id).where(EdPost.status == "approved", EdDay.day >= next(iter(days)))
+    with db.Session() as s:
+        for _, mon, _, v, rate in s.execute(_counted().where(EdViews.user_id == uid) if uid else _counted()):
+            for k in ["all"] + ["year"] * (mon[:4] == m[:4]) + ["month"] * (mon == m):
+                out[k][0] += v
+                out[k][1] += _worth(v, rate)
+        for day, v, rate in s.execute(q.where(EdDay.user_id == uid) if uid else q):
+            if day in days:
+                days[day][0] += v
+                days[day][1] += _worth(v, rate)
+    out["today"] = days[day_now()]
+    top = max([v[1] for v in days.values()] + [1])
+    out["days"] = [{"d": int(k[8:]), "full": dt.date.fromisoformat(k).strftime("%b %d"), "views": v[0], "cents": v[1], "h": max(1, round(max(0, v[1]) / top * 70)), "now": k == day_now()} for k, v in days.items()]
+    return out
 
 
 def _counted():
@@ -713,7 +784,10 @@ def stats(uid: int) -> dict:
             EdPost.user_id == uid, EdPost.status == "approved")) or 0)
         out["waiting"] = int(s.scalar(select(func.count()).select_from(EdPost).where(
             EdPost.user_id == uid, EdPost.status == "pending")) or 0)
+        ready = sum(max(0, min(int(f), _worth(v, r))) for f, v, r in s.execute(select(EdPost.freed, EdPost.views, EdPost.rate).where(
+            EdPost.user_id == uid, EdPost.status == "approved")))
     out["due"] = out["all_cents"] - out["paid"]
+    out["ready"] = max(0, min(ready - out["paid"], out["due"]))         # the money is with the owner: this much can be asked for
     top = max([v[0] for v in out["months"].values()] + [1])
     out["bars"] = [{"m": month_name(k, True), "full": month_name(k), "views": v[0], "cents": v[1],
                     "h": max(0, round(v[0] / top * 100)), "now": k == m} for k, v in out["months"].items()]
@@ -729,13 +803,13 @@ def asks(uid: int = 0, limit: int = 30) -> list[dict]:
                  "fresh": bool(at and a.created_at - at < dt.timedelta(days=2))} for a, n, nick, at in s.execute(q.limit(limit))]
     if not uid:
         for r in rows:
-            r["due"] = stats(r["uid"])["due"]
+            r["due"] = stats(r["uid"])["ready"]
     return rows
 
 
 def ask_payout(uid: int, cents: int | None) -> str:
     """Save a payout request. Returns '' or why not."""
-    c, u, due = cfg(), get_editor(uid), stats(uid)["due"]
+    c, u, due = cfg(), get_editor(uid), stats(uid)["ready"]
     if not u.gcash:
         return "Save your GCash number in Profile first."
     if not cents:
@@ -743,7 +817,7 @@ def ask_payout(uid: int, cents: int | None) -> str:
     if cents < c["least"]:
         return f"The smallest payout is {money(c['least'], c['cur'])}."
     if cents > due:
-        return f"You can ask for up to {money(max(due, 0), c['cur'])}."
+        return f"You can ask for up to {money(max(due, 0), c['cur'])} now. The rest waits for the owner's cash-out."
     try:
         with db.Session.begin() as s:
             s.add(EdAsk(user_id=uid, cents=cents, gcash=u.gcash, one=uid))
@@ -758,7 +832,7 @@ def end_ask(aid: int, status: str, note: str = "", uid: int = 0) -> tuple[str, b
         a = s.get(EdAsk, aid)
         if a is None or (uid and a.user_id != uid):
             return "That request isn't there.", False
-        if status == "sent" and a.cents > stats(a.user_id)["due"]:
+        if status == "sent" and a.cents > stats(a.user_id)["ready"]:
             return "They have less than that to be paid now. Decline it, so they can ask again.", False
         if not s.execute(EdAsk.__table__.update().where(EdAsk.id == aid, EdAsk.status == "new").values(status=status, one=None, note=note, done_at=db.utcnow())).rowcount:
             return "That request is already closed.", False
@@ -768,6 +842,163 @@ def end_ask(aid: int, status: str, note: str = "", uid: int = 0) -> tuple[str, b
             s.flush()
             s.execute(EdAsk.__table__.update().where(EdAsk.id == aid).values(pay_id=p.id))
     return {"sent": "Marked as sent. It is in their payments now.", "no": "Declined. The editor sees your reason.", "back": "Request cancelled."}[status], True
+
+
+def _box():
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"poster-pages:" + SECRET_KEY.encode()).digest()))
+
+
+def lock(text: str) -> str:
+    return _box().encrypt(text.encode()).decode()
+
+
+def unlock(text: str) -> str:
+    try:
+        return _box().decrypt(text.encode()).decode()
+    except Exception:  # noqa: BLE001 - the server's SECRET_KEY changed
+        return ""
+
+
+def give_pages(uid: int) -> list[str]:
+    """One random free page of every platform this editor has none of. Nobody else can get it afterwards."""
+    got = []
+    with db.Session.begin() as s:
+        s.execute(Editor.__table__.update().where(Editor.id == uid).values(ver=Editor.ver))      # one at a time per editor
+        u = s.get(Editor, uid)
+        if u is None or u.status != "approved" or not cfg()["mine"]:
+            return []
+        for plat in PLATFORMS:
+            if any(k.startswith(plat + ":") for k in u.pages.split()):
+                continue
+            free = [r for r in s.execute(select(EdLogin.id, EdLogin.name).where(EdLogin.platform == plat, EdLogin.state == "free"))]
+            secrets.SystemRandom().shuffle(free)
+            for i, name in free:
+                if s.execute(EdLogin.__table__.update().where(EdLogin.id == i, EdLogin.state == "free").values(
+                        state="used", user_id=uid, who=u.username, given_at=db.utcnow(), seen_at=None)).rowcount:
+                    u.pages = (u.pages + f" {plat}:{name}").strip()
+                    got.append(f"{PLATFORMS[plat]} @{name}")
+                    break
+    return got
+
+
+def give_waiting() -> list[tuple[str, str, list[str]]]:
+    """New pages came in: accepted editors without any page get theirs, the longest waiting first."""
+    with db.Session() as s:
+        wait = s.execute(select(Editor.id, Editor.dc_id, Editor.username).where(Editor.status == "approved", Editor.pages == "").order_by(Editor.id)).all()
+    return [(n, d or "", got) for i, d, n in wait if (got := give_pages(i))]
+
+
+def take_back(uid: int = 0, lid: int = 0) -> int:
+    """The editor loses these pages. They saw the password, so a page is given out again only after the owner types a new one."""
+    with db.Session.begin() as s:
+        rows = list(s.scalars(select(EdLogin).where(EdLogin.state == "used", EdLogin.id == lid if lid else EdLogin.user_id == uid)))
+        for r in rows:
+            u = s.get(Editor, r.user_id)
+            if u is not None:
+                u.pages = " ".join(k for k in u.pages.split() if k != f"{r.platform}:{r.name}")
+            r.state, r.user_id = "old", 0
+        return len(rows)
+
+
+def logins(uid: int = 0) -> list[dict]:
+    q = select(EdLogin).order_by(EdLogin.state, EdLogin.id.desc())
+    with db.Session() as s:
+        return [{**pages_of(f"{r.platform}:{r.name}")[0], "id": r.id, "state": r.state, "uid": r.user_id, "who": r.who, "given": r.given_at, "seen": r.seen_at}
+                for r in s.scalars(q.where(EdLogin.user_id == uid, EdLogin.state == "used") if uid else q)]
+
+
+def claim(uid: int, pages: str) -> None:
+    """The owner typed an editor's pages by hand: the list of logins follows."""
+    keys = set(pages.split())
+    for r in logins(uid):
+        if f"{r['plat']}:{r['name']}" not in keys:
+            take_back(0, r["id"])
+    with db.Session.begin() as s:
+        u = s.get(Editor, uid)
+        for r in s.scalars(select(EdLogin).where(EdLogin.state == "free")):
+            if f"{r.platform}:{r.name}" in keys:
+                r.state, r.user_id, r.who, r.given_at, r.seen_at = "used", uid, u.username, db.utcnow(), None
+
+
+def cash_out() -> int:
+    """The owner takes the money out of Whop: remember what each post had earned, so later earnings wait for the next cash-out."""
+    total = 0
+    with db.Session.begin() as s:
+        for p in s.scalars(select(EdPost).where(EdPost.status == "approved")):
+            p.sent = _worth(p.views, p.rate)
+            total += max(0, p.sent - p.freed)
+    return total
+
+
+def to_arrive(coming: bool = False) -> dict:
+    """{campaign: cents of the editors} whose money didn't reach the owner yet. coming = only what was cashed out and is on the way."""
+    out: dict = {}
+    with db.Session() as s:
+        for camp, v, r, f, sent in s.execute(select(EdPost.camp, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).where(EdPost.status == "approved")):
+            if (n := min(_worth(v, r), int(sent) if coming else 1 << 60) - int(f)) > 0:
+                out[camp] = out.get(camp, 0) + n
+    return out
+
+
+def arrived(camp: str | None) -> tuple[int, list[tuple[int, str]]]:
+    """The campaign's money is with the owner (None = of every campaign): the editors can ask for their part."""
+    total, who, way = 0, set(), cfg()["way"]
+    with db.Session.begin() as s:
+        q = select(EdPost).where(EdPost.status == "approved")
+        for p in s.scalars(q if camp is None else q.where(EdPost.camp == camp)):
+            n = min(_worth(p.views, p.rate), p.sent) if way else _worth(p.views, p.rate)
+            if n > p.freed:
+                total += n - p.freed
+                p.freed = n
+                who.add(p.user_id)
+        ids = list(s.execute(select(Editor.id, Editor.dc_id).where(Editor.id.in_(who), Editor.dc_id.is_not(None)))) if who else []
+        ids = [(i, d) for i, d in ids]
+    return total, ids
+
+
+def missing(p: EdPost, tier: int) -> str:
+    """What a sent post still lacks to be tracked."""
+    out = []
+    if p.platform != "youtube" and p.said_at is None and not p.said and not p.views:
+        out.append("the views")
+    if tier and p.tier < 0 and not p.proof:
+        out.append("the audience (Tier 1 analytics)")
+    return " and ".join(out)
+
+
+MISS_MAX = 3
+
+
+def strict() -> tuple[list[dict], list[dict]]:
+    """The 24-hour rule. Returns (editors to warn, editors paused now). A pause can be lifted; only the owner bans for good."""
+    c = cfg()
+    if not c["strict"]:
+        return [], []
+    own = {str(i) for i in OWNER_IDS}
+    now, start = db.utcnow(), dt.datetime.fromtimestamp(c["since"] or time.time(), dt.timezone.utc).replace(tzinfo=None)
+    limit, warn, out = dt.timedelta(hours=c["strict"]), [], []
+    with db.Session.begin() as s:
+        for u in s.scalars(select(Editor).where(Editor.status == "approved")):
+            if u.dc_id in own:
+                continue
+            why, tell = "", []
+            for p in s.scalars(select(EdPost).where(EdPost.user_id == u.id, EdPost.status.in_(("pending", "approved")), EdPost.created_at > start)):          # not the posts from before this rule
+                lack = missing(p, c["tier"])
+                age = now - max([p.created_at] + ([u.let_at] if u.let_at else []))
+                if lack and age > limit:
+                    why = why or f"You didn't send {lack} of this post within {c['strict']} hours: {p.url}"[:200]
+                elif lack and age > limit / 2 and not p.warned:
+                    p.warned = 1
+                    tell.append(f"{p.url}\nMissing: {lack}. {max(1, int((limit - age).total_seconds() // 3600))} h left.")
+            if not why and u.missed >= MISS_MAX:
+                why = f"You took {u.missed} clips and sent no link in time."
+            if why:
+                u.status, u.late = "paused", why
+                out.append({"id": u.id, "dc": u.dc_id or "", "user": u.username, "why": why})
+            elif tell:
+                warn.append({"dc": u.dc_id or "", "text": "\n\n".join(tell)})
+    return warn, out
 
 
 def standings(month: str = "") -> list[dict]:
@@ -950,7 +1181,7 @@ def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
             s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
-                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said))
+                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None))
     except IntegrityError:
         return "That post was already sent."
     return ""
@@ -1006,6 +1237,19 @@ def rate_for(s, uid: int) -> int:
 
 
 _BG: set = set()
+
+
+def next_out() -> dict:
+    c = cfg()
+    at = (c["out"] or time.time()) + c["every"] * 86400
+    return {"at": dt.datetime.fromtimestamp(at, TZ), "days": max(0, int((at - time.time()) // 86400) + 1) if at > time.time() else 0, "stamp": at}
+
+
+def later(fn, *a) -> None:
+    """Something slow, done behind the page."""
+    t = asyncio.create_task(run(fn, *a))
+    _BG.add(t)
+    t.add_done_callback(lambda t: (_BG.discard(t), t.cancelled() or t.exception()))
 
 
 def tell_owner(title: str, text: str) -> None:
@@ -1094,7 +1338,7 @@ async def me(request: Request):
     tok = request.cookies.get(DEV_COOKIE, "")
     if u is not None and (not await run(still_welcome, u) or await run(gateway.is_device_banned, hashlib.sha256(tok.encode()).hexdigest() if tok else "", who(request))):
         u = None
-    if u is None or u.ver != request.session.get("ver") or u.status not in ("approved", "pending"):
+    if u is None or u.ver != request.session.get("ver") or not (u.status in ("approved", "pending") or u.status == "paused" and u.late):
         for k in ("ed", "ver"):
             request.session.pop(k, None)
         return None
@@ -1410,7 +1654,7 @@ async def let_in(request: Request, u):
     d = device_of(request)
     if await run(barred, d) or not await run(still_welcome, u):
         return await banned_page(request)
-    if u.status in ("rejected", "paused"):
+    if u.status == "rejected" or u.status == "paused" and not u.late:        # blocked by the 24-hour rule: they get in as far as the page that says why
         flash(request, "Your application was not accepted." if u.status == "rejected" else "Your account is paused. Ask the owner.")
         return go("/login")
     request.session.clear()
@@ -1583,7 +1827,7 @@ async def whop_page(request: Request):
 async def home(request: Request, u, f):
     st, table, mine = await run(stats, u.id), await run(standings), await run(posts, u.id, "", 6)
     my = next((r for r in table if r["id"] == u.id), {"rank": 0})
-    return await page(request, "home.html", me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
+    return await page(request, "home.html", sp=await run(spans, u.id), nextout=await run(next_out), me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
 
 
 @editor_page
@@ -1654,7 +1898,7 @@ async def posts_page(request: Request, u, f):
                     p = s.get(EdPost, int(pid))
                     if p is None or p.user_id != u.id or p.status == "rejected" or p.platform == "youtube":
                         return False
-                    p.said = said
+                    p.said, p.said_at = said, db.utcnow()
                     return True
             ok = await run(up)
             flash(request, "Sent. The new views count after the owner checks them." if ok else "That post can't be changed.", ok)
@@ -1704,7 +1948,8 @@ async def _analytics(request: Request, u, f):
 
 async def send_post(request: Request, u, f, up, link: str, tier: int):
     """A new post: its link, and the demographics Whop asks for in the same 30 minutes."""
-    said = count_of(f.get("views")) if str(f.get("views", "")).strip() else 0
+    typed = str(f.get("views", "")).strip()
+    said = count_of(typed) if typed else 0
     url, cid, need = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), (await run(cfg))["tier"]
     plat = clipfinder.parse_link(url)[0]
     fresh, old = bool(up or link), None
@@ -1719,7 +1964,7 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     elif need and not fresh and plat in PLATFORMS and not (old := await run(last_proof, u.id, plat)):
         why = f"Add your {PLATFORMS[plat]} demographics: a screen recording, a picture or a link. You can use it again for 7 days."
     else:
-        why = await run(add_post, u.id, url, int(cid) if cid.isdigit() else 0, said)
+        why = await run(add_post, u.id, url, int(cid) if cid.isdigit() else 0, said if typed else None)
     if why:
         flash(request, why)
         return go("/posts")
@@ -1827,6 +2072,35 @@ async def profile(request: Request, u, f):
             else:
                 await run(change, u.id, gcash=no, gcash_at=db.utcnow())
                 flash(request, "GCash number saved." if no else "GCash number removed.", True)
+        elif do == "open_login" and str(f.get("id", "")).isdigit():
+            def read():
+                with db.Session.begin() as s:
+                    r = s.get(EdLogin, int(f["id"]))
+                    if r is None or r.user_id != u.id or r.state != "used":
+                        return None
+                    first, r.seen_at = r.seen_at is None, r.seen_at or db.utcnow()
+                    return {"id": r.id, "login": unlock(r.login), "secret": unlock(r.secret), "first": first, "page": f"{PLATFORMS[r.platform]} @{r.name}"}
+            if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
+                flash(request, "Your password for this website isn't right.")
+            elif (r := await run(read)) is None:
+                flash(request, "That page isn't yours anymore.")
+            elif not r["secret"]:
+                flash(request, "The login can't be read. Ask the owner to type it again.")
+            else:
+                if r["first"]:
+                    tell_owner("🔑 Login opened", f"{u.username} opened the login of {r['page']}.")
+                return await show_profile(request, u, r)
+            return go("/profile#accounts")
+        elif do == "need_code" and str(f.get("id", "")).isdigit():
+            r = next((x for x in await run(logins, u.id) if x["id"] == int(f["id"])), None)
+            if r is None:
+                flash(request, "That page isn't yours anymore.")
+            elif limited(f"code:{u.id}", 5, 3600):
+                flash(request, "You asked many times. Message the owner on Discord.")
+            else:
+                tell_owner("🔢 Login code needed", f"{u.full_name} ({u.username}, Discord {u.discord}) is logging in to {r['platform']} @{r['name']} and needs its code.\nSend it only on Discord, only for this page. Never give a Whop code.")
+                flash(request, "The owner was told. They send you the code on Discord.", True)
+            return go("/profile#accounts")
         elif do == "ask":
             if limited(f"ask:{u.id}", 10, 3600):
                 why = "Too many tries. Try again in an hour."
@@ -1873,11 +2147,15 @@ async def profile(request: Request, u, f):
             flash(request, "Whop disconnected.", True)
         return go("/profile")
 
+    return await show_profile(request, u)
+
+
+async def show_profile(request: Request, u, opened: dict | None = None):
     def pays():
         with db.Session() as s:
             return [{"cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == u.id).order_by(EdPay.id.desc()).limit(50))]
-    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays), asks=await run(asks, u.id, 6))
+    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays), asks=await run(asks, u.id, 6), sp=await run(spans, u.id), mypg=await run(logins, u.id), opened=opened, nextout=await run(next_out))
 
 
 # ---------------- Whop: "Sign in with Whop" (OAuth 2.1 + PKCE) proves whose account it is ----------------
@@ -1986,6 +2264,22 @@ async def owner_home(request: Request, f):
             else:
                 flash(request, *(await run(end_ask, int(f["id"]), "sent" if sent else "no", note)))
             return go("/owner#payouts")
+        if f.get("do") == "cashout":
+            total = await run(cash_out)
+            await run(save_cfg, out=time.time(), way=time.time() if total else 0, told=0)
+            flash(request, f"Noted: {money(total, (await run(cfg))['cur'])} of it is for your editors. Press Money arrived when it is in your bank. The editors see that it is on the way.", True)
+            return go("/owner#cash")
+        if f.get("do") == "arrived":
+            camp = str(f.get("camp", "*"))[:80]
+            total, ids = await run(arrived, None if camp == "*" else camp)
+            if not await run(to_arrive, True):
+                await run(save_cfg, way=0)
+            cur = (await run(cfg))["cur"]
+            for uid, dc in ids[:200] if bridge.ready() else []:
+                r = (await run(stats, uid))["ready"]
+                later(bridge.dm, int(dc), "💸 Your earnings are ready", f"You can ask for {money(r, cur)} now: {PUBLIC_URL}{B}/profile#earnings")
+            flash(request, f"{money(total, cur)} is ready for {len(ids)} editor{'s' if len(ids) != 1 else ''}. They can request it now." if total else "There was nothing waiting there.", bool(total))
+            return go("/owner#cash")
         if f.get("do") == "apps":
             now = not (await run(cfg))["open"]
             await run(save_cfg, open=now)
@@ -2013,7 +2307,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, nolink, eds, no = await run(load)
-    return await page(request, "owner.html", asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    return await page(request, "owner.html", sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in await run(logins) if r["state"] == "free"]), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -2031,13 +2325,22 @@ async def owner_editor(request: Request, f):
             if do == "approved" and await run(whop_due, u):
                 flash(request, f"{u.username} hasn't connected Whop yet. You can accept them after that.")
                 return go(back if u.status != "pending" else "/owner")
-            await run(change, uid, status=do, ver=u.ver + (do != "approved"))
+            back_in = {"late": "", "missed": 0, "let_at": db.utcnow()} if do == "approved" and u.status == "paused" else {}
+            await run(change, uid, status=do, ver=u.ver + (do != "approved"), **back_in)
+            if back_in:
+                def again():
+                    with db.Session.begin() as s:
+                        s.execute(EdPost.__table__.update().where(EdPost.user_id == uid).values(warned=0))
+                await run(again)
+            got = await run(give_pages, uid) if do == "approved" else []
+            if do == "rejected":
+                await run(take_back, uid)
             await run(set_poster_role, u.dc_id or "", do == "approved")
             if do == "rejected":
                 await run(drop_shots, uid)
             if do == "approved" and u.status == "pending" and bridge.ready():
-                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
-            flash(request, f"{u.username}: {do}.", True)
+                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", (f"Your page: {', '.join(got)}. Its login is in your Profile.\n" if got else "") + f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
+            flash(request, f"{u.username}: {do}." + (f" They got {', '.join(got)}." if got else " No free page was left to give. Add one in Accounts." if do == "approved" and not u.pages and (await run(cfg))["mine"] else ""), True)
             return go("/owner" if u.status == "pending" else back)
         if do == "whop_reset":
             await run(change, uid, whop_id=None, whop_name="")
@@ -2049,6 +2352,7 @@ async def owner_editor(request: Request, f):
                 flash(request, "That is your own Discord account.")
                 return go(back)
             await run(change, uid, status="rejected", ver=u.ver + 1)
+            await run(take_back, uid)
             await run(ban_poster, u.username, int(u.dc_id or 0), u.discord, {"dev": u.dev, "ip": u.ip, "hw": u.hwid, "label": u.device}, why, True)
             flash(request, f"{u.username} is banned: Discord, device and network. You can lift it under Banned.", True)
             return go(back)
@@ -2056,6 +2360,7 @@ async def owner_editor(request: Request, f):
             got, bad = read_pages(f.get("pages"))
             if not bad:
                 await run(change, uid, pages=got)
+                await run(claim, uid, got)
 
                 def others():
                     with db.Session() as s:
@@ -2093,13 +2398,14 @@ async def owner_editor(request: Request, f):
                 flash(request, "Type the username to delete the account.")
             else:
                 await run(drop_shots, uid)
+                await run(take_back, uid)
 
                 def gone():
                     with db.Session.begin() as s:
                         for n in s.scalars(select(EdPost.proof).where(EdPost.user_id == uid)):
                             drop_file(n)
                         s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None, created_at=db.utcnow()))
-                        for t in (EdViews, EdPost, EdPay, EdAccount, EdAsk):
+                        for t in (EdViews, EdDay, EdPost, EdPay, EdAccount, EdAsk):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
                 await run(set_poster_role, u.dc_id or "", False)
@@ -2147,7 +2453,7 @@ async def owner_post(request: Request, f):
                 p.rate = rate_for(s, p.user_id)
             p.status, p.reason = "approved", ""
             if p.platform != "youtube":
-                p.said = 0
+                p.said, p.said_at = 0, p.said_at or db.utcnow()
             set_views(s, p, n)
             return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
     flash(request, *(await run(act)))
@@ -2273,6 +2579,68 @@ async def owner_banned(request: Request, f):
 
 
 @owner_page
+async def owner_accounts(request: Request, f):
+    """The owner's pages with their logins. Each goes to one editor, by chance, when they are accepted."""
+    if f is not None:
+        do, lid = f.get("do"), int(f["id"]) if str(f.get("id", "")).isdigit() else 0
+        login, secret = str(f.get("login", "")).strip()[:200], str(f.get("secret", "")).strip()[:200]
+        if do == "add":
+            got, bad = read_pages(f.get("page"))
+            if bad or len(got.split()) != 1:
+                flash(request, "Paste one page link, like https://www.tiktok.com/@name")
+                return go("/owner/accounts")
+            plat, _, name = got.partition(":")
+            if not login or not secret:
+                flash(request, "Type the login and the password of that page.")
+                return go("/owner/accounts")
+
+            def add():
+                with db.Session.begin() as s:
+                    has = s.scalar(select(Editor.username).where(Editor.status.in_(("approved", "paused")), (" " + Editor.pages + " ").contains(f" {got} ", autoescape=True)))
+                    if has:
+                        return f"{has} already posts on that page. Take it back from them first."
+                    s.add(EdLogin(platform=plat, name=name, login=lock(login), secret=lock(secret)))
+                    return ""
+            try:
+                why = await run(add)
+            except IntegrityError:
+                why = "That page is already in the list."
+            flash(request, why or f"@{name} is added.", not why)
+        elif do == "new" and lid:
+            def new():
+                with db.Session.begin() as s:
+                    r = s.get(EdLogin, lid)
+                    if r is None or not secret:
+                        return "Type the new password."
+                    r.secret, r.seen_at = lock(secret), None
+                    if login:
+                        r.login = lock(login)
+                    if r.state == "old":
+                        r.state = "free"
+                    return ""
+            why = await run(new)
+            flash(request, why or "New password saved.", not why)
+        elif do == "back" and lid:
+            n = await run(take_back, 0, lid)
+            flash(request, "Taken back. Change its password on the app now, then type the new one here." if n else "Nobody has that page.", bool(n))
+        elif do == "remove" and lid:
+            await run(take_back, 0, lid)
+
+            def off():
+                with db.Session.begin() as s:
+                    s.execute(delete(EdLogin).where(EdLogin.id == lid))
+            await run(off)
+            flash(request, "Removed from the list.", True)
+        if do in ("add", "new"):
+            for n, dc, got in await run(give_waiting):
+                request.session["flash"] = [f"Saved. {n} was waiting and got {', '.join(got)}.", True]
+                if dc and bridge.ready():
+                    later(bridge.dm, int(dc), "📄 You have a page now", f"{', '.join(got)}\nIts login is in your Profile: {PUBLIC_URL}{B}/profile#accounts")
+        return go("/owner/accounts")
+    return await page(request, "owner_accounts.html", rows=await run(logins))
+
+
+@owner_page
 async def owner_settings(request: Request, f):
     if f is not None:
         # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
@@ -2286,7 +2654,7 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
+            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
             flash(request, "Saved.", True)
@@ -2312,12 +2680,37 @@ async def _views_loop() -> None:
         await asyncio.sleep(3 * 3600)
 
 
+async def _strict_loop() -> None:
+    """Every 10 minutes: the 24-hour rule, and a reminder on the cash-out day."""
+    await asyncio.sleep(90)
+    while True:
+        try:
+            await run(sweep, True)
+            warn, out = await run(strict)
+            for w in warn if bridge.ready() else []:
+                if w["dc"]:
+                    await run(bridge.dm, int(w["dc"]), "⏰ Send this today", w["text"] + f"\n\nSend it here: {PUBLIC_URL}{B}/posts\nIf nothing comes, your account is blocked.")
+            for x in out:
+                await run(set_poster_role, x["dc"], False)
+                if x["dc"] and bridge.ready():
+                    await run(bridge.dm, int(x["dc"]), "⛔ Your account is blocked", x["why"] + "\n\nMessage David_5522 on Discord if you want to come back.")
+                tell_owner("⛔ Blocked by the 24-hour rule", f"{x['user']}: {x['why']}\nLet them back in or ban them for good: {PUBLIC_URL}{B}/owner/editor/{x['id']}\nChange the password of their page if they don't come back.")
+            c, n = await run(cfg), await run(next_out)
+            if n["stamp"] <= time.time() and c["told"] < c["out"] + 1 and await run(to_arrive):
+                await run(save_cfg, told=time.time())
+                tell_owner("🏦 Cash-out day", f"{c['every']} days have passed. Cash out on Whop, then press I cashed out: {PUBLIC_URL}{B}/owner#cash")
+        except Exception as e:  # noqa: BLE001
+            log.warning("24-hour rule: %s", str(e)[:200])
+        await asyncio.sleep(600)
+
+
 @contextlib.asynccontextmanager
 async def _life(app):
     await run(make_tables)
-    t = asyncio.create_task(_views_loop())
+    t = [asyncio.create_task(_views_loop()), asyncio.create_task(_strict_loop())]
     yield
-    t.cancel()
+    for x in t:
+        x.cancel()
 
 
 class Headers:
@@ -2349,7 +2742,7 @@ app = Starlette(
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
-            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP),
+            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP), Route("/owner/accounts", owner_accounts, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
                                                 https_only=PUBLIC_URL.startswith("https://"), same_site="lax", path=B, max_age=14 * 86400)],
