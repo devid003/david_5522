@@ -418,6 +418,32 @@ def save_camp_link(camp: str, link: str) -> None:
     db.set_setting("ed_camps", json.dumps(dict(list(d.items())[-300:])))
 
 
+def camp_pay() -> dict:
+    """{campaign: cents the owner gets per 1,000 views, after fees}, for campaigns that don't pay the usual rate."""
+    try:
+        return {str(k): int(v) for k, v in json.loads(db.get_setting("ed_camp_pay", "{}") or "{}").items() if int(v) > 0}
+    except (ValueError, AttributeError, TypeError):
+        return {}
+
+
+def save_camp_pay(camp: str, cents: int) -> None:
+    d = camp_pay()
+    d.pop(camp, None)
+    if cents:
+        d[camp] = cents
+    db.set_setting("ed_camp_pay", json.dumps(dict(list(d.items())[-300:])))
+
+
+def campaigns(everything: bool = False, own: int = 0) -> list[dict]:
+    """Every campaign: its free clips, its link and what an editor earns per 1,000 views. Editors see the ones they can work on."""
+    c, links, pay = cfg(), camp_links(), camp_pay()
+    with db.Session() as s:
+        free = dict(s.execute(select(EdClip.camp, func.count()).where(EdClip.taken_by == 0).group_by(EdClip.camp)).all())
+    out = [{"name": k, "free": free.get(k, 0), "link": links.get(k, ""), "gross": pay.get(k, 0),
+            "rate": round(pay[k] * c["share"] / 100) if k in pay else own or c["rate"]} for k in camps()]
+    return out if everything else [r for r in out if r["free"] or r["link"]]
+
+
 def camp_of(text) -> str:
     """The campaign as typed, or the same one already in use ("bad taste" -> "Bad Taste")."""
     t = clean(text, 80)
@@ -1278,7 +1304,10 @@ def refresh_youtube() -> int:
     return n
 
 
-def rate_for(s, uid: int) -> int:
+def rate_for(s, uid: int, camp: str = "") -> int:
+    """Cents per 1,000 views: the campaign's own pay first, then the editor's own rate, then the usual one."""
+    if gross := camp_pay().get(camp, 0):
+        return round(gross * cfg()["share"] / 100)
     u = s.get(Editor, uid)
     return (u.rate if u is not None and u.rate else 0) or cfg()["rate"]
 
@@ -1906,7 +1935,7 @@ async def clips_page(request: Request, u, f):
         flash(request, why or ("The clip is free again." if back else "The clip is yours. Nobody else can take it now."), not why)
         k = clean(f.get("k"), 40)
         return go("/clips" + ("?" + urllib.parse.urlencode({"k": k}) if k and not back else ""))
-    pick = clean(request.query_params.get("k"), 40)
+    pick, one = clean(request.query_params.get("k"), 40), clean(request.query_params.get("c"), 80)
 
     def load():
         sweep()
@@ -1919,9 +1948,11 @@ async def clips_page(request: Request, u, f):
             q = select(EdClip).where(EdClip.taken_by == 0)
             if pick:
                 q = q.where(EdClip.kind == ("" if pick == "other" else pick))
+            if one:
+                q = q.where(EdClip.camp == one)
             return mine, [row(c) for c in s.scalars(q.order_by(EdClip.id.desc()).limit(90))]
     mine, free = await run(load)
-    return await page(request, "clips.html", links=await run(camp_links), me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, took=(await run(live_clips))["took"][:12])
+    return await page(request, "clips.html", links=await run(camp_links), me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, one=one, list=await run(campaigns, False, u.rate), took=(await run(live_clips))["took"][:12])
 
 
 @editor_page
@@ -2535,7 +2566,7 @@ async def owner_post(request: Request, f):
             if do != "ok" or n is None:
                 return "Type the views as a number, like 12400 or 12.4K.", False
             if p.status != "approved":
-                p.rate = rate_for(s, p.user_id)
+                p.rate = rate_for(s, p.user_id, p.camp)
             p.status, p.reason = "approved", ""
             if p.platform != "youtube":
                 p.said, p.said_at = 0, p.said_at or db.utcnow()
@@ -2566,11 +2597,15 @@ async def owner_clips(request: Request, f):
             typed = str(f.get("camp_link", "")).strip()
             if typed and not web_link(typed):
                 return "The campaign link must start with https://", False
+            money_in = cents_of(f.get("camp_pay")) if str(f.get("camp_pay", "")).strip() else 0
+            if money_in is None:
+                return "Type the pay as an amount, like 0.90.", False
             if do == "camp_link":
                 if camp not in camps():
                     return "That campaign has no clips.", False
                 save_camp_link(camp, typed)
-                return f"Link of {camp} {'saved' if typed else 'removed'}.", True
+                save_camp_pay(camp, money_in)
+                return f"{camp} saved." + (" Posts you approve from now on use this pay." if money_in else ""), True
             info = details_of(f)
             if do == "edit" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
@@ -2597,6 +2632,8 @@ async def owner_clips(request: Request, f):
                 return "Nothing to add. Links must start with https://", False
             if typed:
                 save_camp_link(camp, typed)
+            if money_in:
+                save_camp_pay(camp, money_in)
             new = 0
             with db.Session.begin() as s:
                 now = db.utcnow()
@@ -2629,7 +2666,7 @@ async def owner_clips(request: Request, f):
                 found = []
         return names, have, found
     names, have, found = await run(load)
-    return await page(request, "owner_clips.html", names=names, clips=have, found=found, camps=await run(camps), links=await run(camp_links), kinds=[k for k, _ in await run(kinds) if k])
+    return await page(request, "owner_clips.html", names=names, clips=have, found=found, camps=await run(camps), list=await run(campaigns, True), kinds=[k for k, _ in await run(kinds) if k])
 
 
 def poster_bans() -> list[dict]:
