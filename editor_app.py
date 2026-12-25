@@ -60,6 +60,8 @@ TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
 MIN_AGE = 18
 OWNER_IDS = [int(x) for x in re.findall(r"\d{15,22}", os.getenv("OWNER_IDS", ""))]
 PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
+WACC = "whop"          # EdLogin.platform of a Whop account; its name is the email
+PASSED = "passed"      # EdAccount.code of a page the owner already looked at in the application
 MAX_VIEWS = 5_000_000_000
 FILES = os.getenv("EDITOR_FILES", "data_editors")      # analytics recordings; kept 30 days
 FILE_MAX = 100 * 1024 * 1024
@@ -186,7 +188,8 @@ class EdDay(db.Base):
 
 
 class EdLogin(db.Base):
-    """A page of the owner (TikTok, Instagram, YouTube) with its login, encrypted. One editor gets it, once."""
+    """An account of the owner with its login, encrypted: a Whop account to submit on, or a page (TikTok, Instagram, YouTube).
+    One editor gets it, once."""
     __tablename__ = "ed_logins"
     __table_args__ = (UniqueConstraint("platform", "name"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -227,8 +230,8 @@ class EdAsk(db.Base):
 
 
 class EdAccount(db.Base):
-    """A TikTok, Instagram or YouTube page of an editor, linked to the owner's one Whop profile. The owner gets a code there,
-    the editor puts it in the bio: no login and no password changes hands."""
+    """A TikTok, Instagram or YouTube page of an editor. With "give" the editor links it on the Whop account they were given.
+    Without it the owner links it on his own Whop: he gets a code there and the editor puts it in the bio."""
     __tablename__ = "ed_accounts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True)
@@ -270,6 +273,9 @@ def make_tables() -> None:
         save_cfg(mine=False, own=True)
         with db.Session.begin() as s:
             s.execute(EdAccount.__table__.update().values(status="ask", code=""))
+    if not cfg()["gave"]:           # Dec 25, 2026: every poster gets a Whop account of the owner and submits there by themselves
+        save_cfg(gave=True)
+        who_submits(True)
     if not cfg()["since"]:          # the 24-hour rule and the cash-out days count from the first start with them
         save_cfg(since=time.time(), out=time.time())
     with db.engine.begin() as c:
@@ -278,6 +284,15 @@ def make_tables() -> None:
         for c in s.scalars(select(EdClip).where(EdClip.note.like("%escription:%"), EdClip.ig == "", EdClip.tt == "", EdClip.yt == "")):
             d = split_note(c.note)
             c.title, c.tags, c.note, c.ig = c.title or d["title"], c.tags or d["tags"], d["note"], d["ig"]
+
+
+def who_submits(give: bool) -> None:
+    """The posters on the Whop accounts they get (give), or the owner on his own. A page can be linked to one Whop only,
+    so every page has to be linked again."""
+    save_cfg(give=give)
+    with db.Session.begin() as s:
+        for a in s.scalars(select(EdAccount)):
+            a.code, a.status = (PASSED if a.status == "ok" else "", "new") if give else ("", "ask")
 
 
 def split_note(text: str) -> dict:
@@ -495,8 +510,8 @@ def cfg() -> dict:
         c = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
     except ValueError:
         c = {}
-    share = whole(c.get("share"), 0, 100, 40)
-    return {"share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
+    share, give = whole(c.get("share"), 0, 100, 40), bool(c.get("give", False))
+    return {"give": give, "gave": bool(c.get("gave", False)), "askwhop": bool(c.get("whopreq", True) and c.get("whop") and not give), "share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
@@ -508,11 +523,11 @@ def cfg() -> dict:
 def whop_due(u: Editor) -> bool:
     """True while this editor still has to connect a Whop account. Never when the Whop sign-in isn't set up."""
     c = cfg()
-    return bool(c["whopreq"] and c["whop"] and back_url() and not u.whop_id)
+    return bool(c["askwhop"] and back_url() and not u.whop_id)
 
 
 def save_cfg(**kw) -> None:
-    c = {k: v for k, v in cfg().items() if k != "here"}
+    c = {k: v for k, v in cfg().items() if k not in ("here", "askwhop")}
     db.set_setting("ed_cfg", json.dumps({**c, **kw}))
 
 
@@ -595,6 +610,7 @@ def wrong_page(pages: str, plat: str, by: str) -> bool:
 
 
 NO_LINK = "Link your page in Profile first. You can work once it is linked."
+NO_WHOP = "Your Whop account isn't ready yet. You get a Discord message when it is."
 NO_PAGE = "The owner hasn't given you a page to post on yet. Message David_5522 on Discord."
 
 
@@ -726,7 +742,7 @@ def link_account(uid: int, link: str, theme: str) -> str:
             return f"You can link up to {MAX_ACCOUNTS} accounts."
         if _taken(s, plat, name, uid):
             return "Another editor already linked that account."
-        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="ask"))
+        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="new" if cfg()["give"] else "ask"))
     return ""
 
 
@@ -743,41 +759,60 @@ def give_code(aid: int, code: str) -> tuple[str, str, str]:
         return "", (u.dc_id or "") if u is not None else "", f"{PLATFORMS[a.platform]} @{a.name}"
 
 
+def pages_applied(uid: int) -> None:
+    """The owner just accepted the pages in the application: they only have to be linked on the Whop account."""
+    with db.Session.begin() as s:
+        u = s.get(Editor, uid)
+        have = {(a.platform, a.name) for a in s.scalars(select(EdAccount).where(EdAccount.user_id == uid))}
+        for plat in PLATFORMS:
+            name = (getattr(u, plat) or "").lower()
+            if (not re.fullmatch(r"[\w.\-]{1,60}", name) or plat == "youtube" and re.fullmatch(r"uc[\w\-]{22}", name)
+                    or (plat, name) in have or _taken(s, plat, name, uid)):
+                continue
+            s.add(EdAccount(user_id=uid, platform=plat, name=name, theme="", code=PASSED, status="new"))
+
+
 def no_page(u) -> str:
     """Why this editor can't take clips or send links yet, or ''."""
+    if cfg()["give"] and whop_of(u.id) is None:
+        return NO_WHOP
     if cfg()["mine"]:
         return "" if u.pages else NO_PAGE
     with db.Session() as s:
         return "" if s.scalar(select(EdAccount.id).where(EdAccount.user_id == u.id, EdAccount.status == "ok").limit(1)) else NO_LINK
 
 
-def check_account(uid: int, aid: int) -> tuple[str, bool, bool]:
-    """The editor says the code is in the bio. YouTube is read here; the others wait for the owner. (text, good, tell the owner)"""
+def check_account(uid: int, aid: int) -> tuple[str, bool, str]:
+    """The editor says the page is linked, or the code is in the bio. YouTube is read here; the others wait for the owner.
+    (text, good, what the owner is told: "" linked look code)"""
+    give = cfg()["give"]
     with db.Session() as s:
         a = s.get(EdAccount, aid)
         if a is None or a.user_id != uid or a.status != "new":
-            return "That account isn't waiting for a check.", False, False
+            return "That account isn't waiting for a check.", False, ""
         plat, name, code = a.platform, a.name, a.code
-    status = "check"
-    if plat == "youtube" and clipfinder.api_key():
+    status = "ok" if give and code == PASSED else "check"
+    if not give and plat == "youtube" and clipfinder.api_key():
         try:
             d = clipfinder._get("channels", {"part": "snippet", "forHandle": "@" + name})
             clipfinder._spend(1)
             if not any(code in x["snippet"].get("description", "") for x in d.get("items", [])):
-                return f"The code {code} isn't in the channel description yet. YouTube can take a few minutes to show it.", False, False
+                return f"The code {code} isn't in the channel description yet. YouTube can take a few minutes to show it.", False, ""
             status = "seen"
         except Exception as e:  # noqa: BLE001
             log.warning("channel check: %s", str(e)[:150])
     with db.Session.begin() as s:
         if _taken(s, plat, name, uid):
-            return "Another editor already linked that account.", False, False
+            return "Another editor already linked that account.", False, ""
         a = s.get(EdAccount, aid)
         if a is None:
-            return "That account is gone.", False, False
+            return "That account is gone.", False, ""
         a.status = status
+    if give:
+        return ("Linked. You can take clips now.", True, "linked") if status == "ok" else ("Sent. The owner looks at the page first. You get a Discord message.", True, "look")
     if status == "seen":
-        return "Code found. Keep it there until the owner confirms the page.", True, True
-    return "Sent. Keep the code in your bio until the owner confirms it.", True, True
+        return "Code found. Keep it there until the owner confirms the page.", True, "code"
+    return "Sent. Keep the code in your bio until the owner confirms it.", True, "code"
 
 
 def set_views(s, p: EdPost, total: int) -> None:
@@ -857,8 +892,10 @@ def stats(uid: int) -> dict:
             EdPost.user_id == uid, EdPost.status == "approved")) or 0)
         out["waiting"] = int(s.scalar(select(func.count()).select_from(EdPost).where(
             EdPost.user_id == uid, EdPost.status == "pending")) or 0)
-        ready = sum(max(0, min(int(f), _worth(v, r))) for f, v, r in s.execute(select(EdPost.freed, EdPost.views, EdPost.rate).where(
-            EdPost.user_id == uid, EdPost.status == "approved")))
+        ready = out["coming"] = 0
+        for f, sent, v, r in s.execute(select(EdPost.freed, EdPost.sent, EdPost.views, EdPost.rate).where(EdPost.user_id == uid, EdPost.status == "approved")):
+            ready += max(0, min(int(f), _worth(v, r)))
+            out["coming"] += max(0, min(int(sent), _worth(v, r)) - int(f))       # cashed out, on the way to the owner's bank
     out["due"] = out["all_cents"] - out["paid"]
     out["ready"] = max(0, min(ready - out["paid"], out["due"]))         # the money is with the owner: this much can be asked for
     top = max([v[0] for v in out["months"].values()] + [1])
@@ -934,31 +971,37 @@ def unlock(text: str) -> str:
 
 
 def give_pages(uid: int) -> list[str]:
-    """One random free page of every platform this editor has none of. Nobody else can get it afterwards."""
-    got = []
+    """One random free account of every kind this editor still needs: a Whop account, and pages when the owner owns them.
+    Nobody else can get it afterwards."""
+    got, c = [], cfg()
     with db.Session.begin() as s:
         s.execute(Editor.__table__.update().where(Editor.id == uid).values(ver=Editor.ver))      # one at a time per editor
         u = s.get(Editor, uid)
-        if u is None or u.status != "approved" or not cfg()["mine"]:
+        if u is None or u.status != "approved":
             return []
-        for plat in PLATFORMS:
-            if any(k.startswith(plat + ":") for k in u.pages.split()):
+        for plat in [WACC] * c["give"] + list(PLATFORMS) * c["mine"]:
+            if (s.scalar(select(EdLogin.id).where(EdLogin.platform == WACC, EdLogin.user_id == uid, EdLogin.state == "used").limit(1)) if plat == WACC
+                    else any(k.startswith(plat + ":") for k in u.pages.split())):
                 continue
             free = [r for r in s.execute(select(EdLogin.id, EdLogin.name).where(EdLogin.platform == plat, EdLogin.state == "free"))]
             secrets.SystemRandom().shuffle(free)
             for i, name in free:
                 if s.execute(EdLogin.__table__.update().where(EdLogin.id == i, EdLogin.state == "free").values(
                         state="used", user_id=uid, who=u.username, given_at=db.utcnow(), seen_at=None)).rowcount:
-                    u.pages = (u.pages + f" {plat}:{name}").strip()
-                    got.append(f"{PLATFORMS[plat]} @{name}")
+                    if plat != WACC:
+                        u.pages = (u.pages + f" {plat}:{name}").strip()
+                    got.append(f"Whop {name}" if plat == WACC else f"{PLATFORMS[plat]} @{name}")
                     break
     return got
 
 
 def give_waiting() -> list[tuple[str, str, list[str]]]:
-    """New pages came in: accepted editors without any page get theirs, the longest waiting first."""
+    """New accounts came in: accepted editors who have none get theirs, the longest waiting first."""
+    c = cfg()
     with db.Session() as s:
-        wait = s.execute(select(Editor.id, Editor.dc_id, Editor.username).where(Editor.status == "approved", Editor.pages == "").order_by(Editor.id)).all()
+        has = set(s.scalars(select(EdLogin.user_id).where(EdLogin.platform == WACC, EdLogin.state == "used")))
+        wait = [(i, d, n) for i, d, n, pg in s.execute(select(Editor.id, Editor.dc_id, Editor.username, Editor.pages).where(Editor.status == "approved").order_by(Editor.id))
+                if c["give"] and i not in has or c["mine"] and not pg]
     return [(n, d or "", got) for i, d, n in wait if (got := give_pages(i))]
 
 
@@ -974,10 +1017,22 @@ def take_back(uid: int = 0, lid: int = 0) -> int:
         return len(rows)
 
 
+def _shown(r: EdLogin) -> dict:
+    if r.platform == WACC:
+        return {"plat": WACC, "platform": "Whop", "name": r.name, "url": "", "label": r.name}
+    p = pages_of(f"{r.platform}:{r.name}")[0]
+    return {**p, "label": f"{p['platform']} @{r.name}"}
+
+
+def whop_of(uid: int) -> dict | None:
+    """The Whop account this editor was given."""
+    return next((r for r in logins(uid) if r["plat"] == WACC), None)
+
+
 def logins(uid: int = 0) -> list[dict]:
     q = select(EdLogin).order_by(EdLogin.state, EdLogin.id.desc())
     with db.Session() as s:
-        return [{**pages_of(f"{r.platform}:{r.name}")[0], "id": r.id, "state": r.state, "uid": r.user_id, "who": r.who, "given": r.given_at, "seen": r.seen_at}
+        return [{**_shown(r), "id": r.id, "state": r.state, "uid": r.user_id, "who": r.who, "given": r.given_at, "seen": r.seen_at, "pw": bool(r.secret)}
                 for r in s.scalars(q.where(EdLogin.user_id == uid, EdLogin.state == "used") if uid else q)]
 
 
@@ -985,7 +1040,7 @@ def claim(uid: int, pages: str) -> None:
     """The owner typed an editor's pages by hand: the list of logins follows."""
     keys = set(pages.split())
     for r in logins(uid):
-        if f"{r['plat']}:{r['name']}" not in keys:
+        if r["plat"] != WACC and f"{r['plat']}:{r['name']}" not in keys:
             take_back(0, r["id"])
     with db.Session.begin() as s:
         u = s.get(Editor, uid)
@@ -994,11 +1049,13 @@ def claim(uid: int, pages: str) -> None:
                 r.state, r.user_id, r.who, r.given_at, r.seen_at = "used", uid, u.username, db.utcnow(), None
 
 
-def cash_out() -> int:
-    """The owner takes the money out of Whop: remember what each post had earned, so later earnings wait for the next cash-out."""
+def cash_out(uid: int = 0) -> int:
+    """The owner takes the money out of Whop (uid: only out of that editor's account): remember what each post had earned,
+    so later earnings wait for the next cash-out."""
     total = 0
+    q = select(EdPost).where(EdPost.status == "approved")
     with db.Session.begin() as s:
-        for p in s.scalars(select(EdPost).where(EdPost.status == "approved")):
+        for p in s.scalars(q.where(EdPost.user_id == uid) if uid else q):
             p.sent = _worth(p.views, p.rate)
             total += max(0, p.sent - p.freed)
     return total
@@ -1014,11 +1071,24 @@ def to_arrive(coming: bool = False) -> dict:
     return out
 
 
-def arrived(camp: str | None) -> tuple[int, list[tuple[int, str]]]:
-    """The campaign's money is with the owner (None = of every campaign): the editors can ask for their part."""
+def arriving(coming: bool = False) -> list[dict]:
+    """The same per editor, with the Whop account they were given."""
+    out: dict = {}
+    with db.Session() as s:
+        for uid, v, r, f, sent in s.execute(select(EdPost.user_id, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).where(EdPost.status == "approved")):
+            if (n := min(_worth(v, r), int(sent) if coming else 1 << 60) - int(f)) > 0:
+                out[uid] = out.get(uid, 0) + n
+        names = dict(s.execute(select(Editor.id, Editor.username)).all())
+    acc = {r["uid"]: r["name"] for r in logins() if r["plat"] == WACC and r["state"] == "used"}
+    return [{"uid": i, "user": names.get(i, "?"), "acc": acc.get(i, ""), "cents": n} for i, n in sorted(out.items(), key=lambda x: -x[1])]
+
+
+def arrived(camp: str | None, uid: int = 0) -> tuple[int, list[tuple[int, str]]]:
+    """The money is with the owner (camp None = of every campaign, uid 0 = of every editor): the editors can ask for their part."""
     total, who, way = 0, set(), cfg()["way"]
     with db.Session.begin() as s:
         q = select(EdPost).where(EdPost.status == "approved")
+        q = q.where(EdPost.user_id == uid) if uid else q
         for p in s.scalars(q if camp is None else q.where(EdPost.camp == camp)):
             n = min(_worth(p.views, p.rate), p.sent) if way else _worth(p.views, p.rate)
             if n > p.freed:
@@ -1230,8 +1300,8 @@ def old_files() -> None:
             p.proof, p.proof_new = "", 0
 
 
-def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
-    """Save a post. Returns '' or why not."""
+def add_post(uid: int, link: str, clip_id: int, said: int, done: bool = False) -> str:
+    """Save a post (done: the editor already submitted it on Whop). Returns '' or why not."""
     plat, key, url = clipfinder.parse_link(link)
     if plat not in PLATFORMS or not web_link(url if url.startswith("http") else "https://" + url):
         return "Paste the link of your Instagram reel, TikTok or YouTube post."
@@ -1254,7 +1324,7 @@ def add_post(uid: int, link: str, clip_id: int, said: int) -> str:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
             s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
-                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None))
+                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None, whop_at=db.utcnow() if done else None))
     except IntegrityError:
         return "That post was already sent."
     return ""
@@ -1313,6 +1383,24 @@ def rate_for(s, uid: int, camp: str = "") -> int:
 
 
 _BG: set = set()
+
+
+def hello(got: list[str], c: dict) -> str:
+    """What an accepted editor gets, for the Discord message."""
+    acc, pages = next((g[5:] for g in got if g.startswith("Whop ")), ""), [g for g in got if not g.startswith("Whop ")]
+    out = [f"🔑 Your Whop account: {acc}\nIts password is in the box on Home. Use only this account for every campaign."] if acc else ["Your Whop account is being prepared. You get a message when it is ready."] if c["give"] else []
+    if pages:
+        out.append(f"Your page: {', '.join(pages)}. Its login is in your Profile.")
+    if not c["mine"]:
+        out.append(f"Link your page: {PUBLIC_URL}{B}/profile#accounts")
+    return "\n".join(out + [""]) if out else ""
+
+
+def ready_dm(got: list[str]) -> tuple[str, str]:
+    acc = next((g[5:] for g in got if g.startswith("Whop ")), "")
+    if acc:
+        return "🔑 Your Whop account is ready", f"{acc}\nUse only this account for every campaign. Its password is in the box on Home: {PUBLIC_URL}{B}/"
+    return "📄 You have a page now", f"{', '.join(got)}\nIts login is in your Profile: {PUBLIC_URL}{B}/profile#accounts"
 
 
 def next_out() -> dict:
@@ -1903,7 +1991,7 @@ async def whop_page(request: Request):
 async def home(request: Request, u, f):
     st, table, mine = await run(stats, u.id), await run(standings), await run(posts, u.id, "", 6)
     my = next((r for r in table if r["id"] == u.id), {"rank": 0})
-    return await page(request, "home.html", sp=await run(spans, u.id), nextout=await run(next_out), nopage=await run(no_page, u), me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
+    return await page(request, "home.html", wacc=await run(whop_of, u.id), sp=await run(spans, u.id), nextout=await run(next_out), nopage=await run(no_page, u), me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
 
 
 @editor_page
@@ -1987,7 +2075,7 @@ async def posts_page(request: Request, u, f):
             return [(c.id, c.title or "Raw clip") for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
     have = {k: v[1] for k in PLATFORMS if (v := await run(last_proof, u.id, k))}
-    return await page(request, "posts.html", me=u, have=have, posts=await run(posts, u.id), clips=await run(load),
+    return await page(request, "posts.html", wacc=await run(whop_of, u.id), me=u, have=have, posts=await run(posts, u.id), clips=await run(load),
                       pick=request.query_params.get("clip", ""))
 
 
@@ -2028,7 +2116,8 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     """A new post: its link, and the demographics Whop asks for in the same 30 minutes."""
     typed = str(f.get("views", "")).strip()
     said = count_of(typed) if typed else 0
-    url, cid, need = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), (await run(cfg))["tier"]
+    url, cid, c = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), await run(cfg)
+    need = c["tier"]
     plat = clipfinder.parse_link(url)[0]
     fresh, old = bool(up or link), None
     if why := await run(no_page, u):
@@ -2037,12 +2126,14 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
         why = "Type the views as a number, like 12400 or 12.4K."
     elif limited(f"post:{u.id}", 60, 3600):
         why = "That's a lot of posts in one hour. Try again later."
+    elif c["give"] and not f.get("sub"):
+        why = "Submit the link on your Whop account first, then tick the box."
     elif need and fresh and tier < 0:
         why = "Type the Tier 1 share as a number from 0 to 100."
     elif need and not fresh and plat in PLATFORMS and not (old := await run(last_proof, u.id, plat)):
         why = f"Add your {PLATFORMS[plat]} demographics: a screen recording, a picture or a link. You can use it again for 7 days."
     else:
-        why = await run(add_post, u.id, url, int(cid) if cid.isdigit() else 0, said if typed else None)
+        why = await run(add_post, u.id, url, int(cid) if cid.isdigit() else 0, said if typed else None, c["give"])
     if why:
         flash(request, why)
         return go("/posts")
@@ -2055,9 +2146,10 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
         tier = old[1]
     on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
     page_of = (await run(camp_links)).get(new["camp"], "")
-    tell_owner("🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+    acc = (await run(whop_of, u.id) or {}).get("name", "") if c["give"] else ""
+    tell_owner("🔗 New clip link" if c["give"] else "🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
                + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
-               + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + f"\nMark it as submitted: {PUBLIC_URL}{B}/owner")
+               + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + (f"Submitted by the poster on {acc}\n\nCheck it: {PUBLIC_URL}{B}/owner#checks" if c["give"] else f"\nMark it as submitted: {PUBLIC_URL}{B}/owner"))
     if bad:
         flash(request, "The link was sent, but not the demographics. " + bad)
     elif new["wrong"]:
@@ -2128,7 +2220,7 @@ async def profile(request: Request, u, f):
                 for p in PLATFORMS:
                     d.pop(p)
             if not why:
-                if not u.whop_id:
+                if not u.whop_id and f.get("whop") is not None:
                     d["whop_name"] = handle(f.get("whop"))
                 await run(change, u.id, **d)
             flash(request, why or "Saved.", not why)
@@ -2158,11 +2250,11 @@ async def profile(request: Request, u, f):
                     if r is None or r.user_id != u.id or r.state != "used":
                         return None
                     first, r.seen_at = r.seen_at is None, r.seen_at or db.utcnow()
-                    return {"id": r.id, "login": unlock(r.login), "secret": unlock(r.secret), "first": first, "page": f"{PLATFORMS[r.platform]} @{r.name}"}
+                    return {"id": r.id, "login": unlock(r.login), "secret": unlock(r.secret), "first": first, "page": _shown(r)["label"]}
             if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
                 flash(request, "Your password for this website isn't right.")
             elif (r := await run(read)) is None:
-                flash(request, "That page isn't yours anymore.")
+                flash(request, "That account isn't yours anymore.")
             elif not r["secret"]:
                 flash(request, "The login can't be read. Ask the owner to type it again.")
             else:
@@ -2173,11 +2265,12 @@ async def profile(request: Request, u, f):
         elif do == "need_code" and str(f.get("id", "")).isdigit():
             r = next((x for x in await run(logins, u.id) if x["id"] == int(f["id"])), None)
             if r is None:
-                flash(request, "That page isn't yours anymore.")
+                flash(request, "That account isn't yours anymore.")
             elif limited(f"code:{u.id}", 5, 3600):
                 flash(request, "You asked many times. Message the owner on Discord.")
             else:
-                tell_owner("🔢 Login code needed", f"{u.full_name} ({u.username}, Discord {u.discord}) is logging in to {r['platform']} @{r['name']} and needs its code.\nSend it only on Discord, only for this page. Never give a Whop code.")
+                tell_owner("🔢 Login code needed", f"{u.full_name} ({u.username}, Discord {u.discord}) is logging in to {'Whop: ' if r['plat'] == WACC else ''}{r['label']} and needs its code.\nSend it to them on Discord."
+                           + ("\n⚠️ The same kind of code can approve a withdrawal. Give it for the first login only. If they ask again, look at the account yourself first." if r["plat"] == WACC else ""))
                 flash(request, "The owner was told. They send you the code on Discord.", True)
             return go("/profile#accounts")
         elif do == "ask":
@@ -2201,6 +2294,9 @@ async def profile(request: Request, u, f):
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
                    if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
+            if not why and (await run(cfg))["give"]:
+                flash(request, "Added. Link it on your Whop account now, then press Done.", True)
+                return go("/profile#accounts")
             if not why:
                 tell_owner("🔗 Page to link on your Whop", f"{u.username} wants to link {str(f.get('link', ''))[:200]}\nGet its code on your Content Rewards profile (Linked Accounts, Add Account), then paste it here: {PUBLIC_URL}{B}/owner#pages")
             flash(request, why or "Sent. The owner gives you a code for your bio. You get a Discord message.", not why)
@@ -2221,14 +2317,19 @@ async def profile(request: Request, u, f):
                 if not free:
                     flash(request, "This page is linked. Only the owner can unlink it. Message David_5522 on Discord.")
                     return go("/profile#accounts")
-                if was:             # the owner may have verified it on Whop a moment ago
+                if was and not (await run(cfg))["give"]:             # the owner may have verified it on Whop a moment ago
                     tell_owner("➖ Page removed", f"{u.username} removed {was}. If you already verified it on your Content Rewards profile, remove it there too.")
                 flash(request, "Page removed.", True)
             elif limited(f"bio:{u.id}", 20, 3600):
                 flash(request, "Too many checks. Try again in an hour.")
             else:
                 text, good, tell = await run(check_account, u.id, aid)
-                if tell:
+                if tell in ("linked", "look"):
+                    pg = next((a for a in await run(accounts, u.id) if a["id"] == aid), {"platform": "", "name": "?"})
+                    acc = (await run(whop_of, u.id) or {}).get("name", "no Whop account")
+                    tell_owner("🔗 Page linked" if tell == "linked" else "🔎 Page to check", f"{u.username} linked {pg['platform']} @{pg['name']} on {acc}."
+                               + ("" if tell == "linked" else f"\nIt wasn't in their application. Look at it: {PUBLIC_URL}{B}/owner#pages"))
+                elif tell:
                     tell_owner("🔎 Account to check", f"{u.username} put the code in the bio. Press Verify on your Content Rewards profile now, then Linked here: {PUBLIC_URL}{B}/owner#pages")
                 flash(request, text, good)
             return go("/profile#accounts")
@@ -2247,7 +2348,7 @@ async def show_profile(request: Request, u, opened: dict | None = None):
         with db.Session() as s:
             return [{"cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == u.id).order_by(EdPay.id.desc()).limit(50))]
-    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays), asks=await run(asks, u.id, 6), sp=await run(spans, u.id), mypg=await run(logins, u.id), opened=opened, nextout=await run(next_out))
+    return await page(request, "profile.html", me=u, accs=await run(accounts, u.id), st=await run(stats, u.id), pays=await run(pays), asks=await run(asks, u.id, 6), sp=await run(spans, u.id), wacc=await run(whop_of, u.id), mypg=[r for r in await run(logins, u.id) if r["plat"] != WACC], opened=opened, nextout=await run(next_out))
 
 
 # ---------------- Whop: "Sign in with Whop" (OAuth 2.1 + PKCE) proves whose account it is ----------------
@@ -2349,7 +2450,7 @@ async def owner_home(request: Request, f):
                         return "That account isn't waiting anymore.", False
                     if f["do"] == "acc_no":
                         a.status = "new"
-                        return "Sent back. The editor can put the code in and press Done again.", True
+                        return "Sent back. The editor can fix it and press Done again.", True
                     if _taken(s, a.platform, a.name, a.user_id):
                         return "Another editor already linked that account.", False
                     a.status = "ok"
@@ -2358,9 +2459,10 @@ async def owner_home(request: Request, f):
                         told.append((int(u.dc_id), f"{PLATFORMS[a.platform]} @{a.name}"))
                     return f"@{a.name} is linked.", True
             told: list = []
+            give = (await run(cfg))["give"]
             flash(request, *(await run(act)))
             for dc, pg in told:
-                later(bridge.dm, dc, "✅ Your page is linked", f"{pg}\nYou can take the code out of your bio and start: {PUBLIC_URL}{B}/clips\n\n🔒 From now on only the owner can unlink this page.")
+                later(bridge.dm, dc, "✅ Your page is linked", f"{pg}\nYou can {'' if give else 'take the code out of your bio and '}start: {PUBLIC_URL}{B}/clips\n\n🔒 From now on only the owner can unlink this page.")
             return go("/owner#pages")
         if f.get("do") in ("ask_sent", "ask_no") and str(f.get("id", "")).isdigit():
             sent, note = f["do"] == "ask_sent", clean(f.get("note"), 100)
@@ -2369,14 +2471,15 @@ async def owner_home(request: Request, f):
             else:
                 flash(request, *(await run(end_ask, int(f["id"]), "sent" if sent else "no", note)))
             return go("/owner#payouts")
+        who = int(f["who"]) if str(f.get("who", "")).isdigit() else 0          # one editor's Whop account, 0 = all
         if f.get("do") == "cashout":
-            total = await run(cash_out)
-            await run(save_cfg, out=time.time(), way=time.time() if total else 0, told=0)
+            total = await run(cash_out, who)
+            await run(save_cfg, out=time.time(), way=time.time() if total or await run(to_arrive, True) else 0, told=0)
             flash(request, f"Noted: {money(total, (await run(cfg))['cur'])} of it is for your editors. Press Money arrived when it is in your bank. The editors see that it is on the way.", True)
             return go("/owner#cash")
         if f.get("do") == "arrived":
             camp = str(f.get("camp", "*"))[:80]
-            total, ids = await run(arrived, None if camp == "*" else camp)
+            total, ids = await run(arrived, None if camp == "*" else camp, who)
             if not await run(to_arrive, True):
                 await run(save_cfg, way=0)
             cur = (await run(cfg))["cur"]
@@ -2404,7 +2507,7 @@ async def owner_home(request: Request, f):
             if u.ip:
                 nets.setdefault(u.ip, []).append(u.username)
         c = cfg()
-        need = bool(c["whopreq"] and c["whop"] and back_url())
+        need = bool(c["askwhop"] and back_url())
         for u in everyone:
             u.near = [n for n in nets.get(u.ip, []) if n != u.username][:5]
         return ([u for u in everyone if u.status == "pending" and u.dc_id and not (need and not u.whop_id)], [u for u in everyone if u.status == "pending" and (not u.dc_id or need and not u.whop_id)],
@@ -2412,7 +2515,9 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, nolink, eds, no = await run(load)
-    return await page(request, "owner.html", camplinks=await run(camp_links), sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in await run(logins) if r["state"] == "free"]), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    given = await run(logins)
+    return await page(request, "owner.html", camplinks=await run(camp_links), sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in given if r["state"] == "free" and r["plat"] != WACC]), freew=len([1 for r in given if r["state"] == "free" and r["plat"] == WACC]),
+                      accof={r["uid"]: r["name"] for r in given if r["plat"] == WACC and r["state"] == "used"}, bywait=await run(arriving), bycome=await run(arriving, True), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -2437,6 +2542,9 @@ async def owner_editor(request: Request, f):
                     with db.Session.begin() as s:
                         s.execute(EdPost.__table__.update().where(EdPost.user_id == uid).values(warned=0))
                 await run(again)
+            c = await run(cfg)
+            if do == "approved" and c["give"] and not c["mine"] and u.status == "pending":
+                await run(pages_applied, uid)
             got = await run(give_pages, uid) if do == "approved" else []
             if do == "rejected":
                 await run(take_back, uid)
@@ -2444,9 +2552,15 @@ async def owner_editor(request: Request, f):
             if do == "rejected":
                 await run(drop_shots, uid)
             if do == "approved" and u.status == "pending" and bridge.ready():
-                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", (f"Your page: {', '.join(got)}. Its login is in your Profile.\n" if got else "" if (await run(cfg))["mine"] else f"First link your page: {PUBLIC_URL}{B}/profile#accounts\n") + f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
-            flash(request, f"{u.username}: {do}." + (f" They got {', '.join(got)}." if got else " No free page was left to give. Add one in Accounts." if do == "approved" and not u.pages and (await run(cfg))["mine"] else ""), True)
+                await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", hello(got, c) + f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
+            flash(request, f"{u.username}: {do}." + (f" They got {', '.join(got)}." if got else " No free account was left to give. Add one in Accounts." if do == "approved" and (c["mine"] and not u.pages or c["give"] and await run(whop_of, uid) is None) else ""), True)
             return go("/owner" if u.status == "pending" else back)
+        if do == "give":
+            got = await run(give_pages, uid)
+            if got and u.dc_id and bridge.ready():
+                later(bridge.dm, int(u.dc_id), *ready_dm(got))
+            flash(request, f"{u.username} got {', '.join(got)}." if got else "Nothing to give: no account is free, or they already have one.", bool(got))
+            return go(back)
         if do == "whop_reset":
             await run(change, uid, whop_id=None, whop_name="")
             flash(request, f"{u.username} can connect another Whop account now.", True)
@@ -2484,7 +2598,7 @@ async def owner_editor(request: Request, f):
             was = await run(cut)
             if was and u.dc_id and bridge.ready():
                 later(bridge.dm, int(u.dc_id), "🔓 Your page is unlinked", f"{was}\nThe owner unlinked it. Link a page again before you take clips: {PUBLIC_URL}{B}/profile#accounts")
-            flash(request, f"{was} is unlinked here. Remove it from Linked Accounts on your Content Rewards profile too, else it stays there." if was else "That page isn't linked anymore.", bool(was))
+            flash(request, f"{was} is unlinked here. Remove it from Linked Accounts on {'their Whop account' if (await run(cfg))['give'] else 'your Content Rewards profile'} too, else it stays there." if was else "That page isn't linked anymore.", bool(was))
         elif do == "rate":
             c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
             if c is not None:
@@ -2536,7 +2650,7 @@ async def owner_editor(request: Request, f):
             return [{"id": p.id, "cents": p.cents, "note": p.note, "at": p.created_at} for p in s.scalars(
                 select(EdPay).where(EdPay.user_id == uid).order_by(EdPay.id.desc()).limit(50))]
     table = await run(standings)
-    return await page(request, "owner_editor.html", u=u, accs=await run(accounts, uid), st=await run(stats, uid), posts=await run(posts, uid), pays=await run(pays),
+    return await page(request, "owner_editor.html", wacc=await run(whop_of, uid), u=u, accs=await run(accounts, uid), st=await run(stats, uid), posts=await run(posts, uid), pays=await run(pays),
                       rank=next((r["rank"] for r in table if r["id"] == uid), 0))
 
 
@@ -2713,11 +2827,11 @@ async def owner_banned(request: Request, f):
 
 @owner_page
 async def owner_accounts(request: Request, f):
-    """The owner's pages with their logins. Each goes to one editor, by chance, when they are accepted."""
+    """The owner's Whop accounts (and pages) with their logins. Each goes to one editor, by chance, when they are accepted."""
     if f is not None:
         do, lid = f.get("do"), int(f["id"]) if str(f.get("id", "")).isdigit() else 0
         login, secret = str(f.get("login", "")).strip()[:200], str(f.get("secret", "")).strip()[:200]
-        if do in ("add", "new") and not os.getenv("SECRET_KEY"):          # the logins would be unreadable after the next restart
+        if do in ("add", "add_whop", "new") and not os.getenv("SECRET_KEY"):          # the logins would be unreadable after the next restart
             flash(request, "Nothing was saved: SECRET_KEY is empty in the server's .env file. Fill it in first, then add the page again.")
             return go("/owner/accounts")
         if do == "add":
@@ -2742,23 +2856,42 @@ async def owner_accounts(request: Request, f):
             except IntegrityError:
                 why = "That page is already in the list."
             flash(request, why or f"@{name} is added.", not why)
+        elif do == "add_whop":
+            name = login.lower()
+            if not re.fullmatch(r"[\w.+\-]{1,64}@[\w\-]+(\.[\w\-]+)+|[\w.\-]{3,60}", name) or len(name) > 60:
+                flash(request, "Type the email of the Whop account, like poster01@gmail.com")
+                return go("/owner/accounts")
+
+            def add_whop():
+                with db.Session.begin() as s:
+                    s.add(EdLogin(platform=WACC, name=name, login=lock(login), secret=lock(secret) if secret else ""))
+            try:
+                await run(add_whop)
+                why = ""
+            except IntegrityError:
+                why = "That Whop account is already in the list."
+            flash(request, why or f"{name} is added.", not why)
         elif do == "new" and lid:
             def new():
                 with db.Session.begin() as s:
                     r = s.get(EdLogin, lid)
-                    if r is None or not secret:
+                    if r is None or not secret and r.platform != WACC:
                         return "Type the new password."
-                    r.secret, r.seen_at = lock(secret), None
+                    r.secret, r.seen_at = lock(secret) if secret else "", None
                     if login:
                         r.login = lock(login)
                     if r.state == "old":
                         r.state = "free"
                     return ""
             why = await run(new)
-            flash(request, why or "New password saved.", not why)
+            flash(request, why or "Saved.", not why)
+            r = next((r for r in await run(logins) if r["id"] == lid and r["state"] == "used"), None)
+            who = await run(get_editor, r["uid"]) if r and not why else None
+            if who is not None and who.dc_id and bridge.ready():
+                later(bridge.dm, int(who.dc_id), "🔑 Your login changed", f"{r['label']} has a new password. Open it again: {PUBLIC_URL}{B}/{'' if r['plat'] == WACC else 'profile#accounts'}")
         elif do == "back" and lid:
             n = await run(take_back, 0, lid)
-            flash(request, "Taken back. Change its password on the app now, then type the new one here." if n else "Nobody has that page.", bool(n))
+            flash(request, "Taken back. Change its password there now, then type the new one here." if n else "Nobody has that account.", bool(n))
         elif do == "remove" and lid:
             await run(take_back, 0, lid)
 
@@ -2767,11 +2900,11 @@ async def owner_accounts(request: Request, f):
                     s.execute(delete(EdLogin).where(EdLogin.id == lid))
             await run(off)
             flash(request, "Removed from the list.", True)
-        if do in ("add", "new"):
+        if do in ("add", "add_whop", "new"):
             for n, dc, got in await run(give_waiting):
                 request.session["flash"] = [f"Saved. {n} was waiting and got {', '.join(got)}.", True]
                 if dc and bridge.ready():
-                    later(bridge.dm, int(dc), "📄 You have a page now", f"{', '.join(got)}\nIts login is in your Profile: {PUBLIC_URL}{B}/profile#accounts")
+                    later(bridge.dm, int(dc), *ready_dm(got))
         return go("/owner/accounts")
     return await page(request, "owner_accounts.html", rows=await run(logins))
 
@@ -2793,6 +2926,13 @@ async def owner_settings(request: Request, f):
             await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
+            give = f.get("give") == "1"
+            if give != (await run(cfg))["give"]:
+                await run(who_submits, give)
+                if give:
+                    for n, dc, got in await run(give_waiting):
+                        if dc and bridge.ready():
+                            later(bridge.dm, int(dc), *ready_dm(got))
             flash(request, "Saved.", True)
         return go("/owner/settings")
     return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
@@ -2830,7 +2970,7 @@ async def _strict_loop() -> None:
                 await run(set_poster_role, x["dc"], False)
                 if x["dc"] and bridge.ready():
                     await run(bridge.dm, int(x["dc"]), "⛔ Your account is blocked", x["why"] + "\n\nMessage David_5522 on Discord if you want to come back.")
-                tell_owner("⛔ Blocked by the 24-hour rule", f"{x['user']}: {x['why']}\nLet them back in or ban them for good: {PUBLIC_URL}{B}/owner/editor/{x['id']}\nChange the password of their page if they don't come back.")
+                tell_owner("⛔ Blocked by the 24-hour rule", f"{x['user']}: {x['why']}\nLet them back in or ban them for good: {PUBLIC_URL}{B}/owner/editor/{x['id']}\nChange the password of the account you gave them if they don't come back.")
             c, n = await run(cfg), await run(next_out)
             if n["stamp"] <= time.time() and c["told"] < c["out"] + 1 and await run(to_arrive):
                 await run(save_cfg, told=time.time())
