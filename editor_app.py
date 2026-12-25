@@ -2054,7 +2054,8 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
         await run(reuse_proof, u.id, new["id"], old)
         tier = old[1]
     on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
-    tell_owner("🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\nFrom: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+    page_of = (await run(camp_links)).get(new["camp"], "")
+    tell_owner("🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
                + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
                + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + f"\nMark it as submitted: {PUBLIC_URL}{B}/owner")
     if bad:
@@ -2411,7 +2412,7 @@ async def owner_home(request: Request, f):
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
     wait, nolink, eds, no = await run(load)
-    return await page(request, "owner.html", sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in await run(logins) if r["state"] == "free"]), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+    return await page(request, "owner.html", camplinks=await run(camp_links), sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in await run(logins) if r["state"] == "free"]), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
