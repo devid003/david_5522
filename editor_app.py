@@ -2584,6 +2584,9 @@ async def owner_accounts(request: Request, f):
     if f is not None:
         do, lid = f.get("do"), int(f["id"]) if str(f.get("id", "")).isdigit() else 0
         login, secret = str(f.get("login", "")).strip()[:200], str(f.get("secret", "")).strip()[:200]
+        if do in ("add", "new") and not os.getenv("SECRET_KEY"):          # the logins would be unreadable after the next restart
+            flash(request, "Nothing was saved: SECRET_KEY is empty in the server's .env file. Fill it in first, then add the page again.")
+            return go("/owner/accounts")
         if do == "add":
             got, bad = read_pages(f.get("page"))
             if bad or len(got.split()) != 1:
