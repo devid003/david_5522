@@ -1445,6 +1445,16 @@ def rate_for(s, uid: int, camp: str = "") -> int:
     return (u.rate if u is not None and u.rate else 0) or cfg()["rate"]
 
 
+def fill_rates() -> int:
+    """Posts approved while no rate was set earn 0. Once there is a rate they get it; every other approved post keeps its own."""
+    n = 0
+    with db.Session.begin() as s:
+        for p in s.scalars(select(EdPost).where(EdPost.status == "approved", EdPost.rate == 0)):
+            p.rate = rate_for(s, p.user_id, p.camp)
+            n += p.rate > 0
+    return n
+
+
 _BG: set = set()
 
 
@@ -2667,6 +2677,7 @@ async def owner_editor(request: Request, f):
             c = cents_of(f.get("rate")) if str(f.get("rate", "")).strip() else 0
             if c is not None:
                 await run(change, uid, rate=c)
+                await run(fill_rates)
             flash(request, "Type an amount like 50 or 1.25." if c is None else "Rate saved. It is used for posts you approve from now on.", c is not None)
         elif do == "pay":
             c = cents_of(f.get("amount"))
@@ -2744,7 +2755,7 @@ async def owner_post(request: Request, f):
                 return "Post not accepted.", True
             if do != "ok" or n is None:
                 return "Type the views as a number, like 12400 or 12.4K.", False
-            if p.status != "approved":
+            if p.status != "approved" or not p.rate:
                 p.rate = rate_for(s, p.user_id, p.camp)
             p.status, p.reason = "approved", ""
             if p.platform != "youtube":
@@ -2784,6 +2795,7 @@ async def owner_clips(request: Request, f):
                     return "That campaign has no clips.", False
                 save_camp_link(camp, typed)
                 save_camp_pay(camp, money_in)
+                fill_rates()
                 return f"{camp} saved." + (" Posts you approve from now on use this pay." if money_in else ""), True
             info = details_of(f)
             if do == "edit" and str(f.get("id", "")).isdigit():
@@ -2813,6 +2825,7 @@ async def owner_clips(request: Request, f):
                 save_camp_link(camp, typed)
             if money_in:
                 save_camp_pay(camp, money_in)
+                fill_rates()
             new = 0
             with db.Session.begin() as s:
                 now = db.utcnow()
@@ -2997,7 +3010,8 @@ async def owner_settings(request: Request, f):
                     for n, dc, got in await run(give_waiting):
                         if dc and bridge.ready():
                             later(bridge.dm, int(dc), *ready_dm(got))
-            flash(request, "Saved.", True)
+            fixed = await run(fill_rates)
+            flash(request, "Saved." + (f" {fixed} post{'s' if fixed != 1 else ''} approved before a rate was set now count{'' if fixed != 1 else 's'} too." if fixed else ""), True)
         return go("/owner/settings")
     return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
 
