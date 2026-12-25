@@ -401,6 +401,23 @@ def camps() -> list[str]:
         return list(s.scalars(select(EdClip.camp).where(EdClip.camp != "").group_by(EdClip.camp).order_by(func.max(EdClip.id).desc()).limit(60)))
 
 
+def camp_links() -> dict:
+    """{campaign: its page on Whop}, for the editors to read the rules and join."""
+    try:
+        d = json.loads(db.get_setting("ed_camps", "{}") or "{}")
+        return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+def save_camp_link(camp: str, link: str) -> None:
+    d = camp_links()
+    d.pop(camp, None)
+    if link:
+        d[camp] = link
+    db.set_setting("ed_camps", json.dumps(dict(list(d.items())[-300:])))
+
+
 def camp_of(text) -> str:
     """The campaign as typed, or the same one already in use ("bad taste" -> "Bad Taste")."""
     t = clean(text, 80)
@@ -1904,7 +1921,7 @@ async def clips_page(request: Request, u, f):
                 q = q.where(EdClip.kind == ("" if pick == "other" else pick))
             return mine, [row(c) for c in s.scalars(q.order_by(EdClip.id.desc()).limit(90))]
     mine, free = await run(load)
-    return await page(request, "clips.html", me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, took=(await run(live_clips))["took"][:12])
+    return await page(request, "clips.html", links=await run(camp_links), me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, took=(await run(live_clips))["took"][:12])
 
 
 @editor_page
@@ -2528,6 +2545,14 @@ async def owner_clips(request: Request, f):
                         taken_by=0, taken_at=None, created_at=db.utcnow()))
                 return "The clip is on the list again.", True
             kind, camp = kind_of(f.get("kind")), camp_of(f.get("camp"))
+            typed = str(f.get("camp_link", "")).strip()
+            if typed and not web_link(typed):
+                return "The campaign link must start with https://", False
+            if do == "camp_link":
+                if camp not in camps():
+                    return "That campaign has no clips.", False
+                save_camp_link(camp, typed)
+                return f"Link of {camp} {'saved' if typed else 'removed'}.", True
             info = details_of(f)
             if do == "edit" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
@@ -2552,6 +2577,8 @@ async def owner_clips(request: Request, f):
                                      f"https://drive.google.com/thumbnail?id={gd}&sz=w480" if gd else "", ""))
             if not rows:
                 return "Nothing to add. Links must start with https://", False
+            if typed:
+                save_camp_link(camp, typed)
             new = 0
             with db.Session.begin() as s:
                 now = db.utcnow()
@@ -2584,7 +2611,7 @@ async def owner_clips(request: Request, f):
                 found = []
         return names, have, found
     names, have, found = await run(load)
-    return await page(request, "owner_clips.html", names=names, clips=have, found=found, camps=await run(camps), kinds=[k for k, _ in await run(kinds) if k])
+    return await page(request, "owner_clips.html", names=names, clips=have, found=found, camps=await run(camps), links=await run(camp_links), kinds=[k for k, _ in await run(kinds) if k])
 
 
 def poster_bans() -> list[dict]:
