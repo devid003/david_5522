@@ -187,6 +187,18 @@ class EdDay(db.Base):
     views: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class EdStep(db.Base):
+    """The progress of a video: its views on each day, typed by the editor or read from YouTube. Not what is paid."""
+    __tablename__ = "ed_steps"
+    __table_args__ = (UniqueConstraint("post_id", "day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    post_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    day: Mapped[str] = mapped_column(String(10))
+    views: Mapped[int] = mapped_column(BigInteger, default=0)
+    at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
+
+
 class EdLogin(db.Base):
     """An account of the owner with its login, encrypted: a Whop account to submit on, or a page (TikTok, Instagram, YouTube).
     One editor gets it, once."""
@@ -244,7 +256,7 @@ class EdAccount(db.Base):
 
 
 MAX_ACCOUNTS = 10
-TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount, EdAsk, EdDay, EdLogin)]
+TABLES = [t.__table__ for t in (Editor, EdClip, EdPost, EdViews, EdPay, EdAccount, EdAsk, EdDay, EdLogin, EdStep)]
 
 
 def make_tables() -> None:
@@ -280,6 +292,12 @@ def make_tables() -> None:
         save_cfg(since=time.time(), out=time.time())
     with db.engine.begin() as c:
         c.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ed_users_dc_id_one ON ed_users (dc_id)"))
+    with db.Session.begin() as s:          # the progress starts with the numbers already known
+        if s.scalar(select(EdStep.id).limit(1)) is None:
+            for p in s.scalars(select(EdPost).where(EdPost.status != "rejected", (EdPost.said > 0) | (EdPost.views > 0))):
+                at = p.checked_at or p.created_at
+                s.add(EdStep(post_id=p.id, user_id=p.user_id, views=max(p.said, p.views), at=at,
+                             day=at.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%Y-%m-%d")))
     with db.Session.begin() as s:          # details once typed in the note get their own fields
         for c in s.scalars(select(EdClip).where(EdClip.note.like("%escription:%"), EdClip.ig == "", EdClip.tt == "", EdClip.yt == "")):
             d = split_note(c.note)
@@ -836,6 +854,37 @@ def set_views(s, p: EdPost, total: int) -> None:
         d.views += diff
 
 
+def step(s, p: EdPost, views: int) -> None:
+    """Today's number of a video. Only the last one of a day is kept."""
+    q = select(EdStep).where(EdStep.post_id == p.id, EdStep.day == day_now())
+    r = s.scalars(q).first()
+    if r is None:
+        try:
+            with s.begin_nested():
+                s.add(EdStep(post_id=p.id, user_id=p.user_id, day=day_now(), views=int(views)))
+            return
+        except IntegrityError:          # pressed twice at the same moment
+            r = s.scalars(q).first()
+    r.views, r.at = int(views), db.utcnow()
+
+
+STEP_DAYS = 14          # so long a TikTok or Instagram video needs new views every day
+
+
+def progress(ids: list[int]) -> dict:
+    """{post: its last days [{d, views, up}], when it was updated}."""
+    out: dict = {}
+    names = {day_now(): "Today", day_now(1): "Yesterday"}
+    with db.Session() as s:
+        for r in s.scalars(select(EdStep).where(EdStep.post_id.in_(ids)).order_by(EdStep.day)) if ids else []:
+            o = out.setdefault(r.post_id, {"steps": [], "at": r.at, "seen": ""})
+            o["steps"].append({"d": names.get(r.day) or dt.date.fromisoformat(r.day).strftime("%b %-d"), "views": r.views, "up": r.views - o["steps"][-1]["views"] if o["steps"] else 0})
+            o["at"], o["seen"] = r.at, o["steps"][-1]["d"]
+    for o in out.values():
+        o["steps"] = o["steps"][-6:]
+    return out
+
+
 def day_now(back: int = 0) -> str:
     return (dt.datetime.now(TZ) - dt.timedelta(days=back)).strftime("%Y-%m-%d")
 
@@ -1127,7 +1176,7 @@ def strict() -> tuple[list[dict], list[dict]]:
                 continue
             why, tell = "", []
             for p in s.scalars(select(EdPost).where(EdPost.user_id == u.id, EdPost.status.in_(("pending", "approved")), EdPost.created_at > start)):          # not the posts from before this rule
-                lack = missing(p, c["tier"])
+                lack = missing(p, 0 if c["give"] else c["tier"])
                 age = now - max([p.created_at] + ([u.let_at] if u.let_at else []))
                 if lack and age > limit:
                     why = why or f"You didn't send {lack} of this post within {c['strict']} hours: {p.url}"[:200]
@@ -1172,6 +1221,8 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         q = q.where(EdPost.status == "pending", EdPost.whop_at.is_(None)).order_by(EdPost.id)
     if status == "proof":
         q = q.where(EdPost.proof_new == 1, (EdPost.status == "approved") | (EdPost.status == "pending") & EdPost.whop_at.is_not(None)).order_by(EdPost.proof_at)
+    if status == "progress":    # every video of the last 30 days
+        q = q.where(EdPost.status != "rejected", EdPost.created_at > db.utcnow() - dt.timedelta(days=30))
     if status == "check":       # submitted posts, and new numbers typed for approved ones
         q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
     linked: dict = {}
@@ -1179,12 +1230,19 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     for a in [] if mine else accounts(uid, "ok"):
         linked[a["uid"]] = linked.get(a["uid"], "") + f" {a['plat']}:{a['name']}"
     with db.Session() as s:
-        return [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
+        rows = [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
                  "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+    known, now = progress([r["id"] for r in rows]), db.utcnow()
+    for r in rows:
+        o = known.get(r["id"], {"steps": [], "at": None, "seen": ""})
+        r["steps"], r["seen"] = o["steps"], o["seen"]
+        r["stale"] = (r["plat"] != "youtube" and r["status"] != "rejected" and r["at"] > now - dt.timedelta(days=STEP_DAYS)
+                      and (now - o["at"] > dt.timedelta(hours=24) if o["at"] else r["mins"] > 60))
+    return rows
 
 
 def kind_of_file(head: bytes) -> str:
@@ -1323,8 +1381,12 @@ def add_post(uid: int, link: str, clip_id: int, said: int, done: bool = False) -
     try:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
-            s.add(EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
-                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None, whop_at=db.utcnow() if done else None))
+            p = EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
+                         url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None, whop_at=db.utcnow() if done else None)
+            s.add(p)
+            s.flush()
+            if views or said is not None:
+                step(s, p, views or said or 0)
     except IntegrityError:
         return "That post was already sent."
     return ""
@@ -1370,6 +1432,7 @@ def refresh_youtube() -> int:
                 if p is None:
                     continue
                 p.said, p.checked_at = got[k][2], db.utcnow()
+                step(s, p, p.said)
                 n += 1
     return n
 
@@ -1991,7 +2054,7 @@ async def whop_page(request: Request):
 async def home(request: Request, u, f):
     st, table, mine = await run(stats, u.id), await run(standings), await run(posts, u.id, "", 6)
     my = next((r for r in table if r["id"] == u.id), {"rank": 0})
-    return await page(request, "home.html", wacc=await run(whop_of, u.id), sp=await run(spans, u.id), nextout=await run(next_out), nopage=await run(no_page, u), me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
+    return await page(request, "home.html", stale=len([1 for p in await run(posts, u.id, "progress", 100) if p["stale"]]), wacc=await run(whop_of, u.id), sp=await run(spans, u.id), nextout=await run(next_out), nopage=await run(no_page, u), me=u, st=st, table=table[:10], my=my, total=len(table), posts=mine)
 
 
 @editor_page
@@ -2065,6 +2128,7 @@ async def posts_page(request: Request, u, f):
                     if p is None or p.user_id != u.id or p.status == "rejected" or p.platform == "youtube":
                         return False
                     p.said, p.said_at = said, db.utcnow()
+                    step(s, p, said)
                     return True
             ok = await run(up)
             flash(request, "Sent. The new views count after the owner checks them." if ok else "That post can't be changed.", ok)
@@ -2117,9 +2181,9 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     typed = str(f.get("views", "")).strip()
     said = count_of(typed) if typed else 0
     url, cid, c = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), await run(cfg)
-    need = c["tier"]
+    need = 0 if c["give"] else c["tier"]          # with their own Whop account they send the demographics there
     plat = clipfinder.parse_link(url)[0]
-    fresh, old = bool(up or link), None
+    fresh, old = bool(up or link) and not c["give"], None
     if why := await run(no_page, u):
         pass
     elif said is None:
@@ -2517,7 +2581,7 @@ async def owner_home(request: Request, f):
     wait, nolink, eds, no = await run(load)
     given = await run(logins)
     return await page(request, "owner.html", camplinks=await run(camp_links), sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in given if r["state"] == "free" and r["plat"] != WACC]), freew=len([1 for r in given if r["state"] == "free" and r["plat"] == WACC]),
-                      accof={r["uid"]: r["name"] for r in given if r["plat"] == WACC and r["state"] == "used"}, bywait=await run(arriving), bycome=await run(arriving, True), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), dms=bool(OWNER_IDS) and await run(bridge.ready))
+                      accof={r["uid"]: r["name"] for r in given if r["plat"] == WACC and r["state"] == "used"}, bywait=await run(arriving), bycome=await run(arriving, True), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=[] if (await run(cfg))["give"] else await run(posts, 0, "proof", 60), prog=await run(posts, 0, "progress", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -2636,7 +2700,7 @@ async def owner_editor(request: Request, f):
                         for n in s.scalars(select(EdPost.proof).where(EdPost.user_id == uid)):
                             drop_file(n)
                         s.execute(EdClip.__table__.update().where(EdClip.taken_by == uid).values(taken_by=0, taken_at=None, created_at=db.utcnow()))
-                        for t in (EdViews, EdDay, EdPost, EdPay, EdAccount, EdAsk):
+                        for t in (EdViews, EdDay, EdStep, EdPost, EdPay, EdAccount, EdAsk):
                             s.execute(delete(t).where(t.user_id == uid))
                         s.execute(delete(Editor).where(Editor.id == uid))
                 await run(set_poster_role, u.dc_id or "", False)
