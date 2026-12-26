@@ -232,7 +232,7 @@ def render(src, clip, segs, opts, sw, sh, out, version, seed):
         mix = ["[0:a]anull[aout]"]
     fc += mix
     cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", f"[{last}]", "-map", "[aout]",
-           "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "17",
+           "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "fast"), "-crf", "17",
            "-r", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out]
     _run(cmd)
     return {"layout": layout, "music": bool(mus), "sfx": len(labels) - 1 - (1 if mus else 0)}

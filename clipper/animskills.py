@@ -1075,7 +1075,7 @@ def build(job, audio, opts, segs, total, ask_gemini, ask_text, update, outdir, r
         fc += f",subtitles={ass}"
     name = "skill_video.mp4"
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", silent, "-i", mixed or audio, "-filter_complex", fc + "[v]",
-           "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "medium"), "-crf", "17",
+           "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", os.environ.get("ENC_PRESET", "fast"), "-crf", "17",
            "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
            os.path.join(outdir, name)]
     _sh(cmd, timeout=1800)

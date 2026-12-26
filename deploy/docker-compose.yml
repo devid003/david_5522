@@ -4,6 +4,8 @@ services:
     build: { context: .., dockerfile: deploy/Dockerfile.web }
     restart: unless-stopped
     cpu_shares: 2048
+    mem_limit: 800m
+    memswap_limit: 800m
     env_file: .env
     environment:
       CLIPPER_RUNNER: ${CLIPPER_RUNNER:-local}
@@ -15,8 +17,9 @@ services:
     profiles: ["video"]          # started when VIDEO_WORKER=1, help or lite
     build: { context: .., dockerfile: deploy/Dockerfile.worker }
     restart: unless-stopped
-    mem_limit: ${WORKER_MEM:-1300m}   # the video maker can never use up the website's memory
-    cpu_shares: 256                    # the website always gets the CPU first
+    mem_limit: ${WORKER_MEM:-900m}    # the video maker can never use up the website's memory
+    memswap_limit: ${WORKER_MEM:-900m}  # no swap death-spiral: cap is the cap
+    cpu_shares: 1024                   # website first (2048), worker still eats all idle CPU
     stop_grace_period: 40s             # time to hand a running video to GitHub before an update
     environment:
       SITE_URL: http://web:8000
@@ -26,7 +29,7 @@ services:
       HAND_OVER_AFTER: ${HAND_OVER_AFTER:-1200}   # helper mode: a video not done in 20 min goes to GitHub
       YT_COOKIES: ${YT_COOKIES:-}
       LITE: ${LITE:-0}                  # 1 = only small shares of a video (the website keeps its speed)
-      ENC_PRESET: ${ENC_PRESET:-medium}
+      ENC_PRESET: ${ENC_PRESET:-fast}
     volumes:
       - clips:/data/clips
       - kit:/root/cas
@@ -37,6 +40,7 @@ services:
     build: { context: .., dockerfile: deploy/Dockerfile.web }
     restart: unless-stopped
     mem_limit: 300m
+    memswap_limit: 300m
     env_file: .env
     environment:
       EDITOR_FILES: /data/editors
@@ -46,6 +50,8 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
     ports: ["80:80", "443:443"]
     environment:
       DOMAIN: ${DOMAIN}

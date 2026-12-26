@@ -314,23 +314,29 @@ def _sniff(url, out):
     return False
 
 
-# Encode quality. "medium" is about 2x slower than "veryfast" but clearly sharper at the same size.
+# Encode quality. "fast" at CRF 16 is near-lossless and finishes much sooner; sagad usage, no quality giveaway.
 # A server can set ENC_PRESET=fast (quicker) or slow (best) in its settings.
-PRESET = os.environ.get("ENC_PRESET", "medium")
+PRESET = os.environ.get("ENC_PRESET", "fast")
 # Light clean-up on every finished clip: soft noise removal, gentle sharpening, a touch more colour.
 ENHANCE = "hqdn3d=0.6:0.6:2:2,unsharp=5:5:0.4:3:3:0,eq=saturation=1.05:contrast=1.02"
 # CRF 16 is near-lossless. Measured: a better source and CRF 16 help; a bitrate limit or x264's other knobs only made it slower.
-HQ = ["-c:v", "libx264", "-preset", PRESET, "-crf", "16", "-r", "60", "-pix_fmt", "yuv420p", "-profile:v", "high"]
-
-QUAL = {"h": 1080, "zoom": False}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
-
-
 def _threads():
+    """Fair CPU share: a lone video gets every core, 4 at once get one core each (no thread thrash)."""
     try:
         from animskills import _cpus
-        return max(2, _cpus())
+        return max(1, _cpus())
     except Exception:  # noqa: BLE001
-        return os.cpu_count() or 2
+        return max(1, os.cpu_count() or 1)
+
+
+def hq():
+    return ["-c:v", "libx264", "-preset", PRESET, "-crf", "16", "-r", "60", "-pix_fmt", "yuv420p",
+            "-profile:v", "high", "-threads", str(_threads())]
+
+
+HQ = hq()
+
+QUAL = {"h": 1080, "zoom": False}          # the member's chosen output: 1080 (Full HD), 1440 (2K) or 2160 (4K), always 60 fps
 
 
 def qset(opts):
@@ -360,7 +366,7 @@ def upscale(path, q=None):
     k = q / 1080
     tmp = path + ".q.mp4"
     sh("ffmpeg", "-y", "-v", "error", "-i", path, "-vf", f"scale=trunc(iw*{k}/2)*2:trunc(ih*{k}/2)*2:flags=lanczos,unsharp=5:5:0.5:3:3:0",
-       "-c:v", "libx264", "-preset", PRESET, "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp)
+       "-c:v", "libx264", "-preset", PRESET, "-crf", "17", "-pix_fmt", "yuv420p", "-threads", str(_threads()), "-c:a", "copy", "-movflags", "+faststart", tmp)
     os.replace(tmp, path)
 
 
@@ -1089,7 +1095,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
                 return
             except Exception as e:  # noqa: BLE001
                 print("reframe failed, using center crop:", str(e)[-300:])
-        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, *HQ, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", os.path.join(OUT, out))
+        sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src, "-vf", filters, *hq(), "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", os.path.join(OUT, out))
     name, raw = f"clip_{i:02d}.mp4", ""
     if opts.get("captions", True):
         with open(f"c{i}.ass", "w", encoding="utf-8") as f:
@@ -1099,7 +1105,7 @@ def cut(src, clip, i, segs, opts, sw, sh_):
             enc(vf + f",subtitles=c{i}.ass", name)
             enc(vf, raw)
         else:                                  # both versions in one go: read, resize and clean the picture only once
-            v = [*HQ, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
+            v = [*hq(), "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
             sh("ffmpeg", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", src,
                "-filter_complex", f"[0:v:0]{vf},split=2[vcap][vraw];[vcap]subtitles=c{i}.ass[vout]",
                "-map", "[vout]", "-map", "0:a:0?", *v, os.path.join(OUT, name),

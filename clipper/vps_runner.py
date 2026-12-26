@@ -220,7 +220,7 @@ def _run_job(jid):
             headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json"}), timeout=20)
     except Exception as e:  # noqa: BLE001
         print(f"[{jid}] starting callback failed: {e}", flush=True)
-    p = subprocess.Popen([sys.executable, os.path.join(HERE, "worker.py"), "run", jid], cwd=d, start_new_session=True)
+    p = subprocess.Popen((["nice", "-n", "10"] if LITE else []) + [sys.executable, os.path.join(HERE, "worker.py"), "run", jid], cwd=d, start_new_session=True)
     t0, stopped, prog = time.time(), False, 0
     asked = time.time()
     while p.poll() is None:
@@ -262,9 +262,10 @@ def _run_job(jid):
         if UPLOAD:                        # remote worker (Hugging Face): send the videos to the website
             def send(f):
                 try:
-                    with open(os.path.join(out, f), "rb") as fh:
-                        req = urllib.request.Request(f"{SITE}/bridge/clipper/upload/{jid}/{f}", data=fh.read(), method="POST",
-                                                     headers={"Authorization": "Bearer " + SECRET, "Content-Type": "video/mp4"})
+                    with open(os.path.join(out, f), "rb") as fh:   # stream disk->network, never whole file in RAM
+                        req = urllib.request.Request(f"{SITE}/bridge/clipper/upload/{jid}/{f}", data=fh, method="POST",
+                                                     headers={"Authorization": "Bearer " + SECRET, "Content-Type": "video/mp4",
+                                                              "Content-Length": str(os.fstat(fh.fileno()).st_size)})
                         try:
                             from worker import site_open        # waits out the site restarting
                         except Exception:  # noqa: BLE001
