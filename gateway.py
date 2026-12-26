@@ -1067,6 +1067,7 @@ def joined(username: str) -> int:
 
 def set_joined(username: str, uid: int) -> None:
     db.set_setting(f"gw_joined:{username}", str(uid))
+    db.set_setting(f"gw_joined_at:{username}", dt.datetime.now(dt.timezone.utc).isoformat())
 
 
 # ------------------------- member ID numbers + server nicknames ("David ID001") -------------------------
@@ -1117,20 +1118,56 @@ def nick_for(username: str, discord_name: str) -> str:
     return nick.replace("{name}", base[:max(1, room)])[:32]
 
 
-def in_server(username: str, uid: int) -> bool:
-    """Linked to the server: joined through the website, or seen in the server by the bot's sync."""
-    if not uid:
-        return False
-    if joined(username) == uid or uid in OWNER_IDS:
-        return True
+def server_presence(uid: int):
+    """True/False when the bot's member list is fresh enough to trust, else None (can't verify).
+    The bot stamps bot_known_at every time it reports who is in the server."""
     try:
         known = set(json.loads(db.get_setting("bot_known_members", "[]") or "[]"))
     except ValueError:
-        known = set()
-    if str(uid) in known:
-        set_joined(username, uid)          # remember it (and lock the account to this Discord)
+        return None
+    at = db.get_setting("bot_known_at", "")
+    if not known or not at:
+        return None
+    try:
+        when = dt.datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.timezone.utc)
+    if (dt.datetime.now(dt.timezone.utc) - when).total_seconds() > 900:
+        return None          # bot quiet too long: its list may be stale, don't lock people out on it
+    return str(uid) in known
+
+
+def in_server(username: str, uid: int) -> bool:
+    """Strict: in the owner's Discord server, entered through this website.
+
+    Joining with someone else's invite link does NOT count (the bot removes those
+    joins, and being seen in the server by the bot's sync grants nothing here).
+    The only way in is approval + "Authorize & join" on the gateway page, which
+    is what sets gw_joined. Leaving / being kicked closes access again as soon
+    as the bot's fresh member list no longer shows them."""
+    if not uid:
+        return False
+    if uid in OWNER_IDS:
         return True
-    return False
+    if joined(username) != uid:
+        return False
+    if server_presence(uid) is False:
+        # Not in the server any more. Grace right after joining through the
+        # website, while the bot's next sync catches up.
+        at = db.get_setting(f"gw_joined_at:{username}", "")
+        try:
+            when = dt.datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None
+        except ValueError:
+            when = None
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.timezone.utc)
+            if (dt.datetime.now(dt.timezone.utc) - when).total_seconds() < 900:
+                return True
+        return False
+    return True
 
 
 def linked_count() -> int:

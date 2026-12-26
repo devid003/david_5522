@@ -4537,12 +4537,15 @@ async def _member_access_check(username: str) -> str:
         return "rejected"
     if not uid:
         return "nolink"   # firm rule: no Discord link = no website, no exceptions
-    if await run(db.get_setting, f"web_unlinked_ok:{u.username}", "") == "1":
-        return ""      # the owner let this (linked) account in without approval
     st = await run(gateway.status_for, u.username, uid)
-    if st == "approved":
-        return ""
-    return {"nolink": "nolink", "rejected": "rejected"}.get(st, "pending")
+    if st != "approved" and await run(db.get_setting, f"web_unlinked_ok:{u.username}", "") != "1":
+        return {"nolink": "nolink", "rejected": "rejected"}.get(st, "pending")
+    # Strict, no exceptions (not even web_unlinked_ok): approved is not enough.
+    # They must actually be in the owner's Discord server, entered through this
+    # website. An invite from someone else never opens the member area.
+    if not await run(gateway.in_server, u.username, uid):
+        return "left"
+    return ""
 
 
 async def _member_access(username: str) -> str:
@@ -4568,7 +4571,7 @@ async def _login_with_device(request, handler):
     if not user or not resp.headers.get("location", "").endswith(("/watch", "/gateway")):
         return resp
     why = await _member_access(user)
-    if why in ("nolink", "pending", "rejected"):
+    if why in _GW_REASONS:
         return redirect("/gateway")
     if why:
         request.session.pop("member", None)
@@ -6490,7 +6493,7 @@ def _env_server_ids() -> set[int]:
 
 
 # ---------- website gateway (replaces the Discord bot) ----------
-_GW_REASONS = ("nolink", "pending", "rejected")
+_GW_REASONS = ("nolink", "pending", "rejected", "left")   # left = approved but not in the Discord server
 
 
 async def gateway_page(request):
@@ -6523,7 +6526,7 @@ async def gateway_page(request):
         "discord_name": (row.discord_name if row else "") or u.discord_name or "",
         "discord_id": uid, "avatar": row.discord_avatar if row else "",
         "note": row.note if row and status == "rejected" else "",
-        "invite": await run(gateway.invite_url) if status == "approved" else "",
+        "invite": "",   # strict: no shareable invite link; entry is Authorize & join only
         "in_server": await run(gateway.in_server, username, uid) if status == "approved" else False,
         "can_join": bool(await run(bridge.ready)) and bool(await run(bridge.setting, bridge.ROLE_KEY)),
         "member_no": f"ID{int(await run(db.get_setting, f'gw_num:{username}', '0') or 0):03d}" if linked else "",
@@ -6874,7 +6877,8 @@ async def gateway_slot_redeem(request):
         return redirect("/members/login")
     row = await run(gateway.get, username)
     uid = int(getattr(row, "discord_user_id", 0) or 0)
-    if row is None or not uid:
+    wu = await run(db.get_web_user, username)
+    if row is None or not uid or wu is None or not wu.active or int(wu.discord_user_id or 0) != uid:
         flash(request, "Link your Discord first, then enter the slot key.")
         return redirect("/gateway")
     if row.status == "approved":
@@ -7283,20 +7287,16 @@ class GatewayBlackScreen(BaseHTTPMiddleware):
                 if why in _GW_REASONS:
                     if path.startswith("/watch/api") or path.startswith("/api/") or request.headers.get("accept", "").startswith("application/json"):
                         return JSONResponse({"ok": False, "error": "link your Discord on the website first"}, status_code=403)
-                    if why in ("nolink", "pending"):
-                        # Not linked (or not approved yet): nothing works until the website and Discord are linked.
-                        request.session["flash"] = ("Link your Discord account first. Without it, the website can't be used."
-                                                    if why == "nolink" else "Your account is waiting for approval.")
+                    if why in ("nolink", "pending", "left"):
+                        # Not linked / not approved / not in the Discord server: nothing works
+                        # until they pass the gateway and join the server through the website.
+                        request.session["flash"] = (
+                            "Link your Discord account first. Without it, the website can't be used."
+                            if why == "nolink" else
+                            "Join the Discord server from this page first. An invite from someone else doesn't count."
+                            if why == "left" else "Your account is waiting for approval.")
                         return RedirectResponse("/gateway", status_code=303)
                     return HTMLResponse(_BLACK.body, status_code=403)
-                if not why and await run(bridge.ready):
-                    u = await run(db.get_web_user, str(user))
-                    uid = int(getattr(u, "discord_user_id", 0) or 0)
-                    if uid not in OWNER_IDS and not await run(gateway.in_server, str(user), uid):
-                        # Approved, but the account isn't linked to the server yet: lessons stay locked.
-                        if path.startswith("/watch/api") or request.headers.get("accept", "").startswith("application/json"):
-                            return JSONResponse({"ok": False, "error": "join the server first"}, status_code=403)
-                        return RedirectResponse("/gateway", status_code=303)
         return await call_next(request)
 
 
@@ -7774,7 +7774,7 @@ async def bridge_config(request):
         "protect_role": await run(db.get_setting, "gw_protect_role", ""),
         "require_role": (await run(db.get_setting, "gw_require_role", "0")) == "1",
         "accounts": await run(_account_discord_ids),
-        "delete_invites": (await run(db.get_setting, "gw_del_invites", "0")) == "1",
+        "delete_invites": (await run(db.get_setting, "gw_del_invites", "1")) == "1",   # strict: member-made invites die
         "tag_ban": _tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")),
         "owners": [str(x) for x in OWNER_IDS],
         "site_url": gateway.PUBLIC_URL or _site_url(request),
@@ -7810,6 +7810,7 @@ async def bridge_report(request):
         await run(db.set_setting, "bot_invite_snapshot", json.dumps(data["invite_snapshot"])[:200000])
     if isinstance(data.get("known_members"), list):
         await run(db.set_setting, "bot_known_members", json.dumps([str(x) for x in data["known_members"]][:50000]))
+        await run(db.set_setting, "bot_known_at", dt.datetime.now(dt.timezone.utc).isoformat())
     if str(data.get("msg_total_exact", "")).isdigit():
         await run(db.set_setting, "bot_msg_exact", str(int(data["msg_total_exact"])))
     if isinstance(data.get("msg_counts"), dict):

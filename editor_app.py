@@ -1594,6 +1594,26 @@ def editor_page(fn):
             return go("/whop")
         if u.status != "approved":
             return go("/waiting")
+        # Strict, same as members: approved is not enough. A poster must be in
+        # the owner's Discord server, entered through this website (dc_joined
+        # is only set by the website join). Someone else's invite never counts,
+        # and leaving the server closes the work pages again.
+        if int(u.dc_id) not in OWNER_IDS:
+            home = request.url.path.rstrip("/") in ("", B)
+            if not u.dc_joined:
+                if not home:
+                    flash(request, "Join the Discord server from Home first. An invite from someone else doesn't count.")
+                    return go("/")
+            elif await run(gateway.server_presence, int(u.dc_id)) is False:
+                joined_at = u.dc_joined
+                if joined_at.tzinfo is None:
+                    joined_at = joined_at.replace(tzinfo=dt.timezone.utc)
+                if (dt.datetime.now(dt.timezone.utc) - joined_at).total_seconds() > 900:
+                    await run(change, u.id, dc_joined=None)
+                    u.dc_joined = None
+                    if not home:
+                        flash(request, "You're not in the Discord server any more. Join again from Home.")
+                        return go("/")
         if u.split != (await run(cfg))["share"]:
             return go("/split")
         f = None
