@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Databases{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Databases</h1><p>Add as many free databases as you need. Each one shows how full it is. All clip databases are used at the same time: new Auto clip jobs take turns between them (emptiest first) and the website reads all of them at once. Full or down databases are skipped, so nothing stops when one fills up. <b>Website backup (failover)</b>: the whole website database (accounts, settings, bans) is copied into it every 10 minutes. Set <code>DATABASE_URL_FALLBACK</code> to that same link on Render + VPS and the site auto-switches to the backup at startup if the main database is down, instead of going offline.</p></div>
+<div class="head"><div><h1>Databases</h1><p>Add as many free databases as you need. Each one shows how full it is. All clip databases are used at the same time: new Auto clip jobs take turns between them (emptiest first) and the website reads all of them at once. Full or down databases are skipped, so nothing stops when one fills up. <b>Website backup (failover)</b>: the whole website database (accounts, settings, bans) is copied into it every 10 minutes. Set <code>DATABASE_URL_FALLBACK</code> to that same link on Render + VPS and the site auto-switches to the backup at startup if the main database is down, instead of going offline. <b>More uses for a big database:</b> <b>File storage (uploads)</b> keeps Files/SFX uploads inside the database when no R2 bucket is set; <b>Logs archive</b> and <b>Analytics archive</b> copy history/stats tables every 10 minutes; <b>Full backup copy</b> keeps a second copy of everything.</p></div>
   <a class="btn" href="/databases?refresh=1">Refresh</a></div>
 {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
 
@@ -14,7 +14,7 @@
       <div style="display:flex;align-items:center;gap:8px;font-weight:700">
         <span style="width:9px;height:9px;border-radius:50%;background:{{ col }}"></span>{{ r.name }}
         <span style="margin-left:auto;font-size:11px;font-weight:800;color:{{ col }}">{{ {'ok':'OKAY','warn':'WARNING','full':'FULL','down':'DOWN'}[st] }}</span></div>
-      <div class="muted small" style="margin-top:3px">{{ providers.get(r.provider, (r.provider|capitalize, 0))[0] }} · {{ 'Website data' if r.main else uses.get(r.use, r.use) }}{% if r.use == "clips" and r.s.state in ("ok","warn") %} · <b style="color:#8ea0ff">in use</b>{% endif %}{% if r.use == "website" and r.s.state in ("ok","warn") %} · <b style="color:#3ccf7a">backup ready</b>{% endif %}</div>
+      <div class="muted small" style="margin-top:3px">{{ providers.get(r.provider, (r.provider|capitalize, 0))[0] }} · {{ 'Website data' if r.main else uses.get(r.use, r.use) }}{% if r.use == "clips" and r.s.state in ("ok","warn") %} · <b style="color:#8ea0ff">in use</b>{% endif %}{% if r.use == "website" and r.s.state in ("ok","warn") %} · <b style="color:#3ccf7a">backup ready</b>{% endif %}{% if r.use in ("files","logs","analytics","backup") and r.s.state in ("ok","warn") %} · <b style="color:#3ccf7a">active</b>{% endif %}</div>
       {% if st != 'down' %}
       <div style="height:8px;border-radius:99px;background:#ffffff14;overflow:hidden;margin:9px 0 4px"><i style="display:block;height:100%;width:{{ [r.s.pct,100]|min }}%;background:{{ col }}"></i></div>
       <div class="small">{{ r.s.used_mb }} MB of {{ r.s.limit_mb }} MB used ({{ r.s.pct }}%)</div>
@@ -47,6 +47,7 @@
     <label class="muted small">Use<br><select name="use">{% for k, v in uses.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
     <button class="btn primary">Add database</button>
   </form>
+  <div class="muted small" style="margin:8px 0 0">{% for k, v in uses.items() %}<div><b>{{ v }}</b> — {{ use_info.get(k, "") }}</div>{% endfor %}</div>
   <p class="muted small" style="margin:8px 0 0">The link is tested before it's saved. Only Postgres databases work here. Don't paste the link in chats; only here.</p>
 </section>
 

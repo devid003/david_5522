@@ -18,6 +18,7 @@ from sqlalchemy import BigInteger, DateTime, Integer, String, Text, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 import db
+import databases
 
 log = logging.getLogger("filehub")
 
@@ -129,12 +130,20 @@ class Upload:
         self.filename = safe_name(filename)
         self.key = f"files/{uuid.uuid4().hex}/{self.filename}"
         self.size = 0
-        self.in_bucket = bucket_ready()
+        # storage_kind: 1 = R2/S3 bucket, 2 = 'File storage' database, 0 = local disk.
+        # The database kind is what saves uploads when no bucket is set (Render disk is
+        # wiped on redeploy): a big VPS Postgres holds the file in 4 MB chunks.
+        self._db_url = "" if bucket_ready() else databases.file_url()
+        self.storage_kind = 1 if bucket_ready() else (2 if self._db_url else 0)
+        self.in_bucket = self.storage_kind == 1
         self._buf = bytearray()
         self._parts = []
+        self._seq = 0
         if self.in_bucket:
             self._c = _s3()
             self._mp = self._c.create_multipart_upload(Bucket=S3_BUCKET, Key=self.key)["UploadId"]
+        elif self.storage_kind == 2:
+            pass
         else:
             self.path = LOCAL_DIR / self.key
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,14 +153,19 @@ class Upload:
         self.size += len(chunk)
         if self.size > MAX_BYTES:
             raise ValueError("too_big")
-        if not self.in_bucket:
+        if self.storage_kind == 0:
             self._fh.write(chunk)
             return
         self._buf += chunk
-        if len(self._buf) >= PART_BYTES:
+        if len(self._buf) >= (PART_BYTES if self.in_bucket else 4 * 1024 * 1024):
             self._flush()
 
     def _flush(self) -> None:
+        if self.storage_kind == 2:
+            databases.put_blob_chunk(self._db_url, self.key, self._seq, bytes(self._buf))
+            self._seq += 1
+            self._buf = bytearray()
+            return
         n = len(self._parts) + 1
         r = self._c.upload_part(Bucket=S3_BUCKET, Key=self.key, UploadId=self._mp, PartNumber=n,
                                 Body=bytes(self._buf))
@@ -159,8 +173,12 @@ class Upload:
         self._buf = bytearray()
 
     def finish(self) -> None:
-        if not self.in_bucket:
+        if self.storage_kind == 0:
             self._fh.close()
+            return
+        if self.storage_kind == 2:
+            if self._buf or self._seq == 0:
+                self._flush()
             return
         if self._buf or not self._parts:
             self._flush()
@@ -171,6 +189,8 @@ class Upload:
         try:
             if self.in_bucket:
                 self._c.abort_multipart_upload(Bucket=S3_BUCKET, Key=self.key, UploadId=self._mp)
+            elif self.storage_kind == 2:
+                databases.delete_blob(self.key)
             else:
                 self._fh.close()
                 self.path.unlink(missing_ok=True)
@@ -180,7 +200,7 @@ class Upload:
 
 def download_url(f: SharedFile) -> str:
     """A short-lived signed link straight to the bucket (empty for local files)."""
-    if not f.in_bucket:
+    if f.in_bucket != 1:
         return ""
     return _s3().generate_presigned_url(
         "get_object", ExpiresIn=3600,
@@ -190,13 +210,15 @@ def download_url(f: SharedFile) -> str:
 
 def local_path(f: SharedFile) -> Path | None:
     p = LOCAL_DIR / f.storage_key
-    return p if (not f.in_bucket and p.is_file()) else None
+    return p if (f.in_bucket == 0 and p.is_file()) else None
 
 
 def delete_stored(f: SharedFile) -> None:
     try:
-        if f.in_bucket:
+        if f.in_bucket == 1:
             _s3().delete_object(Bucket=S3_BUCKET, Key=f.storage_key)
+        elif f.in_bucket == 2:
+            databases.delete_blob(f.storage_key)
         else:
             (LOCAL_DIR / f.storage_key).unlink(missing_ok=True)
     except Exception:
@@ -304,3 +326,13 @@ POST_ERRORS: dict = {}   # file id -> why its last Discord post failed (shown on
 async def db_run(fn, *a):
     import asyncio
     return await asyncio.to_thread(fn, *a)
+
+
+def iter_stored(f):
+    """Stream a file stored in a 'File storage' database (in_bucket == 2)."""
+    yield from databases.iter_blob(f.storage_key)
+
+
+def storage_ready() -> bool:
+    """True when uploads land somewhere permanent: bucket or File storage database."""
+    return bucket_ready() or bool(databases.file_url())

@@ -133,7 +133,7 @@ def total() -> int:
 
 def url(sound, download: bool) -> str:
     """Signed bucket link: inline for the play button, attachment for Download."""
-    if not sound.in_bucket:
+    if sound.in_bucket != 1:
         return ""
     filehub.load_settings()
     disp = f'attachment; filename="{sound.filename}"' if download else "inline"

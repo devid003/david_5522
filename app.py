@@ -828,7 +828,7 @@ async def files_upload(request):
         log.exception("File upload failed")
         return JSONResponse({"ok": False, "message": f"Upload failed: {type(ex).__name__}"}, status_code=500)
     f = await run(lambda: filehub.add_file(title=title, description=desc, category=category, filename=up.filename,
-                                           size=up.size, storage_key=up.key, in_bucket=1 if up.in_bucket else 0))
+                                           size=up.size, storage_key=up.key, in_bucket=up.storage_kind))
     flash(request, f"Uploaded {f.title} ({filehub.human_size(f.size)}). Members can download it on the website.")
     return JSONResponse({"ok": True})
 
@@ -899,9 +899,14 @@ async def member_file_download(request):
     if request.query_params.get("nc") != "1":   # nc=1: the progress-bar fallback, already counted
         await run(filehub.record_download, f, username, int(getattr(user, "discord_user_id", 0) or 0),
                   _client_ip(request), " · ".join(x for x in (platform, browser, device) if x))
-    if f.in_bucket:
+    if f.in_bucket == 1:
         url = await run(filehub.download_url, f)
         resp = RedirectResponse(url, status_code=302)
+    elif f.in_bucket == 2:
+        from starlette.responses import StreamingResponse
+        resp = StreamingResponse(filehub.iter_stored(f), media_type="application/octet-stream",
+                                 headers={"Content-Disposition": f'attachment; filename="{f.filename}"',
+                                          "Content-Length": str(f.size or 0)})
     else:
         p = filehub.local_path(f)
         if p is None:
@@ -1023,7 +1028,7 @@ async def sfx_upload(request):
         log.exception("SFX upload failed")
         return JSONResponse({"ok": False, "message": f"{filename}: upload failed ({type(ex).__name__})"}, status_code=500)
     await run(lambda: sfx.add(title=title, category=category, tags=tags, filename=up.filename, size=up.size,
-                              storage_key=up.key, in_bucket=1 if up.in_bucket else 0, source=source))
+                              storage_key=up.key, in_bucket=up.storage_kind, source=source))
     return JSONResponse({"ok": True})
 
 
@@ -1094,8 +1099,13 @@ async def member_sfx_file(request):
     download = request.path_params.get("kind") == "download"
     if not admin and request.query_params.get("nc") != "1":
         await run(sfx.bump, s.id, "downloads" if download else "plays")
-    if s.in_bucket:
+    if s.in_bucket == 1:
         resp = RedirectResponse(await run(sfx.url, s, download), status_code=302)
+    elif s.in_bucket == 2:
+        from starlette.responses import StreamingResponse
+        resp = StreamingResponse(filehub.iter_stored(s), media_type=sfx.media_type(s.filename),
+                                 headers={"Content-Disposition": f'{"attachment" if download else "inline"}; filename="{s.filename}"',
+                                          "Content-Length": str(s.size or 0)})
     else:
         from starlette.responses import FileResponse
         p = filehub.LOCAL_DIR / s.storage_key
@@ -8275,8 +8285,11 @@ async def clipper_sfx_file(request):
     s = await run(sfx.get, int(request.path_params.get("sid") or 0))
     if s is None:
         return Response("gone", status_code=404)
-    if s.in_bucket:
+    if s.in_bucket == 1:
         return RedirectResponse(await run(sfx.url, s, False), status_code=302)
+    if s.in_bucket == 2:
+        from starlette.responses import StreamingResponse as _SR
+        return _SR(filehub.iter_stored(s), media_type=sfx.media_type(s.filename))
     from starlette.responses import FileResponse as _FR
     p = filehub.LOCAL_DIR / s.storage_key
     return _FR(p, media_type=sfx.media_type(s.filename)) if p.is_file() else Response("missing", status_code=404)
@@ -10503,7 +10516,8 @@ async def databases_page(request):
     active = await run(databases.active_clip_url)
     return templates.TemplateResponse(request=request, name="databases.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None), "rows": rows, "active": active,
-        "providers": databases.PROVIDERS, "recommended": databases.RECOMMENDED, "uses": databases.USES})
+        "providers": databases.PROVIDERS, "recommended": databases.RECOMMENDED, "uses": databases.USES,
+        "use_info": databases.USE_INFO})
 
 
 async def databases_import(request):
@@ -10531,7 +10545,12 @@ async def databases_save(request):
     if act == "add":
         err = await run(databases.add, str(form.get("name", "")), str(form.get("provider", "other")),
                         str(form.get("url", "")), str(form.get("limit_mb", "")), str(form.get("use", "clips")))
-        if not err and str(form.get("use", "")) == "website":
+        if not err and str(form.get("use", "")) in ("logs", "analytics", "backup"):
+            databases.sync_archives_async()
+            flash(request, "✅ Database added - copying the " + str(form.get("use")) + " tables into it now (then every 10 minutes).")
+        elif not err and str(form.get("use", "")) == "files":
+            flash(request, "✅ File storage database added. New Files/SFX uploads will be stored in it when no R2/S3 bucket is set, so they survive redeploys.")
+        elif not err and str(form.get("use", "")) == "website":
             databases.sync_website_async()
             flash(request, "✅ Website backup added - copying the website data into it now. Also set DATABASE_URL_FALLBACK to this same link on Render + VPS so the site auto-switches if the main database goes down.")
         else:
@@ -10549,7 +10568,12 @@ async def databases_save(request):
             await run(databases.update, did, limit_mb=int(lim) if lim.isdigit() else None,
                       use=str(form.get("use")) if form.get("use") in databases.USES else None,
                       name=str(form.get("name", "")).strip()[:60] or None)
-        if str(form.get("use", "")) == "website":
+        if str(form.get("use", "")) in ("logs", "analytics", "backup"):
+            databases.sync_archives_async()
+            flash(request, "Saved. Copying the " + str(form.get("use")) + " tables into it now (then every 10 minutes).")
+        elif str(form.get("use", "")) == "files":
+            flash(request, "Saved. New Files/SFX uploads will be stored in this database when no R2/S3 bucket is set.")
+        elif str(form.get("use", "")) == "website":
             databases.sync_website_async()
             flash(request, "Saved. Website backup syncing now - set DATABASE_URL_FALLBACK to this link on Render + VPS for auto-switch.")
         else:
@@ -10906,6 +10930,7 @@ async def lifespan(app):
         while True:
             try:
                 await run(databases.sync_website_backups)
+                await run(databases.sync_archives)
             except Exception:  # noqa: BLE001
                 pass
             await asyncio.sleep(600)

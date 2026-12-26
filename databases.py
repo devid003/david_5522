@@ -24,7 +24,28 @@ RECOMMENDED = [
     ("Prisma Postgres", "https://www.prisma.io/postgres", "About 1 GB free, no card needed."),
     ("Aiven", "https://aiven.io/free-postgresql-database", "Free plan with no end date. Few connections (about 20)."),
 ]
-USES = {"clips": "Auto clip storage", "website": "Website backup (failover)", "monitor": "Watch only"}
+USES = {"clips": "Auto clip storage", "website": "Website backup (failover)",
+        "files": "File storage (uploads)", "logs": "Logs archive",
+        "analytics": "Analytics archive", "backup": "Full backup copy",
+        "monitor": "Watch only"}
+USE_INFO = {
+    "clips": "Auto clip jobs are spread over these databases.",
+    "website": "Whole website database copied here every 10 minutes; the site can start on it if the main database is down (DATABASE_URL_FALLBACK).",
+    "files": "Uploaded Files and SFX sounds are stored inside this database when no R2/S3 bucket is set, so they survive redeploys. A big VPS database (like Contabo) is perfect for this.",
+    "logs": "History/log tables (usage, staff actions, device logs, downloads, trace events) are copied here every 10 minutes, so the main database stays small and history is never lost.",
+    "analytics": "Stats tables (video views, invite stats, prompt uses, editor views/days, image generations) are copied here every 10 minutes for long-term reporting.",
+    "backup": "A second full copy of every website table, synced every 10 minutes. Extra safety next to the Website backup (failover).",
+    "monitor": "Only watched for size/health; nothing is written to it.",
+}
+ARCHIVE_TABLES = {
+    "logs": ("usage_logs", "staff_actions", "redeem_logs", "device_logs", "member_trace_events",
+             "verification_audit", "deleted_msgs", "ping_samples", "android_logcat_entries",
+             "file_downloads", "discord_kick_log", "ed_logins", "name_records"),
+    "analytics": ("video_views", "invite_stats", "prompt_uses", "prompt_log", "member_seen",
+                  "ed_views", "ed_days", "image_gens", "jobs", "discord_name_history",
+                  "discord_tag_history"),
+    "backup": None,   # every table
+}
 
 
 def _norm(url: str) -> str:
@@ -197,11 +218,115 @@ def active_clip_url() -> str:
     return low[_RR["n"] % len(low)]["url"]
 
 
+def entries_by_use(use: str) -> list:
+    return [e for e in entries() if e.get("use") == use]
+
+
 def website_entries() -> list:
-    return [e for e in entries() if e.get("use") == "website"]
+    return entries_by_use("website")
+
+
+def file_url() -> str:
+    """The healthiest 'File storage' database (least full), or '' if none is added."""
+    es = entries_by_use("files")
+    if not es:
+        return ""
+    ok = [(status(e)["pct"], e) for e in es if status(e)["state"] in ("ok", "warn")]
+    if ok:
+        ok.sort(key=lambda x: x[0])
+        return ok[0][1]["url"]
+    return es[0]["url"]
+
+
+# ---------- file blobs inside a 'File storage' database ----------
+_BLOB_DDL = ("CREATE TABLE IF NOT EXISTS devinity_file_blobs ("
+             "storage_key TEXT NOT NULL, seq INTEGER NOT NULL, data {blob} NOT NULL, "
+             "PRIMARY KEY (storage_key, seq))")
+
+
+def _blob_table(eng):
+    blob = "BYTEA" if eng.dialect.name == "postgresql" else "BLOB"
+    with eng.begin() as c:
+        c.execute(text(_BLOB_DDL.format(blob=blob)))
+
+
+def put_blob_chunk(url: str, key: str, seq: int, data: bytes) -> None:
+    eng = engine(url)
+    _blob_table(eng)
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO devinity_file_blobs (storage_key, seq, data) VALUES (:k, :s, :d) "
+                       "ON CONFLICT (storage_key, seq) DO UPDATE SET data = EXCLUDED.data")
+                  if eng.dialect.name == "postgresql" else
+                  text("INSERT OR REPLACE INTO devinity_file_blobs (storage_key, seq, data) VALUES (:k, :s, :d)"),
+                  {"k": key, "s": seq, "d": data})
+
+
+def iter_blob(key: str):
+    """Yield a stored file's chunks from whichever File storage database holds it."""
+    for e in entries_by_use("files"):
+        try:
+            eng = engine(e["url"])
+            _blob_table(eng)
+            with eng.connect() as c:
+                rows = c.execute(text("SELECT data FROM devinity_file_blobs WHERE storage_key = :k ORDER BY seq"),
+                                 {"k": key}).fetchall()
+            if rows:
+                for (data,) in rows:
+                    yield bytes(data)
+                return
+        except Exception:  # noqa: BLE001 - try the next file database
+            continue
+
+
+def delete_blob(key: str) -> None:
+    for e in entries_by_use("files"):
+        try:
+            eng = engine(e["url"])
+            _blob_table(eng)
+            with eng.begin() as c:
+                c.execute(text("DELETE FROM devinity_file_blobs WHERE storage_key = :k"), {"k": key})
+        except Exception:  # noqa: BLE001
+            continue
 
 
 _SYNCING = {"on": False, "at": 0, "err": ""}
+
+
+def _copy_to(targets: list, table_names=None) -> int:
+    """Upsert-copy tables from the website database into each target. Returns rows copied."""
+    from sqlalchemy import MetaData, select
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as lite_insert
+    src_meta = MetaData()
+    src_meta.reflect(bind=db.engine)
+    copied = 0
+    for e in targets:
+        dst = engine(e["url"])
+        for t in src_meta.sorted_tables:
+            if table_names is not None and t.name not in table_names:
+                continue
+            t.create(dst, checkfirst=True)
+            dst_meta = MetaData()
+            dst_meta.reflect(bind=dst, only=[t.name])
+            d = dst_meta.tables[t.name]
+            cols = [c.name for c in t.columns if c.name in d.columns]
+            pk = [c.name for c in d.primary_key.columns]
+            if not pk or not all(p in cols for p in pk):
+                continue
+            with db.engine.connect() as sc:
+                rows = [dict(r) for r in sc.execute(select(*[t.c[c] for c in cols])).mappings()]
+            if not rows:
+                continue
+            ins = pg_insert if dst.dialect.name == "postgresql" else lite_insert
+            for i in range(0, len(rows), 500):
+                batch = rows[i:i + 500]
+                stmt = ins(d).values(batch)
+                upd = {c: stmt.excluded[c] for c in cols if c not in pk}
+                stmt = stmt.on_conflict_do_update(index_elements=pk, set_=upd) if upd else stmt.on_conflict_do_nothing(index_elements=pk)
+                with dst.begin() as dc:
+                    dc.execute(stmt)
+                copied += len(batch)
+    return copied
 
 
 def sync_website_backups() -> dict:
@@ -212,7 +337,6 @@ def sync_website_backups() -> dict:
     backup instead (DATABASE_URL_FALLBACK in the environment - see db.py) instead of
     showing 'Be right back'. Runs every 10 minutes from the app lifespan and right after
     a website backup is added/edited. Never raises."""
-    import threading
     if _SYNCING["on"]:
         return {"skipped": True}
     targets = website_entries()
@@ -222,37 +346,7 @@ def sync_website_backups() -> dict:
     _SYNCING["on"] = True
     copied = 0
     try:
-        from sqlalchemy import MetaData, select
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-        from sqlalchemy.dialects.sqlite import insert as lite_insert
-        src_meta = MetaData()
-        src_meta.reflect(bind=db.engine)
-        for e in targets:
-            dst = engine(e["url"])
-            db.Base.metadata.create_all(dst)
-            dst_meta = MetaData()
-            dst_meta.reflect(bind=dst)
-            for t in src_meta.sorted_tables:
-                if t.name not in dst_meta.tables:
-                    continue
-                d = dst_meta.tables[t.name]
-                cols = [c.name for c in t.columns if c.name in d.columns]
-                pk = [c.name for c in d.primary_key.columns]
-                if not pk or not all(p in cols for p in pk):
-                    continue
-                with db.engine.connect() as sc:
-                    rows = [dict(r) for r in sc.execute(select(*[t.c[c] for c in cols])).mappings()]
-                if not rows:
-                    continue
-                ins = pg_insert if dst.dialect.name == "postgresql" else lite_insert
-                for i in range(0, len(rows), 500):
-                    batch = rows[i:i + 500]
-                    stmt = ins(d).values(batch)
-                    upd = {c: stmt.excluded[c] for c in cols if c not in pk}
-                    stmt = stmt.on_conflict_do_update(index_elements=pk, set_=upd) if upd else stmt.on_conflict_do_nothing(index_elements=pk)
-                    with dst.begin() as dc:
-                        dc.execute(stmt)
-                    copied += len(batch)
+        copied = _copy_to(targets)
         _SYNCING.update(at=int(time.time()), err="")
         print(f"website backup sync ok: {copied} rows -> {len(targets)} database(s)", flush=True)
     except Exception as ex:  # noqa: BLE001
@@ -263,6 +357,33 @@ def sync_website_backups() -> dict:
     return {"targets": len(targets), "rows": copied, "err": _SYNCING["err"]}
 
 
+def sync_archives() -> dict:
+    """Copy log / analytics / full-backup tables into databases with those uses.
+
+    Same 10-minute loop as the website backup. Never raises; one bad target does not
+    stop the others."""
+    out = {}
+    if getattr(db, "FAILOVER_ACTIVE", False):
+        return out
+    for use, tables in ARCHIVE_TABLES.items():
+        targets = entries_by_use(use)
+        if not targets:
+            continue
+        try:
+            rows = _copy_to(targets, tables)
+            out[use] = {"targets": len(targets), "rows": rows}
+            print(f"{use} archive sync ok: {rows} rows -> {len(targets)} database(s)", flush=True)
+        except Exception as ex:  # noqa: BLE001
+            out[use] = {"targets": len(targets), "err": f"{type(ex).__name__}: {str(ex).splitlines()[0][:180]}"}
+            print(f"{use} archive sync failed: {out[use]['err']}", flush=True)
+    return out
+
+
 def sync_website_async() -> None:
     import threading
     threading.Thread(target=sync_website_backups, daemon=True).start()
+
+
+def sync_archives_async() -> None:
+    import threading
+    threading.Thread(target=sync_archives, daemon=True).start()
