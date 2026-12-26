@@ -2014,21 +2014,32 @@ def _servers_health() -> list:
 
 
 def _gh_slots() -> int:
-    """How many GitHub servers can run at once: 20 on GitHub Free, 40 on Pro (setting gh_slots)."""
-    v = db.get_setting("gh_slots", "") or ""
-    if v.isdigit():                                   # set by hand
-        return max(1, min(60, int(v)))
+    """How many GitHub servers can run at once: 20 on GitHub Free, 40 on Pro.
+
+    Override by hand with env GH_SLOTS (survives a database change) or setting gh_slots.
+    Otherwise follow the GitHub plan of the clipper token. Dave is on Pro, so when the
+    plan cannot be read (fine-grained token: /user has no plan field) keep 40 instead
+    of silently dropping to the Free 20, and retry soon instead of caching the miss.
+    """
+    for v in (os.getenv("GH_SLOTS", ""), os.getenv("CLIPPER_GH_SLOTS", ""), db.get_setting("gh_slots", "") or ""):
+        if str(v).strip().isdigit():                  # set by hand
+            return max(1, min(60, int(str(v).strip())))
     if time.time() - _GHPLAN["at"] > 3600:            # otherwise follow the GitHub plan (Pro = 40)
-        _GHPLAN["at"] = time.time()
         try:
-            plan = str((autoclipper._gh("GET", "/user").get("plan") or {}).get("name", "")).lower()
-            _GHPLAN["n"] = 60 if plan == "team" else 40 if plan == "pro" else 20
-        except Exception:  # noqa: BLE001
-            pass
+            plan = str((autoclipper._gh("GET", "/user").get("plan") or {}).get("name", "")).strip().lower()
+            if not plan:
+                raise ValueError("no plan in /user reply")
+            _GHPLAN["n"] = 60 if plan in ("team", "enterprise") else 40 if plan == "pro" else 20
+            _GHPLAN["at"] = time.time()
+            log.info("GitHub plan %s -> %s servers at once", plan, _GHPLAN["n"])
+        except Exception as e:  # noqa: BLE001
+            _GHPLAN["at"] = time.time() - 3300        # retry in 5 min, keep the last known count
+            log.warning("GitHub plan check failed (%s); keeping %s servers. Set GH_SLOTS=40 to pin it.",
+                        type(e).__name__, _GHPLAN["n"])
     return _GHPLAN["n"]
 
 
-_GHPLAN = {"at": 0.0, "n": 20}
+_GHPLAN = {"at": 0.0, "n": 40}
 
 
 def _gh_beats() -> dict:
@@ -2040,7 +2051,7 @@ def _gh_beats() -> dict:
 
 
 def _github_health() -> list:
-    """One card per GitHub server that is working right now (free plan: up to 20 at once)."""
+    """One card per GitHub server that is working right now (Pro plan: up to 40 at once)."""
     beats = sorted(_gh_beats().values(), key=lambda v: v.get("start", 0))
     try:
         qn, qage = autoclipper.gh_queued()
