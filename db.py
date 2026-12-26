@@ -17,22 +17,47 @@ def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 
-_raw_url = (os.getenv("DATABASE_URL") or "").strip().strip("'\"")
-_m = __import__("re").search(r"postgres(?:ql)?://[^\s'\"]+", _raw_url)
-_url = _m.group(0) if _m else (_raw_url or "sqlite:///data.db")
-if _url.startswith("postgres://"):
-    _url = "postgresql://" + _url[len("postgres://"):]
-if _url.startswith("postgresql://"):
-    try:
-        import psycopg2  # noqa: F401
-        _driver = "psycopg2"
-    except ImportError:
-        _driver = "psycopg"
-    _url = f"postgresql+{_driver}://" + _url[len("postgresql://"):]
-    # Managed Postgres needs SSL; self-hosted VPS Postgres usually has none.
-    if "sslmode=" not in _url:
-        _managed = any(h in _url for h in ("neon.tech","supabase.co","supabase.com","render.com","aivencloud.com","cockroachlabs.cloud","prisma.io","railway.app","rlwy.net"))
-        _url += ("&" if "?" in _url else "?") + ("sslmode=require" if _managed else "sslmode=disable")
+def _normalize_url(raw: str) -> str:
+    raw = (raw or "").strip().strip("'\"")
+    m = __import__("re").search(r"postgres(?:ql)?://[^\s'\"]+", raw)
+    url = m.group(0) if m else (raw or "sqlite:///data.db")
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        try:
+            import psycopg2  # noqa: F401
+            driver = "psycopg2"
+        except ImportError:
+            driver = "psycopg"
+        url = f"postgresql+{driver}://" + url[len("postgresql://"):]
+        # Managed Postgres needs SSL; self-hosted VPS Postgres usually has none.
+        if "sslmode=" not in url:
+            managed = any(h in url for h in ("neon.tech","supabase.co","supabase.com","render.com","aivencloud.com","cockroachlabs.cloud","prisma.io","railway.app","rlwy.net"))
+            url += ("&" if "?" in url else "?") + ("sslmode=require" if managed else "sslmode=disable")
+    return url
+
+
+_url = _normalize_url(os.getenv("DATABASE_URL") or "")
+# Website failover: DATABASE_URL_FALLBACK is a second website database (kept in sync by
+# databases.sync_website_backups). It must live in the environment, not only in the admin
+# Databases list, because that list is stored inside the main database itself - if the main
+# database is down, the site cannot read the list to find its backup.
+_fallback_url = _normalize_url(os.getenv("DATABASE_URL_FALLBACK") or os.getenv("DATABASE_URL_2") or "")
+FAILOVER_ACTIVE = False
+if _fallback_url.startswith("postgresql") and _fallback_url != _url:
+    def _reachable(u: str) -> bool:
+        try:
+            probe = create_engine(u, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+            with probe.connect() as c:
+                c.exec_driver_sql("SELECT 1")
+            probe.dispose()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    if not _reachable(_url) and _reachable(_fallback_url):
+        print("WARNING: main DATABASE_URL unreachable - FAILOVER to DATABASE_URL_FALLBACK (website backup)", flush=True)
+        _url = _fallback_url
+        FAILOVER_ACTIVE = True
 
 IS_SQLITE = _url.startswith("sqlite")
 

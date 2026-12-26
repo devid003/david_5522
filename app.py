@@ -114,7 +114,7 @@ async def health_db(request):
     """/health/db: says whether the main database answers (for the owner and UptimeRobot)."""
     try:
         await run(db.get_setting, "site_maintenance", "0")
-        return PlainTextResponse("db ok")
+        return PlainTextResponse("db ok (FAILOVER backup)" if getattr(db, "FAILOVER_ACTIVE", False) else "db ok")
     except Exception as e:  # noqa: BLE001
         return PlainTextResponse(f"db error: {type(e).__name__}: {str(e).splitlines()[0][:200]}", status_code=503)
 
@@ -10531,7 +10531,11 @@ async def databases_save(request):
     if act == "add":
         err = await run(databases.add, str(form.get("name", "")), str(form.get("provider", "other")),
                         str(form.get("url", "")), str(form.get("limit_mb", "")), str(form.get("use", "clips")))
-        flash(request, err or "✅ Database added and connected.")
+        if not err and str(form.get("use", "")) == "website":
+            databases.sync_website_async()
+            flash(request, "✅ Website backup added - copying the website data into it now. Also set DATABASE_URL_FALLBACK to this same link on Render + VPS so the site auto-switches if the main database goes down.")
+        else:
+            flash(request, err or "✅ Database added and connected.")
     elif act == "remove":
         await run(databases.remove, str(form.get("id", "")))
         flash(request, "Database removed from the list (nothing inside it was deleted).")
@@ -10545,7 +10549,11 @@ async def databases_save(request):
             await run(databases.update, did, limit_mb=int(lim) if lim.isdigit() else None,
                       use=str(form.get("use")) if form.get("use") in databases.USES else None,
                       name=str(form.get("name", "")).strip()[:60] or None)
-        flash(request, "Saved.")
+        if str(form.get("use", "")) == "website":
+            databases.sync_website_async()
+            flash(request, "Saved. Website backup syncing now - set DATABASE_URL_FALLBACK to this link on Render + VPS for auto-switch.")
+        else:
+            flash(request, "Saved.")
     return redirect("/databases?refresh=1")
 
 
@@ -10893,10 +10901,19 @@ async def lifespan(app):
     ping_task = asyncio.create_task(_bot_ping_loop())
     beat_task = asyncio.create_task(_server_beat_loop())
     vyro_task = asyncio.create_task(_vyro_loop())
+    async def _website_backup_loop():
+        await asyncio.sleep(60)
+        while True:
+            try:
+                await run(databases.sync_website_backups)
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(600)
+    backup_task = asyncio.create_task(_website_backup_loop())
     log.info("Startup: website ready (no Discord bot).")
     _bg_task(run_slow(_drive_resume))
     yield
-    for t in (clipfinder_task, ytch_task, ping_task, beat_task, vyro_task):
+    for t in (clipfinder_task, ytch_task, ping_task, beat_task, vyro_task, backup_task):
         t.cancel()
 
 

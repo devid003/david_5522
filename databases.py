@@ -24,7 +24,7 @@ RECOMMENDED = [
     ("Prisma Postgres", "https://www.prisma.io/postgres", "About 1 GB free, no card needed."),
     ("Aiven", "https://aiven.io/free-postgresql-database", "Free plan with no end date. Few connections (about 20)."),
 ]
-USES = {"clips": "Auto clip storage", "monitor": "Watch only"}
+USES = {"clips": "Auto clip storage", "website": "Website backup (failover)", "monitor": "Watch only"}
 
 
 def _norm(url: str) -> str:
@@ -195,3 +195,74 @@ def active_clip_url() -> str:
     low = [e for p, e in ok if p <= ok[0][0] + 10] or [ok[0][1]]   # databases within 10% of the emptiest one
     _RR["n"] += 1
     return low[_RR["n"] % len(low)]["url"]
+
+
+def website_entries() -> list:
+    return [e for e in entries() if e.get("use") == "website"]
+
+
+_SYNCING = {"on": False, "at": 0, "err": ""}
+
+
+def sync_website_backups() -> dict:
+    """Copy the whole website database into every 'Website backup (failover)' database.
+
+    Upsert by primary key, so the backup is always a usable copy of accounts, settings,
+    bans, gateway, credits etc. If the main database goes down, the site starts on the
+    backup instead (DATABASE_URL_FALLBACK in the environment - see db.py) instead of
+    showing 'Be right back'. Runs every 10 minutes from the app lifespan and right after
+    a website backup is added/edited. Never raises."""
+    import threading
+    if _SYNCING["on"]:
+        return {"skipped": True}
+    targets = website_entries()
+    if not targets or getattr(db, "FAILOVER_ACTIVE", False):
+        # While running ON the backup, never overwrite it from itself / a dead main.
+        return {"targets": 0}
+    _SYNCING["on"] = True
+    copied = 0
+    try:
+        from sqlalchemy import MetaData, select
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from sqlalchemy.dialects.sqlite import insert as lite_insert
+        src_meta = MetaData()
+        src_meta.reflect(bind=db.engine)
+        for e in targets:
+            dst = engine(e["url"])
+            db.Base.metadata.create_all(dst)
+            dst_meta = MetaData()
+            dst_meta.reflect(bind=dst)
+            for t in src_meta.sorted_tables:
+                if t.name not in dst_meta.tables:
+                    continue
+                d = dst_meta.tables[t.name]
+                cols = [c.name for c in t.columns if c.name in d.columns]
+                pk = [c.name for c in d.primary_key.columns]
+                if not pk or not all(p in cols for p in pk):
+                    continue
+                with db.engine.connect() as sc:
+                    rows = [dict(r) for r in sc.execute(select(*[t.c[c] for c in cols])).mappings()]
+                if not rows:
+                    continue
+                ins = pg_insert if dst.dialect.name == "postgresql" else lite_insert
+                for i in range(0, len(rows), 500):
+                    batch = rows[i:i + 500]
+                    stmt = ins(d).values(batch)
+                    upd = {c: stmt.excluded[c] for c in cols if c not in pk}
+                    stmt = stmt.on_conflict_do_update(index_elements=pk, set_=upd) if upd else stmt.on_conflict_do_nothing(index_elements=pk)
+                    with dst.begin() as dc:
+                        dc.execute(stmt)
+                    copied += len(batch)
+        _SYNCING.update(at=int(time.time()), err="")
+        print(f"website backup sync ok: {copied} rows -> {len(targets)} database(s)", flush=True)
+    except Exception as ex:  # noqa: BLE001
+        _SYNCING["err"] = f"{type(ex).__name__}: {str(ex).splitlines()[0][:180]}"
+        print(f"website backup sync failed: {_SYNCING['err']}", flush=True)
+    finally:
+        _SYNCING["on"] = False
+    return {"targets": len(targets), "rows": copied, "err": _SYNCING["err"]}
+
+
+def sync_website_async() -> None:
+    import threading
+    threading.Thread(target=sync_website_backups, daemon=True).start()
