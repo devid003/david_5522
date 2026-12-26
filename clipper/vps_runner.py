@@ -19,10 +19,56 @@ SITE = (os.environ.get("SITE_URL") or "http://web:8000").rstrip("/")
 SECRET = os.environ.get("CLIPPER_SECRET", "")
 WORK = os.environ.get("WORK_DIR", "/work")
 CLIPS = os.environ.get("LOCAL_CLIPS_DIR", "/data/clips")
-WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
+def _auto_workers(cpus=None, ram_mb=None) -> int:
+    """Videos at once for a strong helper server: one per CPU, if the RAM can hold them.
+
+    Dave's Contabo is 4 CPU / 7.8 GB, so 4 videos at once (each gets a fair CPU/RAM
+    share through the _busy file; a lone video still gets every CPU). About 1.6 GB of
+    RAM per video keeps 4K/Chrome jobs from being killed for memory.
+    """
+    if cpus is None:
+        try:
+            q, p = open("/sys/fs/cgroup/cpu.max").read().split()
+            cpus = max(1, int(int(q) / int(p))) if q != "max" else (os.cpu_count() or 1)
+        except Exception:  # noqa: BLE001
+            cpus = os.cpu_count() or 1
+    if ram_mb is None:
+        try:
+            v = open("/sys/fs/cgroup/memory.max").read().strip()
+            ram_mb = int(v) / 1048576 if v != "max" else 0
+        except Exception:  # noqa: BLE001
+            ram_mb = 0
+        if not ram_mb:
+            try:
+                for ln in open("/proc/meminfo"):
+                    if ln.startswith("MemTotal:"):
+                        ram_mb = int(ln.split()[1]) / 1024
+                        break
+            except Exception:  # noqa: BLE001
+                ram_mb = 0
+    by_ram = max(1, int(ram_mb // 1600)) if ram_mb else cpus
+    return max(1, min(8, cpus, by_ram))
+
+
+try:
+    WORKERS = max(1, int(os.environ.get("WORKERS", "2")))
+except ValueError:
+    WORKERS = 2
 LITE = os.environ.get("LITE") == "1"       # the website's own small VPS: only small shares of a video, one at a time
 if LITE:
     WORKERS = 1
+elif os.environ.get("HELPER_NAME", "").strip():
+    # A named helper (Contabo …) is a strong server bought for videos: use all its CPUs.
+    # The old installer wrote WORKERS=2 into helper.env even on 4 CPUs, and that file is
+    # never rewritten by the auto-update — so the machine size wins over the stale value.
+    # Set WORKERS_CAP in helper.env to hold it below the CPU count on purpose.
+    WORKERS = max(WORKERS, _auto_workers())
+    try:
+        _cap = int(os.environ.get("WORKERS_CAP", "") or 0)
+    except ValueError:
+        _cap = 0
+    if _cap > 0:
+        WORKERS = max(1, min(WORKERS, _cap))
 KEEP_DAYS = 3
 JOB_LIMIT = 170 * 60
 HAND_OVER = int(os.environ.get("HAND_OVER_AFTER", "0") or 0)   # helper mode: not done by then -> GitHub takes over

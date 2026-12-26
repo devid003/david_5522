@@ -36,8 +36,9 @@ if [ ! -f helper.env ]; then
   SITE=${SITE:-$SITE_DEFAULT}
   read -r -s -p "Paste CLIPPER_SECRET (from the main server, it won't show): " SECRET < /dev/tty; echo
   [ -n "$SECRET" ] || { echo "No secret given. Run this again."; exit 1; }
-  CPUS=$(nproc); W=$(( CPUS >= 4 ? 2 : 1 ))
+  CPUS=$(nproc)
   MEMMB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo); WM=$(( MEMMB > 2000 ? MEMMB - 900 : MEMMB * 3 / 4 ))
+  W=$CPUS; BYRAM=$(( WM / 1600 )); [ "$BYRAM" -lt 1 ] && BYRAM=1; [ "$W" -gt "$BYRAM" ] && W=$BYRAM; [ "$W" -gt 8 ] && W=8; [ "$W" -lt 1 ] && W=1   # one video per CPU (4 CPU / 8 GB = 4), RAM permitting
   umask 077
   printf 'SITE_URL=%s\nCLIPPER_SECRET=%s\nWORKERS=%s\nWORKER_MEM=%sm\n' "$SITE" "$SECRET" "$W" "$WM" > helper.env
 fi
