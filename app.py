@@ -11,6 +11,7 @@ import os
 import re
 import html as _html_mod
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from html import escape as html_escape
@@ -10685,6 +10686,12 @@ def _quick_sync() -> None:
                                      headers={"Authorization": "Bearer " + bridge.secret(), "User-Agent": "dabid-site"})
         with urllib.request.urlopen(req, timeout=55) as r:
             r.read(2000)
+    except urllib.error.HTTPError as e:  # bot answered, e.g. 502 when it can't reach this website
+        try:
+            detail = e.read(300).decode("utf-8", "replace").strip()
+        except Exception:  # noqa: BLE001
+            detail = ""
+        log.info("quick sync failed: bot answered %s %s", e.code, detail[:250])
     except Exception as e:  # noqa: BLE001
         log.info("quick sync failed: %s", e)
     finally:
