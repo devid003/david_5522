@@ -21,7 +21,7 @@ http://{$DOMAIN} {
 }
 
 {$DOMAIN} {
-	encode gzip
+	encode zstd gzip
 	# the editors' / posters' website: its own program behind /editors
 	redir /editors /editors/ 308
 	handle /editors/posts/analytics/* {

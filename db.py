@@ -66,7 +66,7 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_recycle=300,
     **({"connect_args": {"check_same_thread": False, "timeout": 30}} if IS_SQLITE else
-       {"connect_args": {"connect_timeout": 5}, "pool_size": 5, "max_overflow": 5, "pool_timeout": 10}),
+       {"connect_args": {"connect_timeout": 5}, "pool_size": 10, "max_overflow": 10, "pool_timeout": 15}),
 )
 Session = sessionmaker(engine, expire_on_commit=False)
 

@@ -87,7 +87,7 @@ templates.env.globals["site_name"] = SITE_NAME
 
 def _ip(request: Request) -> str:
     fwd = request.headers.get("x-forwarded-for", "")
-    return (fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else ""))[:64]
+    return (fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else ""))[:64]
 
 
 def _csrf(request: Request) -> str:

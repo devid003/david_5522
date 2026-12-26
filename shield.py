@@ -17,7 +17,7 @@ from http.cookies import SimpleCookie
 import itsdangerous
 
 RATE, BURST = 30.0, 300.0
-BLOCK_AFTER, BLOCK, BLOCK_MAX = 300, 120, 1800                # each new block of the same address is twice as long
+BLOCK_AFTER, BLOCK, BLOCK_MAX = 150, 120, 1800                # each new block of the same address is twice as long
 ATTACK_RPS, ATTACK_WINDOW, ATTACK_HOLD = 60, 10, 300
 MAX_ADDR = 20000
 CHEAP = ("/static/", "/bridge/", "/bot/")                       # small files and the site's own servers
@@ -31,7 +31,14 @@ def _addr(scope) -> str:
     ip = ""
     for k, v in scope.get("headers") or []:
         if k == b"x-forwarded-for":
-            ip = v.decode("latin-1").split(",", 1)[0].strip()
+            # LAST entry = appended by our own proxy (Render/Caddy); the first can be
+            # faked by the visitor to dodge the rate limit with a new "address" each time.
+            parts = [x.strip().strip('"').strip("[]") for x in v.decode("latin-1").split(",") if x.strip()]
+            if parts:
+                try:
+                    ip = str(ipaddress.ip_address(parts[-1]))
+                except ValueError:
+                    ip = ""
             break
     ip = ip or (scope.get("client") or ("",))[0] or "?"
     if ":" in ip:
@@ -77,7 +84,7 @@ class Shield:
                 return False
         return False
 
-    def _allowed(self, ip, path, now) -> bool:
+    def _allowed(self, ip, path, now, method="GET") -> bool:
         a = self.addr.get(ip)
         if a is None:
             if len(self.addr) >= MAX_ADDR:                       # forget the quiet ones, keep the blocked ones
@@ -95,7 +102,7 @@ class Shield:
             a[2] = 0
             if a[4] and now - a[3] > 3600:                      # behaved for an hour: clean slate
                 a[4] = 0
-        cost = 0.2 if path.startswith(CHEAP) else 1.0
+        cost = 0.2 if path.startswith(CHEAP) else (2.0 if method not in ("GET", "HEAD") else 1.0)  # writes cost double
         if a[0] >= cost:
             a[0] -= cost
             return True
@@ -111,7 +118,7 @@ class Shield:
         now, path, ip = self.clock(), scope["path"], _addr(scope)
         st = self.stats
         st["seen"] = st.get("seen", 0) + 1
-        if not self._allowed(ip, path, now):
+        if not self._allowed(ip, path, now, scope.get("method", "GET")):
             st["blocked"] += 1
             return await self._say(send, 429, "Too many requests. Wait a minute and try again.", retry=60)
         if path.startswith(OPEN) or self._known(scope, ip, now):

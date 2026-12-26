@@ -460,7 +460,11 @@ def _gh(method, path, body=None, raw=False, timeout=30):
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
                 raise
-            wait = min(20, float(e.headers.get("Retry-After") or 0) or (1.5 * 2 ** attempt))
+            try:
+                wait = float(e.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):   # HTTP-date form: fall back to backoff
+                wait = 0
+            wait = min(20, wait or (1.5 * 2 ** attempt)) + (attempt * 0.37) % 1  # jitter: helpers don't retry in lockstep
             log.warning("GitHub %s %s -> %s, retry in %.0fs", method, path.split("?")[0], e.code, wait)
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError, ConnectionError):
@@ -484,7 +488,7 @@ def gh_queued() -> tuple:
     if time.time() - _GHQ["at"] > 30:
         _GHQ["at"] = time.time()
         try:
-            runs = _gh("GET", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/runs?status=queued&per_page=30").get("workflow_runs", [])
+            runs = _gh("GET", f"/repos/{gh_repo()}/actions/workflows/{WORKFLOW}/runs?status=queued&per_page=100").get("workflow_runs", [])
             ts = [dt.datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() for r in runs]
             _GHQ.update(n=len(runs), oldest=(time.time() - min(ts)) if ts else 0.0)
         except Exception:  # noqa: BLE001

@@ -71,13 +71,18 @@ systemctl enable --now fail2ban >/dev/null 2>&1 || true
 systemctl restart fail2ban >/dev/null 2>&1 || true
 cat > /etc/sysctl.d/90-devinity-shield.conf <<'SYS'
 net.ipv4.tcp_syncookies = 1
-net.ipv4.tcp_max_syn_backlog = 4096
+net.ipv4.tcp_max_syn_backlog = 8192
+net.core.netdev_max_backlog = 5000
+net.ipv4.tcp_fin_timeout = 15
+net.ipv4.ip_local_port_range = 1024 65535
+net.netfilter.nf_conntrack_max = 262144
+net.ipv4.icmp_ratelimit = 100
 net.ipv4.tcp_synack_retries = 2
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.icmp_echo_ignore_broadcasts = 1
 net.ipv4.conf.all.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
-net.core.somaxconn = 4096
+net.core.somaxconn = 8192
 SYS
 sysctl -q --system >/dev/null 2>&1 || true
 cat > /usr/local/bin/devinity-shield <<'SH'
@@ -86,6 +91,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Per-visitor limits on the website ports (Docker sends them through DOCKER-USER):
 # at most 80 open connections and 40 new ones a second (burst 120) from one address.
 iptables -N DEVSHIELD 2>/dev/null || iptables -F DEVSHIELD
+iptables -A DEVSHIELD -m conntrack --ctstate INVALID -j DROP
 iptables -A DEVSHIELD -p tcp -m connlimit --connlimit-above 80 --connlimit-mask 32 -j DROP
 iptables -A DEVSHIELD -p tcp -m conntrack --ctstate NEW -m hashlimit --hashlimit-name devweb --hashlimit-mode srcip \
   --hashlimit-above 40/second --hashlimit-burst 120 -j DROP
@@ -98,6 +104,7 @@ done
 # the same limits for IPv6 visitors (those arrive on INPUT)
 if ip6tables -S INPUT >/dev/null 2>&1; then
   ip6tables -N DEVSHIELD 2>/dev/null || ip6tables -F DEVSHIELD
+  ip6tables -A DEVSHIELD -m conntrack --ctstate INVALID -j DROP
   ip6tables -A DEVSHIELD -p tcp -m connlimit --connlimit-above 80 --connlimit-mask 64 -j DROP
   ip6tables -A DEVSHIELD -p tcp -m conntrack --ctstate NEW -m hashlimit --hashlimit-name devweb6 --hashlimit-mode srcip \
     --hashlimit-srcmask 64 --hashlimit-above 40/second --hashlimit-burst 120 -j DROP

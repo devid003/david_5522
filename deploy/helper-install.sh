@@ -18,7 +18,7 @@ printf '[sshd]\nenabled = true\nbackend = systemd\nmaxretry = 5\nfindtime = 10m\
 systemctl enable --now fail2ban >/dev/null 2>&1 || true
 systemctl restart fail2ban >/dev/null 2>&1 || true
 echo "==> Firewall: only SSH can come in (this server has no website to open)"
-printf 'net.ipv4.tcp_syncookies = 1\nnet.ipv4.tcp_max_syn_backlog = 4096\nnet.ipv4.tcp_synack_retries = 2\nnet.ipv4.conf.all.accept_redirects = 0\n' > /etc/sysctl.d/90-devinity-shield.conf
+printf 'net.ipv4.tcp_syncookies = 1\nnet.ipv4.tcp_max_syn_backlog = 8192\nnet.core.somaxconn = 8192\nnet.core.netdev_max_backlog = 5000\nnet.ipv4.tcp_fin_timeout = 15\nnet.netfilter.nf_conntrack_max = 262144\nnet.ipv4.tcp_synack_retries = 2\nnet.ipv4.conf.all.accept_redirects = 0\n' > /etc/sysctl.d/90-devinity-shield.conf
 sysctl -q --system >/dev/null 2>&1 || true
 command -v ufw >/dev/null || apt-get install -y -qq ufw > /dev/null 2>&1 < /dev/null || true
 SSHP=$({ sshd -T 2>/dev/null || /usr/sbin/sshd -T 2>/dev/null || true; } | awk '$1=="port"{print $2}' | sort -u)

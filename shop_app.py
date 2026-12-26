@@ -209,7 +209,7 @@ _hits: dict[str, list[float]] = {}
 
 
 def _limited(request: Request, key: str, n: int, per: int) -> bool:
-    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
           or (request.client.host if request.client else "?"))
     k = f"{key}:{ip}"
     now = time.time()
