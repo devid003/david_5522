@@ -239,6 +239,10 @@ class FeatureMaintGate(BaseHTTPMiddleware):
     """A feature the owner switched to maintenance: its pages show a notice, its requests get a short JSON reason."""
 
     async def dispatch(self, request, call_next):
+        # The owner/admin is never locked out by maintenance: he must be able
+        # to open the dashboard (and test the feature) to switch it back off.
+        if request.session.get("auth") is True:
+            return await call_next(request)
         key = feature_of_path(request.url.path)
         if key and await run(feature_down, key):
             if _wants_html(request):
@@ -289,6 +293,13 @@ class MaintenanceGate(BaseHTTPMiddleware):
             path = path[len(admin_prefix):] or "/"
         if path.startswith("/health"):
             return await call_next(request)
+        # Authenticated admin: fully exempt from site maintenance. The old
+        # exact-match allowlist kept locking the owner out of dashboard
+        # subpages that were not listed (and /prompts), so he could not
+        # reliably reach the switch to turn maintenance off.
+        if request.session.get("auth") is True:
+            return await call_next(request)
+        path = path.rstrip("/") or "/"
         try:
             maintenance_on = await run(db.get_setting, "site_maintenance", "0") == "1"
         except Exception as e:  # noqa: BLE001  (main database unreachable / full / expired)
@@ -329,9 +340,15 @@ class MaintenanceGate(BaseHTTPMiddleware):
                      "/videos/one-device", "/videos/member-delete", "/member-accounts", "/member-accounts/reset-key", "/member-accounts/toggle", "/api-keys", "/vyro-test", "/api-keys/video", "/api-keys/images", "/api-keys/genlog", "/api-keys/env", "/api-keys/prompt-creator", "/members/lock", "/member-accounts/report", "/member-accounts/prompt-cooldown", "/member-accounts/signup-cooldown", "/member-accounts/credits", "/videos/imagine",
                      "/videos/chat"
         }
-        is_admin = request.session.get("auth") is True
-        prompt_paths = path == "/prompts" or path.startswith("/prompts/") or path == "/api/prompts/live"
-        if maintenance_on and (prompt_paths or (not is_admin and path not in admin_paths and path not in {"/login", "/health"} and not path.startswith(("/static/", "/a/")))):
+        # Not logged in as admin here (admins returned above). Admin/dashboard
+        # paths stay reachable so the owner can log in during maintenance;
+        # those handlers auth-check themselves. Prefix-aware, so dashboard
+        # subpages (e.g. /gateway-admin/anything, /dashboard/...) are not
+        # blocked just for missing from the exact-match list.
+        def _admin_path(p: str) -> bool:
+            return any(p == a or (a != "/" and p.startswith(a + "/")) for a in admin_paths)
+
+        if maintenance_on and not _admin_path(path) and not path.startswith(("/static/", "/a/")):
             if not _wants_html(request):
                 return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
             page = _maintenance_page("OFFICIAL MAINTENANCE NOTICE", [
@@ -344,13 +361,6 @@ class MaintenanceGate(BaseHTTPMiddleware):
                 "<p>A separate announcement will be provided once the maintenance has been completed and the server is fully operational.</p>",
                 "<p>Thank you for your understanding.</p>",
                 "<p><strong>Respectfully,</strong><br><strong>David_5522</strong></p>"])
-            return HTMLResponse(page, status_code=503, headers={"Cache-Control": "no-store"})
-        if maintenance_on and is_admin and path not in admin_paths and not path.startswith("/static/"):
-            if not _wants_html(request):
-                return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
-            page = _maintenance_page("OFFICIAL MAINTENANCE NOTICE",
-                ["<p class='c'>This feature is temporarily unavailable during maintenance. "
-                 "The admin dashboard stays open for you.</p>"], back="/dashboard")
             return HTMLResponse(page, status_code=503, headers={"Cache-Control": "no-store"})
         return await call_next(request)
 
