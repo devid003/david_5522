@@ -907,7 +907,7 @@ class HwSeen(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
-db.Base.metadata.create_all(db.engine, tables=[HwSeen.__table__])
+db.safe_create_all(tables=[HwSeen.__table__])
 
 
 def net_of(ip: str) -> str:

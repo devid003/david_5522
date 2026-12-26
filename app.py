@@ -10763,12 +10763,26 @@ async def lifespan(app):
     from concurrent.futures import ThreadPoolExecutor
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=40, thread_name_prefix="work"))
     log.info("Startup: initializing database schema...")
-    await run(db.init)
-    await run(clipfinder.ensure_columns)
-    log.info("Startup: database schema initialized.")
-    await run(db.seed_niches, promptlib.PROMPT_NICHES)
-    for gid in _env_server_ids():          # servers listed in .env are always saved
-        await run(db.add_server, gid, "", False)
+    _db_ok = False
+    for _attempt in range(3):
+        try:
+            await asyncio.wait_for(run(db.init), timeout=30)
+            await asyncio.wait_for(run(clipfinder.ensure_columns), timeout=30)
+            _db_ok = True
+            break
+        except Exception as e:  # noqa: BLE001 - deploy must not die on DB: /health stays up, /health/db reports it
+            log.error("Startup: database init failed (attempt %s/3): %s: %s", _attempt + 1, type(e).__name__, str(e).splitlines()[0][:200] if str(e) else "")
+            await asyncio.sleep(3)
+    if _db_ok:
+        log.info("Startup: database schema initialized.")
+        try:
+            await run(db.seed_niches, promptlib.PROMPT_NICHES)
+            for gid in _env_server_ids():
+                await run(db.add_server, gid, "", False)
+        except Exception as e:  # noqa: BLE001
+            log.error("Startup: seeding failed: %s", e)
+    else:
+        log.error("Startup: DEGRADED - database unreachable. Check DATABASE_URL on Render (host/port/password/sslmode). Site starts so /health/db can show the error.")
     # Website only: no Discord bot connects, so Discord can never block a bot login (429).
     clipfinder_task = asyncio.create_task(clipfinder.monitor())
     ytch_task = asyncio.create_task(ytchannels.weekly_refresh())

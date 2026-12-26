@@ -17,17 +17,23 @@ def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 
-_url = os.getenv("DATABASE_URL", "sqlite:///data.db")
+_raw_url = (os.getenv("DATABASE_URL") or "").strip().strip("'\"")
+_m = __import__("re").search(r"postgres(?:ql)?://[^\s'\"]+", _raw_url)
+_url = _m.group(0) if _m else (_raw_url or "sqlite:///data.db")
 if _url.startswith("postgres://"):
     _url = "postgresql://" + _url[len("postgres://"):]
 if _url.startswith("postgresql://"):
     try:
-        import psycopg2  # noqa: F401  (installed on Render via psycopg2-binary)
+        import psycopg2  # noqa: F401
         _driver = "psycopg2"
     except ImportError:
-        _driver = "psycopg"  # psycopg 3, if that is the driver installed
+        _driver = "psycopg"
     _url = f"postgresql+{_driver}://" + _url[len("postgresql://"):]
-    
+    # Managed Postgres needs SSL; self-hosted VPS Postgres usually has none.
+    if "sslmode=" not in _url:
+        _managed = any(h in _url for h in ("neon.tech","supabase.co","supabase.com","render.com","aivencloud.com","cockroachlabs.cloud","prisma.io","railway.app","rlwy.net"))
+        _url += ("&" if "?" in _url else "?") + ("sslmode=require" if _managed else "sslmode=disable")
+
 IS_SQLITE = _url.startswith("sqlite")
 
 engine = create_engine(
@@ -35,9 +41,21 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_recycle=300,
     **({"connect_args": {"check_same_thread": False, "timeout": 30}} if IS_SQLITE else
-       {"connect_args": {"connect_timeout": 10}, "pool_size": 10, "max_overflow": 20, "pool_timeout": 15}),
+       {"connect_args": {"connect_timeout": 5}, "pool_size": 5, "max_overflow": 5, "pool_timeout": 10}),
 )
 Session = sessionmaker(engine, expire_on_commit=False)
+
+
+def safe_create_all(tables=None) -> bool:
+    """Create tables if DB reachable; never crash import/startup if it is not.
+    Render health check must pass so deploy succeeds and /health/db can report the DB error.
+    Tables are (re)created by db.init() in lifespan once DB answers."""
+    try:
+        Base.metadata.create_all(engine, tables=tables)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"WARNING: database not reachable at startup ({type(e).__name__}: {str(e).splitlines()[0][:160]})", flush=True)
+        return False
 
 
 class Base(DeclarativeBase):
@@ -611,7 +629,10 @@ def migrate_device_check_columns() -> None:
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE device_checks ADD COLUMN {name} {sql_type}"))
 
-migrate_device_check_columns()
+try:
+    migrate_device_check_columns()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 def migrate_video_thumb_column() -> None:
@@ -625,7 +646,10 @@ def migrate_video_thumb_column() -> None:
             conn.execute(text("ALTER TABLE videos ADD COLUMN thumb VARCHAR(500) NOT NULL DEFAULT ''"))
 
 
-migrate_video_thumb_column()
+try:
+    migrate_video_thumb_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 def migrate_video_official_columns() -> None:
@@ -641,7 +665,10 @@ def migrate_video_official_columns() -> None:
             conn.execute(text("ALTER TABLE videos ADD COLUMN credit VARCHAR(200) NOT NULL DEFAULT ''"))
 
 
-migrate_video_official_columns()
+try:
+    migrate_video_official_columns()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 def migrate_access_code_number_column() -> None:
@@ -655,7 +682,10 @@ def migrate_access_code_number_column() -> None:
             conn.execute(text("ALTER TABLE access_codes ADD COLUMN used_by_number INTEGER NOT NULL DEFAULT 0"))
 
 
-migrate_access_code_number_column()
+try:
+    migrate_access_code_number_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 def migrate_access_code_for_uid_column() -> None:
@@ -669,7 +699,10 @@ def migrate_access_code_for_uid_column() -> None:
             conn.execute(text("ALTER TABLE access_codes ADD COLUMN for_uid BIGINT NOT NULL DEFAULT 0"))
 
 
-migrate_access_code_for_uid_column()
+try:
+    migrate_access_code_for_uid_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 def migrate_access_code_ip_column() -> None:
@@ -684,7 +717,10 @@ def migrate_access_code_ip_column() -> None:
             conn.execute(text("ALTER TABLE access_codes ADD COLUMN ip_address VARCHAR(64) NOT NULL DEFAULT ''"))
 
 
-migrate_access_code_ip_column()
+try:
+    migrate_access_code_ip_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 # ---------- servers ----------
@@ -2512,7 +2548,10 @@ def migrate_device_log_ip_column() -> None:
             conn.execute(text("ALTER TABLE device_logs ADD COLUMN ip_address VARCHAR(64) NOT NULL DEFAULT ''"))
 
 
-migrate_device_log_ip_column()
+try:
+    migrate_device_log_ip_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 def list_device_logs(limit=300):
     with Session() as s:
@@ -2563,7 +2602,10 @@ def migrate_device_reset_reason_column() -> None:
             conn.execute(text("ALTER TABLE device_reset_requests ADD COLUMN reason VARCHAR(500) NOT NULL DEFAULT ''"))
 
 
-migrate_device_reset_reason_column()
+try:
+    migrate_device_reset_reason_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 def migrate_member_device_reset_time_column() -> None:
     from sqlalchemy import inspect, text
@@ -2576,7 +2618,10 @@ def migrate_member_device_reset_time_column() -> None:
             conn.execute(text("ALTER TABLE member_devices ADD COLUMN last_reset_at TIMESTAMP NULL"))
 
 
-migrate_member_device_reset_time_column()
+try:
+    migrate_member_device_reset_time_column()
+except Exception as _e:  # noqa: BLE001
+    print(f"WARNING: migration skipped, DB unreachable: {_e}", flush=True)
 
 
 # ---------------- Code-giver helpers ----------------

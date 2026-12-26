@@ -38,7 +38,7 @@ class ChatMsg(db.Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow, index=True)
 
 
-db.Base.metadata.create_all(db.engine, tables=[ChatThread.__table__, ChatMsg.__table__])
+db.safe_create_all(tables=[ChatThread.__table__, ChatMsg.__table__])
 
 SYSTEM = ("You are Devinity AI, the helpful assistant of the Devinity community website (made by David_5522). "
           "Be friendly, clear and practical. Always reply in English, even when the user writes in Tagalog or Taglish "

@@ -266,7 +266,7 @@ def _set_status(order_id: int, status: str) -> None:
 
 
 def ensure_tables() -> None:
-    db.Base.metadata.create_all(db.engine, tables=[ShopProduct.__table__, ShopOrder.__table__,
+    db.safe_create_all(tables=[ShopProduct.__table__, ShopOrder.__table__,
                                                    ShopMessage.__table__])
     with db.Session.begin() as s:
         if s.scalar(select(ShopProduct.id).limit(1)) is None:

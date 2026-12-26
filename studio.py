@@ -47,7 +47,7 @@ class StudioCmd(db.Base):
     done_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=True)
 
 
-db.Base.metadata.create_all(db.engine, tables=[StudioKey.__table__, StudioCmd.__table__])
+db.safe_create_all(tables=[StudioKey.__table__, StudioCmd.__table__])
 for _col in ("sent_at", "done_at"):                    # when it was picked up / finished (for the console times)
     try:
         with db.engine.begin() as _c:

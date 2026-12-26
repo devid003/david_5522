@@ -101,13 +101,22 @@ _ENGINES: dict = {}
 _CACHE: dict = {}
 
 
+_SSL_HOSTS = ("neon.tech", "supabase.co", "supabase.com", "render.com", "aivencloud.com",
+              "cockroachlabs.cloud", "prisma.io", "railway.app", "rlwy.net")
+
+
 def engine(url: str):
     e = _ENGINES.get(url)
     if e is None:
-        e = create_engine(_engine_url(url), pool_pre_ping=True, pool_size=2, max_overflow=2, pool_recycle=240,
-                          connect_args={"sslmode": "require", "connect_timeout": 10}
-                          if url.startswith("postgresql") and "sslmode" not in url else
-                          ({"connect_timeout": 10} if url.startswith("postgresql") else {}))
+        args = {}
+        if url.startswith("postgresql"):
+            args["connect_timeout"] = 10
+            # Managed Postgres needs SSL; a self-hosted VPS Postgres usually has none,
+            # so forcing sslmode=require there makes every connection fail.
+            if "sslmode" not in url and any(h in url for h in _SSL_HOSTS):
+                args["sslmode"] = "require"
+        e = create_engine(_engine_url(url), pool_pre_ping=True, pool_size=2, max_overflow=2,
+                          pool_recycle=240, connect_args=args)
         _ENGINES[url] = e
     return e
 

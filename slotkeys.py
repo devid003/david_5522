@@ -31,7 +31,7 @@ class SlotRedeem(db.Base):
     at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
 
 
-db.Base.metadata.create_all(db.engine, tables=[SlotKey.__table__, SlotRedeem.__table__])
+db.safe_create_all(tables=[SlotKey.__table__, SlotRedeem.__table__])
 
 
 def _norm(code: str) -> str:
