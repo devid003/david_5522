@@ -329,11 +329,13 @@ def status_for(username: str, uid: int) -> str:
     Accounts approved under the old bot system (Discord-linked and registered) count as approved."""
     if uid and uid in OWNER_IDS:
         return "approved"
+    if not uid:
+        return "nolink"   # strict: no Discord ID linked = cannot enter, no exceptions
     row = get(username)
     if row is not None and row.discord_user_id:
+        if int(row.discord_user_id) != int(uid):
+            return "nolink"   # approved row belongs to a different Discord ID
         return row.status
-    if not uid:
-        return "nolink"
     # Older account linked through the bot: keep it working if it was approved back then.
     if any(db.is_registered_approved(g, uid) for g in (db.allowed_guild_ids() or {0})):
         return "approved"
@@ -1077,7 +1079,8 @@ def member_number(username: str) -> int:
     v = db.get_setting(f"gw_num:{username}", "")
     if v.isdigit():
         return int(v)
-    if is_banned(0, username) or (status_for(username, 0) != "approved"):
+    row = get(username)
+    if is_banned(0, username) or row is None or not row.discord_user_id or status_for(username, int(row.discord_user_id)) != "approved":
         return 0                                          # never give an ID to rejected/banned people
     nxt = int(db.get_setting("gw_num_next", "1") or 1)
     db.set_setting("gw_num_next", str(nxt + 1))

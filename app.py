@@ -4663,6 +4663,8 @@ _TOOL_NAME = {"pg": "Prompts", "ac": "Auto clip", "me": "Long Form", "sv": "Skil
 async def member_toolkey_redeem(request):
     if not member_authed(request):
         return redirect("/members/login")
+    if await _member_access(request.session.get("member", "")):
+        return redirect("/gateway")
     form = await request.form()
     tool = str(form.get("tool")) if form.get("tool") in toolkeys.TOOLS else "pg"
     back = _TOOL_PAGE[tool]
@@ -5127,6 +5129,8 @@ RESET_NICK_RESULT: dict = {}
 async def member_prompt_appeal(request):
     if not member_authed(request):
         return redirect("/members/login")
+    if await _member_access(request.session.get("member", "")):
+        return redirect("/gateway")
     form = await request.form()
     if str(form.get("csrf", "")) != request.session.get("csrf"):
         flash(request, "The page expired. Try again.")
@@ -6802,6 +6806,12 @@ async def gateway_admin_decide(request):
     status = {"approve": "approved", "reject": "rejected", "pending": "pending"}.get(action)
     if not username or not status:
         return redirect("/gateway-admin")
+    if status == "approved":
+        _pre = await run(gateway.get, username)
+        _wu = await run(db.get_web_user, username)
+        if _pre is None or not int(_pre.discord_user_id or 0) or _wu is None or int(_wu.discord_user_id or 0) != int(_pre.discord_user_id):
+            flash(request, f"{username} has no linked Discord ID yet. They must link Discord before approval.")
+            return redirect("/gateway-admin?s=unlinked")
     row = await run(gateway.decide, username, status, str(form.get("note", "")).strip())
     _ACCESS_CACHE.pop(username, None)
     if row is None:
@@ -9494,7 +9504,7 @@ def _server_load() -> dict:
 
 
 async def member_autoclip_load(request):
-    if not request.session.get("member"):
+    if not request.session.get("member") or await _member_access(request.session.get("member", "")):
         return JSONResponse({"level": "ok"})
     return JSONResponse(await run(_server_load))
 
@@ -9966,7 +9976,7 @@ _SPEED_BLOB = os.urandom(2 * 1024 * 1024)
 
 async def member_speedtest(request):
     """Tiny speed test for the member's own internet: GET downloads 2 MB, POST uploads up to 2 MB."""
-    if not member_authed(request):
+    if not member_authed(request) or await _member_access(request.session.get("member", "")):
         return JSONResponse({"ok": False}, status_code=401)
     if request.method == "POST":
         n = 0
