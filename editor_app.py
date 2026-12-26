@@ -1526,7 +1526,21 @@ def limited(key: str, most: int, per: int) -> bool:
 
 
 def who(request: Request) -> str:
-    return request.client.host if request.client else "?"
+    """Real client IP behind Caddy: last X-Forwarded-For entry (appended by our
+    proxy, not spoofable), validated. Was the proxy's own address for everyone,
+    which made IP bans hit nobody / everybody at once."""
+    import ipaddress
+    def _valid(v: str) -> str:
+        try:
+            return str(ipaddress.ip_address((v or "").strip().strip('"').strip("[]")))
+        except ValueError:
+            return ""
+    xff = [x for x in request.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    if xff and (ip := _valid(xff[-1])):
+        return ip
+    if ip := _valid(request.headers.get("x-real-ip", "")):
+        return ip
+    return _valid(request.client.host if request.client else "") or "?"
 
 
 def csrf(request: Request) -> str:
@@ -1684,8 +1698,9 @@ def device_of(request: Request) -> dict:
     kind = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("Mac", "Mac"), ("Linux", "Linux")) if k in ua), "Other")
     seen = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari")) if k in ua), "Browser")
     m = re.search(r"Android[^;)]*;\s*([^;)]+)", ua)
+    _model = request.headers.get("sec-ch-ua-model", "").strip().strip('"')[:80]
     return {"ip": who(request)[:64], "dev": hashlib.sha256(tok.encode()).hexdigest(), "new": new, "hw": hw if re.fullmatch(r"[0-9a-f]{40}", hw) else "",
-            "ua": ua, "platform": kind, "browser": seen, "label": f"{m[1].strip() if m else kind} · {seen}"[:200]}
+            "ua": ua, "platform": kind, "browser": seen, "label": f"{_model or (m[1].strip() if m else kind)} · {seen}"[:200]}
 
 
 def keep_device(resp, d: dict):

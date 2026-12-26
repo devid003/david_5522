@@ -172,18 +172,67 @@ def feature_of_path(path: str):
 
 def _maint_page(key: str) -> str:
     name = html_escape(FEATURE_NAME.get(key, "This feature"))
-    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{name} · Maintenance</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;"
-            "background:#07060d;color:#f3efff;font:16px/1.55 Inter,system-ui,sans-serif;padding:24px'>"
-            "<div style='width:min(460px,100%);background:#141021;border:1px solid #ffb34766;border-radius:20px;padding:28px 24px;text-align:center;"
-            "box-shadow:0 0 40px #ffb3471f;animation:mp .42s cubic-bezier(.16,1,.3,1) both'>"
-            "<div style='font-size:46px'>🛠</div>"
-            f"<h1 style='margin:8px 0 6px;font-size:22px;color:#ffc46b'>{name} is under maintenance</h1>"
-            "<p style='margin:0;color:#d9d2ee'>We're improving this feature right now. Please check back soon. Your other tools still work.</p>"
-            "<p style='margin:16px 0 0;text-align:right;font-style:italic;color:#ffc46b;font-size:13px'>At your service, <b>david_5522</b></p>"
-            "<a href='/watch' style='display:block;margin-top:18px;padding:12px;border-radius:12px;background:linear-gradient(90deg,#ff2d95,#7c5cff);"
-            "color:#fff;font-weight:800;text-decoration:none'>Back to lessons</a></div>"
-            "<style>@keyframes mp{from{opacity:0;transform:translateY(20px) scale(.95)}}</style></body></html>")
+    return _maintenance_page(f"{name} is under maintenance",
+        ["<p class='c'>We're improving this feature right now. Please check back soon — your other tools still work.</p>",
+         "<p style='text-align:right;font-style:italic;color:#ffc46b'>At your service, <b>david_5522</b></p>"],
+        back="/watch")
+
+
+
+def _maintenance_page(title: str, lines: list, back: str = "") -> str:
+    """Animated maintenance notice (pure CSS, no external assets): spinning gears,
+    floating orbs, a working progress bar and an auto-retry countdown that reloads
+    the page by itself once maintenance may be over."""
+    body = "".join(f"<p>{x}</p>" for x in lines)
+    back_html = (f"<a class='btn' href='{back}'>Back</a>" if back else "")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{title}</title><style>
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;overflow:hidden;
+background:radial-gradient(900px 500px at 20% 0%,#2a1a5e55,transparent),radial-gradient(800px 500px at 90% 100%,#ff2d9526,transparent),#07060d;
+color:#f3efff;font:16px/1.65 Inter,system-ui,sans-serif;padding:24px}}
+.orb{{position:fixed;border-radius:50%;filter:blur(2px);opacity:.5;animation:float 9s ease-in-out infinite}}
+.o1{{width:120px;height:120px;left:6%;top:12%;background:radial-gradient(circle at 35% 35%,#7c5cff,#2a1a5e)}}
+.o2{{width:70px;height:70px;right:10%;top:20%;background:radial-gradient(circle at 35% 35%,#ff2d95,#5e1038);animation-delay:-3s}}
+.o3{{width:46px;height:46px;right:18%;bottom:14%;background:radial-gradient(circle at 35% 35%,#ffb347,#6b3d00);animation-delay:-6s}}
+@keyframes float{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-26px)}}}}
+main{{position:relative;width:min(680px,100%);background:#141021e8;border:1px solid #ffb34766;border-radius:22px;
+padding:clamp(24px,5vw,44px);text-align:center;box-shadow:0 24px 80px #000a,0 0 60px #ffb34714;
+animation:pop .5s cubic-bezier(.16,1,.3,1) both}}
+@keyframes pop{{from{{opacity:0;transform:translateY(24px) scale(.96)}}}}
+.gears{{font-size:54px;line-height:1;display:flex;justify-content:center;gap:2px}}
+.gears span{{display:inline-block;animation:spin 5s linear infinite}}
+.gears span:last-child{{font-size:38px;margin-top:22px;animation:spinr 4s linear infinite}}
+@keyframes spin{{to{{transform:rotate(360deg)}}}}@keyframes spinr{{to{{transform:rotate(-360deg)}}}}
+h1{{margin:14px 0 8px;font-size:clamp(22px,4vw,30px);color:#ffc46b;letter-spacing:.03em}}
+p{{margin:0 0 12px;color:#d9d2ee;text-align:left}}p.c{{text-align:center}}
+.bar{{height:10px;border-radius:99px;background:#ffffff14;overflow:hidden;margin:20px 0 8px}}
+.bar i{{display:block;height:100%;width:40%;border-radius:99px;background:linear-gradient(90deg,#ff2d95,#7c5cff,#ffb347);
+animation:work 1.6s ease-in-out infinite alternate}}
+@keyframes work{{from{{transform:translateX(-60%)}}to{{transform:translateX(220%)}}}}
+.dots::after{{content:"";animation:dots 1.4s steps(4) infinite}}
+@keyframes dots{{0%{{content:""}}25%{{content:"."}}50%{{content:".."}}75%{{content:"..."}}}}
+.btn{{display:block;margin-top:16px;padding:12px;border-radius:12px;background:linear-gradient(90deg,#ff2d95,#7c5cff);
+color:#fff;font-weight:800;text-decoration:none}}
+small{{color:#9a8fc0}}
+@media (prefers-reduced-motion:reduce){{*{{animation:none!important}}}}
+</style></head><body><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
+<main><div class="gears"><span>⚙️</span><span>⚙️</span></div><h1>{title}</h1>{body}
+<div class="bar"><i></i></div>
+<p class="c"><small>Working on it<span class="dots"></span> this page retries by itself in <b id="cd">30</b>s</small></p>
+{back_html}</main>
+<script>var n=30;setInterval(function(){{n--;var e=document.getElementById('cd');if(e)e.textContent=Math.max(n,0);
+if(n<=0)location.reload();}},1000);</script></body></html>"""
+
+
+def _wants_html(request) -> bool:
+    """True for a browser page visit (show the animated page), False for fetch/API
+    calls (they get the short JSON reason instead of raw JSON in the browser)."""
+    if request.method != "GET":
+        return False
+    if request.headers.get("sec-fetch-mode") == "navigate":
+        return True
+    return "text/html" in request.headers.get("accept", "")
 
 
 class FeatureMaintGate(BaseHTTPMiddleware):
@@ -192,8 +241,8 @@ class FeatureMaintGate(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         key = feature_of_path(request.url.path)
         if key and await run(feature_down, key):
-            if request.method == "GET" and "application/json" not in request.headers.get("accept", ""):
-                return HTMLResponse(_maint_page(key), status_code=503)
+            if _wants_html(request):
+                return HTMLResponse(_maint_page(key), status_code=503, headers={"Cache-Control": "no-store"})
             return JSONResponse({"ok": False, "error": "maintenance",
                                  "message": f"{FEATURE_NAME[key]} is under maintenance. Please try again later."}, status_code=503)
         return await call_next(request)
@@ -283,25 +332,25 @@ class MaintenanceGate(BaseHTTPMiddleware):
         is_admin = request.session.get("auth") is True
         prompt_paths = path == "/prompts" or path.startswith("/prompts/") or path == "/api/prompts/live"
         if maintenance_on and (prompt_paths or (not is_admin and path not in admin_paths and path not in {"/login", "/health"} and not path.startswith(("/static/", "/a/")))):
-            page = """<!doctype html><html lang="en"><meta charset="utf-8">
-            <meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>OFFICIAL MAINTENANCE NOTICE</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#eef3ff;font:16px/1.65 system-ui;padding:24px;box-sizing:border-box">
-            <main style="width:min(760px,100%);padding:clamp(24px,5vw,48px);box-sizing:border-box;background:#151d32;border:1px solid #34415f;border-radius:20px;box-shadow:0 24px 80px #0008">
-            <h1 style="margin:0 0 22px;text-align:center;letter-spacing:.04em">OFFICIAL MAINTENANCE NOTICE</h1>
-            <p><strong>Subject: Temporary Server Maintenance and Service Interruption</strong></p>
-            <p>Dear Users,</p>
-            <p>We would like to formally inform everyone that our server is currently undergoing scheduled maintenance to implement system improvements, perform technical updates, and ensure the overall stability, security, and reliability of our platform.</p>
-            <p>During this maintenance period, certain website features and services may be temporarily unavailable or experience interruptions.</p>
-            <p>Our technical team is working to complete the necessary procedures as efficiently as possible. Full access will be restored once all maintenance activities and system verification have been completed.</p>
-            <p>We sincerely apologize for any inconvenience this temporary interruption may cause. We appreciate your patience, cooperation, and continued support.</p>
-            <p>A separate announcement will be provided once the maintenance has been completed and the server is fully operational.</p>
-            <p>Thank you for your understanding.</p>
-            <p><strong>Respectfully,</strong><br><strong>David_5522</strong></p></main></body></html>"""
-            if path.startswith("/watch/") and path != "/watch":
+            if not _wants_html(request):
                 return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
+            page = _maintenance_page("OFFICIAL MAINTENANCE NOTICE", [
+                "<p><strong>Subject: Temporary Server Maintenance and Service Interruption</strong></p>",
+                "<p>Dear Users,</p>",
+                "<p>We would like to formally inform everyone that our server is currently undergoing scheduled maintenance to implement system improvements, perform technical updates, and ensure the overall stability, security, and reliability of our platform.</p>",
+                "<p>During this maintenance period, certain website features and services may be temporarily unavailable or experience interruptions.</p>",
+                "<p>Our technical team is working to complete the necessary procedures as efficiently as possible. Full access will be restored once all maintenance activities and system verification have been completed.</p>",
+                "<p>We sincerely apologize for any inconvenience this temporary interruption may cause. We appreciate your patience, cooperation, and continued support.</p>",
+                "<p>A separate announcement will be provided once the maintenance has been completed and the server is fully operational.</p>",
+                "<p>Thank you for your understanding.</p>",
+                "<p><strong>Respectfully,</strong><br><strong>David_5522</strong></p>"])
             return HTMLResponse(page, status_code=503, headers={"Cache-Control": "no-store"})
         if maintenance_on and is_admin and path not in admin_paths and not path.startswith("/static/"):
-            page = "<!doctype html><html><meta charset='utf-8'><title>Maintenance</title><body style='background:#0b1020;color:white;font:16px system-ui;text-align:center;padding:48px'><h1>OFFICIAL MAINTENANCE NOTICE</h1><p>This feature is temporarily unavailable during maintenance.</p></body></html>"
+            if not _wants_html(request):
+                return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
+            page = _maintenance_page("OFFICIAL MAINTENANCE NOTICE",
+                ["<p class='c'>This feature is temporarily unavailable during maintenance. "
+                 "The admin dashboard stays open for you.</p>"], back="/dashboard")
             return HTMLResponse(page, status_code=503, headers={"Cache-Control": "no-store"})
         return await call_next(request)
 
@@ -525,25 +574,29 @@ def _too_many(key: str, limit: int = 10, window: int = 300) -> bool:
 
 
 def _client_ip(request) -> str:
-    """Resolve the client address from Render's proxy headers, then socket peer."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        # Render forwards the original client as the first address in the chain.
-        candidate = xff.split(",", 1)[0].strip()
-        if candidate:
-            return candidate[:64]
-    x_real = request.headers.get("x-real-ip", "").strip()
-    if x_real:
-        return x_real[:64]
+    """Real client address for IP bans / one-account checks.
+
+    Behind Render or Caddy the LAST X-Forwarded-For entry is the one our own
+    proxy appended, so it cannot be spoofed by the visitor sending a fake
+    header (the first entry can). Only a valid IP is accepted."""
+    import ipaddress
+    def _valid(v: str) -> str:
+        v = (v or "").strip().strip('"').strip("[]")
+        try:
+            return str(ipaddress.ip_address(v))
+        except ValueError:
+            return ""
+    xff = [x for x in request.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    if xff and (ip := _valid(xff[-1])):
+        return ip[:64]
+    if ip := _valid(request.headers.get("x-real-ip", "")):
+        return ip[:64]
     forwarded = request.headers.get("forwarded", "")
     for part in forwarded.split(";"):
         key, sep, value = part.strip().partition("=")
-        if sep and key.lower() == "for":
-            value = value.strip().strip('"').strip("[]")
-            if value:
-                return value[:64]
-    return (request.client.host if request.client else "")[:64]
-
+        if sep and key.lower() == "for" and (ip := _valid(value)):
+            return ip[:64]
+    return _valid(request.client.host if request.client else "")[:64]
 
 def parse_int(value) -> int | None:
     try:
@@ -3959,12 +4012,18 @@ def _login_device_details(request):
         platform, device = 'iOS', 'iPhone/iPad (exact model unavailable)'
     elif re.search(r'Android', ua, re.I):
         platform = 'Android'
-        match = re.search(r'Android[^;)]*;\\s*([^;)]+)', ua, re.I)
+        match = re.search(r'Android[^;)]*;\s*([^;)]+)', ua, re.I)
         device = (match.group(1).strip() if match else 'Android device')[:120]
     elif re.search(r'Windows', ua, re.I): platform, device = 'Windows', 'Windows device'
     elif re.search(r'Macintosh|Mac OS', ua, re.I): platform, device = 'macOS', 'Mac device'
     elif re.search(r'Linux', ua, re.I): platform, device = 'Linux', 'Linux device'
     else: platform, device = 'Other', 'Unknown device'
+    _model = request.headers.get('sec-ch-ua-model', '').strip().strip('"')[:80]  # real phone model (Client Hints)
+    if _model and platform in ('Android', 'iOS'):
+        device = _model
+    _plat = request.headers.get('sec-ch-ua-platform', '').strip().strip('"')
+    if _plat and platform == 'Other':
+        platform = _plat[:40]
     if re.search(r'Edg/', ua): browser = 'Edge'
     elif re.search(r'OPR/', ua): browser = 'Opera'
     elif re.search(r'Firefox/', ua): browser = 'Firefox'
@@ -4476,6 +4535,11 @@ _LOCKED_MSG = ("This account is already used on another device. "
 
 
 def _device_label(request) -> str:
+    _p, _b, _d, _u = _login_device_details(request)
+    return f"{_d} · {_p} · {_b}"[:80]
+
+
+def _device_label_ua(request) -> str:
     ua = request.headers.get("user-agent", "")
     os_ = ("iPhone" if "iPhone" in ua else "iPad" if "iPad" in ua else "Android" if "Android" in ua else
            "Windows" if "Windows" in ua else "Mac" if "Macintosh" in ua else "Linux" if "Linux" in ua else "Unknown")
