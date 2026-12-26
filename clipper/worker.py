@@ -70,7 +70,11 @@ def fetch(path, out):
     req = urllib.request.Request(SITE + path, headers={"User-Agent": "autoclip-worker"})
     req.add_unredirected_header("Authorization", "Bearer " + SECRET)   # not sent on to the file host
     with site_open(req, timeout=120) as r, open(out, "wb") as f:
-        f.write(r.read())
+        while True:                       # stream: big files never sit whole in RAM
+            b = r.read(8 << 20)
+            if not b:
+                break
+            f.write(b)
 
 
 def config():
@@ -82,9 +86,20 @@ def config():
     return CFG
 
 
+_DB = __import__("threading").local()
+
+
 def db():
+    """One kept-alive connection per thread (progress updates used to open a fresh
+    TLS+auth connection to Postgres every time). `with db() as c` commits, never closes."""
     import psycopg2
-    return psycopg2.connect(config()["neon_url"])
+    c = getattr(_DB, "c", None)
+    if c is None or c.closed:
+        c = psycopg2.connect(config()["neon_url"], connect_timeout=10,
+                             keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
+        c.autocommit = False
+        _DB.c = c
+    return c
 
 
 _LOGCOL = [False]
@@ -112,7 +127,26 @@ def _logline(f) -> str:
 QUIET = {"on": False}     # helper servers never touch the job's progress
 
 
+def _db_retry(fn, job, **f):
+    """Run a DB write; a dropped kept-alive connection reconnects and retries once."""
+    try:
+        return fn(job, **f)
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ not in ("OperationalError", "InterfaceError"):
+            raise
+        try:
+            _DB.c.close()
+        except Exception:  # noqa: BLE001
+            pass
+        _DB.c = None
+        return fn(job, **f)
+
+
 def update(job, **f):
+    return _db_retry(_update_once, job, **f)
+
+
+def _update_once(job, **f):
     if QUIET["on"]:
         print("helper:", f.get("message", ""))
         return
@@ -163,6 +197,10 @@ class LostRace(Exception):
 
 
 def claim(job, **f):
+    return _db_retry(_claim_once, job, **f)
+
+
+def _claim_once(job, **f):
     """Race mode: save the finished video's details only if nobody else did first (and mark it as ours)."""
     f["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     f["run_id"] = RACER
@@ -1343,7 +1381,7 @@ def run(job):
                 cut_piece(src, c["start"], c["end"], pc)
                 if not 1000 < os.path.getsize(pc) < 380 << 20:
                     raise RuntimeError("piece size")
-                part_put(job, f"src_{i:02d}.mkv", open(pc, "rb").read())
+                part_put_file(job, f"src_{i:02d}.mkv", pc)
             except Exception as e:  # noqa: BLE001
                 print(f"piece {i} not sent:", str(e)[-150:])
                 try:
@@ -1353,7 +1391,7 @@ def run(job):
             finally:
                 if os.path.exists(pc):
                     os.remove(pc)
-        sender = ThreadPoolExecutor(3)
+        sender = ThreadPoolExecutor(6)   # pieces fly to helpers 6 at a time
         for x in theirs:
             sender.submit(send_piece, x)
         sender.shutdown(wait=False)
@@ -1372,10 +1410,8 @@ def run(job):
             c2 = json.loads(got)
             try:
                 for fn in _clip_files(c2):
-                    data = part_get(job, fn)
-                    if data is None:
+                    if not part_get_file(job, fn, os.path.join(OUT, fn)):
                         raise RuntimeError("missing " + fn)
-                    open(os.path.join(OUT, fn), "wb").write(data)
                 res[i] = c2
                 nd[0] += 1
                 want.remove((i, c))
@@ -1384,7 +1420,7 @@ def run(job):
             except Exception as e:  # noqa: BLE001
                 print("helper clip fetch:", e)
         if want:
-            time.sleep(3)
+            time.sleep(2)
     if want:                                          # anything the helpers didn't send: do it here
         with ThreadPoolExecutor(par) as ex:
             res.update(dict(ex.map(lambda ic: edit(*ic), want)))
@@ -1451,6 +1487,34 @@ def part_put(job, name, data: bytes):
                                  headers={"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker"})
     with site_open(req, timeout=600) as r:
         r.read()
+
+
+def part_put_file(job, name, path):
+    """Upload a file streaming from disk (no whole-file RAM copy)."""
+    with open(path, "rb") as f:
+        req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", data=f, method="POST",
+                                     headers={"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker",
+                                              "Content-Length": str(os.path.getsize(path))})
+        with site_open(req, timeout=600) as r:
+            r.read()
+
+
+def part_get_file(job, name, out):
+    """Download a part straight to disk; False when it isn't there (yet)."""
+    req = urllib.request.Request(f"{SITE}/bridge/clipper/part/{job}/{name}", headers={"User-Agent": "autoclip-worker"})
+    req.add_unredirected_header("Authorization", "Bearer " + SECRET)
+    try:
+        with site_open(req, timeout=600) as r, open(out, "wb") as f:
+            while True:
+                b = r.read(8 << 20)
+                if not b:
+                    break
+                f.write(b)
+        return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
 
 
 def part_get(job, name):
@@ -1550,8 +1614,8 @@ def help_clips(job, part, plan):
                 if got and got.endswith(".mkv"):
                     try:
                         pc = f"piece_{i:02d}.mkv"
-                        with open(pc, "wb") as f:
-                            f.write(part_get(job, got))
+                        if not part_get_file(job, got, pc):
+                            raise RuntimeError("piece gone")
                         d = _start_of(pc)
                         c1, near = _shifted(c, segs, d)
                         ok = edit_clip(job, pc, c1, i, near, opts, sw, sh_)
@@ -1565,7 +1629,7 @@ def help_clips(job, part, plan):
                 ok = edit_clip(job, full[0], c, i, segs, opts, sw, sh_)
             c = ok
             for fn in _clip_files(c):
-                part_put(job, fn, open(os.path.join(OUT, fn), "rb").read())
+                part_put_file(job, fn, os.path.join(OUT, fn))
             res[str(i)] = c
             part_put(job, f"res_{i:02d}.json", json.dumps(c).encode())
         except Exception as e:  # noqa: BLE001

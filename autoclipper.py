@@ -443,15 +443,30 @@ def as_dict(j) -> dict:
 
 
 # ---------- GitHub ----------
-def _gh(method, path, body=None, raw=False, timeout=60):
-    req = urllib.request.Request("https://api.github.com" + path, method=method,
-                                 data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-                                          "User-Agent": "dabid-clipper"})
-    req.add_unredirected_header("Authorization", "Bearer " + gh_token())   # not sent on to the file host
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
-    return data if raw else (json.loads(data) if data else {})
+def _gh(method, path, body=None, raw=False, timeout=30):
+    """GitHub API with fast retry on transient 429/5xx (secondary rate limit / blip).
+    POST dispatch retries only on an explicit HTTP reply, never on a timeout, so a
+    run that actually started is not started twice."""
+    payload = json.dumps(body).encode() if body is not None else None
+    for attempt in range(4):
+        req = urllib.request.Request("https://api.github.com" + path, method=method, data=payload,
+                                     headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                                              "User-Agent": "dabid-clipper"})
+        req.add_unredirected_header("Authorization", "Bearer " + gh_token())   # not sent on to the file host
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = r.read()
+            return data if raw else (json.loads(data) if data else {})
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            wait = min(20, float(e.headers.get("Retry-After") or 0) or (1.5 * 2 ** attempt))
+            log.warning("GitHub %s %s -> %s, retry in %.0fs", method, path.split("?")[0], e.code, wait)
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if method != "GET" or attempt == 3:      # unknown outcome on POST: do not duplicate a run
+                raise
+            time.sleep(1.5 * 2 ** attempt)
 
 
 def _q(key) -> list:

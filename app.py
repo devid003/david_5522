@@ -8251,8 +8251,9 @@ async def clipper_parts(request):
 
 
 async def _dispatch_many(jid, parts) -> list:
-    """Start several GitHub helpers together (5 calls at a time). Returns True/False for each part."""
-    sem = asyncio.Semaphore(5)
+    """Start several GitHub helpers together (16 calls at a time: 40 helpers wake in ~3 waves, not 8).
+    Returns True/False for each part."""
+    sem = asyncio.Semaphore(16)
 
     async def one(p):
         async with sem:
