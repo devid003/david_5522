@@ -84,8 +84,11 @@ def add(name, provider, url, limit_mb, use) -> str:
     if not url.startswith(("postgresql://", "postgresql+psycopg2://")):
         return "The database link should start with postgresql:// (or postgres://)."
     v = entries()
-    if any(e["url"] == url for e in v):
-        return "That database is already added."
+    use = use if use in USES else "clips"
+    if any(e["url"] == url and e.get("use", "clips") == use for e in v):
+        return "That database is already added with that use. Add it again with a different use if one big database should do several jobs."
+    # The same big database may be added once per use (e.g. Contabo = File storage +
+    # Logs archive + Full backup at the same time); each entry is one job.
     provider = provider if provider in PROVIDERS else "other"
     try:
         limit = int(limit_mb) if str(limit_mb).strip() else PROVIDERS[provider][1]
@@ -95,7 +98,7 @@ def add(name, provider, url, limit_mb, use) -> str:
     if not ok:
         return "Couldn't connect: " + err
     v.append({"id": secrets.token_hex(4), "name": (name or PROVIDERS[provider][0]).strip()[:60], "provider": provider,
-              "url": url, "limit_mb": max(10, limit), "use": use if use in USES else "clips", "added": int(time.time())})
+              "url": url, "limit_mb": max(10, limit), "use": use, "added": int(time.time())})
     db.set_setting(KEY, json.dumps(v))
     _CACHE.clear()
     return ""
