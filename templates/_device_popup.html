@@ -1,0 +1,68 @@
+{# Animated device picker for login pages: PC/Laptop or Phone/Tablet, saved once. #}
+<style>
+.dvdev-veil{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:18px;
+  background:rgba(5,6,12,.72);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);opacity:0;transition:opacity .28s ease}
+.dvdev-veil.open{display:flex}
+.dvdev-veil.shown{opacity:1}
+.dvdev-box{width:100%;max-width:520px;background:linear-gradient(160deg,rgba(28,32,52,.97),rgba(15,17,30,.97));
+  border:1px solid rgba(140,150,255,.35);border-radius:24px;padding:30px 26px 24px;color:#eef1f6;text-align:center;
+  box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.04) inset;
+  font-family:"Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  transform:translateY(26px) scale(.94);opacity:0;transition:transform .38s cubic-bezier(.2,1.4,.36,1),opacity .3s ease}
+.dvdev-veil.shown .dvdev-box{transform:translateY(0) scale(1);opacity:1}
+.dvdev-box h2{margin:0 0 6px;font-size:26px;line-height:1.15;letter-spacing:-.02em}
+.dvdev-box p{margin:0 0 22px;color:#a7b0c4;font-size:15px}
+.dvdev-opts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.dvdev-opt{appearance:none;border:2px solid rgba(140,150,255,.28);border-radius:18px;cursor:pointer;color:#eef1f6;
+  background:rgba(255,255,255,.04);padding:24px 12px 18px;font:inherit;min-height:168px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  opacity:0;transform:translateY(18px);transition:border-color .18s,background .18s,transform .18s,box-shadow .18s}
+.dvdev-veil.shown .dvdev-opt{animation:dvdev-rise .45s cubic-bezier(.2,1.3,.36,1) forwards}
+.dvdev-veil.shown .dvdev-opt:nth-child(2){animation-delay:.1s}
+@keyframes dvdev-rise{to{opacity:1;transform:translateY(0)}}
+.dvdev-opt:hover,.dvdev-opt:focus-visible{border-color:#7a85ff;background:rgba(88,101,242,.16);transform:translateY(-4px) scale(1.02);
+  box-shadow:0 16px 36px rgba(88,101,242,.35);outline:none}
+.dvdev-opt:active{transform:scale(.97)}
+.dvdev-opt svg{width:64px;height:64px;animation:dvdev-float 2.6s ease-in-out infinite}
+.dvdev-opt:nth-child(2) svg{animation-delay:1.3s}
+@keyframes dvdev-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.dvdev-opt b{font-size:19px;line-height:1.15}
+.dvdev-opt span{color:#98a2b5;font-size:13px;line-height:1.35}
+.dvdev-note{margin:18px 0 0!important;font-size:13px!important;color:#7d879c!important}
+.dvdev-swap{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9998;appearance:none;cursor:pointer;
+  border:1px solid rgba(140,150,255,.4);border-radius:999px;padding:9px 15px;font:600 13px "Instrument Sans",system-ui,sans-serif;
+  color:#dfe4ff;background:rgba(17,20,34,.88);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  box-shadow:0 10px 26px rgba(0,0,0,.45);transition:transform .15s,background .15s}
+.dvdev-swap:hover{transform:translateY(-2px);background:rgba(42,48,82,.94)}
+@media (max-width:460px){.dvdev-box{padding:24px 16px 18px;border-radius:20px}.dvdev-box h2{font-size:23px}
+  .dvdev-opt{min-height:150px;padding:18px 8px 14px}.dvdev-opt svg{width:54px;height:54px}.dvdev-opt b{font-size:17px}}
+@media (prefers-reduced-motion:reduce){.dvdev-veil,.dvdev-box,.dvdev-opt{transition:none;animation:none!important}
+  .dvdev-opt{opacity:1;transform:none}.dvdev-opt svg{animation:none}}
+/* layout mode from the choice */
+html.device-pc .card{max-width:468px}
+html.device-pc main.slim{max-width:620px}
+html.device-phone .card{max-width:520px}
+html.device-phone input[type=text],html.device-phone input[type=password]{height:56px;font-size:16px}
+html.device-phone .btn,html.device-phone button.go{min-height:56px;font-size:16.5px}
+html.device-phone main.slim{max-width:640px}
+html.device-phone main{padding-left:14px;padding-right:14px}
+</style>
+<div class="dvdev-veil" id="dvdev" role="dialog" aria-modal="true" aria-labelledby="dvdev-t" aria-describedby="dvdev-d">
+  <div class="dvdev-box">
+    <h2 id="dvdev-t">Anong gamit mo?</h2>
+    <p id="dvdev-d">Piliin mo para sakto ang laki ng login sa screen mo.</p>
+    <div class="dvdev-opts">
+      <button type="button" class="dvdev-opt" data-device="pc">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="10" y="12" width="44" height="30" rx="4" stroke="#7a85ff" stroke-width="3.5"/><rect x="16" y="18" width="32" height="18" rx="2" fill="rgba(88,101,242,.35)"/><path d="M6 50h52l-4 6H10l-4-6z" fill="#5865F2"/><circle cx="32" cy="53" r="1.8" fill="#fff"/></svg>
+        <b>PC / Laptop</b><span>Malaking screen,<br>mouse at keyboard</span>
+      </button>
+      <button type="button" class="dvdev-opt" data-device="phone">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="19" y="5" width="26" height="54" rx="6" stroke="#3ccf7a" stroke-width="3.5"/><rect x="24" y="13" width="16" height="34" rx="2" fill="rgba(60,207,122,.30)"/><circle cx="32" cy="53" r="2.4" fill="#3ccf7a"/></svg>
+        <b>Phone / Tablet</b><span>Touch screen,<br>pang kamay</span>
+      </button>
+    </div>
+    <p class="dvdev-note">Isang beses lang ito. Pwede palitan sa “Palitan device” sa baba.</p>
+  </div>
+</div>
+<button type="button" class="dvdev-swap" id="dvdev-swap" aria-haspopup="dialog">📱 Palitan device</button>
+<script src="/static/device.js"></script>
