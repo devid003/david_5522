@@ -3136,6 +3136,20 @@ async def owner_clips(request: Request, f):
                 with db.Session.begin() as s:
                     s.execute(delete(EdClip).where(EdClip.id == int(f["id"])))
                 return "Clip removed.", True
+            if do == "delete_many":
+                ids = [int(i) for i in f.getlist("ids") if str(i).isdigit()][:200]
+                if not ids:
+                    return "Tick the clips to remove first.", False
+                with db.Session.begin() as s:
+                    n = s.execute(delete(EdClip).where(EdClip.id.in_(ids))).rowcount
+                return f"{n} clip{'s' if n != 1 else ''} removed.", True
+            if do == "delete_camp":
+                camp = camp_of(f.get("camp"))
+                if not camp:
+                    return "That campaign has no clips.", False
+                with db.Session.begin() as s:
+                    n = s.execute(delete(EdClip).where(EdClip.camp == camp, EdClip.taken_by == 0)).rowcount
+                return f"{n} free clip{'s' if n != 1 else ''} of {camp} removed. Clips a poster already took were kept.", True
             if do == "again" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
                     s.execute(EdClip.__table__.update().where(EdClip.id == int(f["id"]), EdClip.taken_by == -1).values(

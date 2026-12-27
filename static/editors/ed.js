@@ -33,3 +33,5 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]
 
 // ID anti-fraud notice: pops up on apply/verify, tick required before closing
 (function(){var d=document.getElementById('idwarn');if(!d)return;var ok=document.getElementById('idok'),go=document.getElementById('idgo');function sync(){go.disabled=!ok.checked}ok.addEventListener('change',sync);sync();d.addEventListener('cancel',function(e){if(!ok.checked)e.preventDefault()});setTimeout(function(){if(!d.open&&!document.querySelector('dialog[open]'))d.showModal()},350)})();
+// owner clips: select-all tick for bulk remove
+document.addEventListener('change',function(e){var a=e.target.closest('[data-checkall]');if(!a)return;document.querySelectorAll('input[name="'+a.dataset.checkall+'"]').forEach(function(i){i.checked=a.checked})});
