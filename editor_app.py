@@ -316,10 +316,16 @@ def make_tables() -> None:
         save_cfg(acct="choice", acctset=True, give=True)
     if not cfg()["sharedset"]:      # Dec 27, 2026: ONE owner Whop shared by all members (10 posters, own YT/TikTok/IG each)
         with db.Session.begin() as s:
-            s.execute(Editor.__table__.update().values(whop_mode="owner", whop_id=None, whop_name=""))
+            s.execute(Editor.__table__.update().values(whop_mode="personal", whop_id=None, whop_name=""))
             s.execute(EdAccount.__table__.update().values(status="ask", code=""))   # relink every posting page on the one Whop
             s.execute(EdLogin.__table__.update().where(EdLogin.platform == WACC, EdLogin.state == "used").values(state="old", user_id=0))
         save_cfg(acct="owner", acctset=True, give=False, sharedset=True, whopreq=False)
+    if not cfg()["indivset"]:      # Dec 27, 2026: INDIVIDUAL Whop per poster, no username/bio-code connect
+        with db.Session.begin() as s:
+            s.execute(Editor.__table__.update().values(whop_mode="personal", whop_id=None, whop_name=""))
+            s.execute(EdAccount.__table__.update().values(status="ok", code=""))   # their own pages, declared for match checks
+            s.execute(EdLogin.__table__.update().where(EdLogin.platform == WACC, EdLogin.state == "used").values(state="old", user_id=0))
+        save_cfg(acct="personal", acctset=True, give=True, sharedset=True, indivset=True, whopreq=False, relay="", relay_secret="")
     if not cfg()["since"]:          # the 24-hour rule and the cash-out days count from the first start with them
         save_cfg(since=time.time(), out=time.time())
     with db.engine.begin() as c:
@@ -521,96 +527,63 @@ def relay_secret() -> str:
         return ""
 
 
-def auto_check(s, p: EdPost) -> str:
-    """Why an owner-approved post cannot auto-submit yet, or ''."""
+def match_check(s, p: EdPost) -> str:
+    """Why this submission does not match the clip the poster took, or ''.
+    Only what this site can prove: exact taken clip, one live submission per clip,
+    campaign from that clip, declared posting page, analytics sent. The owner
+    still eyeballs the actual video/caption on the post before approving."""
     u = s.get(Editor, p.user_id)
-    if p.whop_at:
-        return "Already submitted on Whop."
     if p.status == "rejected":
         return "This post was rejected."
     if u is None or u.status != "approved":
         return "The poster is not approved."
-    if not camp_links().get(p.camp, ""):
-        return "Add the campaign link first (Owner clips)."
+    clip = s.get(EdClip, p.clip_id) if p.clip_id else None
+    if clip is None or clip.taken_by != p.user_id:
+        return "Mismatch: this link is not tied to a clip this poster took."
+    if (clip.camp or "") != (p.camp or ""):
+        return "Mismatch: campaign does not match the taken clip."
+    dupe = s.scalar(select(EdPost.id).where(EdPost.clip_id == p.clip_id, EdPost.id != p.id,
+                                            EdPost.status != "rejected").limit(1))
+    if dupe:
+        return "Mismatch: that clip already has a submission."
     if cfg()["tier"] and not p.proof and p.tier_said < 0 and p.tier < 0:
         return "No analytics/demographics yet."
     accs = list(s.scalars(select(EdAccount).where(EdAccount.user_id == p.user_id, EdAccount.status == "ok")))
-    if not cfg()["mine"] and not any(a.platform == p.platform and (not p.handle or a.name.lower() == p.handle.lower()) for a in accs):
-        return "Posting page is not linked on the owner Whop yet."
+    if not cfg()["mine"]:
+        mine = [a for a in accs if a.platform == p.platform]
+        if not mine:
+            return f"Mismatch: no {PLATFORMS[p.platform]} page declared in Profile."
+        if p.handle and p.handle.lower() not in {a.name.lower() for a in mine}:
+            return "Mismatch: posted on a page that is not declared in Profile."
     return ""
 
 
+def auto_check(s, p: EdPost) -> str:
+    return match_check(s, p)
+
+
 def approve_auto(pid: int) -> tuple[str, bool]:
-    """Owner approves the website submission: queue it for immediate auto-submit."""
+    """Owner verifies the match. The poster already submitted on their own Whop;
+    no relay, no Whop username/password is involved on this site."""
     with db.Session.begin() as s:
         p = s.get(EdPost, pid)
         if p is None:
             return "That post is gone.", False
-        if why := auto_check(s, p):
+        if why := match_check(s, p):
             p.auto_state, p.auto_err = "waiting", why
             return why, False
-        p.auto_state, p.auto_err, p.auto_at = "queued", "", db.utcnow()
-        return "Approved. Auto-submit queued now.", True
+        p.auto_state, p.auto_err, p.auto_at = "done", "", db.utcnow()
+        p.whop_at = p.whop_at or db.utcnow()
+        return "Match verified. Poster submitted on their own Whop.", True
 
 
 def auto_submit(pid: int) -> bool:
-    """Send one approved post to the owner-authorized relay. whop_at only on confirmed success.
-    No public Content Rewards submit API and no Whop password is stored here, so without a
-    connected relay this stays waiting for the manual Copy + open campaign fallback."""
-    with db.Session.begin() as s:
-        p = s.get(EdPost, pid)
-        if p is None or p.whop_at or p.auto_state not in ("queued", "failed", "waiting"):
-            return False
-        if why := auto_check(s, p):
-            p.auto_state, p.auto_err, p.auto_at = "waiting", why, db.utcnow()
-            return False
-        u = s.get(Editor, p.user_id)
-        payload = {"event": "whop_submit", "idempotency_key": f"edpost-{p.id}-{p.key}", "post_id": p.id,
-                   "campaign": p.camp, "campaign_url": camp_links().get(p.camp, ""), "platform": p.platform,
-                   "post_url": p.url, "handle": p.handle, "poster": u.username if u else "",
-                   "tier1_percent": p.tier if p.tier >= 0 else p.tier_said,
-                   "analytics_url": f"{PUBLIC_URL}{B}/proof/{p.id}" if p.proof and PUBLIC_URL else "",
-                   "submitted_at": p.created_at.replace(tzinfo=dt.timezone.utc).isoformat()}
-        p.auto_state, p.auto_at, p.auto_tries = "sending", db.utcnow(), p.auto_tries + 1
-    url, secret = cfg()["relay"], relay_secret()
-    if not url:
-        with db.Session.begin() as s:
-            p = s.get(EdPost, pid)
-            if p is not None and not p.whop_at:
-                p.auto_state, p.auto_err = "waiting", "Auto-submit relay not connected in Settings. Use Copy + open campaign, then Submitted."
-        return False
-    body = json.dumps(payload, separators=(",", ":")).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={
-        "Content-Type": "application/json", "User-Agent": "DevinityEditors/1.0",
-        "X-Devinity-Signature": "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest() if secret else ""})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            answer = json.loads(r.read(65536) or b"{}")
-        ok = bool(answer.get("ok") or answer.get("submitted") or answer.get("confirmed"))
-        err = "" if ok else clean(answer.get("error") or "Relay did not confirm the Whop submission.", 300)
-    except Exception as e:  # noqa: BLE001
-        ok, err = False, clean(f"Auto-submit failed: {e}", 300)
-    with db.Session.begin() as s:
-        p = s.get(EdPost, pid)
-        if p is None:
-            return False
-        if ok:
-            p.whop_at, p.auto_state, p.auto_err, p.auto_at = p.whop_at or db.utcnow(), "done", "", db.utcnow()
-        else:
-            p.auto_state, p.auto_err, p.auto_at = "failed", err, db.utcnow()
-    if ok:
-        with contextlib.suppress(RuntimeError):
-            tell_owner("✅ Auto-submitted on Whop", f"{payload['campaign']}\n{payload['post_url']}")
-    return ok
+    """No relay anymore: posters submit on their own individual Whop account."""
+    return False
 
 
 def auto_retry_due() -> int:
-    """Retry queued/failed auto-submits (max 5 tries, 2 minutes apart)."""
-    with db.Session() as s:
-        ids = list(s.scalars(select(EdPost.id).where(EdPost.whop_at.is_(None), EdPost.auto_tries < 5,
-                             EdPost.auto_state.in_(("queued", "failed")),
-                             (EdPost.auto_at.is_(None)) | (EdPost.auto_at < db.utcnow() - dt.timedelta(minutes=2))).limit(20)))
-    return sum(1 for pid in ids if auto_submit(pid))
+    return 0
 
 
 def campaigns(everything: bool = False, own: int = 0) -> list[dict]:
@@ -675,13 +648,14 @@ def cfg() -> dict:
     except ValueError:
         c = {}
     share = whole(c.get("share"), 0, 100, 40)
-    # Locked Dec 27, 2026: one Whop account of the owner, shared by all members.
-    # Posters never log in to Whop and never use a personal Whop: each requests connect
-    # of their own TikTok/Instagram/YouTube page, the owner connects it on his one
-    # Whop/Content Rewards profile and submits their links there. give=False = owner submits.
-    return {"give": False, "acct": "owner", "shared": True, "sharedset": bool(c.get("sharedset", False)), "acctset": True, "gave": bool(c.get("gave", False)), "askwhop": False, "share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
+    # Locked Dec 27, 2026: INDIVIDUAL Whop/Content Rewards account per poster.
+    # They sign in there themselves with an email code; this site never asks for a
+    # Whop username/password and there is no bio-code connect flow. give=True =
+    # the poster submits on their own Whop, then sends link + analytics here and
+    # it must match the clip they took. Money lands with the poster: 60/40 notice.
+    return {"give": True, "acct": "personal", "shared": False, "sharedset": bool(c.get("sharedset", False)), "indivset": bool(c.get("indivset", False)), "acctset": True, "gave": bool(c.get("gave", False)), "askwhop": False, "share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": False, "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
             "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
@@ -690,14 +664,14 @@ def cfg() -> dict:
 
 
 def mode_of(u, c: dict | None = None) -> str:
-    """Every poster is on the owner's one shared Whop. No personal choice."""
-    return "owner"
+    """Every poster uses their own individual Whop account. No choice, no connect flow."""
+    return "personal"
 
 
 def whop_due(u: Editor) -> bool:
     """True while a personal-account poster still has to connect Whop. Never when sign-in isn't set up."""
     c = cfg()
-    return False   # posters never connect a Whop account
+    return False   # individual Whop: sign-in happens on Whop with an email code, never here
 
 
 def save_cfg(**kw) -> None:
@@ -787,8 +761,8 @@ def wrong_page(pages: str, plat: str, by: str) -> bool:
     return bool(mine) and (not here or bool(by) and by.lower() not in here)
 
 
-NO_LINK = "Request connect of your posting account in Profile first, then WAIT FOR YOUR BIO CODE. You can work only after you put the BIO CODE in your bio and the owner verifies and links your account on his Whop."
-NO_WHOP = "Your Whop account isn't ready yet. You get a Discord message when it is."
+NO_LINK = "Add your posting page in Profile first (TikTok, Instagram or YouTube). You post on your own page and submit on your own Whop account."
+NO_WHOP = "Use your own Whop/Content Rewards account and sign in there with your email code."
 NO_PAGE = "The owner hasn't given you a page to post on yet. Message David_5522 on Discord."
 
 
@@ -920,7 +894,7 @@ def link_account(uid: int, link: str, theme: str) -> str:
             return f"You can link up to {MAX_ACCOUNTS} accounts."
         if _taken(s, plat, name, uid):
             return "Another editor already linked that account."
-        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="ask"))   # request: the owner connects it on his Whop
+        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="ok"))   # their own page, declared for match checks
     return ""
 
 
@@ -947,7 +921,7 @@ def pages_applied(uid: int) -> None:
             if (not re.fullmatch(r"[\w.\-]{1,60}", name) or plat == "youtube" and re.fullmatch(r"uc[\w\-]{22}", name)
                     or (plat, name) in have or _taken(s, plat, name, uid)):
                 continue
-            s.add(EdAccount(user_id=uid, platform=plat, name=name, theme="", code="", status="ask"))   # request: owner connects on his Whop
+            s.add(EdAccount(user_id=uid, platform=plat, name=name, theme="", code="", status="ok"))   # their own page, declared for match checks
 
 
 def no_page(u) -> str:
@@ -1183,7 +1157,7 @@ def give_pages(uid: int) -> list[str]:
         u = s.get(Editor, uid)
         if u is None or u.status != "approved":
             return []
-        for plat in list(PLATFORMS) * c["mine"]:   # never a Whop login: one shared owner Whop
+        for plat in list(PLATFORMS) * c["mine"]:   # never a Whop login: individual Whop per poster
             if (s.scalar(select(EdLogin.id).where(EdLogin.platform == WACC, EdLogin.user_id == uid, EdLogin.state == "used").limit(1)) if plat == WACC
                     else any(k.startswith(plat + ":") for k in u.pages.split())):
                 continue
@@ -1234,7 +1208,7 @@ def whop_of(uid: int) -> dict | None:
 
 
 def logins(uid: int = 0) -> list[dict]:
-    q = select(EdLogin).order_by(EdLogin.state, EdLogin.id.desc())
+    q = select(EdLogin).where(EdLogin.platform != WACC).order_by(EdLogin.state, EdLogin.id.desc())   # individual Whop: no Whop logins stored/given
     with db.Session() as s:
         return [{**_shown(r), "id": r.id, "state": r.state, "uid": r.user_id, "who": r.who, "given": r.given_at, "seen": r.seen_at, "pw": bool(r.secret)}
                 for r in s.scalars(q.where(EdLogin.user_id == uid, EdLogin.state == "used") if uid else q)]
@@ -1331,7 +1305,7 @@ def strict() -> tuple[list[dict], list[dict]]:
                 continue
             why, tell = "", []
             for p in s.scalars(select(EdPost).where(EdPost.user_id == u.id, EdPost.status.in_(("pending", "approved")), EdPost.created_at > start)):          # not the posts from before this rule
-                lack = missing(p, 0 if c["give"] else c["tier"])
+                lack = missing(p, c["tier"])
                 age = now - max([p.created_at] + ([u.let_at] if u.let_at else []))
                 if lack and age > limit:
                     why = why or f"You didn't send {lack} of this post within {c['strict']} hours: {p.url}"[:200]
@@ -1385,11 +1359,13 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     for a in [] if mine else accounts(uid, "ok"):
         linked[a["uid"]] = linked.get(a["uid"], "") + f" {a['plat']}:{a['name']}"
     with db.Session() as s:
+        clips = {c.id: c for c in s.scalars(select(EdClip))}
+    with db.Session() as s:
         rows = [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
                  "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "auto": p.auto_state, "auto_err": p.auto_err, "auto_tries": p.auto_tries, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
-                 "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
+                 "clip": (clips[p.clip_id].title or "Raw clip") if p.clip_id in clips else "", "clip_id": p.clip_id, "match": match_check(s, p) if p.status != "rejected" else "", "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
     known, now = progress([r["id"] for r in rows]), db.utcnow()
     for r in rows:
@@ -1536,7 +1512,17 @@ def add_post(uid: int, link: str, clip_id: int, said: int, done: bool = False) -
     try:
         with db.Session.begin() as s:
             c = s.get(EdClip, clip_id) if clip_id else None
-            p = EdPost(user_id=uid, clip_id=c.id if c is not None and c.taken_by == uid else 0, camp=c.camp if c is not None and c.taken_by == uid else "", platform=plat, key=uniq,
+            if c is None or c.taken_by != uid:
+                return "Mismatch: choose the exact clip you took. Only that clip can be submitted."
+            if s.scalar(select(EdPost.id).where(EdPost.clip_id == c.id, EdPost.status != "rejected").limit(1)):
+                return "Mismatch: that clip already has a submission. One submission per taken clip."
+            if not cfg()["mine"]:
+                accs = [a for a in s.scalars(select(EdAccount).where(EdAccount.user_id == uid, EdAccount.status == "ok")) if a.platform == plat]
+                if not accs:
+                    return f"Add your {PLATFORMS[plat]} page in Profile first, then post on that page."
+                if by and by.lower() not in {a.name.lower() for a in accs}:
+                    return "Mismatch: that post is not on your declared page. Post on your Profile page."
+            p = EdPost(user_id=uid, clip_id=c.id, camp=c.camp, platform=plat, key=uniq,
                          url=url[:600], title=title[:300], channel=channel[:200], handle=by[:60], said=views or said or 0, said_at=db.utcnow() if said is not None else None, whop_at=db.utcnow() if done else None)
             s.add(p)
             s.flush()
@@ -1615,19 +1601,19 @@ _BG: set = set()
 
 def hello(got: list[str], c: dict) -> str:
     """What an accepted editor gets, for the Discord message."""
-    acc, pages = next((g[5:] for g in got if g.startswith("Whop ")), ""), [g for g in got if not g.startswith("Whop ")]
-    out = ["🔑 One Whop for everyone: all posters share the owner's Whop account. You never log in to Whop. Request connect of your own TikTok, Instagram or YouTube page in Profile, the owner connects it on his Whop, and he submits your links."]
+    pages = [g for g in got if not g.startswith("Whop ")]
+    out = ["💜 Individual Whop: use your OWN Whop/Content Rewards account (sign in there with your email code; we never ask your Whop username or password). Take a clip here, post it on your own page, submit it on your Whop, then send the same link + analytics here. It must match the clip you took. Campaign money lands with you: keep 40%, send the owner 60% after fees with proof."]
     if pages:
         out.append(f"Your page: {', '.join(pages)}. Its login is in your Profile.")
     if not c["mine"]:
-        out.append(f"Request connect of your posting account: {PUBLIC_URL}{B}/profile#accounts")
+        out.append(f"Add your posting page: {PUBLIC_URL}{B}/profile#accounts")
     return "\n".join(out + [""]) if out else ""
 
 
 def ready_dm(got: list[str]) -> tuple[str, str]:
     acc = next((g[5:] for g in got if g.startswith("Whop ")), "")
     if acc:
-        return "🔑 Your Whop account is ready", f"{acc}\nUse only this account for every campaign. Its password is in the box on Home: {PUBLIC_URL}{B}/"
+        return "💜 Use your own Whop", "Sign in on Whop/Content Rewards with your email code. We never ask your Whop username or password."
     return "📄 You have a page now", f"{', '.join(got)}\nIts login is in your Profile: {PUBLIC_URL}{B}/profile#accounts"
 
 
@@ -2166,8 +2152,6 @@ async def apply(request: Request):
         why = "Read the Terms and FAQ, then tick the box to agree."
     elif not f.get("aware") or str(f.get("share")) != str((await run(cfg))["share"]):
         why = "Tick the box about how the earnings are split."
-    elif (await run(cfg))["acct"] == "choice" and f.get("whop_mode") not in ("personal", "owner"):
-        why = "Choose your Whop account: your personal Whop, or an owner-given Whop."
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
@@ -2430,9 +2414,9 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     typed = str(f.get("views", "")).strip()
     said = count_of(typed) if typed else 0
     url, cid, c = str(f.get("url", "")).strip()[:600], str(f.get("clip", "")), await run(cfg)
-    need = 0 if c["give"] else c["tier"]          # with their own Whop account they send the demographics there
+    need = c["tier"]          # analytics always sent to the owner here, so the match can be checked
     plat = clipfinder.parse_link(url)[0]
-    fresh, old = bool(up or link) and not c["give"], None
+    fresh, old = bool(up or link), None
     if why := await run(no_page, u):
         pass
     elif said is None:
@@ -2440,7 +2424,7 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     elif limited(f"post:{u.id}", 60, 3600):
         why = "That's a lot of posts in one hour. Try again later."
     elif c["give"] and not f.get("sub"):
-        why = "Submit the link on your Whop account first, then tick the box."
+        why = "Submit the link on your own Whop account first, then tick the box."
     elif need and fresh and tier < 0:
         why = "Type the Tier 1 share as a number from 0 to 100."
     elif need and not fresh and plat in PLATFORMS and not (old := await run(last_proof, u.id, plat)):
@@ -2457,18 +2441,19 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     elif old:
         await run(reuse_proof, u.id, new["id"], old)
         tier = old[1]
+    new = (await run(posts, u.id, "", 1))[0]   # match again now analytics are saved
     on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
     page_of = (await run(camp_links)).get(new["camp"], "")
-    acc = (await run(whop_of, u.id) or {}).get("name", "") if c["give"] else ""
-    tell_owner("🔗 New clip link" if c["give"] else "🔗 New clip link: submit it on Whop", f"Campaign: {new['camp'] or 'not known, ask the editor which clip it is'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+    tell_owner("🔗 New clip link: check the match", f"Campaign: {new['camp'] or 'not known'}\nClip taken: {new['clip'] or '?'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
                + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
-               + ("⚠️ Not on a page or account of this editor.\n" if new["wrong"] else "") + (f"Submitted by the poster on {acc}\n\nCheck it: {PUBLIC_URL}{B}/owner#checks" if c["give"] else f"\nMark it as submitted: {PUBLIC_URL}{B}/owner"))
+               + (f"⚠️ {new['match']}\n" if new["match"] else "✓ Match checks pass (clip, campaign, page, analytics). Eyeball the video/caption, then approve.\n")
+               + f"Submitted by the poster on their own Whop. Money lands with them: collect 60% after fees + proof.\nCheck it: {PUBLIC_URL}{B}/owner#checks")
     if bad:
         flash(request, "The link was sent, but not the demographics. " + bad)
     elif new["wrong"]:
-        flash(request, "Link sent, but it isn't on your page or an account you linked. Check that you posted on the right account.")
+        flash(request, "Link sent, but the match check flagged it. The owner will look; post only on your declared page.")
     else:
-        flash(request, "Link sent. The owner submits it on Whop, then checks the views.", True)
+        flash(request, "Link sent. The owner checks it matches the clip you took. Keep 40%, send the owner 60% after fees with proof.", True)
     return go("/posts")
 
 
@@ -2533,101 +2518,18 @@ async def profile(request: Request, u, f):
                 for p in PLATFORMS:
                     d.pop(p)
             if not why:
-                if not u.whop_id and f.get("whop") is not None:
-                    d["whop_name"] = handle(f.get("whop"))
+                pass   # individual Whop: never ask/store a Whop username here
                 await run(change, u.id, **d)
             flash(request, why or "Saved.", not why)
-        elif do == "whop_mode" and f.get("whop_mode") in ("personal", "owner"):
-            mode = f["whop_mode"]
-            if (await run(cfg))["acct"] != "choice":
-                flash(request, "The owner set the Whop account kind for everyone.")
-            elif mode == "personal":
-                await run(change, u.id, whop_mode="personal")
-                # free the owner Whop (not pages): it goes back only after owner checks it
-                def _free():
-                    with db.Session.begin() as s:
-                        for r in s.scalars(select(EdLogin).where(EdLogin.user_id == u.id, EdLogin.platform == WACC, EdLogin.state == "used")):
-                            r.state, r.user_id = "old", 0
-                await run(_free)
-                flash(request, "Personal Whop chosen. Connect it below; when campaign money reaches you, send the owner their share.", True)
-            else:
-                await run(change, u.id, whop_mode="owner", whop_id=None, whop_name="")
-                got = await run(give_pages, u.id) if u.status == "approved" else []
-                flash(request, "Owner Whop chosen." + (" Your owner account is on Home." if got or await run(whop_of, u.id) else " You get one when the owner has a free account."), True)
-            return go("/profile#whopchoice")
-        elif do == "password":
-            new = str(f.get("new", ""))
-            if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
-                flash(request, "Your current password isn't right.")
-            elif not 10 <= len(new) <= 200:
-                flash(request, "Your new password needs at least 10 characters.")
-            else:
-                await run(change, u.id, password_hash=await run(hash_pw, new), ver=u.ver + 1)
-                request.session["ver"] = u.ver + 1
-                flash(request, "Password changed. Your other devices were logged out.", True)
-        elif do == "gcash":
-            no = gcash_no(f.get("gcash"))
-            if no is None:
-                flash(request, "Type an 11-digit GCash number that starts with 09.")
-            elif limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
-                flash(request, "Your current password isn't right, so the GCash number stays the same.")
-            else:
-                await run(change, u.id, gcash=no, gcash_at=db.utcnow())
-                flash(request, "GCash number saved." if no else "GCash number removed.", True)
-        elif do == "open_login" and str(f.get("id", "")).isdigit():
-            def read():
-                with db.Session.begin() as s:
-                    r = s.get(EdLogin, int(f["id"]))
-                    if r is None or r.user_id != u.id or r.state != "used":
-                        return None
-                    first, r.seen_at = r.seen_at is None, r.seen_at or db.utcnow()
-                    return {"id": r.id, "login": unlock(r.login), "secret": unlock(r.secret), "first": first, "page": _shown(r)["label"]}
-            if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
-                flash(request, "Your password for this website isn't right.")
-            elif (r := await run(read)) is None:
-                flash(request, "That account isn't yours anymore.")
-            elif not r["secret"]:
-                flash(request, "The login can't be read. Ask the owner to type it again.")
-            else:
-                if r["first"]:
-                    tell_owner("🔑 Login opened", f"{u.username} opened the login of {r['page']}.")
-                return await show_profile(request, u, r)
-            return go("/profile#accounts")
-        elif do == "need_code" and str(f.get("id", "")).isdigit():
-            r = next((x for x in await run(logins, u.id) if x["id"] == int(f["id"])), None)
-            if r is None:
-                flash(request, "That account isn't yours anymore.")
-            elif limited(f"code:{u.id}", 5, 3600):
-                flash(request, "You asked many times. Message the owner on Discord.")
-            else:
-                tell_owner("🔢 Login code needed", f"{u.full_name} ({u.username}, Discord {u.discord}) is logging in to {'Whop: ' if r['plat'] == WACC else ''}{r['label']} and needs its code.\nSend it to them on Discord."
-                           + ("\n⚠️ The same kind of code can approve a withdrawal. Give it for the first login only. If they ask again, look at the account yourself first." if r["plat"] == WACC else ""))
-                flash(request, "The owner was told. They send you the code on Discord.", True)
-            return go("/profile#accounts")
-        elif do == "ask":
-            if limited(f"ask:{u.id}", 10, 3600):
-                why = "Too many tries. Try again in an hour."
-            elif not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
-                why = "Your current password isn't right."
-            else:
-                why = await run(ask_payout, u.id, cents_of(f.get("amount")))
-            if not why:
-                a = (await run(asks, u.id, 1))[0]
-                tell_owner("💸 Payout request", f"{u.full_name} ({u.username}) asks for {money(a['cents'], (await run(cfg))['cur'])}.\nSend it on GCash, then mark it: {PUBLIC_URL}{B}/owner#payouts")
-            flash(request, why or "Request sent. The owner pays you on GCash, then marks it here.", not why)
-            return go("/profile#earnings")
-        elif do == "ask_back" and str(f.get("id", "")).isdigit():
-            flash(request, *(await run(end_ask, int(f["id"]), "back", "", u.id)))
-            return go("/profile#earnings")
         elif do == "link" and (await run(cfg))["mine"]:
             flash(request, "The owner gives you the pages to post on.")
         elif do == "link":
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
-                   if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
+                   if not f.get("agree") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
             if not why:
-                tell_owner("🔗 Connect request: posting account", f"{u.username} ({u.full_name}, Discord {u.discord}) requests to connect their posting account: {str(f.get('link', ''))[:200]}\nStep by step: 1) Open your Content Rewards profile, Linked Accounts, Add Account. 2) Enter their page and choose the code in the bio. 3) Paste the code here: {PUBLIC_URL}{B}/owner#pages\nThey put the code in their bio, press Done, then you Verify there and press Linked here.")
-            flash(request, why or "⏳ WAIT FOR YOUR BIO CODE. Request sent to the owner — he adds your account on his Whop first, then sends your BIO CODE here and on Discord. Your account is NOT linked yet until you put the BIO CODE in your bio and he verifies it.", not why)
+                tell_owner("📄 Posting page added", f"{u.username} ({u.full_name}, Discord {u.discord}) added their posting page: {str(f.get('link', ''))[:200]}\nThey post there and submit on their own Whop; submissions must match this page.")
+            flash(request, why or "Page added. Post only on this page, submit on your own Whop, then send the link + analytics here.", not why)
             return go("/profile#accounts")
         elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
             aid = int(f["id"])
@@ -2637,13 +2539,11 @@ async def profile(request: Request, u, f):
                         a = s.get(EdAccount, aid)
                         if a is None or a.user_id != u.id:
                             return "", True
-                        if a.status == "ok":
-                            return "", False
-                        s.delete(a)
+                        s.delete(a)   # their own declared page: they can remove it
                         return f"{PLATFORMS[a.platform]} @{a.name}" if a.status in ("check", "seen") else "", True
                 was, free = await run(off)
                 if not free:
-                    flash(request, "This page is linked. Only the owner can unlink it. Message David_5522 on Discord.")
+                    flash(request, "That page is not yours.")
                     return go("/profile#accounts")
                 if was and not (await run(cfg))["give"]:             # the owner may have verified it on Whop a moment ago
                     tell_owner("➖ Page removed", f"{u.username} removed {was}. If you already verified it on your Content Rewards profile, remove it there too.")
@@ -2696,57 +2596,12 @@ def _whop(path: str, body: dict | None = None, token: str = "") -> dict:
 
 
 async def whop_go(request: Request):
-    flash(request, "No personal Whop here: everyone shares the owner's one Whop. Request connect of your posting account in Profile.")
+    flash(request, "Individual Whop: sign in on Whop/Content Rewards with your email code. Nothing to connect here, and we never ask your Whop username or password.")
     return go("/profile")
-    u = await me(request)       # also for people who still wait for the owner
-    if u is None or not u.dc_id:
-        return go("/login" if u is None else "/link")
-    f = await form_of(request)
-    if f is None:
-        return go("/profile")
-    if not f.get("pay_owner"):
-        flash(request, "Tick the personal-account split agreement first: you send the owner their share of every payout.")
-        return go("/whop")
-    if u.whop_id:
-        return go("/profile")
-    cid = (await run(cfg))["whop"]
-    if not cid or not back_url():
-        flash(request, "Whop sign-in isn't set up yet. Type your Whop username for now.")
-        return go("/profile")
-    ver = secrets.token_urlsafe(48)
-    st, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(16)
-    request.session["whop"] = [st, ver, int(time.time())]
-    q = {"response_type": "code", "client_id": cid, "redirect_uri": back_url(), "scope": "openid profile", "state": st, "nonce": nonce,
-         "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode(),
-         "code_challenge_method": "S256"}
-    return RedirectResponse(WHOP + "authorize?" + urllib.parse.urlencode(q), 303)
 
 
 async def whop_back(request: Request):
-    u = await me(request)
-    if u is None or not u.dc_id:
-        return go("/login" if u is None else "/link")
-    st, ver, at = request.session.pop("whop", None) or ("", "", 0)
-    q = request.query_params
-    if not st or not hmac.compare_digest(q.get("state", "").encode(), st.encode()) or time.time() - at > 900 or not q.get("code"):
-        flash(request, "Whop wasn't connected. Try again.")
-        return go("/whop" if await run(whop_due, u) else "/profile")
-    try:
-        cid = (await run(cfg))["whop"]
-        body = {"grant_type": "authorization_code", "code": q["code"], "redirect_uri": back_url(), "client_id": cid, "code_verifier": ver}
-        if os.getenv("WHOP_CLIENT_SECRET"):
-            body["client_secret"] = os.getenv("WHOP_CLIENT_SECRET")
-        tok = await run(_whop, "token", body)
-        info = await run(_whop, "userinfo", None, tok["access_token"])     # used once; the token is never saved
-        await run(change, u.id, whop_mode="personal", whop_id=str(info["sub"])[:60], whop_name=clean(info.get("preferred_username") or info.get("name") or info["sub"], 60))
-        flash(request, "Whop connected.", True)
-    except IntegrityError:
-        flash(request, "That Whop account is already connected to another editor.")
-    except Exception as e:  # noqa: BLE001
-        log.warning("Whop sign-in: %s", str(e)[:150])
-        flash(request, "Whop didn't answer correctly. Try again in a minute.")
-    u = await run(get_editor, u.id)
-    return go("/whop" if await run(whop_due, u) else "/profile" if u.status == "approved" else "/waiting")
+    return go("/profile")
 
 
 # ---------------- owner ----------------
@@ -2851,7 +2706,7 @@ async def owner_home(request: Request, f):
     wait, nolink, eds, no = await run(load)
     given = await run(logins)
     return await page(request, "owner.html", camplinks=await run(camp_links), sp=await run(spans), wayto=await run(to_arrive), coming=await run(to_arrive, True), nextout=await run(next_out), free=len([1 for r in given if r["state"] == "free" and r["plat"] != WACC]), freew=len([1 for r in given if r["state"] == "free" and r["plat"] == WACC]),
-                      accof={r["uid"]: r["name"] for r in given if r["plat"] == WACC and r["state"] == "used"}, bywait=await run(arriving), bycome=await run(arriving, True), asks=await run(asks, 0, 200), accs=await run(accounts, 0, "check"), wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=[] if (await run(cfg))["give"] else await run(posts, 0, "proof", 60), prog=await run(posts, 0, "progress", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
+                      accof={r["uid"]: r["name"] for r in given if r["plat"] == WACC and r["state"] == "used"}, bywait=await run(arriving), bycome=await run(arriving, True), asks=await run(asks, 0, 200), accs=[], wait=wait, nolink=nolink, eds=eds, no=no, checks=await run(posts, 0, "check", 60), links=await run(posts, 0, "whop", 100), proofs=await run(posts, 0, "proof", 60), prog=await run(posts, 0, "progress", 100), dms=bool(OWNER_IDS) and await run(bridge.ready))
 
 
 @owner_page
@@ -3015,6 +2870,8 @@ async def owner_post(request: Request, f):
                 return "Post not accepted.", True
             if do != "ok" or n is None:
                 return "Type the views as a number, like 12400 or 12.4K.", False
+            if why := match_check(s, p):
+                return why + " Fix/reject it first; approval is blocked.", False
             if p.status != "approved" or not p.rate:
                 p.rate = rate_for(s, p.user_id, p.camp)
             p.status, p.reason = "approved", ""
@@ -3024,8 +2881,6 @@ async def owner_post(request: Request, f):
             return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
     if do in ("whop_approve", "whop_retry"):
         text, good = await run(approve_auto, pid)
-        if good:
-            later(auto_submit, pid)
         flash(request, text, good)
     else:
         flash(request, *(await run(act)))
@@ -3280,15 +3135,10 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            relay = web_link(f.get("relay")) if str(f.get("relay", "")).strip() else ""
-            if str(f.get("relay", "")).strip() and not relay:
-                flash(request, "Auto-submit relay must be an https:// link, or empty.")
-                return go("/owner/settings")
-            acct = "owner"   # locked: one shared owner Whop for all members
-            await run(save_cfg, acct=acct, acctset=True, give=False, sharedset=True, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
+            acct = "personal"   # locked: individual Whop per poster, no username/bio-code/relay
+            await run(save_cfg, acct=acct, acctset=True, give=True, sharedset=True, indivset=True, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=False, mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
-                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), relay=relay,
-                      **({"relay_secret": lock(str(f.get("relay_secret")).strip())} if str(f.get("relay_secret", "")).strip() else {"relay_secret": ""} if f.get("relay_clear") else {}))
+                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), relay="", relay_secret="")
             if True:
                 for n, dc, got in await run(give_waiting):
                     if dc and bridge.ready():
