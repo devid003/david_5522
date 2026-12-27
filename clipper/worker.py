@@ -225,7 +225,10 @@ def load(job):
 
 
 def sh(*cmd, **kw):
-    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{cmd[0]} took too long and was stopped")
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout)[-600:])
     return r.stdout
@@ -370,36 +373,91 @@ def upscale(path, q=None):
     os.replace(tmp, path)
 
 
+def _dl_watch(job, stop):
+    """While the video downloads, tell the member how much arrived (MB + speed) every 12 s,
+    so a big download never looks stuck at 5%."""
+    t0, last_mb, last_t = time.time(), 0.0, time.time()
+    while not stop.wait(12):
+        try:
+            got = sum(os.path.getsize(f) for f in os.listdir(".")
+                      if f.startswith("src.") and os.path.isfile(f))
+        except OSError:
+            continue
+        mb, now = got / 1048576, time.time()
+        if mb < 1:
+            continue
+        speed = max(0.0, (mb - last_mb) / max(1.0, now - last_t))
+        last_mb, last_t = mb, now
+        try:
+            update(job, status="downloading", progress=min(18, 5 + int(mb // 60)),
+                   message=f"Getting your video… {mb:,.0f} MB" + (f" ({speed:,.0f} MB/s)" if speed >= 1 else ""))
+        except Exception:  # noqa: BLE001 - progress is decoration, never kill the download
+            pass
+
+
 def download(job, kind, url):
+    import threading
+    stop = threading.Event()
+    threading.Thread(target=_dl_watch, args=(job, stop), daemon=True).start()
+    try:
+        return _download(job, kind, url)
+    finally:
+        stop.set()
+
+
+def _download(job, kind, url):
     src = "src.mp4"
     if kind != "upload" and is_adult(url):
         raise RuntimeError("Adult sites are not allowed.")
     if kind != "upload":
         url = _fix_link(url)
     if kind == "upload":
-        req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}", headers={"Authorization": "Bearer " + SECRET,
-                                                                          "User-Agent": "autoclip-worker"})
-        for attempt in range(3):                      # a cut-off download (site restarting) starts again
-            try:
-                with site_open(req, timeout=1800) as r, open(src, "wb") as f:
-                    while True:
-                        b = r.read(8 << 20)
-                        if not b:
-                            break
-                        f.write(b)
+        # Resume with Range instead of restarting from zero when the site hiccups mid-download.
+        total = None
+        for attempt in range(6):
+            have = os.path.getsize(src) if os.path.exists(src) else 0
+            if total and have >= total:
                 break
+            headers = {"Authorization": "Bearer " + SECRET, "User-Agent": "autoclip-worker"}
+            if have:
+                headers["Range"] = f"bytes={have}-"
+            req = urllib.request.Request(f"{SITE}/bridge/clipper/src/{job}", headers=headers)
+            try:
+                with site_open(req, timeout=300) as r:
+                    cr = r.headers.get("Content-Range") or ""
+                    if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                        total = int(cr.rsplit("/", 1)[1])
+                    elif r.headers.get("Content-Length"):
+                        total = have + int(r.headers["Content-Length"]) if getattr(r, "status", 200) == 206 else int(r.headers["Content-Length"])
+                    mode = "ab" if have and getattr(r, "status", 200) == 206 else "wb"
+                    with open(src, mode) as f:
+                        while True:
+                            b = r.read(8 << 20)
+                            if not b:
+                                break
+                            f.write(b)
             except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
-                if attempt == 2:
+                if attempt == 5:
                     raise
-                print("upload download cut off, again:", str(e)[:120])
-                time.sleep(10)
+                print("upload download cut off, resuming:", str(e)[:120])
+                time.sleep(5)
+                continue
+            have = os.path.getsize(src) if os.path.exists(src) else 0
+            if not total or have >= total:
+                break
+            print(f"upload download short ({have}/{total}), resuming")
+            time.sleep(3)
     else:
         qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
         want = f"bv*[height<={qh}]+ba/b[height<={qh}]/b"
-        if QUAL["zoom"]:                                # the sharpest source that is still a normal size, else 1080p as before
-            want = "".join(f"bv*[height<={h}][height>{qh}][filesize_approx<1300M]+ba/" for h in (2160, 1440) if h > qh) + want
+        if QUAL["zoom"] and qh == 1080:
+            # Zoomed crop: 1440p source is sharp enough and far smaller than 2160p (which made
+            # "Getting your video" crawl for minutes). 2K/4K output still fetches its full size above.
+            want = f"bv*[height<=1440][height>1080][filesize_approx<800M]+ba/" + want
+        # 8 fragment connections at once: YouTube throttles a single connection hard.
         base = ["yt-dlp", "--no-playlist", "-f", want, "--merge-output-format", "mp4",
-                "--max-filesize", "2G", "--retries", "3"]
+                "--max-filesize", "2G", "--retries", "5", "--fragment-retries", "5",
+                "--concurrent-fragments", "8", "--http-chunk-size", "10M", "--socket-timeout", "20"]
         if os.environ.get("YT_COOKIES", "").strip():
             with open("cookies.txt", "w") as f:
                 f.write(os.environ["YT_COOKIES"])
@@ -409,12 +467,14 @@ def download(job, kind, url):
         last = ""
         for extra in tries if "youtu" in url else [[]]:
             try:
-                sh(*base, *extra, "-o", src, url)
+                sh(*base, *extra, "-o", src, url, timeout=1200)
                 last = ""
                 break
             except RuntimeError as e:
                 last = str(e)
                 print("yt-dlp try failed:", last.strip().split("\n")[-1][:200])
+                if "took too long" in last:
+                    break            # a 20-minute download won't get faster on another client
                 for f in os.listdir("."):
                     if f.startswith("src.") and f != "src.mp4":
                         os.remove(f)
@@ -431,7 +491,6 @@ def download(job, kind, url):
             raise RuntimeError("Couldn't get the video from that link. If it needs a login or the owner turned off "
                                "downloads, download it yourself and upload the file instead.")
     return src
-
 
 def _groq_transcribe(src, lang):
     """Groq's hosted Whisper (large-v3-turbo): an hour of speech in well under a minute, instead of many minutes
