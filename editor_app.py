@@ -1738,6 +1738,13 @@ def link_discord(uid: int, me: dict, d: dict) -> str:
                 return "Your account is gone. Apply again."
             if u.dc_id:
                 return "" if u.dc_id == str(me["id"]) else "Your account is already linked to another Discord account. It can't be changed."
+            if int(me["id"]) in OWNER_IDS:
+                # Owner's own Discord (OAuth-proved): move the link to this
+                # poster account instead of "second account" ban/reject.
+                for other in s.scalars(select(Editor).where(
+                        Editor.dc_id == str(me["id"]), Editor.id != u.id)):
+                    other.dc_id = None
+                s.flush()
             u.dc_id, u.dc_pic, u.discord = str(me["id"]), str(me.get("avatar") or "")[:300], str(me.get("username") or me["name"])[:60]
             u.ip, u.place, u.isp, u.device, u.dev, u.hwid = d["ip"], place[:300], str(geo.get("isp") or "")[:200], d["label"], d["dev"], d["hw"]
             name = u.username
@@ -1858,7 +1865,7 @@ async def discord_back(request: Request):
         why = f"Banned Discord account {dc['id']} tried to come back with poster account '{u.username}'"
     elif tag:
         why = f"Tag ban: wears server tag {tag}"
-    elif not u.dc_id and (first := await run(owner_of_discord, dc["id"])):
+    elif dc["id"] not in OWNER_IDS and not u.dc_id and (first := await run(owner_of_discord, dc["id"])):
         why = f"Tried to link Discord {dc['id']} that already belongs to poster '{first}' (second account)"
     if why:
         await run(ban_poster, u.username, dc["id"], dc["name"], d, why, bool(tag))

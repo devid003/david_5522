@@ -1127,26 +1127,39 @@ def clear_false_signup_bans() -> int:
     IP-address or hardware-model matches alone, so new members re-registering
     on shared WiFi / carrier NAT were banned before they ever got in. Those
     bans are lifted here; real bans (banned Discord returning, tag ban, owner
-    pressing Hardware ban, linking a Discord that belongs to another account)
-    are untouched. Owner device bans are lifted too. Runs once, flagged in
+    pressing Hardware ban, a member linking a Discord that belongs to another
+    account) are untouched.
+
+    v2 also lifts the owner's own "second account" link ban: the auto-created
+    placeholder "owner" account held his Discord ID, so linking that Discord
+    to his real account hardware-banned his own device, and v1 missed the
+    HwSeen row (its reason starts "Tried to link Discord <owner id>", not
+    "Tried to make a second account"). Owner bans of every kind are lifted:
+    the owner can never be banned. Runs once per version, flagged in
     settings; if the DB is down it simply retries on the next start."""
-    if db.get_setting("false_signup_ban_cleanup_v1", "") == "1":
+    if db.get_setting("false_signup_ban_cleanup_v2", "") == "1":
         return 0
     from sqlalchemy import delete, or_
     owners = owner_ids()
     with db.Session.begin() as s:
         conds = [DeviceBan.reason.like("Tried to make a second account%")]
-        if owners:
-            conds.append(DeviceBan.discord_user_id.in_(owners))
+        hw_conds = [HwSeen.reason.like("Tried to make a second account%")]
+        for oid in owners:
+            conds.append(DeviceBan.discord_user_id == oid)
+            conds.append(DeviceBan.reason.like(f"Tried to link Discord {oid}%"))
+            hw_conds.append(HwSeen.reason.like(f"Tried to link Discord {oid}%"))
         n = s.execute(delete(DeviceBan).where(or_(*conds))).rowcount or 0
-        m = s.execute(delete(HwSeen).where(HwSeen.banned == 1,
-                                           HwSeen.reason.like("Tried to make a second account%"))).rowcount or 0
-    db.set_setting("false_signup_ban_cleanup_v1", "1")
+        m = s.execute(delete(HwSeen).where(HwSeen.banned == 1, or_(*hw_conds))).rowcount or 0
+        g = 0
+        if owners:
+            g = s.execute(delete(GatewayBan).where(
+                GatewayBan.discord_user_id.in_(owners))).rowcount or 0
+    db.set_setting("false_signup_ban_cleanup_v2", "1")
     _DEVBAN_CACHE["at"] = 0
-    if n or m:
-        log.info("False signup-ban cleanup: lifted %s device ban(s), %s hardware ban(s)", n, m)
-    return int(n) + int(m)
-
+    if n or m or g:
+        log.info("False signup-ban cleanup v2: lifted %s device ban(s), %s hardware ban(s), %s gateway ban(s)",
+                 n, m, g)
+    return int(n) + int(m) + int(g)
 
 def discord_ids_on(device_hash: str, ip: str) -> list[int]:
     """Discord IDs of the accounts already made on this device / network (to DM them about a ban)."""

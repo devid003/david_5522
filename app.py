@@ -6709,9 +6709,23 @@ async def gateway_discord_callback(request):
         return redirect("/gateway")
     other = await run(db.get_web_user_by_discord, uid)
     if other is not None and other.username != username:
-        # One Discord = one website account. Trying a second one is a bypass: ban this device and network.
-        return await _ban_bypass(request, username, uid, f"Tried to link Discord {uid} that already belongs to "
-                                                          f"'{other.username}' (second account)")
+        if uid in await run(gateway.owner_ids):
+            # The owner's own Discord, proved by this OAuth login. The
+            # auto-created placeholder "owner" account holds his ID, so
+            # linking it to his real account is not a second-account bypass:
+            # move the link here, make this his owner member account, and
+            # carry on with the normal link flow below. Never ban the owner.
+            moved = await run(db.transfer_web_user_discord, username, uid, me["name"])
+            if moved != "linked":
+                flash(request, "Owner Discord link couldn't be moved. Try again in a minute.")
+                return redirect("/gateway")
+            await run(db.set_setting, "owner_member", username)
+            _OWNM.update(at=0.0, v="")
+            log.info("Owner Discord %s link moved from '%s' to '%s'", uid, other.username, username)
+        else:
+            # One Discord = one website account. Trying a second one is a bypass: ban this device and network.
+            return await _ban_bypass(request, username, uid, f"Tried to link Discord {uid} that already belongs to "
+                                                              f"'{other.username}' (second account)")
     locked = await run(gateway.joined, username)
     cur = await run(gateway.get, username)
     _wu = await run(db.get_web_user, username)

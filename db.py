@@ -1416,6 +1416,35 @@ def link_web_user_discord(username: str, discord_user_id: int, discord_name: str
 
 
 
+def transfer_web_user_discord(username: str, discord_user_id: int, discord_name: str = "") -> str:
+    """Move a Discord link to this website account, clearing it from any other.
+
+    Owner-only path: the caller must have just proved ownership of the Discord
+    account through OAuth and checked the ID is an owner ID. This exists
+    because the auto-created placeholder owner account ("owner") holds the
+    owner's Discord ID, so when he links that same Discord to his real
+    account (david_5522) it looked like a second-account bypass and banned
+    his own device. The link simply moves to the account he is using."""
+    clean_username = (username or "").strip()
+    if not clean_username or not discord_user_id:
+        return "invalid"
+    with Session.begin() as s:
+        user = s.scalars(select(WebUser).where(func.lower(WebUser.username) == clean_username.lower())).first()
+        if user is None:
+            return "no_user"
+        for other in s.scalars(select(WebUser).where(
+                WebUser.discord_user_id == discord_user_id, WebUser.id != user.id)):
+            other.discord_user_id = 0
+        user.discord_user_id = discord_user_id
+        if discord_name:
+            user.discord_name = discord_name[:200]
+        for req in s.scalars(select(DeviceResetRequest).where(
+                DeviceResetRequest.discord_id == discord_user_id,
+                DeviceResetRequest.status != "done")):
+            req.username = user.username
+        return "linked"
+
+
 def resolve_web_user_for_discord(discord_user_id: int, discord_name: str = "") -> str:
     """The website username linked to this Discord ID. If none is linked yet, auto-link an
     unlinked account whose saved Discord name matches exactly (only when it's unambiguous),
