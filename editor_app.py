@@ -2488,8 +2488,12 @@ async def whop_go(request: Request):
     u = await me(request)       # also for people who still wait for the owner
     if u is None or not u.dc_id:
         return go("/login" if u is None else "/link")
-    if await form_of(request) is None:
+    f = await form_of(request)
+    if f is None:
         return go("/profile")
+    if not f.get("pay_owner"):
+        flash(request, "Tick the personal-account split agreement first: you send the owner their share of every payout.")
+        return go("/whop")
     if u.whop_id:
         return go("/profile")
     cid = (await run(cfg))["whop"]
