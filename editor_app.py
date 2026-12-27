@@ -1382,6 +1382,7 @@ def keep_shots(files: list) -> tuple[list[str], str]:
 ID_TYPES = ["PhilSys National ID", "Passport", "Driver's License", "UMID", "SSS ID", "Postal ID", "Voter's ID", "PRC ID", "Other government ID"]
 EDIT_MARKS = (b"photoshop", b"adobe", b"gimp", b"canva", b"picsart", b"pixlr", b"snapseed", b"lightroom", b"facetune", b"remini", b"fotor", b"inshot", b"capcut", b"remove.bg", b"befunky", b"photopea", b"paint.net", b"midjourney", b"dall-e", b"stable diffusion")
 ID_LABELS = ("ID front", "Face holding ID", "ID + Discord")
+ID_NAMES = ("id-front", "id-face", "id-discord")  # separate saved names, private server files, never Drive/public
 
 
 def id_photo_check(data: bytes, ext: str) -> tuple[list[str], bool]:
@@ -1438,8 +1439,8 @@ def keep_id(files: list) -> tuple[list[str], str, str, str]:
     if shutil.disk_usage(FILES).free < 3 * 1024**3:
         return [], "", "", "The server has no room for files right now. Try again later or tell the owner."
     names = []
-    for data, ext, _label, _notes in datas:
-        names.append(f"{secrets.token_hex(16)}.{ext}")
+    for (data, ext, _label, _notes), slug in zip(datas, ID_NAMES):
+        names.append(f"{slug}-{secrets.token_hex(16)}.{ext}")
         with open(os.path.join(FILES, names[-1]), "wb") as out:
             out.write(data)
     flags = "; ".join(f"{label}: {', '.join(notes)}" for _d, _e, label, notes in datas if notes) or "no edit traces found"
@@ -2504,11 +2505,11 @@ async def owner_id_photo(request: Request, f):
     """One identity photo. Only for the owner, never public."""
     u = await run(get_editor, request.path_params["uid"])
     names, n = (u.id_files.split(",") if u is not None and u.id_files else []), request.path_params["n"]
-    path = os.path.join(FILES, names[n]) if n < len(names) and re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{3,4}", names[n]) else ""
+    path = os.path.join(FILES, names[n]) if n < len(names) and re.fullmatch(r"(?:id-(?:front|face|discord)-)?[0-9a-f]{32}\.[a-z0-9]{3,4}", names[n]) else ""
     if not path or not os.path.isfile(path):
         return PlainTextResponse("Not found", 404)
     ext = names[n].rsplit(".", 1)[-1]
-    return FileResponse(path, media_type=TYPES[ext], filename=f"id-{u.username}-{n + 1}.{ext}", content_disposition_type="inline")
+    return FileResponse(path, media_type=TYPES[ext], filename=f"{ID_NAMES[n] if n < len(ID_NAMES) else 'id'}-{u.username}.{ext}", content_disposition_type="inline")
 
 
 @editor_page
