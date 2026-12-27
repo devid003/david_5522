@@ -1,0 +1,535 @@
+{# Studio Link: Three.js Fast Preview. Realtime storyboard in seconds, before the Blender render.
+   The girl here is a lightweight proxy; the real Spring rig still renders in Blender.
+   If the CDN or WebGL fails, the scene list, captions and scrubber keep working as a fallback. #}
+<style>
+.fp{margin-bottom:14px}
+.fp h2{margin:0;font-size:19px}
+.fp .fp-sub{color:var(--mut);font-size:13px;margin:3px 0 12px}
+.fp-layout{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px}
+@media(max-width:760px){.fp-layout{grid-template-columns:1fr}}
+.fp-stage{position:relative;width:100%;max-width:300px;margin:0 auto;aspect-ratio:9/16;background:linear-gradient(180deg,#a9cbe8,#eaf4ff 70%,#fff);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.fp-stage canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
+.fp-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:22px;color:#234;font-weight:700;font-size:15px;line-height:1.5;z-index:1}
+.fp-badge{position:absolute;top:8px;left:8px;right:8px;z-index:3;text-align:center;font-size:11px;font-weight:800;color:#fff;background:#0009;border-radius:999px;padding:4px 8px}
+.fp-tag{position:absolute;top:40px;left:8px;z-index:3;font-size:11.5px;font-weight:800;color:#fff;background:#0009;border-radius:8px;padding:3px 8px}
+.fp-caption{position:absolute;left:10px;right:10px;bottom:12px;z-index:3;text-align:center;color:#fff;font-weight:800;font-size:16px;line-height:1.35;text-shadow:0 2px 6px #000;background:#000a;border-radius:10px;padding:8px 10px}
+.fp-caption small{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#ffd7ef}
+.fp-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.fp-controls select{background:#0c1019;border:1px solid #273149;color:var(--t);border-radius:10px;padding:8px;font:inherit}
+.fp-controls label{font-size:13px;color:var(--mut);display:inline-flex;gap:5px;align-items:center}
+.fp-scrub{display:flex;gap:10px;align-items:center;margin:12px 0 4px}
+.fp-scrub input[type=range]{flex:1;accent-color:#ff2d95}
+.fp-time{font:700 13px ui-monospace,Consolas,monospace;color:var(--mut);white-space:nowrap}
+.fp-now{margin:8px 0 2px}
+.fp-now b{font-size:16px}
+.fp-now p{margin:2px 0;color:var(--mut);font-size:13.5px}
+.fp-scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:7px;margin:12px 0}
+.fp-scene{text-align:left;border:1px solid var(--line);background:#141a28;color:var(--t);border-radius:11px;padding:8px 10px;font:inherit;cursor:pointer}
+.fp-scene:hover{border-color:#ff2d95}
+.fp-scene.on{border-color:#ff2d95;background:#2c1230}
+.fp-scene u{text-decoration:none;display:block;font-size:11px;font-weight:800;color:#9fd2ff;letter-spacing:.06em;text-transform:uppercase}
+.fp-scene span{display:block;font-size:13px;font-weight:700;line-height:1.35;margin-top:2px}
+.fp-scene i{display:block;font-style:normal;font-size:11.5px;color:var(--mut);margin-top:2px}
+.fp-send{width:100%;justify-content:center;font-size:15px;padding:12px}
+.fp-note{color:var(--mut);font-size:12.5px;margin-top:8px}
+.fp-note.bad{color:#ff9aa6}
+</style>
+<section class="card fp" id="fastPreview" aria-label="Fast Preview storyboard">
+  <h2>⚡ Fast Preview (Three.js)</h2>
+  <p class="fp-sub">Storyboard in seconds, before the Blender render. Episode 1 is 3 minutes: 10 scenes × 18 seconds, English dialogue. Approve a scene here, then send it to Blender for the real Spring rig render.</p>
+  <div class="fp-layout">
+    <div class="fp-stage" id="fpStage">
+      <div class="fp-fallback" id="fpFallback">Loading the fast storyboard…</div>
+      <div class="fp-badge">Proxy preview · real Spring rig renders in Blender</div>
+      <div class="fp-tag" id="fpTag">Scene 1 of 10</div>
+      <div class="fp-caption" id="fpCaption"></div>
+    </div>
+    <div>
+      <div class="fp-controls">
+        <button type="button" class="btn btnp" id="fpPlay">▶ Play</button>
+        <button type="button" class="btn" id="fpPrev">⏮ Prev scene</button>
+        <button type="button" class="btn" id="fpNext">Next scene ⏭</button>
+        <label>Camera
+          <select id="fpCamera" aria-label="Camera style">
+            <option value="full" selected>Full body</option>
+            <option value="close">Close-up</option>
+            <option value="wide">Wide</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="fpSnow" checked> Snow</label>
+        <label><input type="checkbox" id="fpSpirit" checked> Spirit</label>
+        <label><input type="checkbox" id="fpCaps" checked> Captions</label>
+        <label><input type="checkbox" id="fpAll" checked> Play all scenes</label>
+      </div>
+      <div class="fp-scrub">
+        <span class="fp-time" id="fpTime">0.0s / 18.0s</span>
+        <input type="range" id="fpScrub" min="0" max="18" step="0.01" value="0" aria-label="Scrub scene timeline">
+        <span class="fp-time" id="fpTotal">Episode 0:00 / 3:00</span>
+      </div>
+      <div class="fp-now"><b id="fpTitle"></b><p id="fpDesc"></p></div>
+      <div class="fp-scenes" id="fpScenes" role="listbox" aria-label="Episode 1 scenes"></div>
+      <button type="button" class="btn btnp fp-send" id="fpSend">🎬 Send approved scene to Blender</button>
+      <div class="fp-note" id="fpNote" role="status">Pick a scene, press Play, check the framing and dialogue, then send the approved scene to Blender. Nothing renders in Blender until you send it.</div>
+    </div>
+  </div>
+</section>
+<script>
+(function(){
+"use strict";
+var DUR=18;
+var SCENES=[
+ {title:"Wake in the Frozen Forest",action:"wake",snow:1,spirit:0,spring:0,camera:"full",
+  desc:"The girl wakes in a frozen forest. Snow falls, the trees are silent, and spring is gone.",
+  lines:[["Girl","Where am I? The whole forest is frozen."],["Girl","No birds. No flowers. Only snow."],["Girl","I have to find out what happened here."]]},
+ {title:"Footprints in the Snow",action:"walk",snow:.9,spirit:0,spring:0,camera:"full",
+  desc:"She follows old footprints through the snow, deeper between the pine trees.",
+  lines:[["Girl","Footprints. Someone was here before me."],["Girl","They go deeper into the forest."],["Girl","Wait for me. I am coming."]]},
+ {title:"A Light Between the Trees",action:"look",snow:.8,spirit:.55,spring:0,camera:"close",
+  desc:"A soft ancient light appears between the trees and watches her.",
+  lines:[["Girl","Who is there? Show yourself."],["Spirit","Do not be afraid, little spring keeper."],["Girl","You know my name?"]]},
+ {title:"The Ancient Spirit",action:"look",snow:.7,spirit:1,spring:.05,camera:"full",
+  desc:"The ancient spirit tells her why winter never left the forest.",
+  lines:[["Spirit","Winter stayed too long. The forest is sleeping."],["Girl","Then I will wake it up."],["Spirit","Only a brave heart can bring back spring."]]},
+ {title:"The Frozen River",action:"walk",snow:.6,spirit:.8,spring:.1,river:true,camera:"wide",
+  desc:"They reach a frozen river. Under the ice, the water is still moving.",
+  lines:[["Girl","The river is frozen solid."],["Spirit","Listen. The water still remembers spring."],["Girl","If the river wakes, will the flowers return?"]]},
+ {title:"The Spirit's Gift",action:"reach",snow:.5,spirit:1,spring:.15,river:true,camera:"close",
+  desc:"The spirit gives her a glowing seed, warm like a tiny sun.",
+  lines:[["Spirit","Take this seed. It carries the first spring."],["Girl","It is warm. It feels alive."],["Spirit","Plant it where the ice is thinnest."]]},
+ {title:"Planting the Seed",action:"kneel",snow:.4,spirit:.7,spring:.3,camera:"full",
+  desc:"She kneels in the snow and plants the glowing seed with both hands.",
+  lines:[["Girl","Here. This is where spring begins."],["Girl","Please grow. The forest needs you."],["Spirit","Now believe, and wait."]]},
+ {title:"The First Green Shoot",action:"kneel",snow:.25,spirit:.6,spring:.55,camera:"close",
+  desc:"The snow melts around the seed and the first green shoot rises.",
+  lines:[["Girl","Look! Something green is growing."],["Spirit","Spring heard you, little keeper."],["Girl","It is really happening."]]},
+ {title:"Spring Returns",action:"run",snow:.08,spirit:.45,spring:.9,camera:"wide",
+  desc:"Flowers open, the river flows, and colour rushes back through the forest.",
+  lines:[["Girl","The flowers are back. The river is singing."],["Spirit","You woke the whole forest."],["Girl","Spring is here. Spring is finally here."]]},
+ {title:"A New Morning",action:"walk",snow:0,spirit:.25,spring:1,camera:"full",
+  desc:"Morning light fills the green forest. The spirit fades, and the girl walks home smiling.",
+  lines:[["Spirit","Guard this forest, and it will guard you."],["Girl","I will. I promise."],["Girl","Spring is back. And so am I."]]}
+];
+function $(id){return document.getElementById(id);}
+var stage=$("fpStage"),fallback=$("fpFallback"),caption=$("fpCaption"),tag=$("fpTag");
+var playBtn=$("fpPlay"),scrub=$("fpScrub"),timeEl=$("fpTime"),totalEl=$("fpTotal");
+var titleEl=$("fpTitle"),descEl=$("fpDesc"),note=$("fpNote"),camSel=$("fpCamera");
+var sceneIdx=0,t=0,playing=false,lastTs=null,threeReady=false,threeFailed=false,loading=false;
+var cur={snow:1,spirit:0,spring:0};
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function lerp(a,b,k){return a+(b-a)*k;}
+function fmt(s){var m=Math.floor(s/60),r=Math.floor(s%60);return m+":"+(r<10?"0":"")+r;}
+function scene(){return SCENES[sceneIdx];}
+function setNote(text,bad){note.textContent=text;note.className="fp-note"+(bad?" bad":"");}
+
+/* ---------- scene list ---------- */
+var list=$("fpScenes");
+SCENES.forEach(function(s,i){
+  var b=document.createElement("button");
+  b.type="button";b.className="fp-scene";b.setAttribute("role","option");
+  var u=document.createElement("u");u.textContent="Scene "+(i+1)+" · 18s";
+  var sp=document.createElement("span");sp.textContent=s.title;
+  var it=document.createElement("i");it.textContent=fmt(i*DUR)+" – "+fmt((i+1)*DUR);
+  b.appendChild(u);b.appendChild(sp);b.appendChild(it);
+  b.onclick=function(){selectScene(i,true);};
+  list.appendChild(b);
+});
+function selectScene(i,keepPlaying){
+  sceneIdx=clamp(i,0,SCENES.length-1);t=0;
+  if(!keepPlaying){playing=false;playBtn.textContent="▶ Play";}
+  camSel.value=scene().camera;
+  Array.prototype.forEach.call(list.children,function(b,j){
+    b.classList.toggle("on",j===sceneIdx);
+    b.setAttribute("aria-selected",j===sceneIdx?"true":"false");
+  });
+  titleEl.textContent="Scene "+(sceneIdx+1)+": "+scene().title;
+  descEl.textContent=scene().desc;
+  tag.textContent="Scene "+(sceneIdx+1)+" of 10";
+  updateUI();loadThree();
+}
+function captionLine(){
+  var i=clamp(Math.floor(t/6),0,2);
+  return scene().lines[i];
+}
+function updateUI(){
+  scrub.value=t;
+  timeEl.textContent=t.toFixed(1)+"s / 18.0s";
+  totalEl.textContent="Episode "+fmt(sceneIdx*DUR+t)+" / 3:00";
+  var line=captionLine();
+  caption.style.display=$("fpCaps").checked?"block":"none";
+  caption.innerHTML="";
+  var sm=document.createElement("small");sm.textContent=line[0];
+  caption.appendChild(sm);
+  caption.appendChild(document.createTextNode(line[1]));
+  if(threeFailed){
+    fallback.style.display="flex";
+    fallback.textContent=scene().title+" — "+line[0]+": “"+line[1]+"”";
+  }
+}
+
+/* ---------- transport ---------- */
+playBtn.onclick=function(){
+  loadThree();
+  if(!playing&&t>=DUR-0.01)t=0;
+  playing=!playing;
+  playBtn.textContent=playing?"⏸ Pause":"▶ Play";
+};
+$("fpPrev").onclick=function(){selectScene(sceneIdx-1,playing);};
+$("fpNext").onclick=function(){selectScene(sceneIdx+1,playing);};
+scrub.addEventListener("input",function(){t=parseFloat(scrub.value)||0;updateUI();draw();});
+["fpSnow","fpSpirit","fpCaps"].forEach(function(id){$(id).addEventListener("change",function(){updateUI();draw();});});
+camSel.addEventListener("change",draw);
+function tick(ts){
+  requestAnimationFrame(tick);
+  if(lastTs===null)lastTs=ts;
+  var dt=Math.min(0.1,(ts-lastTs)/1000);lastTs=ts;
+  if(playing){
+    t+=dt;
+    if(t>=DUR){
+      if($("fpAll").checked&&sceneIdx<SCENES.length-1){selectScene(sceneIdx+1,true);}
+      else{t=DUR;playing=false;playBtn.textContent="▶ Play";}
+    }
+    updateUI();
+  }
+  draw();
+}
+
+/* ---------- Three.js storyboard ---------- */
+var renderer,camera,world,girl,spirit,snowPts,flowers,grass,groundMat,foliageMats=[],snowCapMats=[],river,seed,seedLight;
+var armL,armR,legL,legR,headG,spiritArmL,spiritArmR;
+function mat(color,opts){
+  var o={color:color,roughness:.85,metalness:0,flatShading:true};
+  if(opts)for(var k in opts)o[k]=opts[k];
+  return new THREE.MeshStandardMaterial(o);
+}
+function box(w,h,d,color){return new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(color));}
+function buildWorld(){
+  world=new THREE.Scene();
+  world.background=new THREE.Color(0xb8d4ea);
+  world.fog=new THREE.Fog(0xcfe2f2,9,26);
+  camera=new THREE.PerspectiveCamera(40,9/16,0.1,60);
+  world.add(new THREE.HemisphereLight(0xeaf4ff,0x8aa5b8,0.95));
+  var sun=new THREE.DirectionalLight(0xfff2d8,1.15);
+  sun.position.set(4,7,5);world.add(sun);
+
+  groundMat=mat(0xeaf4ff);
+  var ground=new THREE.Mesh(new THREE.CircleGeometry(14,40),groundMat);
+  ground.rotation.x=-Math.PI/2;world.add(ground);
+  var path=new THREE.Mesh(new THREE.PlaneGeometry(1.5,12),mat(0xd9e9f5));
+  path.rotation.x=-Math.PI/2;path.position.set(0,0.012,-2);world.add(path);
+
+  river=new THREE.Mesh(new THREE.PlaneGeometry(16,1.5),
+    mat(0x7fc7e8,{transparent:true,opacity:0,roughness:.25}));
+  river.rotation.x=-Math.PI/2;river.position.set(0,0.025,-2.4);world.add(river);
+
+  /* pine forest, always behind or far to the sides so nothing covers the girl */
+  var seedRand=7;
+  function rnd(){seedRand=(seedRand*16807)%2147483647;return seedRand/2147483647;}
+  for(var i=0;i<42;i++){
+    var side=i%2?1:-1;
+    var x=side*(2.1+rnd()*6.5),z=-1.2-rnd()*8.5,h=1.7+rnd()*2.3;
+    if(i<10){x=side*(1.9+rnd()*1.2);z=-3.5-rnd()*5;}
+    var tree=new THREE.Group();
+    var trunk=new THREE.Mesh(new THREE.CylinderGeometry(.09,.13,.7,7),mat(0x6b4a2f));
+    trunk.position.y=.35;tree.add(trunk);
+    var fol=mat(0x2e5d4b);foliageMats.push(fol);
+    var capM=mat(0xffffff,{transparent:true,opacity:1});snowCapMats.push(capM);
+    for(var j=0;j<3;j++){
+      var r=(0.85-j*0.22)*h*0.42,y=0.75+j*h*0.3;
+      var cone=new THREE.Mesh(new THREE.ConeGeometry(r,h*0.55,9),fol);
+      cone.position.y=y+h*0.22;tree.add(cone);
+      var cap=new THREE.Mesh(new THREE.ConeGeometry(r*0.72,h*0.2,9),capM);
+      cap.position.y=y+h*0.42;tree.add(cap);
+    }
+    tree.position.set(x,0,z);
+    tree.rotation.y=rnd()*6.28;
+    world.add(tree);
+  }
+  /* rocks at the sides */
+  for(var rI=0;rI<10;rI++){
+    var rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.22+rnd()*.3,0),mat(0x9fb2c4));
+    rock.position.set((rI%2?1:-1)*(1.7+rnd()*3),.14,-.6-rnd()*5);
+    rock.rotation.set(rnd()*3,rnd()*3,rnd()*3);world.add(rock);
+  }
+  /* flowers + grass, scaled in as spring returns */
+  flowers=new THREE.Group();grass=new THREE.Group();
+  var petal=[0xff7ac0,0xffd166,0xffffff,0xc39bff,0xff9a7a];
+  for(var f=0;f<90;f++){
+    var fx=(rnd()-.5)*9,fz=.8-rnd()*6.5;
+    if(Math.abs(fx)<.75)fx+=fx<0?-.9:.9;
+    var stem=new THREE.Mesh(new THREE.CylinderGeometry(.015,.015,.3,5),mat(0x3f9e57));
+    stem.position.set(fx,.15,fz);flowers.add(stem);
+    var head=new THREE.Mesh(new THREE.SphereGeometry(.07,8,7),mat(petal[f%petal.length]));
+    head.position.set(fx,.34,fz);flowers.add(head);
+    var tuft=new THREE.Mesh(new THREE.ConeGeometry(.09,.34,6),mat(0x4caf62));
+    tuft.position.set((rnd()-.5)*9,.16,.8-rnd()*6.5);grass.add(tuft);
+  }
+  world.add(flowers);world.add(grass);
+
+  /* glowing seed */
+  seed=new THREE.Mesh(new THREE.SphereGeometry(.11,14,12),
+    mat(0xffd166,{emissive:0xffaa00,emissiveIntensity:1.6}));
+  seed.position.set(.55,.28,-.35);world.add(seed);
+  seedLight=new THREE.PointLight(0xffc766,1.4,4);
+  seedLight.position.copy(seed.position);world.add(seedLight);
+
+  buildGirl();buildSpirit();
+
+  /* falling snow */
+  var N=700,pos=new Float32Array(N*3);
+  for(var s=0;s<N;s++){pos[s*3]=(rnd()-.5)*14;pos[s*3+1]=rnd()*7;pos[s*3+2]=2-rnd()*11;}
+  var geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  snowPts=new THREE.Points(geo,new THREE.PointsMaterial({
+    color:0xffffff,size:.055,transparent:true,opacity:.9,depthWrite:false}));
+  world.add(snowPts);
+}
+function limb(r,len,color){
+  var g=new THREE.Group();
+  var m=new THREE.Mesh(new THREE.CylinderGeometry(r,r*0.85,len,8),mat(color));
+  m.position.y=-len/2;g.add(m);
+  return g;
+}
+function buildGirl(){
+  girl=new THREE.Group();
+  var dress=new THREE.Mesh(new THREE.ConeGeometry(.42,.85,12),mat(0x3f7fbf));
+  dress.position.y=.82;girl.add(dress);
+  var torso=new THREE.Mesh(new THREE.CylinderGeometry(.21,.26,.5,10),mat(0x4a90d9));
+  torso.position.y=1.22;girl.add(torso);
+  var scarf=new THREE.Mesh(new THREE.TorusGeometry(.17,.07,8,16),mat(0xffcf4d));
+  scarf.rotation.x=Math.PI/2;scarf.position.y=1.45;girl.add(scarf);
+  headG=new THREE.Group();headG.position.y=1.5;girl.add(headG);
+  var head=new THREE.Mesh(new THREE.SphereGeometry(.24,18,15),mat(0xf2c49b));
+  head.position.y=.18;headG.add(head);
+  var hair=new THREE.Mesh(new THREE.SphereGeometry(.26,18,15),mat(0x5a3a22));
+  hair.scale.set(1,.92,1);hair.position.set(0,.27,-.045);headG.add(hair);
+  var face=new THREE.Mesh(new THREE.SphereGeometry(.215,18,15),mat(0xf2c49b));
+  face.position.set(0,.16,.055);headG.add(face);
+  var pony=new THREE.Mesh(new THREE.ConeGeometry(.11,.55,8),mat(0x5a3a22));
+  pony.position.set(0,.05,-.3);pony.rotation.x=.5;headG.add(pony);
+  [-1,1].forEach(function(s){
+    var eye=new THREE.Mesh(new THREE.SphereGeometry(.028,8,7),mat(0x222222));
+    eye.position.set(s*.085,.2,.255);headG.add(eye);
+    var cheek=new THREE.Mesh(new THREE.SphereGeometry(.045,8,7),mat(0xf0a0a0));
+    cheek.scale.z=.4;cheek.position.set(s*.14,.11,.23);headG.add(cheek);
+  });
+  armL=limb(.065,.58,0x4a90d9);armL.position.set(-.28,1.38,0);girl.add(armL);
+  armR=limb(.065,.58,0x4a90d9);armR.position.set(.28,1.38,0);girl.add(armR);
+  [armL,armR].forEach(function(a){
+    var hand=new THREE.Mesh(new THREE.SphereGeometry(.075,9,8),mat(0xf2c49b));
+    hand.position.y=-.6;a.add(hand);
+  });
+  legL=limb(.085,.66,0x8a5a3a);legL.position.set(-.14,.72,0);girl.add(legL);
+  legR=limb(.085,.66,0x8a5a3a);legR.position.set(.14,.72,0);girl.add(legR);
+  [legL,legR].forEach(function(l){
+    var boot=box(.15,.1,.26,0x5a3a22);boot.position.set(0,-.68,.05);l.add(boot);
+  });
+  girl.position.set(0,0,0);
+  world.add(girl);
+}
+function buildSpirit(){
+  spirit=new THREE.Group();
+  var robeM=mat(0xbfe8ff,{transparent:true,opacity:.55,emissive:0x66c7ff,emissiveIntensity:.55,depthWrite:false});
+  var robe=new THREE.Mesh(new THREE.ConeGeometry(.55,1.9,14),robeM);
+  robe.position.y=1.05;spirit.add(robe);
+  var head=new THREE.Mesh(new THREE.SphereGeometry(.27,16,13),
+    mat(0xeaf8ff,{transparent:true,opacity:.8,emissive:0x9fdcff,emissiveIntensity:.7,depthWrite:false}));
+  head.position.y=2.12;spirit.add(head);
+  var halo=new THREE.Mesh(new THREE.TorusGeometry(.36,.035,8,28),
+    mat(0xfff3b0,{emissive:0xffd166,emissiveIntensity:1.4}));
+  halo.rotation.x=Math.PI/2.4;halo.position.y=2.48;spirit.add(halo);
+  [-1,1].forEach(function(s){
+    var eye=new THREE.Mesh(new THREE.SphereGeometry(.04,8,7),
+      mat(0xfff3b0,{emissive:0xffd166,emissiveIntensity:2}));
+    eye.position.set(s*.1,2.16,.24);spirit.add(eye);
+  });
+  spiritArmL=limb(.07,.8,0xbfe8ff);spiritArmL.position.set(-.34,1.78,0);spirit.add(spiritArmL);
+  spiritArmR=limb(.07,.8,0xbfe8ff);spiritArmR.position.set(.34,1.78,0);spirit.add(spiritArmR);
+  var glow=new THREE.PointLight(0x9fdcff,1.5,6);glow.position.y=1.6;spirit.add(glow);
+  spirit.position.set(1.65,0.12,-0.85);
+  spirit.userData.mats=[robeM,head.material];
+  world.add(spirit);
+}
+var winterBg,winterFog,springBg,springFog,snowGround,grassGround,pineWinter,pineSpring;
+function draw(){
+  if(!threeReady||!renderer)return;
+  var s=scene(),k=0.06;
+  cur.snow=lerp(cur.snow,$("fpSnow").checked?s.snow:0,k);
+  cur.spirit=lerp(cur.spirit,$("fpSpirit").checked?s.spirit:0,k);
+  cur.spring=lerp(cur.spring,s.spring,k);
+
+  groundMat.color.copy(snowGround).lerp(grassGround,cur.spring);
+  world.background.copy(winterBg).lerp(springBg,cur.spring);
+  world.fog.color.copy(winterFog).lerp(springFog,cur.spring);
+  foliageMats.forEach(function(m){m.color.copy(pineWinter).lerp(pineSpring,cur.spring);});
+  snowCapMats.forEach(function(m){m.opacity=1-cur.spring;});
+  river.material.opacity=s.river?0.55+0.4*cur.spring:0.35*cur.spring;
+  var fs=Math.max(0.001,cur.spring);
+  flowers.scale.set(1,fs,1);grass.scale.set(1,fs,1);
+  flowers.visible=grass.visible=cur.spring>0.03;
+
+  var seedOn=(sceneIdx>=5&&sceneIdx<=7);
+  seed.visible=seedOn;seedLight.visible=seedOn;
+  if(seedOn){
+    var pulse=1+Math.sin(t*4)*0.18;
+    seed.scale.set(pulse,pulse,pulse);
+    seed.position.y=.28+Math.sin(t*2)*.05;
+  }
+
+  /* girl animation: she must move, never only the camera */
+  var action=s.action,swing=0,bob=0;
+  girl.rotation.set(0,0,0);girl.position.set(0,0,0);
+  armL.rotation.set(0,0,.18);armR.rotation.set(0,0,-.18);
+  legL.rotation.set(0,0,.05);legR.rotation.set(0,0,-.05);
+  headG.rotation.set(0,Math.sin(t*.7)*.28,0);
+  if(action==="wake"){
+    var up=clamp(t/5,0,1);up=up*up*(3-2*up);
+    girl.rotation.x=-1.05*(1-up);
+    girl.position.y=-.15*(1-up)+Math.sin(t*2)*.012*up;
+    armL.rotation.x=-.7*(1-up);armR.rotation.x=-.7*(1-up);
+    headG.rotation.y=Math.sin(t*.9)*.4*up;
+  }else if(action==="walk"||action==="run"){
+    var speed=action==="run"?8.5:5.2,amp=action==="run"?.85:.55;
+    swing=Math.sin(t*speed)*amp;
+    bob=Math.abs(Math.sin(t*speed))*(action==="run"?.11:.06);
+    legL.rotation.x=swing;legR.rotation.x=-swing;
+    armL.rotation.x=-swing*.8;armR.rotation.x=swing*.8;
+    girl.position.y=bob;
+    girl.rotation.y=Math.sin(t*speed*.5)*.06;
+    headG.rotation.y=Math.sin(t*.8)*.22;
+  }else if(action==="look"){
+    bob=Math.sin(t*2.2)*.02;girl.position.y=bob;
+    headG.rotation.y=.55+Math.sin(t*.8)*.18;
+    armR.rotation.z=-.55-Math.sin(t*1.6)*.12;
+    armL.rotation.x=Math.sin(t*1.6)*.1;
+  }else if(action==="reach"){
+    girl.position.y=Math.sin(t*2.2)*.02;
+    armR.rotation.x=-1.85+Math.sin(t*2)*.12;
+    armL.rotation.x=-.35;
+    headG.rotation.y=.35;
+  }else if(action==="kneel"){
+    var down=clamp(t/2.5,0,1);
+    girl.position.y=-.34*down+Math.sin(t*2)*.01;
+    legL.rotation.x=-1.5*down;legR.rotation.x=-1.5*down;
+    armL.rotation.x=-1.15*down+Math.sin(t*2.4)*.08;
+    armR.rotation.x=-1.15*down-Math.sin(t*2.4)*.08;
+    headG.rotation.x=.38*down;
+  }
+
+  /* spirit float + wave */
+  spirit.visible=cur.spirit>0.03;
+  if(spirit.visible){
+    spirit.position.y=.12+Math.sin(t*1.7)*.09;
+    spirit.rotation.y=-.35+Math.sin(t*.6)*.1;
+    spiritArmR.rotation.z=-.9+Math.sin(t*2.2)*.35;
+    spiritArmL.rotation.z=.45+Math.sin(t*1.8)*.15;
+    spirit.userData.mats.forEach(function(m,i){m.opacity=(i?0.8:0.55)*cur.spirit;});
+  }
+
+  /* snow fall */
+  snowPts.visible=cur.snow>0.03;
+  if(snowPts.visible){
+    snowPts.material.opacity=.9*cur.snow;
+    var pos=snowPts.geometry.attributes.position;
+    for(var i=0;i<pos.count;i++){
+      var y=pos.getY(i)-0.008-((i%7)*0.0012);
+      if(y<0)y=7;
+      pos.setY(i,y);
+      pos.setX(i,pos.getX(i)+Math.sin(t*1.5+i)*0.0015);
+    }
+    pos.needsUpdate=true;
+  }
+
+  /* locked framing: full body, feet and hands inside, slow dolly */
+  var style=camSel.value,dolly=t/DUR;
+  var dist=style==="close"?4.7:style==="wide"?8.2:6.1;
+  var camY=style==="wide"?2.3:1.72;
+  var lookY=style==="close"?1.12:0.98;
+  camera.position.set(Math.sin(dolly*1.2)*.35,camY-dolly*.12,dist-dolly*.55);
+  camera.lookAt(0,lookY,-.2);
+  renderer.render(world,camera);
+}
+function resize(){
+  if(!renderer)return;
+  var w=stage.clientWidth,h=stage.clientHeight;
+  if(w&&h)renderer.setSize(w,h,false);
+}
+window.addEventListener("resize",function(){resize();draw();});
+function loadThree(){
+  if(threeReady||threeFailed||loading)return;
+  loading=true;
+  var done=false;
+  function fail(){
+    if(done)return;done=true;loading=false;threeFailed=true;
+    setNote("Fast Preview could not load the 3D library, so this is the caption storyboard fallback. The scene list, dialogue and Send to Blender button still work.",true);
+    updateUI();
+  }
+  var timer=setTimeout(fail,9000);
+  var sc=document.createElement("script");
+  sc.src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
+  sc.onload=function(){
+    clearTimeout(timer);
+    if(done)return;
+    try{
+      if(!window.THREE)throw new Error("no three");
+      renderer=new THREE.WebGLRenderer({antialias:true});
+      renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+      stage.insertBefore(renderer.domElement,caption);
+      winterBg=new THREE.Color(0xb8d4ea);winterFog=new THREE.Color(0xcfe2f2);
+      springBg=new THREE.Color(0xaee3ff);springFog=new THREE.Color(0xd8f3ff);
+      snowGround=new THREE.Color(0xeaf4ff);grassGround=new THREE.Color(0x69b96a);
+      pineWinter=new THREE.Color(0x2e5d4b);pineSpring=new THREE.Color(0x3d8b57);
+      buildWorld();
+      threeReady=true;loading=false;done=true;
+      fallback.style.display="none";
+      resize();draw();
+      setNote("Fast Preview is ready. Pick a scene, press Play, check the framing and dialogue, then send the approved scene to Blender.");
+    }catch(e){fail();}
+  };
+  sc.onerror=function(){clearTimeout(timer);fail();};
+  document.head.appendChild(sc);
+}
+
+/* ---------- send approved scene to Blender ---------- */
+$("fpSend").onclick=function(){
+  var s=scene(),n=sceneIdx+1;
+  var dialogue=s.lines.map(function(l){return l[0]+': "'+l[1]+'"';}).join(" ");
+  var env=s.spring>0.55
+    ?"a green spring forest with flowers and a flowing river behind her"
+    :"dv.frozen_forest() for the frozen forest";
+  var spiritLine=s.spirit>0
+    ?'Add dv.spirit() beside and behind her, glowing, never covering her. '
+    :"No spirit in this scene. ";
+  var prompt="Build Episode 1 Scene "+n+" of 10 only (3-minute episode, this scene is 18 seconds, vertical 9:16): "
+    +s.title+". "+s.desc+" "
+    +"Use the installed Spring rig as the star: dv.start(18, size=\"9:16\"), dv.show_asset(\"spring\"), "
+    +"dv.animate_asset(\"spring\", action=\""+(s.action==="run"?"walk":s.action)+"\") so the character moves with walk, arm, head and blink animation, never only the camera. "
+    +"Environment: "+env+", always behind her, nothing between the camera and her. "+spiritLine
+    +"Camera: dv.asset_camera(t0, t1, style=\""+camSel.value+"\") locked framing, full body, feet and hands inside the frame, head room above, caption space at the bottom, slow cinematic dolly. "
+    +"English dialogue and English captions exactly: "+dialogue+" "
+    +"Voice: Emma for the Girl, Andrew for the Spirit. Spring-inspired style and effects, high quality, RTX 2050 GPU, fast proxy preview first. "
+    +"Credit for the video description: Spring Rig (CC-BY) Blender Foundation. Run right away.";
+  if(typeof sayIt==="function"){
+    if(typeof setMode==="function")setMode("build");
+    var auto=document.getElementById("auto");
+    if(auto)auto.checked=true;
+    setNote("Scene "+n+" sent to Blender. Watch the chat and console below: script, test stills, then Render Preview.");
+    sayIt(prompt);
+    var log=document.getElementById("log");
+    if(log)log.scrollIntoView({behavior:"smooth",block:"start"});
+  }else{
+    var input=document.getElementById("in");
+    if(input){input.value=prompt;input.focus();}
+    setNote("Scene "+n+" prompt is in the chat box below. Press Send to build it in Blender.");
+  }
+};
+
+selectScene(0,false);
+requestAnimationFrame(tick);
+if("IntersectionObserver" in window){
+  var io=new IntersectionObserver(function(entries){
+    if(entries[0].isIntersecting){loadThree();io.disconnect();}
+  },{threshold:0.15});
+  io.observe(stage);
+}else{loadThree();}
+})();
+</script>
