@@ -99,6 +99,7 @@ class Editor(db.Base):
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
     whop_mode: Mapped[str] = mapped_column(String(12), default="")   # poster choice: "personal" (own Whop, pays owner) or "owner" (owner-given Whop)
+    owner_poster: Mapped[int] = mapped_column(Integer, default=0)    # 1 = the owner/admin profile: can pick + post clips, 100% owner, Face ID exempt
     shots: Mapped[str] = mapped_column(String(200), default="")     # files in FILES: how their theme page is doing, sent with the application
     # Face ID verification: one LIVE camera capture (face + valid ID), owner-checked
     id_type: Mapped[str] = mapped_column(String(40), default="")
@@ -289,7 +290,7 @@ def make_tables() -> None:
                              ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_clips", "file", "VARCHAR(200) NOT NULL DEFAULT ''"),
                              ("ed_clips", "plats", "VARCHAR(60) NOT NULL DEFAULT 'tiktok,instagram,youtube'"), ("ed_clips", "theme", "INTEGER NOT NULL DEFAULT 1"),
                              ("ed_clips", "drive", "VARCHAR(200) NOT NULL DEFAULT ''"),       # columns added after the first version
-                             ("ed_users", "whop_mode", "VARCHAR(12) NOT NULL DEFAULT ''"),
+                             ("ed_users", "whop_mode", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "owner_poster", "INTEGER NOT NULL DEFAULT 0"),
                              ("ed_users", "id_type", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_users", "id_files", "VARCHAR(200) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_hash", "VARCHAR(64) NOT NULL DEFAULT ''"), ("ed_users", "id_flags", "VARCHAR(600) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_status", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "id_at", "TIMESTAMP NULL"), ("ed_users", "id_drive", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
@@ -597,13 +598,13 @@ def auto_retry_due() -> int:
     return 0
 
 
-def campaigns(everything: bool = False, own: int = 0) -> list[dict]:
+def campaigns(everything: bool = False, own: int = 0, full: bool = False) -> list[dict]:
     """Every campaign: its free clips, its link and what an editor earns per 1,000 views. Editors see the ones they can work on."""
     c, links, pay = cfg(), camp_links(), camp_pay()
     with db.Session() as s:
         free = dict(s.execute(select(EdClip.camp, func.count()).where(EdClip.taken_by == 0).group_by(EdClip.camp)).all())
     out = [{"name": k, "free": free.get(k, 0), "link": links.get(k, ""), "gross": pay.get(k, 0),
-            "rate": round(pay[k] * c["share"] / 100) if k in pay else own or c["rate"]} for k in camps()]
+            "rate": (pay[k] if full else round(pay[k] * c["share"] / 100)) if k in pay else (c["gross"] or own or c["rate"]) if full else own or c["rate"]} for k in camps()]
     return out if everything else [r for r in out if r["free"] or r["link"]]
 
 
@@ -820,6 +821,30 @@ def by_name(name: str):
         return u
 
 
+def owner_profile():
+    """The owner/admin poster profile, made once: Dave can pick clips and post
+    like a poster, marked OWNER / 100% owner, Face ID exempt. It has no usable
+    poster password; only the owner login session can use it."""
+    for _ in range(2):
+        try:
+            with db.Session.begin() as s:
+                u = s.scalars(select(Editor).where(Editor.owner_poster == 1)).first()
+                if u is None:
+                    name = "owner" if s.scalars(select(Editor.id).where(Editor.username == "owner")).first() is None else "owner.admin"
+                    u = Editor(username=name, password_hash=hash_pw(secrets.token_urlsafe(32)), full_name="OWNER",
+                               born=dt.date(2000, 1, 1), country="", whop_mode="personal", owner_poster=1,
+                               status="approved", id_status="verified", split=100, split_at=db.utcnow())
+                    s.add(u)
+                    s.flush()
+                else:
+                    u.full_name, u.status, u.id_status, u.split = "OWNER", "approved", "verified", 100
+                uid = u.id
+            return get_editor(uid)
+        except IntegrityError:
+            continue
+    return None
+
+
 def change(uid: int, **kw) -> None:
     with db.Session.begin() as s:
         u = s.get(Editor, uid)
@@ -858,7 +883,7 @@ def sweep(force: bool = False) -> None:
         return
     now, T = db.utcnow(), EdClip.__table__
     old = now - dt.timedelta(hours=hours)
-    late = (EdClip.taken_by > 0) & (EdClip.taken_at < old) & ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()
+    late = (EdClip.taken_by > 0) & (EdClip.taken_at < old) & ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists() & ~select(Editor.id).where(Editor.id == EdClip.taken_by, Editor.owner_poster == 1).exists()   # owner/admin exempt from the take deadline
     with db.Session.begin() as s:
         for (uid,) in s.execute(select(EdClip.taken_by).where(late, EdClip.taken_at > EdClip.created_at)).all():
             s.execute(Editor.__table__.update().where(Editor.id == uid).values(missed=Editor.missed + 1))
@@ -1086,7 +1111,10 @@ def stats(uid: int) -> dict:
         for f, sent, v, r in s.execute(select(EdPost.freed, EdPost.sent, EdPost.views, EdPost.rate).where(EdPost.user_id == uid, EdPost.status == "approved")):
             ready += max(0, min(int(f), _worth(v, r)))
             out["coming"] += max(0, min(int(sent), _worth(v, r)) - int(f))       # cashed out, on the way to the owner's bank
-    out["due"] = out["all_cents"] - out["paid"]
+    _u = get_editor(uid)
+    if _u is not None and _u.owner_poster:
+        out["paid"] = out["coming"] = 0   # OWNER: 100% owner, never a payout to self
+    out["due"] = 0 if _u is not None and _u.owner_poster else out["all_cents"] - out["paid"]
     out["ready"] = max(0, min(ready - out["paid"], out["due"]))         # the money is with the owner: this much can be asked for
     top = max([v[0] for v in out["months"].values()] + [1])
     out["bars"] = [{"m": month_name(k, True), "full": month_name(k), "views": v[0], "cents": v[1],
@@ -1110,6 +1138,8 @@ def asks(uid: int = 0, limit: int = 30) -> list[dict]:
 def ask_payout(uid: int, cents: int | None) -> str:
     """Save a payout request. Returns '' or why not."""
     c, u, due = cfg(), get_editor(uid), stats(uid)["ready"]
+    if u is not None and u.owner_poster:
+        return "OWNER posts are 100% owner. No payout to yourself."
     if not u.gcash:
         return "Save your GCash number in Profile first."
     if not cents:
@@ -1190,7 +1220,7 @@ def give_waiting() -> list[tuple[str, str, list[str]]]:
     c = cfg()
     with db.Session() as s:
         has = set(s.scalars(select(EdLogin.user_id).where(EdLogin.platform == WACC, EdLogin.state == "used")))
-        wait = [(i, d, n) for i, d, n, pg, wm, wid in s.execute(select(Editor.id, Editor.dc_id, Editor.username, Editor.pages, Editor.whop_mode, Editor.whop_id).where(Editor.status == "approved").order_by(Editor.id))
+        wait = [(i, d, n) for i, d, n, pg, wm, wid in s.execute(select(Editor.id, Editor.dc_id, Editor.username, Editor.pages, Editor.whop_mode, Editor.whop_id).where(Editor.status == "approved", Editor.owner_poster == 0).order_by(Editor.id))
                 if c["mine"] and not pg]
     return [(n, d or "", got) for i, d, n in wait if (got := give_pages(i))]
 
@@ -1243,7 +1273,7 @@ def cash_out(uid: int = 0) -> int:
     """The owner takes the money out of Whop (uid: only out of that editor's account): remember what each post had earned,
     so later earnings wait for the next cash-out."""
     total = 0
-    q = select(EdPost).where(EdPost.status == "approved")
+    q = select(EdPost).join(Editor, Editor.id == EdPost.user_id).where(EdPost.status == "approved", Editor.owner_poster == 0)
     with db.Session.begin() as s:
         for p in s.scalars(q.where(EdPost.user_id == uid) if uid else q):
             p.sent = _worth(p.views, p.rate)
@@ -1255,7 +1285,7 @@ def to_arrive(coming: bool = False) -> dict:
     """{campaign: cents of the editors} whose money didn't reach the owner yet. coming = only what was cashed out and is on the way."""
     out: dict = {}
     with db.Session() as s:
-        for camp, v, r, f, sent in s.execute(select(EdPost.camp, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).where(EdPost.status == "approved")):
+        for camp, v, r, f, sent in s.execute(select(EdPost.camp, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).join(Editor, Editor.id == EdPost.user_id).where(EdPost.status == "approved", Editor.owner_poster == 0)):
             if (n := min(_worth(v, r), int(sent) if coming else 1 << 60) - int(f)) > 0:
                 out[camp] = out.get(camp, 0) + n
     return out
@@ -1265,7 +1295,7 @@ def arriving(coming: bool = False) -> list[dict]:
     """The same per editor, with the Whop account they were given."""
     out: dict = {}
     with db.Session() as s:
-        for uid, v, r, f, sent in s.execute(select(EdPost.user_id, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).where(EdPost.status == "approved")):
+        for uid, v, r, f, sent in s.execute(select(EdPost.user_id, EdPost.views, EdPost.rate, EdPost.freed, EdPost.sent).join(Editor, Editor.id == EdPost.user_id).where(EdPost.status == "approved", Editor.owner_poster == 0)):
             if (n := min(_worth(v, r), int(sent) if coming else 1 << 60) - int(f)) > 0:
                 out[uid] = out.get(uid, 0) + n
         names = dict(s.execute(select(Editor.id, Editor.username)).all())
@@ -1277,7 +1307,7 @@ def arrived(camp: str | None, uid: int = 0) -> tuple[int, list[tuple[int, str]]]
     """The money is with the owner (camp None = of every campaign, uid 0 = of every editor): the editors can ask for their part."""
     total, who, way = 0, set(), cfg()["way"]
     with db.Session.begin() as s:
-        q = select(EdPost).where(EdPost.status == "approved")
+        q = select(EdPost).join(Editor, Editor.id == EdPost.user_id).where(EdPost.status == "approved", Editor.owner_poster == 0)
         q = q.where(EdPost.user_id == uid) if uid else q
         for p in s.scalars(q if camp is None else q.where(EdPost.camp == camp)):
             n = min(_worth(p.views, p.rate), p.sent) if way else _worth(p.views, p.rate)
@@ -1313,7 +1343,7 @@ def strict() -> tuple[list[dict], list[dict]]:
     limit, warn, out = dt.timedelta(hours=c["strict"]), [], []
     with db.Session.begin() as s:
         for u in s.scalars(select(Editor).where(Editor.status == "approved")):
-            if u.dc_id in own:
+            if u.dc_id in own or u.owner_poster:
                 continue
             why, tell = "", []
             for p in s.scalars(select(EdPost).where(EdPost.user_id == u.id, EdPost.status.in_(("pending", "approved")), EdPost.created_at > start)):          # not the posts from before this rule
@@ -1344,7 +1374,7 @@ def standings(month: str = "") -> list[dict]:
             g[0] += v
             g[1] += _worth(v, rate)
         rows = [{"id": i, "name": n, "views": max(0, got.get(i, [0, 0])[0]), "cents": got.get(i, [0, 0])[1]}
-                for i, n in s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved"))]
+                for i, n in s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved", Editor.owner_poster == 0))]
     rows.sort(key=lambda r: (-r["views"], r["name"]))
     top, rank, last = max([r["views"] for r in rows] + [1]), 0, None
     for n, r in enumerate(rows, 1):
@@ -1355,7 +1385,7 @@ def standings(month: str = "") -> list[dict]:
 
 
 def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
-    q = select(EdPost, Editor.username, Editor.pages, Editor.full_name, Editor.discord).join(Editor, Editor.id == EdPost.user_id)
+    q = select(EdPost, Editor.username, Editor.pages, Editor.full_name, Editor.discord, Editor.owner_poster).join(Editor, Editor.id == EdPost.user_id)
     if uid:
         q = q.where(EdPost.user_id == uid)
     if status == "whop":        # links the owner still has to submit on Whop, oldest first
@@ -1377,8 +1407,8 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "confirmed_views": p.confirmed_views, "checked_at": p.checked_at, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
                  "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "auto": p.auto_state, "auto_err": p.auto_err, "auto_tries": p.auto_tries, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
-                 "clip": (clips[p.clip_id].title or "Raw clip") if p.clip_id in clips else "", "clip_id": p.clip_id, "match": match_check(s, p) if p.status != "rejected" else "", "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
-                 "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
+                 "owner": bool(ownp), "clip": (clips[p.clip_id].title or "Raw clip") if p.clip_id in clips else "", "clip_id": p.clip_id, "match": match_check(s, p) if p.status != "rejected" else "", "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
+                 "at": p.created_at} for p, n, pg, nick, disc, ownp in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
     known, now = progress([r["id"] for r in rows]), db.utcnow()
     for r in rows:
         cv = r["confirmed_views"] if r["confirmed_views"] is not None and r["confirmed_views"] >= 0 else (r["views"] if r["status"] == "approved" and r["checked_at"] else -1)   # posts confirmed before confirmed_views existed
@@ -1761,10 +1791,13 @@ def refresh_youtube() -> int:
 
 
 def rate_for(s, uid: int, camp: str = "") -> int:
-    """Cents per 1,000 views: the campaign's own pay first, then the editor's own rate, then the usual one."""
-    if gross := camp_pay().get(camp, 0):
-        return round(gross * cfg()["share"] / 100)
+    """Cents per 1,000 views: the campaign's own pay first, then the editor's own rate, then the usual one.
+    OWNER posts keep 100% of the campaign pay, never the poster share."""
     u = s.get(Editor, uid)
+    if gross := camp_pay().get(camp, 0):
+        return gross if u is not None and u.owner_poster else round(gross * cfg()["share"] / 100)
+    if u is not None and u.owner_poster:
+        return cfg()["gross"] or cfg()["rate"]
     return (u.rate if u is not None and u.rate else 0) or cfg()["rate"]
 
 
@@ -1912,6 +1945,8 @@ async def me(request: Request):
     tok = request.cookies.get(DEV_COOKIE, "")
     if u is not None and (not await run(still_welcome, u) or await run(gateway.is_device_banned, hashlib.sha256(tok.encode()).hexdigest() if tok else "", who(request))):
         u = None
+    if u is not None and getattr(u, "owner_poster", 0) and not is_owner(request):
+        u = None   # the OWNER profile only works inside the owner login session
     if u is None or u.ver != request.session.get("ver") or not (u.status in ("approved", "pending") or u.status == "paused" and u.late):
         for k in ("ed", "ver"):
             request.session.pop(k, None)
@@ -1923,8 +1958,17 @@ def editor_page(fn):
     """Only for approved editors; people still waiting see the waiting page."""
     async def inner(request: Request):
         u = await me(request)
+        if u is None and is_owner(request):
+            u = await run(owner_profile)   # admin already logged in: link the OWNER profile
+            if u is not None:
+                request.session.update(ed=u.id, ver=u.ver)
         if u is None:
             return go("/login")
+        if getattr(u, "owner_poster", 0):
+            f = None
+            if request.method == "POST" and (f := await form_of(request)) is None:
+                return go(request.headers.get("x-back", "/clips"))
+            return await fn(request, u, f)   # OWNER: no Discord/Face ID/split gate
         if not u.dc_id:
             return go("/link")
         if await run(whop_due, u):
@@ -1967,6 +2011,10 @@ def owner_page(fn):
     async def inner(request: Request):
         if not is_owner(request):
             return go("/owner/login")
+        if not request.session.get("owner_poster"):
+            u = await run(owner_profile)
+            if u is not None:
+                request.session.update(ed=u.id, ver=u.ver, owner_poster=1)
         f = None
         if request.method == "POST" and (f := await form_of(request)) is None:
             return go("/owner")
@@ -1986,7 +2034,7 @@ def linked_posters() -> list[dict]:
         return []           # this server doesn't have the editors' tables (yet)
     with db.Session() as s:
         return [{"id": i, "joined": bool(j)} for i, j in s.execute(select(Editor.dc_id, Editor.dc_joined).where(
-            Editor.status == "approved", Editor.dc_id.is_not(None)))]
+            Editor.status == "approved", Editor.dc_id.is_not(None), Editor.owner_poster == 0))]
 
 
 def poster_role() -> str:
@@ -2229,7 +2277,7 @@ _TICKETS: dict[str, float] = {}
 def ticket_for(username: str, password: str) -> str:
     """The main login page took a poster's name and password: a pass for /editors/enter, good for 30 seconds. '' = no such poster."""
     u = by_name(username.lower()[:30])
-    if u is None or not check_pw(u.password_hash, password[:200]):
+    if u is None or getattr(u, "owner_poster", 0) or not check_pw(u.password_hash, password[:200]):
         return ""
     body = f"{u.id}.{u.ver}.{int(time.time())}.{secrets.token_hex(8)}"
     return f"{body}.{hmac.new(SECRET_KEY.encode(), ('ed-enter:' + body).encode(), hashlib.sha256).hexdigest()}"
@@ -2282,7 +2330,7 @@ async def login(request: Request):
         return go("/login")
     u = await run(by_name, name)
     ok = await run(check_pw, u.password_hash if u else _NOBODY, str(f.get("password", ""))[:200])
-    if not u or not ok:
+    if not u or getattr(u, "owner_poster", 0) or not ok:
         flash(request, "Wrong username or password.")
         return go("/login")
     return await let_in(request, u)
@@ -2326,7 +2374,9 @@ async def apply(request: Request):
         age = age_of(born)
     except ValueError:
         born, age = None, -1
-    if not re.fullmatch(r"[a-z0-9_.]{3,30}", name):
+    if name in ("owner", "owner.admin", "admin"):
+        why = "That username is reserved for the owner. Pick another one."
+    elif not re.fullmatch(r"[a-z0-9_.]{3,30}", name):
         why = "Your username needs 3 to 30 letters, numbers, dots or underscores."
     elif not 10 <= len(pw) <= 200:
         why = "Your password needs at least 10 characters."
@@ -2507,7 +2557,7 @@ async def clips_page(request: Request, u, f):
                     return ""
                 held = s.scalar(select(func.count()).select_from(EdClip).where(
                     EdClip.taken_by == u.id, ~select(EdPost.id).where(EdPost.clip_id == EdClip.id).exists()))
-                if held >= TAKE_MAX:
+                if held >= TAKE_MAX and not u.owner_poster:
                     return f"You already hold {TAKE_MAX} clips without a post. Post one or give one back first."
                 got = s.execute(EdClip.__table__.update().where(EdClip.id == cid, EdClip.taken_by == 0)
                                 .values(taken_by=u.id, taken_at=db.utcnow())).rowcount
@@ -2517,7 +2567,7 @@ async def clips_page(request: Request, u, f):
                 return "You already have that clip." if n == u.username else f"Too late: {n} got that clip first." if n else "That clip is gone."
         why = await run(act)
         _LIVE["v"] = None
-        flash(request, why or ("The clip is free again." if back else "The clip is yours. Nobody else can take it now."), not why)
+        flash(request, why or ("The clip is free again." if back else "OWNER clip is yours. Download it, post it, then send the link in My posts." if u.owner_poster else "The clip is yours. Nobody else can take it now."), not why)
         k = clean(f.get("k"), 40)
         return go("/clips" + ("?" + urllib.parse.urlencode({"k": k}) if k and not back else ""))
     pick, one = clean(request.query_params.get("k"), 40), clean(request.query_params.get("c"), 80)
@@ -2526,7 +2576,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) or c.file else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) or c.file else "", "plats": " · ".join(PLATFORMS[x] for x in (c.plats or "").split(",") if x in PLATFORMS), "theme": bool(c.theme), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": "" if u.owner_poster else left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) or c.file else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) or c.file else "", "plats": " · ".join(PLATFORMS[x] for x in (c.plats or "").split(",") if x in PLATFORMS), "theme": bool(c.theme), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -2537,7 +2587,7 @@ async def clips_page(request: Request, u, f):
                 q = q.where(EdClip.camp == one)
             return mine, [row(c) for c in s.scalars(q.order_by(EdClip.id.desc()).limit(90))]
     mine, free = await run(load)
-    return await page(request, "clips.html", links=await run(camp_links), me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, one=one, list=await run(campaigns, False, u.rate), took=(await run(live_clips))["took"][:12])
+    return await page(request, "clips.html", links=await run(camp_links), me=u, mine=mine, free=free, kinds=await run(kinds, True), pick=pick, one=one, list=await run(campaigns, False, u.rate, bool(u.owner_poster)), took=(await run(live_clips))["took"][:12])
 
 
 @editor_page
@@ -2656,7 +2706,7 @@ async def _analytics(request: Request, u, f):
         why = "Too many files in one hour. Try again later."
     else:
         why = await run(keep_proof, u.id, request.path_params["pid"], up.file if has else None, link, tier)
-        if not why:
+        if not why and not u.owner_poster:
             tell_owner("📊 Analytics to check", f"From {u.username}: Tier 1 is {tier}%.\nCheck it: {PUBLIC_URL}{B}/owner")
     flash(request, why or "Analytics sent. The owner checks it.", not why)
     return go("/posts")
@@ -2697,16 +2747,17 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     new = (await run(posts, u.id, "", 1))[0]   # match again now analytics are saved
     on = f"{new['platform']} @{new['handle']}" if new["handle"] else new["platform"]
     page_of = (await run(camp_links)).get(new["camp"], "")
-    tell_owner("🔗 New clip link: check the match", f"Campaign: {new['camp'] or 'not known'}\nClip taken: {new['clip'] or '?'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
+    if not u.owner_poster:
+        tell_owner("🔗 New clip link: check the match", f"Campaign: {new['camp'] or 'not known'}\nClip taken: {new['clip'] or '?'}\n" + (f"Open the campaign: {page_of}\n" if page_of else "") + f"From: {u.full_name} ({u.username}), Discord {u.discord}\nPosted on: {on}\n{url}\n"
                + (f"Tier 1: {tier}%\nDemographics: {PUBLIC_URL}{B}/proof/{new['id']}\n" if (fresh or old) and not bad else "")
                + (f"⚠️ {new['match']}\n" if new["match"] else "✓ Match checks pass (clip, campaign, page, analytics). Eyeball the video/caption, then approve.\n")
                + f"Submitted by the poster on their own Whop. Money lands with them: collect 60% after fees + proof.\nCheck it: {PUBLIC_URL}{B}/owner#checks")
     if bad:
         flash(request, "The link was sent, but not the demographics. " + bad)
     elif new["wrong"]:
-        flash(request, "Link sent, but the match check flagged it. The owner will look; post only on your declared page.")
+        flash(request, "OWNER link sent, but the match check flagged it. Post only on your declared page." if u.owner_poster else "Link sent, but the match check flagged it. The owner will look; post only on your declared page.")
     else:
-        flash(request, "Link sent. The owner checks it matches the clip you took. Keep 40%, send the owner 60% after fees with proof.", True)
+        flash(request, "OWNER link sent. 100% owner, no 60/40. Confirm views in Admin when ready." if u.owner_poster else "Link sent. The owner checks it matches the clip you took. Keep 40%, send the owner 60% after fees with proof.", True)
     return go("/posts")
 
 
@@ -2791,9 +2842,9 @@ async def profile(request: Request, u, f):
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
                    if not f.get("agree") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
-            if not why:
+            if not why and not u.owner_poster:
                 tell_owner("📄 Posting page added", f"{u.username} ({u.full_name}, Discord {u.discord}) added their posting page: {str(f.get('link', ''))[:200]}\nThey post there and submit on their own Whop; submissions must match this page.")
-            flash(request, why or "Page added. Post only on this page, submit on your own Whop, then send the link + analytics here.", not why)
+            flash(request, why or ("OWNER page added. You can pick clips and post on this page." if u.owner_poster else "Page added. Post only on this page, submit on your own Whop, then send the link + analytics here."), not why)
             return go("/profile#accounts")
         elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
             aid = int(f["id"])
@@ -2879,6 +2930,9 @@ async def owner_login(request: Request):
     elif ADMIN_PASSWORD and hmac.compare_digest(str(f.get("password", "")).encode(), ADMIN_PASSWORD.encode()):
         request.session.clear()
         request.session["owner"] = owner_mark()
+        u = await run(owner_profile)
+        if u is not None:
+            request.session.update(ed=u.id, ver=u.ver, owner_poster=1)
         return go("/owner")
     else:
         flash(request, "Wrong password.")
@@ -2953,7 +3007,7 @@ async def owner_home(request: Request, f):
     def load():
         table = {r["id"]: r for r in standings()}
         with db.Session() as s:
-            everyone = list(s.scalars(select(Editor).order_by(Editor.id.desc()).limit(1000)))
+            everyone = list(s.scalars(select(Editor).where(Editor.owner_poster == 0).order_by(Editor.id.desc()).limit(1000)))
             s.expunge_all()
             nets: dict = {}
         for u in everyone:
@@ -2979,6 +3033,9 @@ async def owner_editor(request: Request, f):
     u = await run(get_editor, uid)
     if u is None:
         return go("/owner")
+    if getattr(u, "owner_poster", 0):
+        flash(request, "That is your OWNER profile. Pick clips in My clips, post in My posts, add pages in My pages.", True)
+        return go("/profile")
     if f is not None:
         do, back = f.get("do"), f"/owner/editor/{uid}"
         if do in ("approved", "rejected", "paused"):
