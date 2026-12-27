@@ -10968,6 +10968,12 @@ async def lifespan(app):
         except Exception as e:  # noqa: BLE001 - cleanup retries next start, never blocks boot
             log.warning("Startup: false signup-ban cleanup skipped: %s", e)
         try:
+            _shared = await run(apikeys.share_env)
+            if _shared:
+                log.info("Startup: shared %s env key(s) with the other hosts: %s", len(_shared), ", ".join(_shared))
+        except Exception as e:  # noqa: BLE001 - sharing retries next start / Share button, never blocks boot
+            log.warning("Startup: env key sharing skipped: %s", e)
+        try:
             await run(db.seed_niches, promptlib.PROMPT_NICHES)
             for gid in _env_server_ids():
                 await run(db.add_server, gid, "", False)

@@ -92,6 +92,17 @@ def share_env() -> list:
         if v and not _dec(db.get_setting(f"apikey:env:{name}", "") or ""):
             save_env(name, v)
             done.append(label)
+    # Dashboard keys too (Gemini, TokenHarbor, ...): a key that only exists in
+    # Render's environment showed as "From Render" on the API keys page while
+    # Auto clip on the VPS said "Gemini key not set". Copy it to the shared
+    # settings so every host sees the same key.
+    for name, info in KEYS.items():
+        if _dec(db.get_setting(f"apikey:{name}", "") or ""):
+            continue
+        v = next((_clean(os.getenv(e, "")) for e in info["env"] if _clean(os.getenv(e, ""))), "")
+        if v:
+            save(name, v)
+            done.append(info["label"])
     return done
 
 
@@ -134,9 +145,14 @@ def _dec(stored: str) -> str:
         return ""
     nonce, data = blob[:12], blob[12:]
     try:
-        return bytes(a ^ b for a, b in zip(data, _stream(len(data), nonce))).decode()
+        out = bytes(a ^ b for a, b in zip(data, _stream(len(data), nonce))).decode()
     except UnicodeDecodeError:
         return ""
+    # Wrong SECRET_KEY on this host decrypts to gibberish: treat as not set so
+    # the env value (or a fresh share from the other host) can take over.
+    if any(ord(c) < 32 or ord(c) == 127 for c in out):
+        return ""
+    return out
 
 
 def _clean(v: str) -> str:
