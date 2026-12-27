@@ -3959,6 +3959,8 @@ async def join_page(request):
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME,
         "blocked": blocked, "cooldown": _hours(left) if left else "", "cooldown_s": int(left or 0),
         "closed": blocked.startswith("Account creation is not available"),
+        "prefill_user": (request.session.get("join_prefill") or ["", ""])[0],
+        "prefill_inviter": (request.session.get("join_prefill") or ["", ""])[1],
     })
     _set_dev_cookie(resp, new)
     return resp
@@ -6711,10 +6713,27 @@ async def gateway_discord_callback(request):
             await run(gateway.add_ban, uid, username, me.get("name", dname), f"Tag ban: {tg}")
             return await _ban_bypass(request, username, uid, f"Tag ban: wears server tag {tg}", tag=tg)
     if uid not in OWNER_IDS and dname and dname.lower() != username.lower():
-        # The website username must be the Discord username. Wrong one: no account.
+        # The website username must be the Discord username. A typo at sign-up
+        # used to delete the account and bounce the member back to an empty
+        # /join form, so they retyped the same typo and looped forever (the
+        # flash sat above the fold). OAuth just proved who they are: rename
+        # the still-unlinked account to the exact Discord username and carry
+        # on linking below. Only if that name is already taken do we fall
+        # back to removing the typo account, with /join prefilled correctly.
         u = await run(db.get_web_user, username)
         row = await run(gateway.get, username)
-        if u is not None and not int(u.discord_user_id or 0) and (row is None or row.status == "pending"):
+        if u is not None and not int(u.discord_user_id or 0) and (row is None or row.status == "pending") \
+                and _valid_username(dname) and await run(gateway.rename_signup, username, dname):
+            platform, browser, device, ua = _login_device_details(request)
+            await run(db.add_device_log, platform, browser, device, "gateway_name_fixed",
+                      f"Account '{username}' renamed to Discord username '{dname}' ({uid}) at link time",
+                      "/gateway", ua, _client_ip(request))
+            username = dname
+            request.session["member"] = username
+            request.session["gw_renamed"] = dname   # shown with the linked message below
+        elif u is not None and not int(u.discord_user_id or 0) and (row is None or row.status == "pending"):
+            _inv = await run(gateway.inviter_of, username)
+            request.session["join_prefill"] = [dname, (_inv.inviter_username or _inv.inviter_name) if _inv else ""]
             await run(gateway.forget_signup, username)
             await run(gateway.delete, username)
             await run(db.delete_web_user, u.id)
@@ -6727,9 +6746,10 @@ async def gateway_discord_callback(request):
                            f"'{dname}', but this account was '{username}', so it was removed. "
                            f"Create a new account with the username '{dname}'.")
             return redirect("/join")
-        flash(request, f"This Discord account (@{dname}) doesn't match this website account ({username}). "
-                       f"Link the Discord account named '{username}'.")
-        return redirect("/gateway")
+        elif dname.lower() != username.lower():
+            flash(request, f"This Discord account (@{dname}) doesn't match this website account ({username}). "
+                           f"Link the Discord account named '{username}'.")
+            return redirect("/gateway")
     other = await run(db.get_web_user_by_discord, uid)
     if other is not None and other.username != username:
         if uid in await run(gateway.owner_ids):
@@ -6800,8 +6820,10 @@ async def gateway_discord_callback(request):
         else:
             flash(request, f"Couldn't add you to the server ({msg}). Try again in a minute or open a ticket.")
         return redirect("/watch")
-    flash(request, "Discord linked. You're approved!" if status == "approved" else
-          "Discord linked. Now wait for the owner to approve you.")
+    _renamed = request.session.pop("gw_renamed", "")
+    flash(request, (f"Username fixed to your exact Discord username: {_renamed} (same password). " if _renamed else "")
+          + ("Discord linked. You're approved!" if status == "approved" else
+             "Discord linked. Now wait for the owner to approve you."))
     return redirect("/gateway")
 
 

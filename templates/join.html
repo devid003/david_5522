@@ -32,14 +32,14 @@ if(l>0){e.textContent=f(l);setInterval(function(){l--;if(l<=0){location.reload()
 <form method="post" action="/join" autocomplete="on">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="u">Username <span class="hint">must be your exact Discord username</span></label>
-  <input id="u" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" placeholder="your Discord username (not the display name)" required>
+  <input id="u" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" placeholder="your Discord username (not the display name)" value="{{ prefill_user or '' }}" required>
   <label for="p">Password <span class="hint">at least 6 characters</span></label>
   <div class="inp">
     <input id="p" type="password" name="password" autocomplete="new-password" minlength="6" placeholder="Choose a password" required>
     <button class="show" type="button" aria-pressed="false">Show</button>
   </div>
   <label for="inv">Who invited you? <span class="hint">their Discord @username or ID</span></label>
-  <input id="inv" type="text" name="inviter" autocapitalize="none" spellcheck="false" maxlength="80" placeholder="e.g. @david_5522">
+  <input id="inv" type="text" name="inviter" autocapitalize="none" spellcheck="false" maxlength="80" placeholder="e.g. @david_5522" value="{{ prefill_inviter or '' }}">
   <button class="btn">Create account</button>
 </form>
 <p class="sub" style="font-size:12.5px;margin-top:10px">One account per phone and network. The person who invited you must already be an approved member; if not, you'll have to wait 24 hours to try again.</p>

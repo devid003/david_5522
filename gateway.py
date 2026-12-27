@@ -942,6 +942,42 @@ def unlinked() -> list:
         return out
 
 
+def rename_signup(old: str, new: str) -> bool:
+    """Rename a brand-new, still-unlinked website account to the exact Discord
+    username its owner just proved by OAuth (a typo at sign-up, e.g. an extra
+    letter). Password, inviter and device records move with it, so linking
+    continues in the same flow instead of deleting the account and sending
+    the member back to /join to start over (the loop in Dave's video).
+    False when the correct name is already taken by another account."""
+    old, new = (old or "").strip(), (new or "").strip()[:40]
+    if not old or not new or old.lower() == new.lower():
+        return False
+    with db.Session.begin() as s:
+        u = s.scalars(select(db.WebUser).where(db.WebUser.username == old)).first()
+        if u is None or int(u.discord_user_id or 0):
+            return False
+        taken = s.scalars(select(db.WebUser).where(
+            db.func.lower(db.WebUser.username) == new.lower(), db.WebUser.id != u.id)).first()
+        if taken is not None:
+            return False
+        u.username = new
+        for model in (GatewayRequest, SignupDevice, HwSeen):
+            for r in s.scalars(select(model).where(model.username == old)):
+                r.username = new
+        inv = s.get(GatewayInvite, old)
+        if inv is not None and s.get(GatewayInvite, new) is None:
+            s.add(GatewayInvite(username=new, inviter_uid=inv.inviter_uid,
+                                inviter_name=inv.inviter_name, inviter_username=inv.inviter_username,
+                                created_at=inv.created_at))
+            s.delete(inv)
+        tok = s.get(GatewayToken, old)
+        if tok is not None and s.get(GatewayToken, new) is None:
+            s.add(GatewayToken(username=new, discord_user_id=tok.discord_user_id, access=tok.access,
+                               refresh=tok.refresh, expires_at=tok.expires_at, synced=tok.synced))
+            s.delete(tok)
+        return True
+
+
 def forget_signup(username: str) -> None:
     """Remove the device/network record of an account that was deleted, so that person can sign up again."""
     from sqlalchemy import delete as _del
