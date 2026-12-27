@@ -1,7 +1,0 @@
-{% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}Identity verification{% endblock %}{% block size %} class="mid"{% endblock %}{% block main %}
-<div><h1>🪪 Identity verification</h1><p class="soft">Strict anti-scam: clips open only after the owner verifies your live facial ID capture and your ID picture with your Discord profile.</p></div>
-{% if me.id_status=="verified" %}<section><h2>✅ ID verified</h2><p class="soft">Your ID was verified by the owner. You can take clips.</p><p><a class="btn go" href="{{ B }}/clips">Go to clips</a></p></section>
-{% elif me.id_status=="pending" and me.id_files %}<section><h2>⏳ Waiting for the owner</h2><p class="soft">Your 2 ID photos are in. The owner compares face, ID and Discord. This page opens your clips once verified. Wrong photos? Send new ones below.</p></section>
-{% elif me.id_status=="rejected" %}<section class="banbox"><h2>❌ ID rejected</h2><p class="soft">Send new, clear, unedited camera photos below.</p></section>{% endif %}
-{% if me.id_status!="verified" %}{{ x.idpopup() }}<form method="post" enctype="multipart/form-data" style="display:grid;gap:18px">{{ x.c(csrf) }}<section>{{ x.idfields() }}<p></p><button class="go">Send ID photos</button></section></form>{% endif %}
-{% endblock %}
