@@ -324,8 +324,128 @@ def show_asset(name="spring"):
             o.rotation_euler = (0, 0, 0)
             shown = o
     if shown is not None:
+        try:
+            animate_asset(want)
+        except Exception:
+            pass
         print(f"{want.capitalize()} rig shown in the centre at (0,-2.5,0); other installed rigs hidden; viewport simplified.")
     return shown
+
+
+def _rig_armatures(root):
+    seen, stack, out = set(), [root], []
+    while stack:
+        o = stack.pop()
+        if o is None or id(o) in seen:
+            continue
+        seen.add(id(o))
+        if getattr(o, "type", "") == "ARMATURE" and getattr(o, "pose", None):
+            out.append(o)
+        stack.extend(getattr(o, "children", ()) or ())
+        col = getattr(o, "instance_collection", None)
+        if col is not None:
+            stack.extend(col.objects)
+            for c in col.children:
+                stack.extend(c.objects)
+    return out
+
+
+def _bone(arm, words, side=""):
+    """First pose bone whose name contains a word (and side marker when given)."""
+    for b in arm.pose.bones:
+        n = b.name.lower().replace("-", "_").replace(" ", "_")
+        if side:
+            marks = ("." + side, "_" + side, side + "_", "left" if side == "l" else "right")
+            if not any(m in n for m in marks):
+                continue
+        if any(w in n for w in words):
+            return b
+    return None
+
+
+def _key_bone(b, frame, rot=None, loc=None):
+    try:
+        if rot is not None:
+            b.rotation_mode = "XYZ"
+            b.rotation_euler = rot
+            b.keyframe_insert("rotation_euler", frame=frame)
+        if loc is not None:
+            b.location = loc
+            b.keyframe_insert("location", frame=frame)
+    except Exception:
+        pass
+
+
+def animate_asset(name="spring", action="walk", seconds=None):
+    """Animate an installed rig (Spring/Rain): walk cycle on its pose bones - root bob + forward,
+    opposite leg/arm swing, head look-around, blink when eyelid bones exist. Falls back to a whole-rig
+    bob/turn when no pose bones are found, so the character ALWAYS moves, never only the camera.
+    Call right after dv.show_asset(name). Returns True when bones were keyframed."""
+    want = str(name or "spring").strip().lower()
+    root = _assets().get(want)
+    if root is None:
+        return False
+    s = _scene()
+    dur = float(seconds or max(1.0, (s.frame_end - s.frame_start + 1) / max(1, _fps())))
+    base_loc = tuple(root.location)
+    arms = _rig_armatures(root)
+    keyed = 0
+    step, t = 0.2, 0.0
+    times = []
+    while t <= dur + 0.001:
+        times.append(round(t, 3)); t += step
+    for arm in arms:
+        parts = {
+            "root": _bone(arm, ("root", "hips", "pelvis", "cog", "master")),
+            "head": _bone(arm, ("head",)),
+            "neck": _bone(arm, ("neck",)),
+        }
+        for side in ("l", "r"):
+            parts["thigh" + side] = _bone(arm, ("thigh", "upper_leg", "upleg", "leg_fk", "leg"), side)
+            parts["shin" + side] = _bone(arm, ("shin", "lower_leg", "lowleg", "calf"), side)
+            parts["arm" + side] = _bone(arm, ("upper_arm", "uparm", "arm_fk", "shoulder", "arm"), side)
+            parts["fore" + side] = _bone(arm, ("forearm", "lower_arm", "lowarm", "elbow"), side)
+            parts["lid" + side] = _bone(arm, ("eyelid", "lid", "blink"), side)
+        if not any(parts.values()):
+            continue
+        rest = {k: (tuple(b.rotation_euler) if b else None) for k, b in parts.items()}
+        rest_loc = tuple(parts["root"].location) if parts["root"] else (0, 0, 0)
+        for tt in times:
+            f = _f(tt)
+            ph = 2 * math.pi * tt / 0.8                     # one walk cycle = 0.8 s
+            swing = 0.55 * math.sin(ph) if action == "walk" else 0.08 * math.sin(ph)
+            bob = 0.045 * abs(math.sin(ph)) if action == "walk" else 0.015 * math.sin(ph)
+            def rot(key, dx=0.0, dy=0.0, dz=0.0):
+                b, r = parts.get(key), rest.get(key)
+                if b is not None and r is not None:
+                    _key_bone(b, f, rot=(r[0] + dx, r[1] + dy, r[2] + dz))
+            if parts["root"] is not None:
+                _key_bone(parts["root"], f, loc=(rest_loc[0], rest_loc[1], rest_loc[2] + bob))
+            rot("thighl", dx=swing); rot("thighr", dx=-swing)
+            rot("shinl", dx=max(0.0, -0.7 * math.sin(ph))); rot("shinr", dx=max(0.0, 0.7 * math.sin(ph)))
+            rot("arml", dx=-0.8 * swing); rot("armr", dx=0.8 * swing)
+            rot("forel", dx=-0.35 - 0.2 * math.sin(ph)); rot("forer", dx=-0.35 + 0.2 * math.sin(ph))
+            look = 0.35 * math.sin(2 * math.pi * tt / 4.0)
+            rot("head", dx=0.06 * math.sin(ph * 2), dz=look)
+            rot("neck", dz=0.5 * look)
+            blink = 1.0 if (tt % 3.2) < 0.2 else 0.0
+            rot("lidl", dx=0.9 * blink); rot("lidr", dx=0.9 * blink)
+            keyed += sum(1 for b in parts.values() if b is not None)
+    # whole-rig move too: gentle forward walk toward camera + bob/turn (also the no-bones fallback)
+    for tt in times:
+        f = _f(tt)
+        ph = 2 * math.pi * tt / 0.8
+        try:
+            root.location = (base_loc[0] + 0.05 * math.sin(ph), base_loc[1] - 0.6 * tt / dur,
+                             base_loc[2] + 0.03 * abs(math.sin(ph)))
+            root.keyframe_insert("location", frame=f)
+            root.rotation_euler = (0, 0, 0.06 * math.sin(ph))
+            root.keyframe_insert("rotation_euler", frame=f)
+        except Exception:
+            pass
+    print(f"{want.capitalize()} rig animated ({action}): {keyed} bone keys + whole-rig move over {dur:.0f}s.")
+    return keyed > 0
+
 
 
 # ---------------------------------------------------------------- the stage
