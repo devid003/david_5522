@@ -9215,6 +9215,14 @@ async def member_studio_api(request):
         text = raw
         if not text:
             return JSONResponse({"ok": False, "message": "Type what you want."})
+        if target == "blender" and data.get("mode") != "ask" and studio_auto.preview_command(text):
+            # "Render Preview" in the chat queues the preview render in their Blender right away;
+            # it must not go to the AI, which would write a new scene script instead.
+            res = await run(studio_video.press, user, "preview")
+            if not res.get("ok"):
+                return JSONResponse(res)
+            return JSONResponse({"ok": True, "reply": "▶️ Making the preview (540p, 15 fps) in your Blender. Watch the progress above; the video appears here when it is ready.",
+                                 "code": "", "status": "queued", "model": "Studio Link"})
         if len(text) > studio.GUIDE_MAX:
             return JSONResponse({"ok": False, "message": f"That is too long ({len(text):,} characters, the limit is {studio.GUIDE_MAX:,}). Shorten it, or split it into files."})
         acct = await run(db.get_web_user, user)

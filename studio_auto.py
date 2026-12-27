@@ -153,7 +153,7 @@ def _looked(user: str, said: str) -> None:
     else:
         put(user, stage="", next="", why="")
         text += "\n\nAre the pictures okay? Say \"okay\" and " + ("the animation gets timed to your voice-over." if V._get(user, "stvoice").get("at") else "we go on with the voice-over.") + " Want a change? Just type it."
-    V.note(user, text.strip(), None, ["fix"] if bad else [])
+    V.note(user, text.strip(), None, ["fix", "preview"] if bad else ["preview"])
 
 
 def due(user: str) -> bool:
@@ -224,6 +224,16 @@ def answered(user: str, code: bool) -> None:
         put(user, at=max(a.get("due", 0), time.time() + 20))
 
 
+_PREVIEW_CMD = re.compile(r"^\s*(?:please\s+)?(?:render|make|start|press|gaw(?:a|in)|i-?render)\b[^\n]{0,60}?\bpreview\b", re.I)
+
+
+def preview_command(text: str) -> bool:
+    """A short chat order like "Render Preview now" — the website queues the render itself,
+    instead of asking the AI (which would write a new scene script)."""
+    t = (text or "").strip()
+    return len(t) <= 300 and bool(_PREVIEW_CMD.match(t))
+
+
 def order(user: str, what: str) -> dict:
     """DO: … from the AI, or a button."""
     with _lock(user):
@@ -234,10 +244,12 @@ def order(user: str, what: str) -> dict:
             if a.get("stage") == "wait":
                 put(user, stage="hold", why="Waiting for you.")
             return {"ok": True}
-        if not a.get("rev"):
-            return {"ok": False, "message": "Run the script of your video first. After that it goes on by itself."}
         if not studio.status(user)["blender"]["online"]:
             return {"ok": False, "message": "Connect Blender first. The video is made on your own computer."}
+        if what == "go" and not a.get("rev"):
+            return {"ok": False, "message": "Run the script of your video first. After that it goes on by itself."}
+        # stills / preview / HD can also be pressed by hand for the scene that is open now,
+        # even when no script printed "Ready:" (rev 0 = render whatever scene is open)
         if what == "go":
             if a.get("stage") in ("hold", "wait", "drive") and a.get("next"):
                 _start_next(user, dict(a, stage="" if a["stage"] == "hold" else a["stage"]))
