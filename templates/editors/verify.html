@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% import "parts.html" as x with context %}{% block title %}Face ID verification{% endblock %}{% block size %} class="mid"{% endblock %}{% block main %}
+<div><h1>🪪 Face ID verification</h1><p class="soft">Strict anti-scam: clips open only after the owner verifies your LIVE Face ID capture.</p></div>
+{% if me.id_status=="verified" %}<section><h2>✅ Face ID verified</h2><p class="soft">Your Face ID was verified by the owner. You can take clips.</p><p><a class="btn go" href="{{ B }}/clips">Go to clips</a></p></section>
+{% elif me.id_status=="pending" and me.id_files %}<section><h2>⏳ Waiting for the owner</h2><p class="soft">Your live Face ID capture is in. The owner compares your face and ID. Clips open once verified. Wrong or not clear? Retake below.</p></section>
+{% elif me.id_status=="rejected" %}<section class="banbox"><h2>❌ Face ID rejected</h2><p class="soft">Capture again LIVE below — clear, bright, face + ID readable.</p></section>{% endif %}
+{% if me.id_status!="verified" %}{{ x.idpopup() }}<form method="post" style="display:grid;gap:18px">{{ x.c(csrf) }}<section>{{ x.idfields() }}<p></p><button class="go">Send Face ID</button></section></form>{% endif %}
+{% endblock %}

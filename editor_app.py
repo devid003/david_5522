@@ -66,6 +66,7 @@ WACC = "whop"          # EdLogin.platform of a Whop account; its name is the ema
 PASSED = "passed"      # EdAccount.code of a page the owner already looked at in the application
 MAX_VIEWS = 5_000_000_000
 FILES = os.getenv("EDITOR_FILES", "data_editors")      # analytics recordings; kept 30 days
+FACE_DRIVE_FOLDER = "1szrAQ_JEE_KUWG_-EFnWRO8v1ywCA1Cx"  # Dave's Drive folder for live Face ID captures (Settings can change it)
 FILE_MAX = 100 * 1024 * 1024
 TYPES = {"mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm", "jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 TAKE_MAX = 10          # raw clips one editor can hold without a post yet
@@ -99,7 +100,7 @@ class Editor(db.Base):
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
     whop_mode: Mapped[str] = mapped_column(String(12), default="")   # poster choice: "personal" (own Whop, pays owner) or "owner" (owner-given Whop)
     shots: Mapped[str] = mapped_column(String(200), default="")     # files in FILES: how their theme page is doing, sent with the application
-    # legacy identity columns, unused since identity verification was removed (kept so old databases boot)
+    # Face ID verification: one LIVE camera capture (face + valid ID), owner-checked
     id_type: Mapped[str] = mapped_column(String(40), default="")
     id_files: Mapped[str] = mapped_column(String(200), default="")
     id_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
@@ -659,7 +660,7 @@ def cfg() -> dict:
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
             "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
-            "relay": str(c.get("relay") or ""), "relay_set": bool(c.get("relay_secret")),
+            "relay": str(c.get("relay") or ""), "relay_set": bool(c.get("relay_secret")), "iddrive": gdrive.folder_id(str(c.get("iddrive") or "")) or FACE_DRIVE_FOLDER,
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
@@ -1390,7 +1391,7 @@ def kind_of_file(head: bytes) -> str:
 
 
 def drop_file(name: str) -> None:
-    if re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
+    if re.fullmatch(r"(?:id-face-)?[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
         with contextlib.suppress(OSError):
             os.remove(os.path.join(FILES, name))
 
@@ -1473,6 +1474,134 @@ def drop_shots(uid: int) -> None:
             for n in u.shots.split(","):
                 drop_file(n)
             u.shots = ""
+
+
+EDIT_MARKS = (b"photoshop", b"adobe", b"gimp", b"canva", b"picsart", b"pixlr", b"snapseed", b"lightroom", b"facetune", b"remini", b"fotor", b"inshot", b"capcut", b"remove.bg", b"befunky", b"photopea", b"paint.net", b"midjourney", b"dall-e", b"stable diffusion")
+
+
+def live_photo(value) -> bytes:
+    """The LIVE-camera Face ID capture sent by the browser as a JPEG data URL.
+    There is no manual upload/gallery for this photo; anything else is refused."""
+    text = str(value or "")
+    head, sep, body = text.partition(",")
+    if head != "data:image/jpeg;base64" or not sep or not body or len(body) > 22 * 1024 * 1024:
+        return b""
+    try:
+        return base64.b64decode(body, validate=True)
+    except Exception:  # noqa: BLE001
+        return b""
+
+
+def face_check(data: bytes) -> tuple[list[str], str]:
+    """Clarity + anti-edit gate for the live Face ID capture: (owner notes, why not).
+    DAPAT CLEAR: too dark, glare, blurry/low-detail or small captures are refused
+    with a retake message. Heuristics only -- not biometric liveness/face-match;
+    the owner still compares the face and the ID by eye."""
+    head = (data[:262144] + data[-65536:]).lower()
+    marks = sorted({m.decode() for m in EDIT_MARKS if m in head})
+    if marks:
+        return [f"editing software trace: {', '.join(marks)}"], ("Your Face ID capture looks edited (" + ", ".join(marks) +
+                "). Edited, filtered or AI photos are not accepted. Retake it LIVE here, no edits, no filter, no crop.")
+    try:
+        import io
+        from PIL import Image, ImageFilter, ImageStat
+        img = Image.open(io.BytesIO(data))
+        img.verify()
+        img = Image.open(io.BytesIO(data)).convert("L")
+    except Exception:  # noqa: BLE001
+        return [], "Your Face ID capture could not be read. Retake it LIVE here, clear and bright."
+    w, h = img.size
+    if min(w, h) < 720 or max(w, h) < 960:
+        return [f"low resolution {w}x{h}"], (f"Your Face ID capture is too small ({w}x{h}), so the ID text may not be readable. "
+                "DAPAT CLEAR: use the back/front camera closer, face + ID big in frame, then Retake LIVE.")
+    small = img.resize((320, max(1, round(320 * h / w))))
+    stat = ImageStat.Stat(small)
+    mean, spread = stat.mean[0], stat.stddev[0]
+    detail = ImageStat.Stat(small.filter(ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1, offset=128))).stddev[0]  # Laplacian: blur collapses this
+    notes = [f"live camera capture in browser, no manual upload", f"{w}x{h}", f"brightness {mean:.0f}", f"detail {detail:.1f}"]
+    if mean < 45:
+        return notes, "Your Face ID capture is too dark. DAPAT CLEAR: face a bright light/window, no shadow on face or ID, then Retake LIVE."
+    if mean > 232:
+        return notes, "Your Face ID capture is too bright/glare, the ID text is washed out. Move away from direct light, tilt the ID a little, then Retake LIVE."
+    if spread < 16 or detail < 10:
+        return notes, "Your Face ID capture is blurry or low-detail. DAPAT CLEAR: hold the phone steady, clean the lens, ID close and readable, then Retake LIVE."
+    return notes, ""
+
+
+def keep_face(data: bytes) -> tuple[str, str, str, str]:
+    """Save the one live Face ID capture: (file name, hash, owner notes, why not)."""
+    if not data or kind_of_file(data[:16]) != "jpg":
+        return "", "", "", "Capture your Face ID with the LIVE camera here. Manual upload/gallery is not accepted."
+    if len(data) > 15 * 1024 * 1024:
+        return "", "", "", "Your Face ID capture is over 15 MB. Retake it LIVE here."
+    if len(data) < 40_000:
+        return "", "", "", "Your Face ID capture is too small/compressed to read. DAPAT CLEAR: retake LIVE, closer and brighter."
+    notes, why = face_check(data)
+    if why:
+        return "", "", "", why
+    os.makedirs(FILES, exist_ok=True)
+    if shutil.disk_usage(FILES).free < 3 * 1024**3:
+        return "", "", "", "The server has no room for files right now. Try again later or tell the owner."
+    name = f"id-face-{secrets.token_hex(16)}.jpg"
+    with open(os.path.join(FILES, name), "wb") as out:
+        out.write(data)
+    return name, hashlib.sha256(data).hexdigest(), ("Face ID: " + ", ".join(notes))[:600], ""
+
+
+def owner_drive_user() -> str:
+    return db.get_setting("owner_member", "") or os.getenv("OWNER_MEMBER", "") or "david_5522"
+
+
+def id_drive_copy(username: str, names: list) -> tuple[str, str]:
+    """Copy the live Face ID capture to Dave's Drive folder, subfolder per poster,
+    file <username>-face-id.jpg. Private server copy stays as fallback.
+    Returns (drive file id, owner note). Never blocks the application: when the
+    owner Drive is not linked / folder not allowed, it is marked pending."""
+    face = next((n for n in names if n.startswith("id-face-")), names[0] if names else "")
+    if not face:
+        return "", ""
+    owner, folder = owner_drive_user(), cfg()["iddrive"]
+    if not gdrive.status(owner)["linked"]:
+        return "", f"Drive copy pending: link Google Drive on the main website as {owner}, allow the Face ID folder, then Settings > Send Face ID photos to Drive."
+    path = os.path.join(FILES, face)
+    if not os.path.isfile(path):
+        return "", "Drive copy pending: Face ID file missing on server."
+    try:
+        with open(path, "rb") as fh:
+            got = gdrive.upload_into(owner, folder, username, f"{username}-face-id.jpg", fh.read(), "image/jpeg")
+        return got["id"], f"Face ID saved to owner Drive / {username} / {username}-face-id.jpg"
+    except Exception as e:  # noqa: BLE001
+        return "", f"Drive copy pending: {str(e)[:160]} (allow the Face ID folder on Google's page, then Settings > Send Face ID photos to Drive)"
+
+
+def id_drive_drop(drive_file_id: str) -> None:
+    if drive_file_id:
+        try:
+            gdrive.delete_file(owner_drive_user(), drive_file_id)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def id_owner_of(id_hash: str, uid: int = 0) -> str:
+    """Username already using this exact Face ID capture, '' when nobody (or only uid)."""
+    if not id_hash:
+        return ""
+    with db.Session() as s:
+        return s.scalar(select(Editor.username).where(Editor.id_hash == id_hash, Editor.id != uid)) or ""
+
+
+def drop_id(uid: int) -> None:
+    """Delete the Face ID capture on the server AND its Drive copy."""
+    with db.Session.begin() as s:
+        u = s.get(Editor, uid)
+        if u is not None and (u.id_files or u.id_drive):
+            for n in u.id_files.split(",") if u.id_files else []:
+                drop_file(n)
+            u.id_files = ""
+            drive_file_id, u.id_drive = u.id_drive, ""
+        else:
+            drive_file_id = ""
+    id_drive_drop(drive_file_id)
 
 
 def old_files() -> None:
@@ -1749,6 +1878,8 @@ def editor_page(fn):
             return go("/whop")
         if u.status != "approved":
             return go("/waiting")
+        if u.id_status != "verified" and int(u.dc_id) not in OWNER_IDS:
+            return go("/verify")   # Face ID first: no clips until the owner verified the live capture
         # Strict, same as members: approved is not enough. A poster must be in
         # the owner's Discord server, entered through this website (dc_joined
         # is only set by the website join). Someone else's invite never counts,
@@ -2133,7 +2264,7 @@ async def apply(request: Request):
         return go("/apply")
     if not (await run(cfg))["open"]:
         return go("/apply")
-    v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf") and isinstance(x, str)}
+    v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf", "id_selfie_data") and isinstance(x, str)}
     name, pw = clean(f.get("username"), 30).lower(), str(f.get("password", ""))
     mine = (await run(cfg))["mine"]          # the owner gives out the pages: nothing to show here
     d, why = read_info(f, not mine)
@@ -2155,6 +2286,9 @@ async def apply(request: Request):
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
+    id_live = live_photo(f.get("id_selfie_data"))
+    if not why and not id_live:
+        why = "Capture your Face ID with the LIVE camera: hold your valid ID beside your face, clear and readable. Manual upload/gallery is not accepted."
     ups = [x for x in f.getlist("shots") if hasattr(x, "file") and x.filename and x.size]
     if mine:
         ups = []
@@ -2173,29 +2307,79 @@ async def apply(request: Request):
     if not why and limited("apply:" + who(request), 4, 3600):
         why = "Too many applications from here. Try again in an hour."
     shots: list = []
+    id_name = id_hash = id_flags = ""
+    if not why:
+        id_name, id_hash, id_flags, why = await run(keep_face, id_live)
+    if not why and (other_id := await run(id_owner_of, id_hash)):
+        why = "That Face ID capture is already used by another poster account. One person, one account. Message the owner if this is you."
+        await run(seen, dv, "poster_id_reuse", f"Apply as '{name}' refused: Face ID capture already on {other_id}")
     if not why:
         shots, why = await run(keep_shots, ups)
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name="", whop_mode="owner",
+                u = Editor(id_files=id_name, id_hash=id_hash, id_flags=id_flags, id_status="pending", id_at=db.utcnow(), shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name="", whop_mode="personal",
                            ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
                 return u.id
         try:
             uid = await run(save)
+            drive_file_id, note = await run(id_drive_copy, name, [id_name])
+            if drive_file_id or note:
+                await run(change, uid, id_drive=drive_file_id, id_flags=(id_flags + "; " + note)[:600] if note else id_flags)
         except IntegrityError:
             why = "That username is taken. Pick another one."
             for n in shots:
                 drop_file(n)
     if why:
-        request.session["flash"] = [why + (" Choose your files again too." if ups else ""), False]
+        if id_name:
+            drop_file(id_name)
+        request.session["flash"] = [why + (" Choose your files and capture Face ID again too." if ups or id_live else ""), False]
         return await page(request, "apply.html", 400, v=v)
     request.session.clear()
     request.session.update(ed=uid, ver=0)
     await run(seen, dv, "poster_signup", f"Poster account made: {name}")
     return keep_device(go("/link"), dv)
+
+
+
+async def verify_page(request: Request):
+    """Face ID verification: one LIVE camera capture, face + valid ID, clear.
+    Required before clips (new and existing posters); the owner compares face
+    and ID by eye. Saved private on the server + copied to Dave's Drive folder."""
+    u = await me(request)
+    if u is None:
+        return go("/login")
+    if request.method == "POST":
+        size = request.headers.get("content-length", "")
+        if not size.isdigit() or int(size) > 32 * 1024 * 1024 + 100_000:
+            flash(request, "Your Face ID capture is too big. Retake it LIVE here.")
+            return go("/verify")
+        if (f := await form_of(request)) is None:
+            return go("/verify")
+        live = live_photo(f.get("id_selfie_data"))
+        if not live:
+            flash(request, "Capture your Face ID with the LIVE camera: hold your valid ID beside your face, clear and readable. Manual upload/gallery is not accepted.")
+            return go("/verify")
+        name, id_hash, flags, why = await run(keep_face, live)
+        if not why and (other := await run(id_owner_of, id_hash, u.id)):
+            why = "That Face ID capture is already used by another poster account. One person, one account. Message the owner if this is you."
+        if why:
+            if name:
+                drop_file(name)
+            flash(request, why)
+            return go("/verify")
+        old, old_drive = u.id_files, u.id_drive
+        drive_file_id, note = await run(id_drive_copy, u.username, [name])
+        await run(change, u.id, id_files=name, id_hash=id_hash, id_drive=drive_file_id,
+                  id_flags=(flags + "; " + note)[:600] if note else flags, id_status="pending", id_at=db.utcnow())
+        for n in old.split(",") if old else []:
+            drop_file(n)
+        await run(id_drive_drop, old_drive)
+        flash(request, "Face ID sent. The owner checks your face and ID, then your clips open.", True)
+        return go("/verify")
+    return await page(request, "verify.html", me=u)
 
 
 async def split_page(request: Request):
@@ -2205,6 +2389,8 @@ async def split_page(request: Request):
         return go("/login")
     if not u.dc_id or u.status != "approved":
         return go("/waiting")
+    if u.id_status != "verified" and int(u.dc_id) not in OWNER_IDS:
+        return go("/verify")
     share = (await run(cfg))["share"]
     if request.method == "POST":
         if (f := await form_of(request)) is None:
@@ -2229,7 +2415,9 @@ async def waiting(request: Request):
         return go("/link")
     if await run(whop_due, u):
         return go("/whop")
-    return go("/") if u.status == "approved" else await page(request, "waiting.html", me=u)
+    if u.status == "approved":
+        return go("/verify" if u.id_status != "verified" and int(u.dc_id) not in OWNER_IDS else "/")
+    return await page(request, "waiting.html", me=u)
 
 
 async def whop_page(request: Request):
@@ -2499,6 +2687,17 @@ async def owner_shot(request: Request, f):
     return FileResponse(path, media_type=TYPES[ext], filename=f"page-{u.username}-{n + 1}.{ext}", content_disposition_type="inline")
 
 
+@owner_page
+async def owner_id_photo(request: Request, f):
+    """The live Face ID capture. Only for the owner, never public."""
+    u = await run(get_editor, request.path_params["uid"])
+    names, n = (u.id_files.split(",") if u is not None and u.id_files else []), request.path_params["n"]
+    path = os.path.join(FILES, names[n]) if n < len(names) and re.fullmatch(r"id-face-[0-9a-f]{32}\.jpg", names[n]) else ""
+    if not path or not os.path.isfile(path):
+        return PlainTextResponse("Not found", 404)
+    return FileResponse(path, media_type="image/jpeg", filename=f"{u.username}-face-id.jpg", content_disposition_type="inline")
+
+
 @editor_page
 async def standings_page(request: Request, u, f):
     m = request.query_params.get("m", "")
@@ -2721,6 +2920,9 @@ async def owner_editor(request: Request, f):
             if do == "approved" and not u.dc_id:
                 flash(request, f"{u.username} hasn't linked Discord yet. You can accept them after that.")
                 return go(back if u.status != "pending" else "/owner")
+            if do == "approved" and u.id_status != "verified":
+                flash(request, f"{u.username}'s Face ID is not verified yet. Check the live capture below and press Face ID verified first.")
+                return go(back)
             if do == "approved" and await run(whop_due, u):
                 flash(request, f"{u.username} hasn't connected Whop yet. You can accept them after that.")
                 return go(back if u.status != "pending" else "/owner")
@@ -2740,10 +2942,20 @@ async def owner_editor(request: Request, f):
             await run(set_poster_role, u.dc_id or "", do == "approved")
             if do == "rejected":
                 await run(drop_shots, uid)
+                await run(drop_id, uid)
             if do == "approved" and u.status == "pending" and bridge.ready():
                 await run(bridge.dm, int(u.dc_id), "✅ You're accepted as a poster", hello(got, c) + f"Open {PUBLIC_URL}{B}/ and press Join server. You will enter our private Discord server with your poster role.")
             flash(request, f"{u.username}: {do}." + (f" They got {', '.join(got)}." if got else " No free account was left to give. Add one in Accounts." if do == "approved" and (c["mine"] and not u.pages or c["give"] and await run(whop_of, uid) is None) else ""), True)
             return go("/owner" if u.status == "pending" else back)
+        if do in ("id_ok", "id_no"):
+            if do == "id_ok" and not u.id_files:
+                flash(request, f"{u.username} has not sent a Face ID capture yet.")
+                return go(back)
+            await run(change, uid, id_status="verified" if do == "id_ok" else "rejected", id_at=db.utcnow())
+            if do == "id_no":
+                await run(drop_id, uid)
+            flash(request, f"{u.username}: Face ID {'verified' if do == 'id_ok' else 'rejected; capture deleted here and in Drive, they must retake it LIVE and clear'}.", do == "id_ok")
+            return go(back)
         if do == "give":
             got = await run(give_pages, uid)
             if got and u.dc_id and bridge.ready():
@@ -2761,6 +2973,7 @@ async def owner_editor(request: Request, f):
                 return go(back)
             await run(change, uid, status="rejected", ver=u.ver + 1)
             await run(take_back, uid)
+            await run(drop_id, uid)
             await run(ban_poster, u.username, int(u.dc_id or 0), u.discord, {"dev": u.dev, "ip": u.ip, "hw": u.hwid, "label": u.device}, why, True)
             flash(request, f"{u.username} is banned: Discord, device and network. You can lift it under Banned.", True)
             return go(back)
@@ -2819,6 +3032,7 @@ async def owner_editor(request: Request, f):
                 flash(request, "Type the username to delete the account.")
             else:
                 await run(drop_shots, uid)
+                await run(drop_id, uid)
                 await run(take_back, uid)
 
                 def gone():
@@ -3123,6 +3337,25 @@ async def owner_accounts(request: Request, f):
 
 @owner_page
 async def owner_settings(request: Request, f):
+    if f is not None and f.get("do") == "id_drive_all":
+        folder = gdrive.folder_id(str(f.get("iddrive") or ""))
+        if folder:
+            await run(save_cfg, iddrive=folder)
+        def send_all():
+            done = miss = 0
+            with db.Session() as s:
+                rows = [(u.id, u.username, u.id_files) for u in s.scalars(select(Editor).where(Editor.id_files != "", Editor.id_drive == ""))]
+            for uid, username, files in rows:
+                drive_file_id, note = id_drive_copy(username, files.split(","))
+                if drive_file_id:
+                    change(uid, id_drive=drive_file_id)
+                    done += 1
+                else:
+                    miss += 1
+            return done, miss
+        done, miss = await run(send_all)
+        flash(request, f"Face ID photo sent to your Drive folder for {done} poster(s)." + (f" {miss} pending: link Drive as the owner on the main website and allow the Face ID folder on Google's page first." if miss else ""), bool(done) or not miss)
+        return go("/owner/settings")
     if f is not None:
         # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
         gross, share, whop = cents_of(f.get("gross") or "0"), whole(f.get("share"), 1, 100, 40), clean(f.get("whop"), 80)
@@ -3138,7 +3371,8 @@ async def owner_settings(request: Request, f):
             acct = "personal"   # locked: individual Whop per poster, no username/bio-code/relay
             await run(save_cfg, acct=acct, acctset=True, give=True, sharedset=True, indivset=True, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=False, mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
-                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), relay="", relay_secret="")
+                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), relay="", relay_secret="",
+                      iddrive=gdrive.folder_id(str(f.get("iddrive") or "")) or FACE_DRIVE_FOLDER)
             if True:
                 for n, dc, got in await run(give_waiting):
                     if dc and bridge.ready():
@@ -3146,7 +3380,9 @@ async def owner_settings(request: Request, f):
             fixed = await run(fill_rates)
             flash(request, "Saved." + (f" {fixed} post{'s' if fixed != 1 else ''} approved before a rate was set now count{'' if fixed != 1 else 's'} too." if fixed else ""), True)
         return go("/owner/settings")
-    return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
+    owner_user = await run(owner_drive_user)
+    return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)),
+                      iddrive_user=owner_user, iddrive_status=await run(gdrive.status, owner_user))
 
 
 # ---------------- app ----------------
@@ -3235,11 +3471,11 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/clips/{cid:int}/{what}", clip_file), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/verify", verify_page, methods=GP), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/clips/{cid:int}/{what}", clip_file), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop", whop_page), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
-            Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
+            Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/id/{uid:int}/{n:int}", owner_id_photo), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
             Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP), Route("/owner/accounts", owner_accounts, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
