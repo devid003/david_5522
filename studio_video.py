@@ -563,8 +563,15 @@ def see(user: str) -> str:
 
 # ---------------------------------------------------------------- what the AI knows about all this
 KIT_RULES = '''
-USE THE TOOLKIT `dv` (always there, `import dv`). It makes good-looking low-poly scenes. Use dv for everything it has, and bpy only for what it does not have
-(build a missing thing from dv.box / dv.cylinder / dv.ball parts inside a dv.group). Times are SECONDS, sizes are metres, z is up, the front looks to -Y, so cameras stand at negative Y.
+USE ONLY THE TOOLKIT `dv` (always there, `import dv`). STRICT dv-only: NEVER import or use bpy (no `import bpy`, no `bpy.`),
+scripts with bpy are rejected before Blender. Build a missing thing from dv.box / dv.cylinder / dv.ball parts inside a dv.group.
+VOICE: never dv.voice("some text") - wrong, it errors. The website makes the English voice-over from your SCRIPT: block and
+VOICE: Andrew (Ava/Brian/Emma) line, and only the website calls the internal dv.voice("voice.mp3", [["word",0.0,0.4],...])
+(file name + word timings). Your script only ends with dv.finish(). Never dv.render; the website renders.
+FRAMING-SAFE TEMPLATE (9:16): dv.house((0,5,0),...) BEHIND, roof far behind/above nobody; characters FRONT YARD y=-2 to -4,
+x -1.6..1.6, feet z=0, fully inside frame with head room; chicken/animals z=0 front yard; camera
+dv.shot(t0,t1,(0,-13,3.2),(0,-1,1.2)) group, (0,-8,2.4)->(0,-2.5,1.1) close-up; bottom fifth empty for captions;
+never a character inside/under/in front of the roof, never cut-off heads or feet. Times are SECONDS, sizes are metres, z is up, the front looks to -Y, so cameras stand at negative Y.
 Start of a video (this empties the scene): dv.start(seconds, size="9:16"|"16:9"|"1:1", mood="day"|"morning"|"sunset"|"night"|"storm"|"studio", name="title", ground="grass")
 End of every video script: dv.finish()   (dv.finish(voice=False) when the member wants no voice-over; dv.finish(hd=60) only when they asked for 60 fps)
 Things, each returns an object you can move: dv.house(loc,w,d,h,wall,roof,kind="house"|"open",cut=False,rot=0)  (kind="open" = coop, shed, stall; cut=True opens the front)

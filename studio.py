@@ -4,6 +4,7 @@ and the AI's code runs right away in their Blender / Roblox Studio through a sma
 The add-on and plugin ask the website for new commands every second or two (with the member's own link key),
 run them, and send back the result and a short list of what is in the scene, so the AI knows what to change next.
 """
+import ast
 import asyncio
 import datetime as dt
 import json
@@ -160,10 +161,19 @@ def history(user: str, target: str, n: int = 40) -> list:
                  "done": iso(r.done_at)} for r in reversed(rows)]
 
 
-BLENDER_RULES = """You control the member's open Blender (4.x) by writing ONE Python script that runs inside Blender with bpy.
-Rules: the script must run as is (import bpy and anything else it needs), change the CURRENT scene (don't wipe it unless asked),
-give new objects clear names, use materials with colours, set keyframes for animation (scene.frame_start/end), add a camera
-and light when the scene has none. Never touch files outside Blender, never use os/subprocess/network/delete files.
+BLENDER_RULES = """You control the member's open Blender (4.x) by writing ONE Python script using ONLY the dv toolkit.
+STRICT dv-only: start with `import dv`. NEVER import or use bpy (no `import bpy`, no `bpy.` anything) - scripts with bpy are
+rejected before Blender. Build anything dv does not have from dv.box / dv.cylinder / dv.ball parts inside a dv.group.
+VOICE: never call dv.voice("some text") - that is wrong and errors. The website makes the English voice-over itself from your
+SCRIPT: block and VOICE: Andrew (or Ava/Brian/Emma) line, and only the website calls the internal
+dv.voice("voice.mp3", [["word", 0.0, 0.4], ...]) with (file name, word timings). In your script just end with dv.finish()
+(dv.finish(voice=False) only when the member wants no voice-over). Never call dv.render either; the website renders.
+FRAMING-SAFE TEMPLATE (9:16, always): kubo/house BEHIND at dv.house((0,5,0),...) so its roof is far behind and above nobody;
+characters in the FRONT YARD at y=-2 to -4, x between -1.6 and 1.6, feet at z=0, fully inside the frame with head room;
+animals on the ground z=0 in the front yard too. Camera dv.shot(t0,t1,(0,-13,3.2),(0,-1,1.2)) for a group,
+(0,-8,2.4) looking at (0,-2.5,1.1) for a close-up; never put a character inside, under or in front of the roof,
+never cut off heads/feet, keep the bottom fifth empty for captions. Change the CURRENT scene (dv.start empties it:
+only for a new video), give objects clear names. Never touch files, never use os/subprocess/network.
 print() a short summary at the end."""
 
 ROBLOX_RULES = """You control the member's open Roblox Studio by writing ONE Luau script that runs inside Studio (plugin context, edit mode).
@@ -187,7 +197,9 @@ FAST MODE (always): answer fast, no long thinking or explanation. Build ONE scen
 Dialogue and captions in clear English. Quality template (Spring-inspired, simplified for a home GPU / RTX 2050,
 Eevee): cinematic painterly nature, soft fog and god rays, floating dust/pollen particles, warm rim light,
 expressive characters big in frame, smooth slow camera moves, rich foreground/midground/background layers,
-saturated but natural colours, no cut-off heads or bodies. Reuse the same characters, colours and world every
+saturated but natural colours, no cut-off heads or bodies. Framing-safe: house/kubo behind at y=5 (roof far behind),
+characters front yard y=-2 to -4 fully inside 9:16, camera about (0,-13,3.2) looking at (0,-1,1.2), bottom fifth free
+for captions. dv-only code, never bpy, never dv.voice("text") (website makes the English voice). Reuse the same characters, colours and world every
 scene. Compact code: loops and the dv toolkit, no repeated blocks, no dv.box/dv.ball calls with wrong arguments.
 """
 
@@ -412,6 +424,53 @@ def take_script(answer: str, target: str) -> tuple:
     return out, best[2] if best else ""
 
 
+def repair_script(code: str) -> tuple:
+    """Auto-repair an AI Blender script before it reaches Blender. Returns (code, fixed, problems).
+    dv-only: `import bpy` lines, dv.render(...) and wrong dv.voice(...) calls are removed (the website
+    renders and makes the voice itself); any remaining bpy. use is a problem and the script is rejected."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return code, [], []
+    drop, fixed, problems = set(), [], []
+    def kill(node, why):
+        if ";" in code.splitlines()[node.lineno - 1]:
+            problems.append(f"line {node.lineno}: {why}")
+        else:
+            drop.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+            fixed.append(why)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "bpy" for a in node.names):
+            if len(node.names) == 1:
+                kill(node, "removed import bpy (dv-only)")
+            else:
+                problems.append(f"line {node.lineno}: import bpy is not allowed (dv-only)")
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "bpy":
+            kill(node, "removed from bpy import (dv-only)")
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            f = node.value.func
+            name = f.attr if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "dv" else \
+                (f.id if isinstance(f, ast.Name) else "")
+            if name == "render" and isinstance(f, ast.Attribute):
+                kill(node, "removed dv.render() (the website renders)")
+            elif name == "voice":
+                a = node.value.args
+                good = (isinstance(f, ast.Attribute) and len(a) == 2 and isinstance(a[0], ast.Constant)
+                        and isinstance(a[0].value, str) and a[0].value.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))
+                        and isinstance(a[1], (ast.List, ast.Tuple)) and not node.value.keywords)
+                if not good:      # dv.voice("text") and friends: the website makes the voice from SCRIPT:/VOICE:
+                    kill(node, 'removed wrong dv.voice() call (website makes the voice; only dv.voice("voice.mp3", [[word,start,end],...]) is valid)')
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "bpy":
+            problems.append(f"line {node.lineno}: bpy.{node.attr} is not allowed (dv-only)")
+    if problems:
+        return code, fixed, sorted(set(problems))
+    lines = [x for i, x in enumerate(code.splitlines(), 1) if i not in drop]
+    out = "\n".join(lines).strip()
+    if "dv." in out and not re.search(r"^\s*import dv\b", out, re.M):
+        out, fixed = "import dv\n" + out, fixed + ["added import dv"]
+    return out, fixed, []
+
+
 def _whole_script(model: str, hist: list, rules: str) -> tuple:
     """Ask for the script; when a long one is cut off in the middle, ask the AI to go on. (answer, model, complete?)"""
     answer, used = chatbox.call(model, hist, rules, big=True, fast=True)
@@ -489,6 +548,31 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
         except (SyntaxError, ValueError, RecursionError, MemoryError) as e:           # never send a broken script to Blender
             auto = False
             reply += f"\n\n⚠️ The script has a mistake on line {getattr(e, 'lineno', '?')}, so it was not run. Say \"fix this\"."
+        else:
+            code, fixed, problems = repair_script(code)
+            if problems:                       # bpy / wrong voice(): one automatic rewrite, then reject if still bad
+                pick = {"Gemini": "gemini", "Groq": "groq", "DeepSeek": "deepseek", "DeepSeek Free": "sandbase", "1min.AI": "onemin"}.get(used, model)
+                again, used = chatbox.call(pick, hist + [{"role": "ai", "text": answer[-6000:]}, {"role": "user", "text":
+                    "Your script was rejected before Blender: " + "; ".join(problems[:6]) + ". Rewrite the WHOLE script dv-only: "
+                    "import dv, never bpy, never dv.voice(\"text\") (the website makes the English voice from SCRIPT:/VOICE:), "
+                    "never dv.render. Framing-safe 9:16: house/kubo behind at y=5, characters front yard y=-2 to -4 fully inside "
+                    "the frame, camera about (0,-13,3.2) looking at (0,-1,1.2). Same scene, same English dialogue. Script only."}],
+                    rules + notes, big=True, fast=True)
+                reply2, code2 = take_script(again, target)
+                if code2:
+                    try:
+                        compile(code2, "script", "exec", dont_inherit=True)
+                        code2, fixed2, problems = repair_script(code2)
+                    except (SyntaxError, ValueError, RecursionError, MemoryError):
+                        problems = ["the rewritten script has a syntax mistake"]
+                    if not problems:
+                        reply, code, fixed = (reply2 or reply), code2, fixed + fixed2
+            if problems:
+                auto = False
+                reply += ("\n\n⚠️ The script was not sent to Blender: " + "; ".join(problems[:4])
+                          + ". Say \"fix this\" and I will rewrite it dv-only.")
+            elif fixed:
+                reply += "\n\nℹ️ Auto-fixed before Blender: " + "; ".join(sorted(set(fixed))) + "."
     if code and notes and (bad := _RISKY[target].search(code)):    # files from someone else may try to sneak something in
         auto = False
         reply += f"\n\n⚠️ This script uses \"{bad.group(0).strip('( ')}\", which can reach files or the internet. It was not run. Read it first, and press Run only if you trust your files."
@@ -601,6 +685,11 @@ def run_cmd(user: str, cid: int, code: str = None) -> dict:
                 compile(now, "script", "exec", dont_inherit=True)
             except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
                 return {"ok": False, "message": f"This script has a mistake on line {getattr(e, 'lineno', '?')}, so it was not sent to Blender. Say \"fix this\" in the chat."}
+            if row.model not in ("your script", "console"):     # AI scripts are dv-only; a member's own script runs as pasted
+                now, _fixed, problems = repair_script(now)
+                if problems:
+                    return {"ok": False, "message": "This script was not sent to Blender: " + "; ".join(problems[:4])
+                            + ". Say \"fix this\" in the chat and I will rewrite it dv-only."}
         if code is not None and code.strip():
             row.code = code[:200000]
         row.status, row.result, row.sent_at, row.done_at = "queued", "", None, None
