@@ -100,12 +100,12 @@ class Editor(db.Base):
     whop_mode: Mapped[str] = mapped_column(String(12), default="")   # poster choice: "personal" (own Whop, pays owner) or "owner" (owner-given Whop)
     shots: Mapped[str] = mapped_column(String(200), default="")     # files in FILES: how their theme page is doing, sent with the application
     id_type: Mapped[str] = mapped_column(String(40), default="")    # valid ID kind they sent (PhilSys, passport, ...)
-    id_files: Mapped[str] = mapped_column(String(200), default="")  # 3 files in FILES: ID front, face holding ID, ID + Discord screen
+    id_files: Mapped[str] = mapped_column(String(200), default="")  # 2 files in FILES: live facial ID capture, ID + Discord profile (old accounts may have 3)
     id_hash: Mapped[str] = mapped_column(String(64), default="", index=True)  # sha256 of the ID photo: same ID on another account is refused
     id_flags: Mapped[str] = mapped_column(String(600), default="")  # anti-edit check notes for the owner (editing software, no camera data, ...)
     id_status: Mapped[str] = mapped_column(String(12), default="")  # "" none, pending, verified (owner checked face = ID = Discord), rejected
     id_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
-    id_drive: Mapped[str] = mapped_column(String(200), default="")  # Drive file id of photo 3 (ID + Discord) in the owner's ID folder
+    id_drive: Mapped[str] = mapped_column(String(200), default="")  # Drive file id of the ID + Discord photo in the owner's ID folder
     split: Mapped[int] = mapped_column(Integer, default=-1)         # the editor's share in % they agreed to; asked again when it changes
     split_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
@@ -1384,10 +1384,10 @@ def keep_shots(files: list) -> tuple[list[str], str]:
     return names, ""
 
 
-ID_TYPES = ["PhilSys National ID", "Passport", "Driver's License", "UMID", "SSS ID", "Postal ID", "Voter's ID", "PRC ID", "Other government ID"]
 EDIT_MARKS = (b"photoshop", b"adobe", b"gimp", b"canva", b"picsart", b"pixlr", b"snapseed", b"lightroom", b"facetune", b"remini", b"fotor", b"inshot", b"capcut", b"remove.bg", b"befunky", b"photopea", b"paint.net", b"midjourney", b"dall-e", b"stable diffusion")
-ID_LABELS = ("ID front", "Face holding ID", "ID + Discord")
-ID_NAMES = ("id-front", "id-face", "id-discord")  # separate saved names; photo 3 also copied to the owner Drive folder
+ID_LABELS = ("Facial ID verify (live camera)", "ID picture with Discord profile")
+ID_NAMES = ("id-face", "id-discord")  # separate saved names; the ID + Discord photo is also copied to the owner Drive folder
+ID_NAMES_OLD = ("id-front", "id-face", "id-discord")  # accounts verified before the 2-photo form
 
 
 def id_photo_check(data: bytes, ext: str) -> tuple[list[str], bool]:
@@ -1422,21 +1422,41 @@ def id_photo_check(data: bytes, ext: str) -> tuple[list[str], bool]:
     return notes, bool(marks)
 
 
+def live_photo(value) -> bytes:
+    """The live-camera facial capture sent by the browser as a JPEG data URL.
+    There is no manual upload for the face photo; anything else is refused."""
+    text = str(value or "")
+    head, sep, body = text.partition(",")
+    if head != "data:image/jpeg;base64" or not sep or not body or len(body) > 22 * 1024 * 1024:
+        return b""
+    try:
+        return base64.b64decode(body, validate=True)
+    except Exception:  # noqa: BLE001
+        return b""
+
+
 def keep_id(files: list) -> tuple[list[str], str, str, str]:
-    """Save the 3 identity photos: (names, id hash, owner notes, why not).
+    """Save the 2 identity photos: (names, id hash, owner notes, why not).
+    Photo 1 is the live-camera facial capture (bytes, no manual upload); photo 2 is
+    the ID picture with the Discord profile (an uploaded camera photo).
     Refuses non-photos and photos with editing-software traces: retake, never edit."""
-    if len(files) != 3:
-        return [], "", "", "Send all 3 identity photos: valid ID, your face holding the ID, and the ID beside your Discord profile."
+    if len(files) != 2:
+        return [], "", "", "Send both identity photos: 1) facial ID verify by live camera, 2) ID picture with your Discord profile."
     datas = []
     for label, x in zip(ID_LABELS, files):
-        x.file.seek(0)
-        data = x.file.read()
+        if isinstance(x, (bytes, bytearray)):
+            data = bytes(x)
+        else:
+            x.file.seek(0)
+            data = x.file.read()
         ext = kind_of_file(data[:16])
         if ext not in ("jpg", "png", "webp"):
             return [], "", "", f"{label} must be a photo (jpg, png or webp), not a video or screenshot file type."
         if len(data) > 15 * 1024 * 1024:
             return [], "", "", f"{label} is over 15 MB. Send the original camera photo, smaller."
         notes, edited = id_photo_check(data, ext)
+        if label == ID_LABELS[0]:  # browser live capture has no EXIF by design
+            notes = [n for n in notes if "no camera EXIF" not in n] + ["live camera capture in browser, no manual upload"]
         if edited:
             return [], "", "", f"{label} looks edited ({notes[0]}). Edited, filtered or AI photos are not accepted. Retake it with your camera, no edits, no filter, no crop."
         datas.append((data, ext, label, notes))
@@ -1457,26 +1477,26 @@ def owner_drive_user() -> str:
 
 
 def id_drive_copy(username: str, names: list) -> tuple[str, str]:
-    """Copy ONLY photo 3 (ID + Discord) to the owner's Drive folder, in a subfolder named after the
-    poster, file <username>-id-discord.<ext>. Photos 1-2 stay private on the server only.
+    """Copy ONLY the ID + Discord photo to the owner's Drive folder, in a subfolder named after the
+    poster, file <username>-id-discord.<ext>. The live facial photo stays private on the server only.
     Returns (drive file id, note for the owner). Never blocks the application."""
-    if len(names) < 3:
+    if len(names) < 2:
         return "", ""
     owner, folder = owner_drive_user(), cfg()["iddrive"]
     if not folder:
-        return "", "Drive copy of photo 3: no folder set in Settings."
+        return "", "Drive copy of the ID + Discord photo: no folder set in Settings."
     if not gdrive.status(owner)["linked"]:
-        return "", f"Drive copy of photo 3 pending: link Google Drive on the main website as {owner}, then allow the ID folder."
-    path = os.path.join(FILES, names[2])
+        return "", f"Drive copy of the ID + Discord photo pending: link Google Drive on the main website as {owner}, then allow the ID folder."
+    path = os.path.join(FILES, names[-1])  # ID + Discord is last in both the new 2-photo and old 3-photo sets
     if not os.path.isfile(path):
-        return "", "Drive copy of photo 3 pending: file missing on server."
-    ext = names[2].rsplit(".", 1)[-1]
+        return "", "Drive copy of the ID + Discord photo pending: file missing on server."
+    ext = names[-1].rsplit(".", 1)[-1]
     try:
         with open(path, "rb") as fh:
             got = gdrive.upload_into(owner, folder, username, f"{username}-id-discord.{ext}", fh.read(), TYPES.get(ext, "image/jpeg"))
-        return got["id"], f"Photo 3 saved to owner Drive folder / {username} / {username}-id-discord.{ext}"
+        return got["id"], f"ID + Discord photo saved to owner Drive folder / {username} / {username}-id-discord.{ext}"
     except Exception as e:  # noqa: BLE001
-        return "", f"Drive copy of photo 3 pending: {str(e)[:160]} (allow the ID folder on Google's page, then use Settings > Send photo 3 to Drive)"
+        return "", f"Drive copy of the ID + Discord photo pending: {str(e)[:160]} (allow the ID folder on Google's page, then use Settings > Send the ID + Discord photo to Drive)"
 
 
 def id_drive_drop(drive_id: str) -> None:
@@ -1680,7 +1700,7 @@ templates = Jinja2Templates(directory=["templates/editors", "templates"])       
 templates.env.filters.update(with_nonce=lambda html, n: Markup(str(html).replace("<script>", f'<script nonce="{n}">')), short=short, commas=lambda n: f"{int(n or 0):,}",
                              day=lambda v: v.replace(tzinfo=dt.timezone.utc).astimezone(TZ).strftime("%b %d, %Y") if v else "—")
 templates.env.globals.update(pages_of=pages_of, clock=lambda t: dt.datetime.fromtimestamp(t, TZ).strftime("%I:%M %p").lstrip("0"),
-                             site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE, ID_TYPES=ID_TYPES)
+                             site=SITE, B=B, PLATFORMS=PLATFORMS, MIN_AGE=MIN_AGE)
 
 _HITS: dict[str, list[float]] = {}
 
@@ -2160,14 +2180,14 @@ async def apply(request: Request):
     if request.method == "GET":
         return await page(request, "apply.html", v={})
     size = request.headers.get("content-length", "")
-    if not size.isdigit() or int(size) > SHOTS_MAX + 45 * 1024 * 1024 + 100_000:
+    if not size.isdigit() or int(size) > SHOTS_MAX + 32 * 1024 * 1024 + 100_000:
         flash(request, "Your files are too big together. Send smaller pictures or a shorter recording.")
         return go("/apply")
     if (f := await form_of(request)) is None:
         return go("/apply")
     if not (await run(cfg))["open"]:
         return go("/apply")
-    v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf") and isinstance(x, str)}
+    v = {k: str(x)[:600] for k, x in f.items() if k not in ("password", "csrf", "id_selfie_data") and isinstance(x, str)}
     name, pw = clean(f.get("username"), 30).lower(), str(f.get("password", ""))
     mine = (await run(cfg))["mine"]          # the owner gives out the pages: nothing to show here
     d, why = read_info(f, not mine)
@@ -2191,11 +2211,10 @@ async def apply(request: Request):
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
-    id_ups = [f.get(k) for k in ("id_front", "id_selfie", "id_discord")]
-    if not why and f.get("id_type") not in ID_TYPES:
-        why = "Choose your valid ID type."
-    elif not why and not all(x is not None and hasattr(x, "file") and x.filename and x.size for x in id_ups):
-        why = "Send all 3 identity photos: valid ID, your face holding the ID, and the ID beside your Discord profile. No edits, no filter."
+    id_live, id_disc = live_photo(f.get("id_selfie_data")), f.get("id_discord")
+    id_ups = [id_live, id_disc]
+    if not why and not (id_live and id_disc is not None and hasattr(id_disc, "file") and id_disc.filename and id_disc.size):
+        why = "Send both identity photos: 1) facial ID verify by live camera (no manual upload), 2) ID picture with your Discord profile. No edits, no filter."
     ups = [x for x in f.getlist("shots") if hasattr(x, "file") and x.filename and x.size]
     if mine:
         ups = []
@@ -2226,7 +2245,7 @@ async def apply(request: Request):
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(id_type=str(f.get("id_type")), id_files=",".join(id_names), id_hash=id_hash, id_flags=id_flags, id_status="pending", id_at=db.utcnow(), shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")), whop_mode=(f.get("whop_mode") if f.get("whop_mode") in ("personal", "owner") else ""),
+                u = Editor(id_type="", id_files=",".join(id_names), id_hash=id_hash, id_flags=id_flags, id_status="pending", id_at=db.utcnow(), shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")), whop_mode=(f.get("whop_mode") if f.get("whop_mode") in ("personal", "owner") else ""),
                            ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
@@ -2252,7 +2271,7 @@ async def apply(request: Request):
 
 
 async def verify_page(request: Request):
-    """Identity check: valid ID + face holding it + ID beside the Discord profile.
+    """Identity check: live-camera facial ID capture + ID picture with the Discord profile.
     Required before clips; the owner compares face, ID and Discord by eye and the
     server refuses edited photos and an ID already used by another account."""
     u = await me(request)
@@ -2260,14 +2279,15 @@ async def verify_page(request: Request):
         return go("/login")
     if request.method == "POST":
         size = request.headers.get("content-length", "")
-        if not size.isdigit() or int(size) > 45 * 1024 * 1024 + 100_000:
-            flash(request, "Your ID photos are too big together (15 MB each max).")
+        if not size.isdigit() or int(size) > 32 * 1024 * 1024 + 100_000:
+            flash(request, "Your ID photos are too big together.")
             return go("/verify")
         if (f := await form_of(request)) is None:
             return go("/verify")
-        ups = [f.get(k) for k in ("id_front", "id_selfie", "id_discord")]
-        if f.get("id_type") not in ID_TYPES or not all(x is not None and hasattr(x, "file") and x.filename and x.size for x in ups):
-            flash(request, "Choose the ID type and send all 3 photos. No edits, no filter, no crop.")
+        live, disc = live_photo(f.get("id_selfie_data")), f.get("id_discord")
+        ups = [live, disc]
+        if not (live and disc is not None and hasattr(disc, "file") and disc.filename and disc.size):
+            flash(request, "Send both photos: 1) facial ID verify by live camera (no manual upload), 2) ID picture with your Discord profile. No edits, no filter, no crop.")
             return go("/verify")
         names, id_hash, flags, why = await run(keep_id, ups)
         if not why and (other := await run(id_owner_of, id_hash, u.id)):
@@ -2279,7 +2299,7 @@ async def verify_page(request: Request):
             return go("/verify")
         old, old_drive = u.id_files, u.id_drive
         drive_id, note = await run(id_drive_copy, u.username, names)
-        await run(change, u.id, id_type=str(f.get("id_type")), id_files=",".join(names), id_hash=id_hash, id_drive=drive_id,
+        await run(change, u.id, id_type="", id_files=",".join(names), id_hash=id_hash, id_drive=drive_id,
                   id_flags=(flags + "; " + note)[:600] if note else flags, id_status="pending", id_at=db.utcnow())
         for n in old.split(",") if old else []:
             drop_file(n)
@@ -2598,7 +2618,8 @@ async def owner_id_photo(request: Request, f):
     if not path or not os.path.isfile(path):
         return PlainTextResponse("Not found", 404)
     ext = names[n].rsplit(".", 1)[-1]
-    return FileResponse(path, media_type=TYPES[ext], filename=f"{ID_NAMES[n] if n < len(ID_NAMES) else 'id'}-{u.username}.{ext}", content_disposition_type="inline")
+    slugs = ID_NAMES_OLD if len(names) >= 3 else ID_NAMES
+    return FileResponse(path, media_type=TYPES[ext], filename=f"{slugs[n] if n < len(slugs) else 'id'}-{u.username}.{ext}", content_disposition_type="inline")
 
 
 @editor_page
@@ -3374,7 +3395,7 @@ async def owner_settings(request: Request, f):
                     miss += 1
             return done, miss
         done, miss = await run(send_all)
-        flash(request, f"Photo 3 (ID + Discord) sent to your Drive folder for {done} poster(s)." + (f" {miss} pending: link Drive as the owner on the main website and allow the ID folder on Google's page first." if miss else ""), bool(done) or not miss)
+        flash(request, f"ID + Discord photo sent to your Drive folder for {done} poster(s)." + (f" {miss} pending: link Drive as the owner on the main website and allow the ID folder on Google's page first." if miss else ""), bool(done) or not miss)
         return go("/owner/settings")
     if f is not None:
         # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
