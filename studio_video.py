@@ -40,7 +40,7 @@ _PROG = {}                 # user -> what is rendering now (memory only)
 # ---------------------------------------------------------------- scripts on their way to Blender
 def wrap(code: str, cid: int, user: str = "", console: bool = False) -> str:
     """The toolkit first (as `import dv`), then the script. The add-on's own address and key are used, never written in the chat."""
-    own = re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor)\(", code)
+    own = re.match(r"import dv\ndv\.(render|cancel|hello|voice|monitor|install_asset)\(", code)
     boot = ("import sys,types\n"
             "g=sys._getframe(2).f_globals\n"
             "o=sys.modules.get('dv')\nm=types.ModuleType('dv')\n"
@@ -617,6 +617,7 @@ EVERYTHING AFTER ▶ RUN IS AUTOMATIC. When your video script ran, the website m
 member a few minutes to watch it, then makes the HD video and saves it in their Google Drive. Never tell them to press a button for any of that. ▶ Run is the only
 thing they press. There is NO Render Preview button inside Blender: never tell them to press one there. If they ask for the preview, write DO: preview
 (or they press ▶ Render Preview on this website, or type "Render Preview" in the chat — the website queues it in their Blender by itself). If they want a change at any moment: write the whole script again; after Run everything starts again by itself with the new version.
+ASSET LIBRARY: free CC-BY Blender Studio rigs (Spring, Rain) install from the Asset Library card on this website, or the member types "Install Spring rig" / "install all assets" in the chat and the website queues it in their Blender by itself. Never write download code yourself. Their credit must be included in the video description.
 The render keeps their computer under 90% use by itself (hardware protection by david_5522). There is nothing to switch on.
 
 A 3D EXPLAINER VIDEO goes like this. If the member's own instructions have other steps, follow theirs, but keep the voice-over before the Blender script.

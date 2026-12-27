@@ -67,6 +67,7 @@ import chatbox  # noqa: E402  (members' AI chat)
 import studio  # noqa: E402  (Studio Link: Blender / Roblox Studio driven from the website)
 import studio_auto  # noqa: E402
 import studio_video  # noqa: E402
+import studio_assets  # noqa: E402
 import memskills
 import gdrive
 import topup
@@ -9095,7 +9096,7 @@ async def member_studio_page(request):
     resp = templates.TemplateResponse(request=request, name="studio.html", context={
         "need_key": not owner and not await run(toolkeys.has_access, "st", user),
         "pflash": request.session.pop("flash", None),
-        "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available), "voices": studio_video.VOICES,
+        "username": user, "csrf": csrf_token(request), "models": await run(chatbox.available), "voices": studio_video.VOICES, "assets": await run(studio_assets.public, user),
         "public_name": await run(db.get_setting, "site_title", "") or SITE_NAME})
     _set_dev_cookie(resp, new)
     return resp
@@ -9192,6 +9193,10 @@ async def member_studio_api(request):
         return JSONResponse(res)
     data = await request.json()
     target = str(data.get("target", "blender"))
+    if what == "asset":                                  # Asset Library: install a free CC-BY asset into their Blender
+        if data.get("custom"):
+            return JSONResponse(await run(studio_assets.install_custom, user, str(data.get("source", "")), str(data.get("collection", ""))))
+        return JSONResponse(await run(studio_assets.install, user, str(data.get("id", ""))))
     if what == "press":                                  # test stills, preview, HD, stop …
         do = str(data.get("do", ""))
         if do == "caps":
@@ -9215,6 +9220,14 @@ async def member_studio_api(request):
         text = raw
         if not text:
             return JSONResponse({"ok": False, "message": "Type what you want."})
+        if target == "blender" and data.get("mode") != "ask" and (aids := studio_assets.command(text)):
+            msgs = []
+            for aid in aids:
+                r = await run(studio_assets.install, user, aid)
+                msgs.append(r["message"])
+                if not r["ok"]:
+                    return JSONResponse(r)
+            return JSONResponse({"ok": True, "reply": "🎒 " + " ".join(msgs), "code": "", "status": "queued", "model": "Studio Link"})
         if target == "blender" and data.get("mode") != "ask" and studio_auto.preview_command(text):
             # "Render Preview" in the chat queues the preview render in their Blender right away;
             # it must not go to the AI, which would write a new scene script instead.

@@ -220,6 +220,25 @@ $ local p = Instance.new("Part", workspace); p.Anchored = true</pre>
         <div id="gmeters" hidden><div class="gmt"><span>CPU</span><u><i id="gcpu"></i></u><span id="gcput">0%</span></div><div class="gmt"><span>RAM</span><u><i id="gram"></i></u><span id="gramt">0%</span></div></div>
         <div class="gtip" id="gtip" hidden></div>
         <div class="gn" style="font-size:11.5px">The same numbers as Task Manager. Only you can see them, and it stops when you leave this page.</div></div>
+      <div class="card" style="margin-top:14px"><b>🎒 Asset Library</b> <span class="sub" style="font-size:12px">free CC-BY · installs into your Blender</span>
+        <div class="sub" style="margin:6px 0;font-size:12.5px">One click downloads the official file once, caches it on your computer, links the character into your scene. Keep the credit in your video. Or type <b>Install Spring rig</b> / <b>install all assets</b> in the chat.</div>
+        {% for a in assets %}<div style="border-top:1px solid #262c3d;padding:10px 0">
+          <b>{{ a.name }}</b> <span class="sub" style="font-size:12px">{{ a.kind }} · {{ a.size }} · {{ a.license }}</span>
+          <div class="sub" style="font-size:12.5px;margin:3px 0">{{ a.desc }} {{ a.note }}</div>
+          <div class="sub" style="font-size:11.5px">Credit: {{ a.credit }}</div>
+          <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            {% if a.installable %}<button type="button" class="btn btnp" data-asset="{{ a.id }}">⬇ Install to Blender</button>{% endif %}
+            <a class="btn" href="{{ a.page }}" target="_blank" rel="noopener">Official page</a>
+            <span class="gn" data-asset-state="{{ a.id }}" style="margin:0">{{ a.state.stage or '' }}</span>
+          </div></div>{% endfor %}
+        <div style="border-top:1px solid #262c3d;padding-top:10px">
+          <b style="font-size:13px">Install from file / URL</b>
+          <div class="sub" style="font-size:12px;margin:3px 0">Direct .zip/.blend link from blender.org, or the full path of a .zip/.blend already on your computer. Only install files you trust.</div>
+          <input id="asrc" placeholder="https://studio.blender.org/… .zip  or  C:\Users\you\Downloads\rig.zip" style="width:100%;margin:4px 0">
+          <input id="acol" placeholder="Collection name (optional, e.g. CH-snow)" style="width:100%;margin:4px 0">
+          <button type="button" class="btn" id="acustom">⬇ Install this asset</button>
+          <div class="gn" id="anote" role="status"></div>
+        </div></div>
       <div class="card" style="margin-top:14px"><b>What's in your scene</b><div class="scene" id="scene">Not connected yet.</div></div>
     </div>
   </div>
@@ -336,6 +355,10 @@ document.addEventListener('click',function(e){ var b=e.target.closest('[data-do]
   if(d.zoom){ $('zoom').firstElementChild.src=d.zoom; return $('zoom').showModal(); }
   if(d.do==='voice'){ $('vbox').hidden=false; if(NARR&&!$('vtxt').value.trim()) $('vtxt').value=NARR; $('vtxt').focus(); return; }
   if(d.do==='drive'){ location.href='/watch/drive/start?next=/watch/studio'; return; } if(d.do==='fix') return sayIt('Fix the problems found in the stills.'); press(d.do); });
+function assetGo(body,btn){ if(btn) btn.disabled=true; $('anote').textContent=''; api('asset',body).then(function(d){ if(btn) btn.disabled=false;
+  $('anote').innerHTML=esc(d.message||''); $('anote').className='gn'+(d.ok?'':' bad'); last=''; load(); }).catch(function(){ if(btn) btn.disabled=false; $('anote').textContent='The connection was lost. Try again.'; }); }
+document.addEventListener('click',function(e){ var b=e.target.closest('[data-asset]'); if(b) return assetGo({id:b.dataset.asset},b);
+  if(e.target.id==='acustom') return assetGo({custom:true,source:$('asrc').value,collection:$('acol').value},e.target); });
 $('caps').onchange=function(){ api('press',{target:'blender',do:'caps',on:this.checked}); };
 $('zoom').onclick=function(){ this.close(); }; $('pgs').onclick=function(){ if(confirm('Stop the render? You can continue it later.')) press('stop'); };
 function vsend(fd,t){ $('vgo').disabled=$('vup').disabled=true; vnote(t); fetch('/watch/studio/api/voice',{method:'POST',headers:{'x-csrf':CS},body:fd}).then(function(r){ return r.json(); }).then(function(d){ $('vgo').disabled=$('vup').disabled=false;

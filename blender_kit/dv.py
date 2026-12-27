@@ -1080,7 +1080,6 @@ def cancel():
 def render(kind, captions=True, again=False, rev=0):
     """kind: stills, preview, hd30, hd60. Works in the background; Blender stays free to use.
     again: takes the place of a render that is still running. rev: only when the open scene is still that version of the video."""
-    import shutil
     import subprocess
     import threading
     import zlib
@@ -1521,7 +1520,6 @@ def _video(s, info, save, st):
     _join(s, info, fps, last)
     if not os.path.exists(info["out"]) or os.path.getsize(info["out"]) < 1000:
         raise RuntimeError("The video file was not written.")
-    import shutil
     shutil.rmtree(info["frames"], ignore_errors=True)
 
 
@@ -1602,6 +1600,101 @@ def _join(src, info, fps, last):
         pass
     with bpy.context.temp_override(scene=s):
         bpy.ops.render.render(animation=True, scene="join")
+
+
+# ---------------------------------------------------------------- asset library (free CC-BY assets)
+def install_asset(spec):
+    """Download (once, cached), unzip safely, link the character collection into this scene,
+    and make a library override so it can be posed. Official Blender files only."""
+    import urllib.request
+    import zipfile
+    from pathlib import Path
+    aid = "".join(c for c in str(spec.get("id", "custom")) if c.isalnum() or c in "-_") or "custom"
+    name, credit = str(spec.get("name", "Asset")), str(spec.get("credit", ""))
+    root = Path.home() / "Videos" / "Devinity" / "Assets" / aid
+    root.mkdir(parents=True, exist_ok=True)
+    src = str(spec.get("path", "") or "")
+    if src:
+        pack = Path(src).expanduser()
+        if not pack.is_file():
+            raise RuntimeError(f"That file is not on this computer: {src}")
+    else:
+        url = str(spec.get("url", ""))
+        host = urllib.request.urlparse(url).hostname or ""
+        if not url.startswith("https://") or not (host == "blender.org" or host.endswith(".blender.org")):
+            raise RuntimeError("Only official Blender downloads (blender.org) can be installed automatically.")
+        pack = root / ("asset.blend" if url.lower().split("?")[0].endswith(".blend") else "asset.zip")
+        if pack.is_file() and pack.stat().st_size > 100000:
+            print(f"📦 {name}: already downloaded (cached), {pack.stat().st_size // 1048576} MB.")
+        else:
+            part = pack.with_suffix(pack.suffix + ".part")
+            print(f"⬇ Downloading {name} from Blender Studio… keep Blender open.")
+            req = urllib.request.Request(url, headers={"User-Agent": "Devinity Studio Link"})
+            got, shown = 0, -1
+            with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0)
+                if total > 1600 * 1048576:
+                    raise RuntimeError("That file is too big to install automatically.")
+                while True:
+                    chunk = r.read(1024 * 256)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got > 1600 * 1048576:
+                        raise RuntimeError("That file is too big to install automatically.")
+                    pct = int(got * 100 / total) if total else -1
+                    if pct >= 0 and pct // 10 != shown:
+                        shown = pct // 10
+                        print(f"⬇ {name}: {pct}% ({got // 1048576} MB)")
+            part.replace(pack)
+            print(f"⬇ {name}: downloaded {got // 1048576} MB, cached in {root}.")
+    if pack.suffix.lower() == ".zip":
+        out = root / "files"
+        blends = sorted(out.rglob("*.blend")) if out.is_dir() else []
+        if not blends:
+            out.mkdir(exist_ok=True)
+            with zipfile.ZipFile(pack) as z:
+                for m in z.infolist():
+                    target = (out / m.filename).resolve()
+                    if not str(target).startswith(str(out.resolve())):
+                        raise RuntimeError("That ZIP contains an unsafe path, so it was not opened.")
+                    z.extract(m, out)
+            blends = sorted(out.rglob("*.blend"))
+        if not blends:
+            raise RuntimeError("No .blend file inside that ZIP.")
+        blend = max(blends, key=lambda p: p.stat().st_size)
+    else:
+        blend = pack
+    want = str(spec.get("collection", "") or "")
+    with bpy.data.libraries.load(str(blend), link=True) as (data_from, data_to):
+        names = list(data_from.collections)
+        pick = [n for n in names if n == want] or [n for n in names if n.upper().startswith("CH")] or names[:1]
+        data_to.collections = pick
+    if not data_to.collections:
+        raise RuntimeError(f"No collection found in {blend.name}.")
+    col = data_to.collections[0]
+    inst = bpy.data.objects.new(name, None)
+    inst.instance_type = "COLLECTION"
+    inst.instance_collection = col
+    bpy.context.scene.collection.objects.link(inst)
+    note = "linked collection instance"
+    try:
+        for o in bpy.context.view_layer.objects:
+            o.select_set(False)
+        inst.select_set(True)
+        bpy.context.view_layer.objects.active = inst
+        over = inst.override_create()
+        if over:
+            note = "library override (ready to pose/animate)"
+    except Exception as e:  # noqa: BLE001
+        note = f"linked collection instance (override not made: {str(e)[:80]})"
+    if credit:
+        bpy.context.scene[f"dv_credit_{aid}"] = credit
+    print(f"✅ {name} installed: {col.name} from {blend.name}, {note}, at the origin.")
+    if credit:
+        print(f"Credit to include in your video: {credit} ({spec.get('license', 'CC-BY')})")
+    print("Save your file, then reload it once so the rig scripts and materials settle.")
 
 
 if __name__ == "__main__" and "--" in sys.argv:

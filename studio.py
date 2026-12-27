@@ -837,6 +837,9 @@ def result(key: str, cid: int, ok: bool, text: str, scene: str = "") -> bool:
             e["scene"] = scene[:6000]
         mine = row.target == "blender" and row.model not in ("Studio Link", "console")          # a script from the chat
         render, made = row.target == "blender" and row.code.startswith("import dv\ndv.render("), row.created_at.replace(tzinfo=dt.timezone.utc).timestamp()
+        if row.target == "blender" and "dv.install_asset(" in row.code:
+            import studio_assets
+            studio_assets.mark_result(user, row.code, ok, text)
         s.commit()
     if length:                                           # a new video: the render times on the page follow its length
         import studio_video
