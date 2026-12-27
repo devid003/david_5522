@@ -436,7 +436,7 @@ def animate_asset(name="spring", action="walk", seconds=None):
         f = _f(tt)
         ph = 2 * math.pi * tt / 0.8
         try:
-            root.location = (base_loc[0] + 0.05 * math.sin(ph), base_loc[1] - 0.6 * tt / dur,
+            root.location = (base_loc[0] + 0.05 * math.sin(ph), base_loc[1] - 0.25 * tt / dur,  # small forward step: stays in locked frame
                              base_loc[2] + 0.03 * abs(math.sin(ph)))
             root.keyframe_insert("location", frame=f)
             root.rotation_euler = (0, 0, 0.06 * math.sin(ph))
@@ -445,6 +445,125 @@ def animate_asset(name="spring", action="walk", seconds=None):
             pass
     print(f"{want.capitalize()} rig animated ({action}): {keyed} bone keys + whole-rig move over {dur:.0f}s.")
     return keyed > 0
+
+
+# ---------------------------------------------------------------- locked asset framing (Spring full body, never occluded)
+ASSET_POS = (0.0, -2.5, 0.0)          # where show_asset() stands the rig
+ASSET_CAM = {                          # style: (cam, look, cam2, look2) - character ~40-60% of 9:16 frame height
+    "full":  ((0, -6.4, 1.55), (0, -2.5, 0.85), (0, -6.0, 1.5), (0, -2.5, 0.85)),
+    "close": ((0, -5.3, 1.5), (0, -2.5, 0.88), (0, -5.2, 1.45), (0, -2.5, 0.88)),
+    "wide":  ((0, -6.5, 2.4), (0, -2.4, 0.85), (0, -6.2, 2.2), (0, -2.4, 0.85)),
+}
+
+
+def _asset_shown():
+    """True when an installed rig is visible in this scene (asset framing lock applies)."""
+    return any(not getattr(o, "hide_render", False) for o in _assets().values())
+
+
+def _clamp(v, lo, hi):
+    return max(lo, min(hi, float(v)))
+
+
+def _lock_cam(cam, look):
+    """Clamp an AI-chosen camera into the locked asset framing: full body centre, head/feet/hands
+    inside 9:16, caption space at the bottom. Angle variety stays, far/close/cut-off does not."""
+    cam = (_clamp(cam[0], -1.2, 1.2), _clamp(cam[1], -7.0, -5.2), _clamp(cam[2], 1.2, 2.6))
+    look = (_clamp(look[0], -0.4, 0.4), _clamp(look[1], -2.8, -2.2), _clamp(look[2], 0.8, 1.05))
+    return cam, look
+
+
+def asset_camera(t0, t1, style="full", name=""):
+    """THE camera for an installed-rig scene (Spring): locked full-body framing, slow dolly.
+    style="full" (default, ~45% of frame height), "close" (~58%), "wide" (establishing, still full body).
+    Use this instead of dv.shot() in asset scenes; dv.shot() is clamped to the same framing anyway."""
+    cam, look, cam2, look2 = ASSET_CAM.get(str(style or "full").lower(), ASSET_CAM["full"])
+    return shot(t0, t1, cam, look, cam2, look2, name=name or f"asset {style}")
+
+
+def _no_occlude(loc):
+    """Environment never stands between the camera and the rig: in an asset scene a prop placed in
+    front of her (y < -1, near centre) is moved behind her (y=1.5). Side props (|x| >= 2.4) stay."""
+    x, y, z = float(loc[0]), float(loc[1]), float(loc[2]) if len(loc) > 2 else 0.0
+    if _asset_shown() and y < -1.0 and abs(x) < 2.4:
+        return (x, 1.5, z)
+    return (x, y, z)
+
+
+def _pine(loc, h, rnd, parent):
+    """One snow pine: trunk + 3 dark cones + snow caps. Proxy-safe low poly."""
+    g = group("pine", loc, parent=parent)
+    cylinder(h * 0.035, h * 0.3, (0, 0, h * 0.15), "brown", parent=g, top=h * 0.025, sides=8)
+    for i, (r, z) in enumerate(((0.30, 0.42), (0.23, 0.62), (0.15, 0.82))):
+        cylinder(h * r, h * 0.42, (0, 0, h * z), "#2E5E4E" if i % 2 else "#24503F", parent=g, top=0.001, sides=10)
+        cylinder(h * r * 0.55, h * 0.2, (0, 0, h * (z + 0.13)), "#EAF4FA", parent=g, top=0.001, sides=10)
+    return g
+
+
+def frozen_forest(seed=1, trees=16, snow=True):
+    """Safe frozen forest for an asset scene: snow ground, snow pines BEHIND the character (y >= 0.5,
+    side trees only at |x| >= 3), snow rocks, cool light, gentle falling snow. Nothing occludes her.
+    Call after dv.start(..., mood="storm") and dv.show_asset("spring"). Never invent this from parts."""
+    rnd, g = random.Random(seed), group("frozen forest")
+    patch((0, 4, 0), (34, 30), "#E8F1F8", name="snow ground").parent = g
+    patch((0, -2.5, 0.01), (7, 6), "#F4F9FC", name="snow clearing").parent = g
+    for i in range(max(4, int(trees))):
+        if i % 4 == 3:                                   # side framing trees, clear of the centre
+            x = rnd.choice((-1, 1)) * rnd.uniform(3.0, 5.5)
+            p = (x, rnd.uniform(-0.5, 2.5), 0)
+        else:                                            # behind her
+            p = (rnd.uniform(-9, 9), rnd.uniform(1.0, 13), 0)
+            if abs(p[0]) < 1.6 and p[1] < 3:             # keep the centre backdrop open for the spirit
+                p = (p[0] + (2.2 if p[0] >= 0 else -2.2), p[1], 0)
+        _pine(p, rnd.uniform(3.2, 6.0), rnd, g)
+    for i in range(7):
+        r = rock((rnd.choice((-1, 1)) * rnd.uniform(2.6, 6), rnd.uniform(0.5, 6), 0), rnd.uniform(0.3, 0.7), "#C9D6E2")
+        r.parent = g
+    lamp((0, 6, 7), "#BFE0FF", 500, 2.0).parent = g     # cool moon/snow bounce from behind
+    if snow:
+        flakes = group("falling snow", (0, 0, 0), parent=g)
+        for i in range(70):
+            ball(rnd.uniform(0.025, 0.055), (rnd.uniform(-4.5, 4.5), rnd.uniform(-4, 6), rnd.uniform(0.4, 6.5)),
+                 "#FFFFFF", parent=flakes, low=True, glow=0.4)
+        dur = max(1.0, (_scene().frame_end - _scene().frame_start + 1) / max(1, _fps()))
+        move(flakes, 0, dur, (0.7, 0, -2.4), ease="even")
+        flakes.location = (0, 0, 0)
+    print("Frozen forest ready: snow pines behind the character, centre clear, falling snow.")
+    return g
+
+
+def spirit(loc=(1.9, 0.6, 0), scale=1.0, color="#9FE8FF"):
+    """Safe ancient spirit: glowing translucent figure BESIDE/BEHIND the character (never in front of
+    her, never covering her), halo, glowing eyes, rising sparkles, gentle float. Call after
+    dv.frozen_forest(). Never invent this from parts."""
+    x, y, z = float(loc[0]), float(loc[1]), float(loc[2]) if len(loc) > 2 else 0.0
+    if y < -0.5:                                         # never between camera and character
+        y = 0.6
+    if abs(x) < 1.3:                                     # never covering her in the centre
+        x = 1.9 if x >= 0 else -1.9
+    k = max(0.4, float(scale or 1.0))
+    g = group("ancient spirit", (x, y, z))
+    cylinder(0.62 * k, 2.1 * k, (0, 0, 1.05 * k), color, parent=g, top=0.22 * k, sides=16, alpha=0.5, glow=0.9, rough=0.3)
+    ball(0.34 * k, (0, 0, 2.35 * k), color, parent=g, alpha=0.65, glow=1.1, rough=0.3)
+    for side in (-1, 1):                                 # arms reaching out, glowing eyes facing camera (-Y)
+        cylinder(0.09 * k, 1.1 * k, (side * 0.55 * k, 0, 1.75 * k), color, (0, side * 55, 0), g,
+                 top=0.05 * k, sides=10, alpha=0.5, glow=0.9)
+        ball(0.045 * k, (side * 0.12 * k, -0.30 * k, 2.42 * k), "#FFFFFF", parent=g, low=True, glow=2.0)
+    halo = [(math.cos(a) * 0.5 * k, 0, 2.85 * k + math.sin(a) * 0.14 * k)
+            for a in (2 * math.pi * i / 24 for i in range(25))]
+    line(halo, color, 0.03 * k, parent=g, glow=1.6)
+    lamp((0, -0.4, 2.0 * k), color, 120, 1.2).parent = g
+    rnd = random.Random(str(loc))
+    sparks = group("spirit sparkles", (0, 0, 0), parent=g)
+    for i in range(26):
+        ball(rnd.uniform(0.02, 0.05), (rnd.uniform(-0.9, 0.9) * k, rnd.uniform(-0.5, 0.5), rnd.uniform(0.2, 2.8) * k),
+             color, parent=sparks, low=True, glow=1.8)
+    dur = max(1.0, (_scene().frame_end - _scene().frame_start + 1) / max(1, _fps()))
+    bob(g, 0, dur, 0.16 * k, 2.4)
+    move(sparks, 0, dur, (0, 0, 0.9 * k), ease="even")
+    sparks.location = (0, 0, 0)
+    print(f"Ancient spirit ready beside the character at ({x:.1f},{y:.1f},0), glowing, floating.")
+    return g
 
 
 
@@ -579,7 +698,7 @@ def road(a=(-10, 0, 0), b=(10, 0, 0), width=3):
 
 
 def tree(loc=(0, 0, 0), h=4, color="green"):
-    g, rnd = group("tree", loc), random.Random(str(loc))
+    g, rnd = group("tree", _no_occlude(loc)), random.Random(str(loc))
     cylinder(h * 0.05, h * 0.5, (0, 0, h * 0.25), "brown", parent=g, top=h * 0.035, sides=8)
     for x, y, z, r in ((0, 0, 0.72, 0.26), (0.16, 0.05, 0.6, 0.19), (-0.15, -0.06, 0.58, 0.2), (0.02, 0.14, 0.86, 0.17)):
         ball(h * r, (h * x, h * y, h * z), color, (1, 1, 0.9), (0, 0, rnd.uniform(0, 90)), g, low=True)
@@ -587,7 +706,7 @@ def tree(loc=(0, 0, 0), h=4, color="green"):
 
 
 def palm(loc=(0, 0, 0), h=5):
-    g, rnd = group("palm", loc), random.Random(str(loc))
+    g, rnd = group("palm", _no_occlude(loc)), random.Random(str(loc))
     lean = rnd.uniform(-0.12, 0.12) * h
     top = Vector((lean, 0, h))
     _tube([(0, 0, 0), (lean * 0.3, 0, h * 0.5), top], h * 0.026, mat("wood", 0.9), "trunk", g)
@@ -609,14 +728,14 @@ def palm(loc=(0, 0, 0), h=5):
 
 
 def bush(loc=(0, 0, 0), size=0.8, color="green"):
-    g, rnd = group("bush", loc), random.Random(str(loc))
+    g, rnd = group("bush", _no_occlude(loc)), random.Random(str(loc))
     for i in range(4):
         ball(size * rnd.uniform(0.4, 0.6), (rnd.uniform(-0.5, 0.5) * size, rnd.uniform(-0.4, 0.4) * size, size * 0.3), color, (1, 1, 0.85), parent=g, low=True)
     return g
 
 
 def rock(loc=(0, 0, 0), size=0.6, color="gray"):
-    rnd = random.Random(str(loc))
+    rnd = random.Random(str(loc)); loc = _no_occlude(loc)
     return ball(size, (loc[0], loc[1], loc[2] + size * 0.25), color, (rnd.uniform(0.8, 1.2), rnd.uniform(0.7, 1), 0.6), (0, 0, rnd.uniform(0, 180)), low=True, name="rock")
 
 
@@ -670,7 +789,7 @@ def _roof(w, d, rise, over, color, parent, z, front=True):
 def house(loc=(0, 0, 0), w=4, d=5, h=2.6, wall="cream", roof="red", kind="house", cut=False, rot=0):
     """kind: "house" (walls, door, windows) or "open" (posts, low wall and wire: a coop, a shed, a market stall).
     cut = True takes away the front wall, to look inside. The gable (triangle) side is the front."""
-    g = group("house", loc, (0, 0, rot))
+    g = group("house", _no_occlude(loc), (0, 0, rot))
     box((w + 0.5, d + 0.5, 0.2), (0, 0, 0.1), "concrete", parent=g, name="floor")
     z0, rise, t = 0.2, w * 0.32, 0.12
     if kind == "open":
@@ -1033,8 +1152,13 @@ def smoke(loc, t0, t1, color="white", size=0.25, height=2.0, count=6):
 
 # ---------------------------------------------------------------- camera and labels
 def shot(t0, t1, cam, look, cam2=None, look2=None, lens=35, name=""):
-    """One camera shot from t0 to t1. cam / look: where the camera is and what it looks at; cam2 / look2: where it slowly goes."""
+    """One camera shot from t0 to t1. cam / look: where the camera is and what it looks at; cam2 / look2: where it slowly goes.
+    In an installed-rig scene the camera is locked to full-body framing (see asset_camera)."""
     s = _scene()
+    if _asset_shown() and s.render.resolution_y > s.render.resolution_x:
+        cam, look = _lock_cam(cam, look)
+        if cam2:
+            cam2, look2 = _lock_cam(cam2, look2 or look)
     d = bpy.data.cameras.new("shot")
     d.lens, d.sensor_fit, d.clip_end = lens, "VERTICAL" if s.render.resolution_y > s.render.resolution_x else "AUTO", 400
     if d.sensor_fit == "VERTICAL":

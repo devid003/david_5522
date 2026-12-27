@@ -176,7 +176,7 @@ never cut off heads/feet, keep the bottom fifth empty for captions. ASSET SCENE 
 keeps installed rigs and shows Spring by itself; still call dv.show_asset("spring") then dv.animate_asset("spring", action="walk") right after dv.start in a Spring
 scene - the Spring girl stands clearly visible in the CENTRE at (0,-2.5,0), big in frame, Rain/Snow hidden, viewport
 simplified for a smooth Blender (full quality in the render). The character MUST move via dv.animate_asset (walk/arm/head/blink), never only the camera; feet and hands fully inside the frame. Never build a dv.person stand-in when the Spring rig is
-installed, never move her to the edge/behind props, camera CLOSE: dv.shot(t0,t1,(0,-6.2,1.7),(0,-2.5,0.95)) so she fills about half the 9:16 frame height (never the far (0,-13,...) group camera for her; close-up (0,-4.8,1.5)->(0,-2.5,1.0)).
+installed, never move her to the edge/behind props. LOCKED ASSET CAMERA: use dv.asset_camera(t0,t1) for every shot in an asset scene (style="close" or "wide" only when asked) - full body centre, 40-60% of frame height, head/feet/hands inside, caption space below; dv.shot() is clamped to the same framing, never invent far/close cameras for her. ENVIRONMENT BEHIND: trees/props/houses at y>=0 behind her or far sides |x|>=3, NOTHING between camera and her. FROZEN FOREST / SPIRIT: call dv.frozen_forest() and dv.spirit() - safe built-ins, never invent snow/spirit code from parts (that errors).
 Change the CURRENT scene (dv.start empties it: only for a new video), give objects clear names. Never touch files,
 never use os/subprocess/network.
 print() a short summary at the end."""
@@ -205,7 +205,7 @@ expressive characters big in frame, smooth slow camera moves, rich foreground/mi
 saturated but natural colours, no cut-off heads or bodies. Framing-safe: house/kubo behind at y=5 (roof far behind),
 characters front yard y=-2 to -4 fully inside 9:16, camera about (0,-13,3.2) looking at (0,-1,1.2), bottom fifth free
 for captions. Installed Spring rig: dv.show_asset("spring") then dv.animate_asset("spring", action="walk") right after dv.start - Spring girl clearly visible in the
-centre at (0,-2.5,0), camera CLOSE (0,-6.2,1.7)->(0,-2.5,0.95) so she fills about half the frame height, Rain hidden, viewport simplified; no dv.person stand-in for her.
+centre at (0,-2.5,0), LOCKED camera dv.asset_camera(t0,t1) every shot (full body, 40-60% frame height), environment BEHIND her (y>=0, nothing occluding), dv.frozen_forest()/dv.spirit() built-ins for frozen forest/spirit, Rain hidden, viewport simplified; no dv.person stand-in for her.
 dv-only code, never bpy, never dv.voice("text") (website makes the English voice). Reuse the same characters, colours and world every
 scene. Compact code: loops and the dv toolkit, no repeated blocks, no dv.box/dv.ball calls with wrong arguments.
 """
@@ -563,8 +563,10 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
                     "Your script was rejected before Blender: " + "; ".join(problems[:6]) + ". Rewrite the WHOLE script dv-only: "
                     "import dv, never bpy, never dv.voice(\"text\") (the website makes the English voice from SCRIPT:/VOICE:), "
                     "never dv.render. Framing-safe 9:16: house/kubo behind at y=5, characters front yard y=-2 to -4 fully inside "
-                    "the frame, camera about (0,-13,3.2) looking at (0,-1,1.2). Installed Spring rig: dv.show_asset(\"spring\") "
-                    "after dv.start, Spring girl centre and clearly visible, Rain hidden. Same scene, same English dialogue. Script only."}],
+                    "the frame. Installed Spring rig: dv.show_asset(\"spring\") then dv.animate_asset(\"spring\", action=\"walk\") "
+                    "after dv.start, Spring girl centre full body, LOCKED dv.asset_camera(t0,t1) every shot, environment behind her "
+                    "(y>=0, nothing occluding), dv.frozen_forest()/dv.spirit() for frozen forest/spirit, Rain hidden. "
+                    "Same scene, same English dialogue. Script only."}],
                     rules + notes, big=True, fast=True)
                 reply2, code2 = take_script(again, target)
                 if code2:
