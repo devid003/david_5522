@@ -115,3 +115,7 @@ main{max-width:1280px}.two{grid-template-columns:2.15fr 1fr}
 .clip .join{padding:6px 11px}
 @media(max-width:900px){.two{grid-template-columns:1fr}#free .grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}}
 @media(max-width:560px){.grid,#free .grid,.grid.wide{grid-template-columns:1fr}.clip .pic{aspect-ratio:16/9}}
+
+button.pic{border:0;padding:0;width:100%;cursor:pointer;font:inherit}
+dialog.ask.watch{width:min(430px,calc(100vw - 24px))}
+dialog.ask.watch video,dialog.ask.watch iframe{width:100%;aspect-ratio:9/16;max-height:72vh;background:#000;border:0;border-radius:12px;display:block;object-fit:contain}

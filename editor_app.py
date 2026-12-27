@@ -378,6 +378,17 @@ def direct(url: str) -> str:
     return f"https://drive.usercontent.google.com/download?id={i}&export=download&confirm=t" + (f"&resourcekey={key[1]}" if key else "")
 
 
+def play(url: str) -> str:
+    """Stream address for watching inline on the clips page, so Watch never sends the poster to Drive."""
+    return direct(url) or (url if re.search(r"\.(mp4|webm|mov)(\?|$)", url or "", re.I) else "")
+
+
+def embed(url: str) -> str:
+    """Drive preview player, only as fallback if the inline stream fails."""
+    i = drive_id(url)
+    return f"https://drive.google.com/file/d/{i}/preview" if i else ""
+
+
 def read_hd(address: str) -> str:
     """Size and frames per second of a video, from its header only: "1080x1920@60", or "-"."""
     try:
@@ -2170,7 +2181,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "play": play(c.url), "embed": embed(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
