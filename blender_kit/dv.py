@@ -192,7 +192,7 @@ def _assets():
 
 
 def _simplify_viewport(s):
-    """Heavy rigs stay smooth while editing: subdivision/particles low in the viewport, full in the render."""
+    """Heavy rigs stay smooth while editing. Stills/preview use the Eevee proxy in _proxy(); HD keeps full quality."""
     r = s.render
     for k, v in (("use_simplify", True), ("simplify_subdivision", 0), ("simplify_subdivision_render", 6),
                  ("simplify_child_particles", 0.1), ("simplify_child_particles_render", 1.0)):
@@ -208,6 +208,80 @@ def _simplify_viewport(s):
         except Exception:
             pass
 
+
+
+def _asset_objects():
+    """Every object of the installed rigs: override hierarchy plus linked collection contents."""
+    seen, stack = {}, list(_assets().values())
+    while stack:
+        o = stack.pop()
+        if id(o) in seen:
+            continue
+        seen[id(o)] = o
+        stack.extend(getattr(o, "children", ()) or ())
+        col = getattr(o, "instance_collection", None)
+        if col is not None:
+            stack.extend(col.objects)
+            for c in col.children:
+                stack.extend(c.objects)
+    return list(seen.values())
+
+
+_HEAVY_MODS = {"PARTICLE_SYSTEM", "DISPLACE", "OCEAN", "FLUID", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT", "EXPLODE"}
+
+
+def _proxy(s, kind):
+    """Eevee proxy for test stills + preview of heavy rigs (Spring hair/subdivision made preview take ~32 min).
+
+    Preview/stills: hair curves and particle/heavy modifiers off in the render, subdivision capped at 1,
+    child particles near zero, no raytracing/GTAO/fast-GI/soft shadows. HD restores every original value,
+    so the HD quality option is untouched. Only the hidden render copy is changed, never the open scene.
+    Returns True when a heavy installed rig is visible (so preview can also drop scale/samples)."""
+    objs = _asset_objects()
+    heavy = any(not getattr(o, "hide_render", False) for o in objs)
+    fast = kind in ("stills", "preview") and heavy
+    saved = json.loads(s.get("dv_proxy_saved", "{}"))
+    r = s.render
+    for k, v in (("use_simplify", True),
+                 ("simplify_subdivision_render", 1 if fast else 6),
+                 ("simplify_child_particles_render", 0.05 if fast else 1.0),
+                 ("simplify_volumes_render", 0.25 if fast else 1.0)):
+        if hasattr(r, k):
+            try:
+                setattr(r, k, v)
+            except Exception:
+                pass
+    ev = getattr(s, "eevee", None)
+    if ev is not None:
+        for k, v in (("use_raytracing", not fast), ("use_gtao", not fast), ("use_fast_gi", not fast),
+                     ("use_soft_shadows", not fast), ("use_volumetric_lights", not fast),
+                     ("shadow_cube_size", "512" if fast else "1024"),
+                     ("shadow_cascade_size", "512" if fast else "1024")):
+            if hasattr(ev, k):
+                try:
+                    setattr(ev, k, v)
+                except Exception:
+                    pass
+    for o in objs:
+        hair = getattr(o, "type", "") == "CURVES" or any(w in o.name.lower() for w in ("hair", "fur", "particle"))
+        if hair and hasattr(o, "hide_render"):
+            key = "obj:" + o.name
+            saved.setdefault(key, bool(o.hide_render))
+            o.hide_render = True if fast else saved[key]
+        for m in getattr(o, "modifiers", ()) or ():
+            key = f"mod:{o.name}:{m.name}"
+            if m.type in _HEAVY_MODS and hasattr(m, "show_render"):
+                saved.setdefault(key, bool(m.show_render))
+                m.show_render = False if fast else saved[key]
+            elif m.type == "SUBSURF":
+                for attr in ("levels", "render_levels"):
+                    if hasattr(m, attr):
+                        saved.setdefault(key + ":" + attr, int(getattr(m, attr)))
+                        setattr(m, attr, min(1, saved[key + ":" + attr]) if fast else saved[key + ":" + attr])
+    s["dv_proxy_saved"] = json.dumps(saved)
+    if fast:
+        print("Fast Eevee proxy: hair/particles/heavy modifiers off for stills/preview; HD keeps full quality.")
+    return heavy
 
 def _layer_collection(col):
     def walk(lc):
@@ -1357,6 +1431,9 @@ QUALITY = {"stills": (0.4, 12, 30), "preview": (0.5, 8, 15), "hd30": (1.0, 32, 3
 
 def _quality(s, kind):
     k, samples, fps = QUALITY[kind]
+    if _proxy(s, kind) and kind in ("stills", "preview"):      # heavy rig: adaptive scale/samples, HD unchanged
+        k, samples = (0.4, 4) if kind == "stills" else (0.35, 4)
+    s["dv_render_scale"] = k
     s.render.resolution_percentage = int(k * 100)
     ev = s.eevee
     for name in ("taa_render_samples",):
@@ -1396,7 +1473,8 @@ class _Second:
     """A second renderer for the same video, so the processor and the graphics card both have work. Only while it really is faster and cool."""
 
     def __init__(self, info):
-        self.i, self.p, self.state, self.t, self.before, self.told = info, None, "wait" if info.get("two") != "off" else "no", 0.0, 0.0, os.path.join(os.path.dirname(info["job"]), "second.json")
+        heavy_preview = info.get("kind") in ("stills", "preview") and bool(_assets())
+        self.i, self.p, self.state, self.t, self.before, self.told = info, None, "wait" if info.get("two") != "off" and not heavy_preview else "no", 0.0, 0.0, os.path.join(os.path.dirname(info["job"]), "second.json")
 
     def on(self):
         return bool(self.p and self.p.poll() is None)
@@ -1642,7 +1720,7 @@ def _phrases(words):
 def _join(src, info, fps, last):
     words = json.loads(src.get("dv_words", "[]"))
     snd = src.get("dv_voice", "")
-    k = QUALITY[info["kind"]][0]
+    k = float(src.get("dv_render_scale", QUALITY[info["kind"]][0]))
     w, h = int(src.render.resolution_x * k) // 2 * 2, int(src.render.resolution_y * k) // 2 * 2
     s = bpy.data.scenes.new("join")
     s.render.fps, s.render.fps_base = fps, 1.0

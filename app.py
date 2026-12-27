@@ -9234,7 +9234,7 @@ async def member_studio_api(request):
             res = await run(studio_video.press, user, "preview")
             if not res.get("ok"):
                 return JSONResponse(res)
-            return JSONResponse({"ok": True, "reply": "▶️ Making the preview (540p, 15 fps) in your Blender. Watch the progress above; the video appears here when it is ready.",
+            return JSONResponse({"ok": True, "reply": "▶️ Making the preview (fast proxy, 15 fps; HD keeps full quality) in your Blender. Watch the progress above; the video appears here when it is ready.",
                                  "code": "", "status": "queued", "model": "Studio Link"})
         if len(text) > studio.GUIDE_MAX:
             return JSONResponse({"ok": False, "message": f"That is too long ({len(text):,} characters, the limit is {studio.GUIDE_MAX:,}). Shorten it, or split it into files."})

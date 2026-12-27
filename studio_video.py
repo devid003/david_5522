@@ -170,7 +170,7 @@ def estimate(user: str) -> dict:
     real = length >= 5
     sec = length if real else 60
     t, rows = d.get("times") or {}, []
-    for k, label in (("preview", "Preview (540p, 15 fps)"), ("hd30", "HD (1080p, 30 fps)"), ("hd60", "HD (1080p, 60 fps)")):
+    for k, label in (("preview", "Preview (fast proxy, 15 fps)"), ("hd30", "HD (1080p, 30 fps)"), ("hd60", "HD (1080p, 60 fps)")):
         base = "hd30" if k == "hd60" else k
         spf = t.get(base) or ROUGH[base][0 if kind == "gpu" else 1]
         rows.append({"kind": k, "label": label, "spf": spf, "total": round(sec * FPS[k] * spf * 1.05), "time": words_for(sec * FPS[k] * spf * 1.05), "measured": base in t})
@@ -573,7 +573,7 @@ x -1.6..1.6, feet z=0, fully inside frame with head room; chicken/animals z=0 fr
 dv.shot(t0,t1,(0,-13,3.2),(0,-1,1.2)) group, (0,-8,2.4)->(0,-2.5,1.1) close-up; bottom fifth empty for captions;
 never a character inside/under/in front of the roof, never cut-off heads or feet. ASSET SCENE: installed rigs survive
 dv.start; in a Spring scene call dv.show_asset("spring") right after dv.start - the Spring girl stands clearly visible
-in the CENTRE at (0,-2.5,0), big in the 9:16 frame, Rain/Snow hidden, viewport simplified (full render quality kept).
+in the CENTRE at (0,-2.5,0), camera CLOSE dv.shot(t0,t1,(0,-6.2,1.7),(0,-2.5,0.95)) so she fills about half the 9:16 frame height (close-up (0,-4.8,1.5)->(0,-2.5,1.0); never the far (0,-13,...) camera for her), Rain/Snow hidden, viewport simplified (stills/preview use a fast Eevee proxy, HD keeps full quality).
 Never a dv.person stand-in when the Spring rig is installed. Times are SECONDS, sizes are metres, z is up, the front looks to -Y, so cameras stand at negative Y.
 Start of a video (this empties the scene): dv.start(seconds, size="9:16"|"16:9"|"1:1", mood="day"|"morning"|"sunset"|"night"|"storm"|"studio", name="title", ground="grass")
 End of every video script: dv.finish()   (dv.finish(voice=False) when the member wants no voice-over; dv.finish(hd=60) only when they asked for 60 fps)

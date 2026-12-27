@@ -176,7 +176,7 @@ never cut off heads/feet, keep the bottom fifth empty for captions. ASSET SCENE 
 keeps installed rigs and shows Spring by itself; still call dv.show_asset("spring") right after dv.start in a Spring
 scene - the Spring girl stands clearly visible in the CENTRE at (0,-2.5,0), big in frame, Rain/Snow hidden, viewport
 simplified for a smooth Blender (full quality in the render). Never build a dv.person stand-in when the Spring rig is
-installed, never move her to the edge/behind props, camera close enough that she fills the middle of the 9:16 frame.
+installed, never move her to the edge/behind props, camera CLOSE: dv.shot(t0,t1,(0,-6.2,1.7),(0,-2.5,0.95)) so she fills about half the 9:16 frame height (never the far (0,-13,...) group camera for her; close-up (0,-4.8,1.5)->(0,-2.5,1.0)).
 Change the CURRENT scene (dv.start empties it: only for a new video), give objects clear names. Never touch files,
 never use os/subprocess/network.
 print() a short summary at the end."""
@@ -205,7 +205,7 @@ expressive characters big in frame, smooth slow camera moves, rich foreground/mi
 saturated but natural colours, no cut-off heads or bodies. Framing-safe: house/kubo behind at y=5 (roof far behind),
 characters front yard y=-2 to -4 fully inside 9:16, camera about (0,-13,3.2) looking at (0,-1,1.2), bottom fifth free
 for captions. Installed Spring rig: dv.show_asset("spring") right after dv.start - Spring girl clearly visible in the
-centre at (0,-2.5,0) and big in frame, Rain hidden, viewport simplified; no dv.person stand-in for her.
+centre at (0,-2.5,0), camera CLOSE (0,-6.2,1.7)->(0,-2.5,0.95) so she fills about half the frame height, Rain hidden, viewport simplified; no dv.person stand-in for her.
 dv-only code, never bpy, never dv.voice("text") (website makes the English voice). Reuse the same characters, colours and world every
 scene. Compact code: loops and the dv toolkit, no repeated blocks, no dv.box/dv.ball calls with wrong arguments.
 """
