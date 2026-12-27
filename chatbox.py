@@ -94,11 +94,15 @@ def _post(url, body, headers, timeout=90):
         return json.loads(r.read() or b"{}")
 
 
-_ROOM = threading.local()              # .big = True while a whole script is being written: longer answer, more time
+_ROOM = threading.local()              # .big = whole script; .fast = Studio Link fast mode (short timeouts, fastest models first)
 
 
 def _big() -> bool:
     return bool(getattr(_ROOM, "big", False))
+
+
+def _fast() -> bool:
+    return bool(getattr(_ROOM, "fast", False))
 
 
 def _gemini(hist, system=None):
@@ -106,16 +110,27 @@ def _gemini(hist, system=None):
     if not key:
         raise RuntimeError("no Gemini key")
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["text"][:12000]}]} for m in hist]
-    body = {"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents,
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 24000 if _big() else 4000}}
+    gen = {"temperature": 0.45 if _fast() else 0.7,
+           "maxOutputTokens": (12000 if _big() else 2500) if _fast() else (24000 if _big() else 4000)}
+    if _fast():
+        gen["thinkingConfig"] = {"thinkingBudget": 0}      # no long hidden thinking in Studio Link
+    body = {"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "generationConfig": gen}
     good = db.get_setting("chat_model", "") or db.get_setting("pc_model", "")
-    models = [m for m in dict.fromkeys([good, "gemini-flash-latest", "gemini-flash-lite-latest"]) if m]
+    models = (["gemini-flash-lite-latest", "gemini-flash-latest"] if _fast()
+              else [m for m in dict.fromkeys([good, "gemini-flash-latest", "gemini-flash-lite-latest"]) if m])
     res, last = None, None
     for m in models[:3]:                     # quick: one try each, short timeout, no long retries
         try:
-            res = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-                        body, {"x-goog-api-key": key}, timeout=150 if _big() else 25)
-            if m != good:
+            try:
+                res = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                            body, {"x-goog-api-key": key}, timeout=(45 if _big() else 18) if _fast() else (150 if _big() else 25))
+            except urllib.error.HTTPError as e:
+                if not (_fast() and e.code == 400):        # older model rejects thinkingConfig: retry once without it
+                    raise
+                plain = dict(body, generationConfig={k: v for k, v in gen.items() if k != "thinkingConfig"})
+                res = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                            plain, {"x-goog-api-key": key}, timeout=45 if _big() else 18)
+            if m != good and not _fast():
                 db.set_setting("chat_model", m)
             break
         except Exception as e:  # noqa: BLE001
@@ -135,11 +150,13 @@ def _groq(hist, system=None):
     msgs = [{"role": "system", "content": system or SYSTEM}] + [
         {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"][:12000]} for m in hist]
     last = None
-    for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"):
+    for model in (("openai/gpt-oss-20b", "llama-3.1-8b-instant") if _fast() else ("openai/gpt-oss-120b", "llama-3.3-70b-versatile")):
         try:
             res = _post("https://api.groq.com/openai/v1/chat/completions",
-                        {"model": model, "messages": msgs, "temperature": 0.7, "max_tokens": 8000 if _big() else 3000},
-                        {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"})
+                        {"model": model, "messages": msgs, "temperature": 0.45 if _fast() else 0.7,
+                         "max_tokens": (8000 if _big() else 2500) if _fast() else (8000 if _big() else 3000)},
+                        {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"},
+                        timeout=(45 if _big() else 18) if _fast() else 90)
             return res["choices"][0]["message"]["content"].strip(), "Groq"
         except Exception as e:  # noqa: BLE001
             last = e
@@ -151,12 +168,13 @@ def _oai(url, key, model, hist, system, name, max_tokens=4000):
         {"role": "user" if m["role"] == "user" else "assistant", "content": m["text"][:12000]} for m in hist]
     head = {"Authorization": "Bearer " + key, "User-Agent": "devinity-chat"}
     try:
-        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": 16000 if _big() else max_tokens},
-                    head, timeout=200 if _big() else 120)
+        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.45 if _fast() else 0.6,
+                          "max_tokens": (10000 if _big() else 2500) if _fast() else (16000 if _big() else max_tokens)},
+                    head, timeout=(50 if _big() else 20) if _fast() else (200 if _big() else 120))
     except urllib.error.HTTPError as e:
         if not _big() or e.code not in (400, 422):
             raise
-        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": 8000}, head, timeout=200)   # smaller limit
+        res = _post(url, {"model": model, "messages": msgs, "temperature": 0.6, "max_tokens": 8000}, head, timeout=50 if _fast() else 200)   # smaller limit
     text = (res["choices"][0]["message"].get("content") or "").strip()
     if not text:
         raise RuntimeError("empty answer")
@@ -193,7 +211,7 @@ def _onemin(hist, system=None):
     prompt = (system or SYSTEM)[:60000 - len(talk) - 40] + "\n\n" + talk + "\n\nAssistant:"
     res = _post("https://api.1min.ai/api/features", {"type": "CHAT_WITH_AI", "model": model,
                 "promptObject": {"prompt": prompt[:60000], "isMixed": False, "webSearch": False}},
-                {"API-KEY": key}, timeout=150)
+                {"API-KEY": key}, timeout=45 if _fast() else 150)
     rec = res.get("aiRecord") or {}
     out = ((rec.get("aiRecordDetail") or {}).get("resultObject") or [])
     text = ("".join(out) if isinstance(out, list) else str(out)).strip()
@@ -221,19 +239,54 @@ def available() -> list:
     return out + off
 
 
-def call(pick: str, hist, system=None, big: bool = False):
-    """The member's chosen model first; the others step in when it fails. big = a whole script is expected."""
-    _ROOM.big = big
+def call(pick: str, hist, system=None, big: bool = False, fast: bool = False):
+    """The member's chosen model first; the others step in when it fails. big = a whole script is expected.
+    fast = Studio Link: fastest models first, short timeouts, Gemini+Groq raced when no model was picked."""
+    _ROOM.big, _ROOM.fast = big, fast
     try:
         return _call(pick, hist, system)
     finally:
-        _ROOM.big = False
+        _ROOM.big = _ROOM.fast = False
+
+
+def _race(hist, system):
+    """Gemini and Groq at the same time; first good answer wins (fast mode, no explicit pick)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    big = _big()
+
+    def one(k):
+        _ROOM.big, _ROOM.fast = big, True
+        return PROVIDERS[k][1](hist, system)
+
+    errs = []
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        futs = [ex.submit(one, k) for k in ("gemini", "groq")]
+        try:
+            for f in as_completed(futs, timeout=55 if big else 25):
+                try:
+                    return f.result()
+                except Exception as e:  # noqa: BLE001
+                    errs.append(str(e)[:80])
+        except Exception:  # noqa: BLE001  (both too slow: fall through to the next fast model)
+            errs.append("gemini/groq slow")
+    raise RuntimeError("; ".join(errs))
 
 
 def _call(pick: str, hist, system=None):
-    order = [pick] if pick in PROVIDERS else []
-    order += [k for k in ("sandbase", "gemini", "deepseek", "groq", "onemin") if k not in order]
-    errs = []
+    if _fast():
+        if pick not in PROVIDERS:                  # auto: race the two fastest, then the rest in speed order
+            try:
+                return _race(hist, system)
+            except Exception as e:  # noqa: BLE001
+                errs, order = [str(e)[:120]], ["deepseek", "sandbase", "onemin"]
+        else:                                      # a slow pick never blocks: fast models go first
+            errs = []
+            order = [k for k in ("gemini", "groq", pick, "deepseek", "sandbase", "onemin") if k in PROVIDERS]
+            order = list(dict.fromkeys(order))
+    else:
+        order = [pick] if pick in PROVIDERS else []
+        order += [k for k in ("sandbase", "gemini", "deepseek", "groq", "onemin") if k not in order]
+        errs = []
     for k in order:
         try:
             return PROVIDERS[k][1](hist, system)

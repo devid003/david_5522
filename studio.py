@@ -181,6 +181,16 @@ Answer in this exact shape:
 If they only ask a question and nothing needs to change, answer without code."""
 
 
+FAST_RULES = """
+FAST MODE (always): answer fast, no long thinking or explanation. Build ONE scene at a time (max 60 seconds;
+18-second preview first for a new style), then stop so the member can check it before the next scene.
+Dialogue and captions in clear English. Quality template (Spring-inspired, simplified for a home GPU / RTX 2050,
+Eevee): cinematic painterly nature, soft fog and god rays, floating dust/pollen particles, warm rim light,
+expressive characters big in frame, smooth slow camera moves, rich foreground/midground/background layers,
+saturated but natural colours, no cut-off heads or bodies. Reuse the same characters, colours and world every
+scene. Compact code: loops and the dv toolkit, no repeated blocks, no dv.box/dv.ball calls with wrong arguments.
+"""
+
 ASK_RULES = """You are a friendly {app} teacher inside the Devinity website. The member asks questions about {app}
 (how to do something, what a tool does, errors, scripting, add-ons, pip packages, rendering, animation, game design).
 Answer clearly and step by step, always in clear, simple English. Use short lists. You may show small code examples in
@@ -244,12 +254,23 @@ def _guide_key(user: str, target: str) -> str:
     return f"stguide:{target if target in TARGETS else 'blender'}:{user}"
 
 
+_GUIDE_CACHE = {}          # (user, target) -> (hash of stored guide, parsed guide): no re-parse of 80k every message
+
+
 def _guide_get(user: str, target: str) -> dict:
+    raw = db.get_setting(_guide_key(user, target), "") or ""
+    hit = _GUIDE_CACHE.get((user, target))
+    if hit and hit[0] == hash(raw):
+        return hit[1]
     try:
-        d = json.loads(db.get_setting(_guide_key(user, target), "") or "{}")
+        d = json.loads(raw or "{}")
     except ValueError:
         d = {}
-    return {"files": d.get("files") or [], "other": d.get("other") or []}
+    out = {"files": d.get("files") or [], "other": d.get("other") or []}
+    if len(_GUIDE_CACHE) > 200:
+        _GUIDE_CACHE.clear()
+    _GUIDE_CACHE[(user, target)] = (hash(raw), out)
+    return out
 
 
 def _rank(name: str) -> tuple:
@@ -275,11 +296,13 @@ def guide(user: str, target: str) -> dict:
     return {"files": out, "other": d["other"][:60], "max": GUIDE_MAX}
 
 
-def guide_text(user: str, target: str) -> str:
+def guide_text(user: str, target: str, limit: int = 32000) -> str:
+    """Fast mode: only the first `limit` characters (best-ranked files first) go to the AI each message,
+    not the whole 80k guide. Scene-by-scene building keeps later scenes in later messages."""
     d = _guide_get(user, target)
     if not d["files"]:
         return ""
-    left, out = GUIDE_MAX, []
+    left, out = limit, []
     for f in sorted(d["files"], key=lambda f: _rank(f["n"])):
         if left <= 0:
             break
@@ -391,14 +414,14 @@ def take_script(answer: str, target: str) -> tuple:
 
 def _whole_script(model: str, hist: list, rules: str) -> tuple:
     """Ask for the script; when a long one is cut off in the middle, ask the AI to go on. (answer, model, complete?)"""
-    answer, used = chatbox.call(model, hist, rules, big=True)
+    answer, used = chatbox.call(model, hist, rules, big=True, fast=True)
     pick = {"Gemini": "gemini", "Groq": "groq", "DeepSeek": "deepseek", "DeepSeek Free": "sandbase", "1min.AI": "onemin"}.get(used, model)
     for _ in range(2):
         if answer.count("```") != 1:                     # no script, or a finished one
             break
-        more, used = chatbox.call(pick, hist + [{"role": "ai", "text": answer[-11000:]}, {"role": "user", "text":
+        more, used = chatbox.call(pick, hist[-4:] + [{"role": "ai", "text": answer[-6000:]}, {"role": "user", "text":
                                   "Your script was cut off. Continue from the exact character where it stopped. Send only the rest of the "
-                                  "script, repeat nothing, no explanation, and close it with ```"}], rules, big=True)
+                                  "script, repeat nothing, no explanation, and close it with ```"}], rules, big=True, fast=True)
         more = re.sub(r"^\s*```[a-zA-Z]*\n", "", more)
         tail = answer.rstrip("\n").rsplit("\n", 1)[-1]
         if tail.strip() and more.lstrip("\n").startswith(tail):    # it started again from the last line
@@ -421,19 +444,19 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
         guide_add(user, target, "PROMPT.md", text.encode())
         shown = text[:500].rstrip() + f"…\n\n📄 Full prompt saved ({len(text):,} characters). The AI follows it from now on."
         text = "I just gave you my full prompt (PROMPT.md in my instructions). Read it all, then begin with its first step."
-    past = [h for h in history(user, target, 40 if talk else 8) if h["model"] != "console"][-(24 if talk else 8):]
+    past = [h for h in history(user, target, 16 if talk else 8) if h["model"] != "console"][-(12 if talk else 6):]   # fast: short history
     hist = []
     for i, h in enumerate(past):
-        old = talk and i < len(past) - 3                 # older scripts are only mentioned, so there is room for the talk
+        old = i < len(past) - 2                 # older scripts are only mentioned, so there is room for the talk
         said = re.sub(r"^(MEDIA|BUTTON): .*$", "", h["reply"], flags=re.M).strip()
         if h["model"] == "Studio Link":                  # news from the website or from their Blender, not something the AI said
-            hist.append({"role": "user", "text": "[Studio Link] " + "\n".join(x for x in (h["ask"], said, h["result"][:800]) if x)})
+            hist.append({"role": "user", "text": "[Studio Link] " + "\n".join(x for x in (h["ask"], said, h["result"][:400]) if x)})
             continue
         hist.append({"role": "user", "text": h["ask"]})
-        hist.append({"role": "ai", "text": (said + (("\n[I wrote a script here]" if old else "\n```\n" + h["code"][:6000] + "\n```") if h["code"] else "")
+        hist.append({"role": "ai", "text": (said + (("\n[I wrote a script here]" if old else "\n```\n" + h["code"][:2500] + "\n```") if h["code"] else "")
                                             + (f"\n[Result in {TARGETS[target]}: {h['result'][:800]}]" if h["result"] else ""))})
     scene = st["scene"] or "(unknown: the add-on has not sent the scene yet)"
-    hist.append({"role": "user", "text": f"What is in my {TARGETS[target]} right now:\n{scene[:3000]}\n\nMy request: {text}"})
+    hist.append({"role": "user", "text": f"What is in my {TARGETS[target]} right now:\n{scene[:1500]}\n\nMy request: {text}"})
     lang = "python" if target == "blender" else "lua"
     notes = guide_text(user, target)
     extra = ""
@@ -442,14 +465,14 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
         import studio_auto
         extra = studio_video.KIT_RULES + studio_video.for_ai(user) + studio_auto.for_ai(user)
     if mode == "ask":
-        answer, used = chatbox.call(model, hist, ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang) + notes)
+        answer, used = chatbox.call(model, hist, FAST_RULES + ASK_RULES.replace("{app}", TARGETS[target]).replace("{lang}", lang) + notes, fast=True)
         with db.Session() as s:
             row = StudioCmd(username=user, target=target, ask="💬 " + shown[:4000], reply=answer[:8000], code="",
                             status="done", model=used)
             s.add(row)
             s.commit()
             return {"id": row.id, "reply": answer, "code": "", "status": "done", "model": used}
-    rules = (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang) + extra
+    rules = FAST_RULES + (BLENDER_RULES if target == "blender" else ROBLOX_RULES) + SHAPE.replace("{lang}", lang) + extra
     if mode == "talk":
         rules = TALK_RULES.replace("{can}", CAN[target] + (studio_video.VIDEO_TALK if target == "blender" else "")).replace("{app}", TARGETS[target]) + rules
     elif mode == "write":

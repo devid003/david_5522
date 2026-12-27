@@ -290,7 +290,7 @@ document.querySelectorAll('.tab').forEach(function(b){ b.onclick=function(){
   window.SHOWSETUP=false; load(); }; });
 document.getElementById('f').onsubmit=function(e){ e.preventDefault(); if(busy) return;
   var i=document.getElementById('in'), t=i.value.trim(); if(!t) return; busy=true; i.value='';
-  var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">'+(document.querySelector('.gf')?(MODE==='talk'&&!window.WRITE?'Reading your files…':'Writing the script. This can take 1 to 3 minutes…'):'Thinking…')+'</div></div>'); L.scrollTop=L.scrollHeight;
+  var L=document.getElementById('log'); L.insertAdjacentHTML('beforeend','<div class="m me"><div class="b">'+esc(t)+'</div></div><div class="m ai" id="wait"><div class="b">'+(document.querySelector('.gf')?(MODE==='talk'&&!window.WRITE?'Reading your files…':'Fast mode: writing one scene…') :'Fast mode: thinking…')+'</div></div>'); L.scrollTop=L.scrollHeight;
   if(/^(pip3? |\$ ?)/.test(t)){ var line=t.replace(/^\$ ?/,''); document.getElementById('wait').remove();
     api('console',{target:T,line:line}).then(function(d){ busy=false; if(!d.ok) alert(d.message||'Error'); last=''; load(); }); return; }
   var m=document.getElementById('model').value; try{localStorage.setItem('stmodel',m);}catch(e2){}
@@ -387,7 +387,7 @@ function setMode(v){ MODE=v; document.querySelectorAll('#mode button').forEach(f
   $('in').placeholder={talk:'Paste your whole prompt or say what you want. The AI talks with you first.',ask:'Ask anything about '+NAMES[T]+' (nothing will change in your scene)',build:'Tell the AI what to make, or paste a whole script (or 📎 attach a .py / .lua)'}[v];
   $('okrow').style.display=v==='talk'?'flex':'none'; $('autol').hidden=v!=='build'; $('gdmake').textContent=v==='build'?'🎬 Make it from my files':'💬 Start with my files'; }
 document.querySelectorAll('#mode button').forEach(function(b){ b.onclick=function(){ setMode(b.dataset.m);
-  var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]:not([disabled])')) m.value='deepseek'; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; } }; });
+  var m=document.getElementById('model'); if(MODE==='ask'){ if(m.querySelector('option[value="deepseek"]:not([disabled])')) m.value='deepseek'; else if(m.querySelector('option[value="gemini"]:not([disabled])')) m.value='gemini'; } }; });
 setMode('talk');
 document.getElementById('showsetup').onclick=function(e){ e.preventDefault(); window.SHOWSETUP=true; load(); };
 function hnote(t,bad){ $('hnote').innerHTML=t; $('hnote').className='gn'+(bad?' bad':''); }
@@ -404,7 +404,7 @@ $('cdx').onclick=function(){ $('cdlg').close(); };
 $('cdsave').onclick=function(){ $('cdlg').close(); saveHist(true); };
 $('cdno').onclick=function(){ $('cdlg').close(); api('clear',{target:T}).then(function(d){ if(d.ok) hnote('History cleared.'); last=''; load(); }); };
 document.getElementById('newkey').onclick=function(e){ e.preventDefault(); if(confirm('Make a new key? The old add-on/plugin stops working until you download it again.')) api('newkey',{}).then(function(){ alert('New key made. Download the add-on/plugin again.'); }); };
-(function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]:not([disabled])')) m.value=v; else if(m.querySelector('option[value="sandbase"]:not([disabled])')) m.value='sandbase'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
+(function(){ var m=document.getElementById('model'), v=''; try{v=localStorage.getItem('stmodel')||'';}catch(e){} if(v&&m.querySelector('option[value="'+v+'"]:not([disabled])')) m.value=v; else if(m.querySelector('option[value="gemini"]:not([disabled])')) m.value='gemini'; else { var f=m.querySelector('option:not([disabled])'); if(f) m.value=f.value; } })();
 // live line: one request stays open and answers when something changed (no more reloading the chat every few seconds)
 var V='';
 function live(){
