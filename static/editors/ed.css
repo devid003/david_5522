@@ -100,3 +100,18 @@ dialog.ask>b{display:block;margin-bottom:12px;overflow-wrap:anywhere}dialog.ask>
 .cashrow{flex-wrap:nowrap;width:100%}.cashrow select{flex:0 1 420px;width:auto;min-width:0}.cashrow button{flex:none}
 .item>.wide{flex:1 0 100%}.prog{display:flex;flex-wrap:wrap;gap:7px}.prog span{display:grid;justify-items:center;gap:1px;min-width:72px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:#0f0c18}.prog small{color:var(--soft);font-size:11.5px}.prog b{font-size:16px}.prog i{font-style:normal;font-size:11.5px;color:#83e6bb}.prog .now{border-color:#ff2d95}
 .prog .down{color:#ff9aa4}.half{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}
+/* Box-type clip cards: wide boxes, not tall narrow columns */
+main{max-width:1280px}.two{grid-template-columns:2.15fr 1fr}
+.grid{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+#free .grid{grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:16px}
+.grid.wide{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.clip{border-radius:14px}
+.clip .pic{aspect-ratio:16/9;height:auto}
+.clip .pic img{object-fit:cover;object-position:center}
+.grid.wide .pic{aspect-ratio:16/9;height:auto}
+.clip .in{gap:8px;padding:13px}
+.clip strong{-webkit-line-clamp:2;font-size:15.5px}
+.clip .in>span.small{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45}
+.clip .join{padding:6px 11px}
+@media(max-width:900px){.two{grid-template-columns:1fr}#free .grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}}
+@media(max-width:560px){.grid,#free .grid,.grid.wide{grid-template-columns:1fr}.clip .pic{aspect-ratio:16/9}}
