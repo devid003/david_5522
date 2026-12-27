@@ -31,38 +31,5 @@ document.addEventListener('change',function(e){var i=e.target;if(i.type!=='file'
  var why=f.length>most?'Choose up to '+most+' files.':mb>max?'That is '+mb.toFixed(0)+' MB. The most is '+max+' MB.':'';i.setCustomValidity(why);var n=document.getElementById(i.id+'n');if(n)n.textContent=why||f.map(function(x){return x.name}).join(', ');if(why)i.reportValidity()});
 document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(!b)return;var c=b.closest('.caps');c.querySelectorAll('[data-tab]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});c.querySelectorAll('.cap').forEach(function(x,i){x.hidden=i!=b.dataset.tab})});
 
-// ID anti-fraud notice: pops up on apply/verify, tick required before closing
-(function(){var d=document.getElementById('idwarn');if(!d)return;var ok=document.getElementById('idok'),go=document.getElementById('idgo');function sync(){go.disabled=!ok.checked}ok.addEventListener('change',sync);sync();d.addEventListener('cancel',function(e){if(!ok.checked)e.preventDefault()});setTimeout(function(){if(!d.open&&!document.querySelector('dialog[open]'))d.showModal()},350)})();
 // owner clips: select-all tick for bulk remove
 document.addEventListener('change',function(e){var a=e.target.closest('[data-checkall]');if(!a)return;document.querySelectorAll('input[name="'+a.dataset.checkall+'"]').forEach(function(i){i.checked=a.checked})});
-// Facial ID verify: LIVE camera only, no manual upload. Capture goes to a hidden field as JPEG.
-(function(){var box=document.querySelector('[data-idlive]');if(!box)return;
- var v=document.getElementById('idcamv'),img=document.getElementById('idshot'),msg=document.getElementById('idcammsg'),
-     start=document.getElementById('idcamstart'),cap=document.getElementById('idcamcap'),redo=document.getElementById('idcamredo'),
-     data=document.getElementById('idselfiedata'),stream=null;
- function stop(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
- function fail(t){msg.textContent=t;start.hidden=false;cap.hidden=true}
- start.addEventListener('click',function(){
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){fail('Live camera is not available in this browser. Open this page in Chrome/Safari on HTTPS and allow camera access. Manual upload is not accepted.');return}
-  start.disabled=true;msg.textContent='Opening live camera… allow camera access.';
-  navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:960}},audio:false}).then(function(s){
-   stream=s;v.srcObject=s;v.hidden=false;img.hidden=true;data.value='';start.hidden=true;start.disabled=false;cap.hidden=false;redo.hidden=true;
-   msg.textContent='LIVE: hold your valid ID beside your face — face and ID text readable — then tap Capture photo.';
-   return v.play();
-  }).catch(function(){start.disabled=false;fail('Camera blocked. Allow camera access for this site in your browser settings, then tap Start live camera again. Manual upload is not accepted.')});
- });
- cap.addEventListener('click',function(){
-  if(!stream||!v.videoWidth){fail('Camera is not ready yet. Tap Start live camera first.');return}
-  var scale=Math.min(1,1280/v.videoWidth),c=document.createElement('canvas');
-  c.width=Math.round(v.videoWidth*scale);c.height=Math.round(v.videoHeight*scale);
-  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
-  data.value=c.toDataURL('image/jpeg',0.92);img.src=data.value;img.hidden=false;v.hidden=true;stop();
-  cap.hidden=true;redo.hidden=false;msg.textContent='✅ Live facial ID captured. Check face + ID are clear, or Retake. Then add photo 2 and submit.';
- });
- redo.addEventListener('click',function(){data.value='';img.hidden=true;redo.hidden=true;start.hidden=false;start.click()});
- document.addEventListener('submit',function(e){
-  if(!box.closest('form')||e.target!==box.closest('form'))return;
-  if(!data.value){e.preventDefault();e.stopPropagation();msg.textContent='⚠️ Capture your facial ID with the LIVE camera first. Manual upload is not accepted.';
-   box.scrollIntoView({behavior:'smooth',block:'center'});start.focus()}
- },true);
-})();
