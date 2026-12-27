@@ -119,3 +119,5 @@ main{max-width:1280px}.two{grid-template-columns:2.15fr 1fr}
 button.pic{border:0;padding:0;width:100%;cursor:pointer;font:inherit}
 dialog.ask.watch{width:min(430px,calc(100vw - 24px))}
 dialog.ask.watch video,dialog.ask.watch iframe{width:100%;aspect-ratio:9/16;max-height:72vh;background:#000;border:0;border-radius:12px;display:block;object-fit:contain}
+
+dialog.ask.warn{border-color:#ff5f6d;width:min(520px,calc(100vw - 24px))}dialog.ask.warn .lock{font-size:44px}dialog.ask.warn #idgo{width:100%}

@@ -30,3 +30,6 @@ document.addEventListener('click',function(e){var o=e.target.closest('[data-open
 document.addEventListener('change',function(e){var i=e.target;if(i.type!=='file')return;var max=+(i.dataset.max||100),most=+(i.dataset.most||1),f=[].slice.call(i.files),mb=f.reduce(function(a,x){return a+x.size},0)/1048576;
  var why=f.length>most?'Choose up to '+most+' files.':mb>max?'That is '+mb.toFixed(0)+' MB. The most is '+max+' MB.':'';i.setCustomValidity(why);var n=document.getElementById(i.id+'n');if(n)n.textContent=why||f.map(function(x){return x.name}).join(', ');if(why)i.reportValidity()});
 document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(!b)return;var c=b.closest('.caps');c.querySelectorAll('[data-tab]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});c.querySelectorAll('.cap').forEach(function(x,i){x.hidden=i!=b.dataset.tab})});
+
+// ID anti-fraud notice: pops up on apply/verify, tick required before closing
+(function(){var d=document.getElementById('idwarn');if(!d)return;var ok=document.getElementById('idok'),go=document.getElementById('idgo');function sync(){go.disabled=!ok.checked}ok.addEventListener('change',sync);sync();d.addEventListener('cancel',function(e){if(!ok.checked)e.preventDefault()});setTimeout(function(){if(!d.open&&!document.querySelector('dialog[open]'))d.showModal()},350)})();
