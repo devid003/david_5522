@@ -174,6 +174,8 @@ class EdPost(db.Base):
     auto_tries: Mapped[int] = mapped_column(Integer, default=0)
     auto_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    confirmed_views: Mapped[int] = mapped_column(BigInteger, default=-1)   # views the owner pressed Confirm views on; -1 = never confirmed
+    confirmed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     freed: Mapped[int] = mapped_column(BigInteger, default=0)      # cents of this post whose money reached the owner: only these can be asked for
     sent: Mapped[int] = mapped_column(BigInteger, default=0)       # cents of this post that were in the owner's last cash-out
     said_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)     # somebody typed the views, 0 too
@@ -288,6 +290,7 @@ def make_tables() -> None:
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"), ("ed_posts", "auto_state", "VARCHAR(20) NOT NULL DEFAULT ''"),
                              ("ed_posts", "auto_err", "VARCHAR(300) NOT NULL DEFAULT ''"), ("ed_posts", "auto_tries", "INTEGER NOT NULL DEFAULT 0"),
                              ("ed_posts", "auto_at", "TIMESTAMP NULL"),
+                             ("ed_posts", "confirmed_views", "BIGINT NOT NULL DEFAULT -1"), ("ed_posts", "confirmed_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
                              ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
                              ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
@@ -968,6 +971,7 @@ def set_views(s, p: EdPost, total: int) -> None:
     total = max(0, min(int(total), MAX_VIEWS))
     diff = total - int(p.views or 0)
     p.views, p.checked_at = total, db.utcnow()
+    p.confirmed_views, p.confirmed_at = total, p.checked_at
     if not diff:
         return
     m = month_now()
@@ -1354,7 +1358,7 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     if status == "progress":    # every video of the last 30 days
         q = q.where(EdPost.status != "rejected", EdPost.created_at > db.utcnow() - dt.timedelta(days=30))
     if status == "check":       # submitted posts, and new numbers typed for approved ones
-        q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.platform != "youtube")))
+        q = q.where(((EdPost.status == "pending") & EdPost.whop_at.is_not(None)) | ((EdPost.status == "approved") & (EdPost.said > 0) & (EdPost.said != EdPost.views) & (EdPost.platform != "youtube")))
     linked: dict = {}
     mine = cfg()["mine"]
     for a in [] if mine else accounts(uid, "ok"):
@@ -1364,12 +1368,16 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
     with db.Session() as s:
         rows = [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
-                 "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
+                 "views": p.views, "said": p.said, "confirmed_views": p.confirmed_views, "checked_at": p.checked_at, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
                  "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "auto": p.auto_state, "auto_err": p.auto_err, "auto_tries": p.auto_tries, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
                  "clip": (clips[p.clip_id].title or "Raw clip") if p.clip_id in clips else "", "clip_id": p.clip_id, "match": match_check(s, p) if p.status != "rejected" else "", "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
     known, now = progress([r["id"] for r in rows]), db.utcnow()
     for r in rows:
+        cv = r["confirmed_views"] if r["confirmed_views"] is not None and r["confirmed_views"] >= 0 else (r["views"] if r["status"] == "approved" and r["checked_at"] else -1)   # posts confirmed before confirmed_views existed
+        awaiting = r["status"] == "approved" and cv >= 0 and ((r["plat"] != "youtube" and r["said"] > 0 and r["said"] != cv) or (r["plat"] == "youtube" and r["said"] > cv))
+        r["confirmed"] = r["status"] == "approved" and cv >= 0 and not awaiting
+        r["confirmed_views"] = cv if r["confirmed"] else 0
         o = known.get(r["id"], {"steps": [], "at": None, "seen": ""})
         r["steps"], r["seen"] = o["steps"], o["seen"]
         r["stale"] = (r["plat"] != "youtube" and r["status"] != "rejected" and r["at"] > now - dt.timedelta(days=STEP_DAYS)
@@ -3081,18 +3089,20 @@ async def owner_post(request: Request, f):
                 return "Marked as submitted on Whop.", True
             if do == "no":
                 p.status, p.reason, p.said, p.auto_state = "rejected", clean(f.get("reason"), 200), 0, ""
+                p.confirmed_views, p.confirmed_at = -1, None
                 return "Post not accepted.", True
             if do != "ok" or n is None:
                 return "Type the views as a number, like 12400 or 12.4K.", False
             if why := match_check(s, p):
                 return why + " Fix/reject it first; approval is blocked.", False
-            if p.status != "approved" or not p.rate:
+            was = p.status == "approved"
+            if not was or not p.rate:
                 p.rate = rate_for(s, p.user_id, p.camp)
             p.status, p.reason = "approved", ""
             if p.platform != "youtube":
                 p.said, p.said_at = 0, p.said_at or db.utcnow()
             set_views(s, p, n)
-            return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
+            return f"{'CONFIRMED' if was else 'Approved. CONFIRMED'} {n:,} views." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
     if do in ("whop_approve", "whop_retry"):
         text, good = await run(approve_auto, pid)
         flash(request, text, good)
