@@ -141,6 +141,10 @@ class EdClip(db.Base):
     yt: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[str] = mapped_column(String(400), default="")
     hd: Mapped[str] = mapped_column(String(24), default="")        # what the file really is, "1080x1920@60"; "" = not looked at yet, "-" = can't be read
+    file: Mapped[str] = mapped_column(String(200), default="")     # owner-uploaded video file name in FILES (private, never a public link)
+    plats: Mapped[str] = mapped_column(String(60), default="tiktok,instagram,youtube")   # allowed platforms
+    theme: Mapped[int] = mapped_column(Integer, default=1)         # 1 = theme page posters may post it
+    drive: Mapped[str] = mapped_column(String(200), default="")    # Drive copy file id, or "pending"
     taken_by: Mapped[int] = mapped_column(Integer, default=0, index=True)     # 0 = free for everyone, -1 = its time ran out
     taken_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=db.utcnow)
@@ -282,7 +286,9 @@ def make_tables() -> None:
     from sqlalchemy import inspect, text
     for table, col, kind in (("ed_users", "late", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "missed", "INTEGER NOT NULL DEFAULT 0"), ("ed_users", "let_at", "TIMESTAMP NULL"),
                              ("ed_posts", "freed", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "warned", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "sent", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "said_at", "TIMESTAMP NULL"), ("ed_clips", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_posts", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
-                             ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
+                             ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_clips", "file", "VARCHAR(200) NOT NULL DEFAULT ''"),
+                             ("ed_clips", "plats", "VARCHAR(60) NOT NULL DEFAULT 'tiktok,instagram,youtube'"), ("ed_clips", "theme", "INTEGER NOT NULL DEFAULT 1"),
+                             ("ed_clips", "drive", "VARCHAR(200) NOT NULL DEFAULT ''"),       # columns added after the first version
                              ("ed_users", "whop_mode", "VARCHAR(12) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_type", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_users", "id_files", "VARCHAR(200) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_hash", "VARCHAR(64) NOT NULL DEFAULT ''"), ("ed_users", "id_flags", "VARCHAR(600) NOT NULL DEFAULT ''"),
@@ -395,7 +401,8 @@ def details_of(f) -> dict:
 def captions(c: EdClip) -> list[dict]:
     """What to paste on every platform: the description with the hashtags under it."""
     first = c.ig or c.tt or c.yt
-    return [{"plat": n, "text": "\n\n".join(x for x in (t or first, c.tags) if x)} for n, t in (("Instagram", c.ig), ("TikTok", c.tt), ("YouTube", c.yt))] if first else []
+    allowed = {x.strip() for x in (getattr(c, "plats", "") or "tiktok,instagram,youtube").split(",")}
+    return [{"plat": n, "text": "\n\n".join(x for x in (t or first, c.tags) if x)} for k, n, t in (("instagram", "Instagram", c.ig), ("tiktok", "TikTok", c.tt), ("youtube", "YouTube", c.yt)) if k in allowed] if first else []
 
 
 def drive_id(url: str) -> str:
@@ -423,7 +430,7 @@ def playable(url: str) -> bool:
 
 def thumb_src(c) -> str:
     """Thumbnail through this site when it would reveal the Drive file id."""
-    return f"{B}/clips/{c.id}/thumb" if c.thumb and ("drive.google" in c.thumb or "googleusercontent" in c.thumb) else c.thumb
+    return f"{B}/clips/{c.id}/thumb" if c.thumb and ("drive.google" in c.thumb or "googleusercontent" in c.thumb or c.thumb.startswith("clipthumb-")) else c.thumb
 
 
 def read_hd(address: str) -> str:
@@ -453,7 +460,7 @@ def check_hd() -> None:
         todo = s.execute(select(EdClip.id, EdClip.url).where((EdClip.hd == "") | (EdClip.hd == "-") & (EdClip.created_at > db.utcnow() - dt.timedelta(days=1)))
                          .order_by(EdClip.id.desc()).limit(60)).all()
     for i, url in todo:
-        hd = read_hd(direct(url)) if direct(url) else "none"
+        hd = read_hd(direct(url)) if direct(url) else "none" if not url.startswith("local:") else read_hd(os.path.join(FILES, url[6:]))
         with db.Session.begin() as s:
             s.execute(EdClip.__table__.update().where(EdClip.id == i).values(hd=hd))
 
@@ -1399,7 +1406,7 @@ def kind_of_file(head: bytes) -> str:
 
 
 def drop_file(name: str) -> None:
-    if re.fullmatch(r"(?:id-face-)?[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
+    if re.fullmatch(r"(?:id-face-|clip-|clipthumb-)?[0-9a-f]{32}\.[a-z0-9]{3,4}", name or ""):
         with contextlib.suppress(OSError):
             os.remove(os.path.join(FILES, name))
 
@@ -1588,6 +1595,44 @@ def id_drive_drop(drive_file_id: str) -> None:
             gdrive.delete_file(owner_drive_user(), drive_file_id)
         except Exception:  # noqa: BLE001
             pass
+
+
+CLIP_MAX = 200 * 1024 * 1024
+
+
+def clip_drive_copy(path: str, name: str, mime: str) -> str:
+    """Copy an owner-uploaded clip to the owner's Drive (Owner clips folder).
+    Returns the Drive file id, or "pending" when Drive is not linked / fails.
+    The private server copy always stays, so posters are never blocked."""
+    owner = owner_drive_user()
+    try:
+        if not gdrive.status(owner)["linked"]:
+            return "pending"
+        return gdrive.upload(owner, name, path, mime, folder_name="Owner clips")["id"]
+    except Exception:  # noqa: BLE001
+        return "pending"
+
+
+def drop_clip_files(rows) -> None:
+    """Delete owner-uploaded clip files + thumbnails + Drive copies."""
+    for file_name, thumb, drive_id_ in rows:
+        drop_file(file_name)
+        drop_file(thumb)
+        if drive_id_ and drive_id_ != "pending":
+            id_drive_drop(drive_id_)
+
+
+def make_clip_thumb(path: str) -> str:
+    """One frame as the clip thumbnail, or '' when ffmpeg can't read it."""
+    name = f"clipthumb-{secrets.token_hex(16)}.jpg"
+    try:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", path, "-frames:v", "1",
+                        "-vf", "scale=480:-2", os.path.join(FILES, name)],
+                       capture_output=True, timeout=60, check=True)
+        return name if os.path.getsize(os.path.join(FILES, name)) > 1000 else ""
+    except Exception:  # noqa: BLE001
+        drop_file(name)
+        return ""
 
 
 def id_owner_of(id_hash: str, uid: int = 0) -> str:
@@ -2481,7 +2526,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) else "", "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) or c.file else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) or c.file else "", "plats": " · ".join(PLATFORMS[x] for x in (c.plats or "").split(",") if x in PLATFORMS), "theme": bool(c.theme), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -2507,6 +2552,10 @@ def _clip_file(cid: int, uid: int, what: str):
         c = s.get(EdClip, cid)
         if c is None or (c.taken_by not in (0, uid) if what != "download" else c.taken_by != uid):
             return "", ""
+        if what == "thumb" and c.thumb.startswith("clipthumb-"):
+            return "local:" + c.thumb, c.title or "clip"
+        if what != "thumb" and c.file:
+            return "local:" + c.file, c.title or "clip"
         src = c.thumb if what == "thumb" else play(c.url)
         return (src, c.title or "clip") if src else ("", "")
 
@@ -2519,6 +2568,14 @@ async def clip_file(request: Request, u, f):
     src, title = await run(_clip_file, request.path_params["cid"], u.id, what)
     if not src:
         return PlainTextResponse("Not found", status_code=404)
+    if src.startswith("local:"):
+        path = os.path.join(FILES, src[6:])
+        if not os.path.isfile(path):
+            return PlainTextResponse("Not found", status_code=404)
+        ext = path.rsplit(".", 1)[-1].lower()
+        name = re.sub(r"[^A-Za-z0-9 _-]", "", title).strip()[:80] or "clip"
+        return FileResponse(path, media_type=TYPES.get(ext, "video/mp4"),
+                            filename=f"{name}.{ext}" if what == "download" else None)
 
     def fetch():
         req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0",
@@ -3113,6 +3170,21 @@ async def owner_post(request: Request, f):
 
 
 @owner_page
+async def owner_clip_watch(request: Request, f):
+    """Owner-only preview of an uploaded clip file."""
+    def find():
+        with db.Session() as s:
+            c = s.get(EdClip, request.path_params["cid"])
+            return (c.file, c.title or "clip") if c is not None and c.file else ("", "")
+    name, title = await run(find)
+    path = os.path.join(FILES, name) if name else ""
+    if not name or not os.path.isfile(path):
+        return PlainTextResponse("Not found", status_code=404)
+    ext = path.rsplit(".", 1)[-1].lower()
+    return FileResponse(path, media_type=TYPES.get(ext, "video/mp4"))
+
+
+@owner_page
 async def owner_clips(request: Request, f):
     if f is not None:
         do = f.get("do")
@@ -3121,21 +3193,27 @@ async def owner_clips(request: Request, f):
         def act():
             if do == "delete" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
+                    gone = s.execute(select(EdClip.file, EdClip.thumb, EdClip.drive).where(EdClip.id == int(f["id"]))).all()
                     s.execute(delete(EdClip).where(EdClip.id == int(f["id"])))
+                drop_clip_files(gone)
                 return "Clip removed.", True
             if do == "delete_many":
                 ids = [int(i) for i in f.getlist("ids") if str(i).isdigit()][:200]
                 if not ids:
                     return "Tick the clips to remove first.", False
                 with db.Session.begin() as s:
+                    gone = s.execute(select(EdClip.file, EdClip.thumb, EdClip.drive).where(EdClip.id.in_(ids))).all()
                     n = s.execute(delete(EdClip).where(EdClip.id.in_(ids))).rowcount
+                drop_clip_files(gone)
                 return f"{n} clip{'s' if n != 1 else ''} removed.", True
             if do == "delete_camp":
                 camp = camp_of(f.get("camp"))
                 if not camp:
                     return "That campaign has no clips.", False
                 with db.Session.begin() as s:
+                    gone = s.execute(select(EdClip.file, EdClip.thumb, EdClip.drive).where(EdClip.camp == camp, EdClip.taken_by == 0)).all()
                     n = s.execute(delete(EdClip).where(EdClip.camp == camp, EdClip.taken_by == 0)).rowcount
+                drop_clip_files(gone)
                 return f"{n} free clip{'s' if n != 1 else ''} of {camp} removed. Clips a poster already took were kept.", True
             if do == "again" and str(f.get("id", "")).isdigit():
                 with db.Session.begin() as s:
@@ -3164,6 +3242,38 @@ async def owner_clips(request: Request, f):
                 return "Saved.", True
             if not camp:
                 return "Pick or type the campaign first, so you know where to submit the posts.", False
+            if do == "upload":       # OWNER ONLY: Dave uploads the edited clip file himself
+                up = f.get("video")
+                if not (hasattr(up, "file") and up.filename and up.size):
+                    return "Choose the video file first (mp4, mov or webm).", False
+                if up.size > CLIP_MAX:
+                    return "That file is over 200 MB. Upload a smaller clip, or post it as a Drive link below.", False
+                ext = kind_of_file(up.file.read(16))
+                up.file.seek(0)
+                if ext not in ("mp4", "mov", "webm"):
+                    return "Only mp4, mov or webm video files can be uploaded.", False
+                os.makedirs(FILES, exist_ok=True)
+                if shutil.disk_usage(FILES).free < up.size + 200 * 1024 * 1024:
+                    return "The server has no room for this file right now. Try again later.", False
+                plats = ",".join(x for x in f.getlist("plats") if x in PLATFORMS) or "tiktok,instagram,youtube"
+                name = f"clip-{secrets.token_hex(16)}.{ext}"
+                path = os.path.join(FILES, name)
+                with open(path, "wb") as out:
+                    shutil.copyfileobj(up.file, out, 1 << 20)
+                thumb = make_clip_thumb(path)
+                if typed:
+                    save_camp_link(camp, typed)
+                if money_in:
+                    save_camp_pay(camp, money_in)
+                    fill_rates()
+                title = info["title"] or clean(os.path.splitext(up.filename)[0], 300) or "Raw clip"
+                drive_id_ = clip_drive_copy(path, f"{title}.{ext}", TYPES[ext])
+                with db.Session.begin() as s:
+                    s.add(EdClip(**{**info, "title": title}, url="local:" + name, thumb=thumb, kind=kind, camp=camp,
+                                 taken_by=uid, taken_at=db.utcnow() if uid else None, hd=read_hd(path),
+                                 file=name, plats=plats, theme=1 if f.get("theme") else 0, drive=drive_id_))
+                return ("Clip uploaded. It is now in the free clips for posters." if not uid else "Clip uploaded and given to that poster.") + \
+                    (" Drive copy saved." if drive_id_ != "pending" else " Saved on the server; Drive copy pending (link Google Drive on the main website)."), True
             rows = []
             if do == "found":
                 ids = [int(i) for i in f.getlist("found") if str(i).isdigit()][:60]
@@ -3206,7 +3316,7 @@ async def owner_clips(request: Request, f):
         sweep(True)
         with db.Session() as s:
             names = dict(s.execute(select(Editor.id, Editor.username).where(Editor.status == "approved").order_by(Editor.username)).all())
-            have = [{"id": c.id, "title": c.title or "Raw clip", "url": c.url, "hd": hd_of(c.hd), "bad": c.hd == "-", "kind": c.kind, "camp": c.camp, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
+            have = [{"id": c.id, "title": c.title or "Raw clip", "url": "" if c.file else c.url, "uploaded": bool(c.file), "drive": c.drive, "hd": hd_of(c.hd), "bad": c.hd == "-", "kind": c.kind, "camp": c.camp, "raw": {k: getattr(c, k) for k in ("title", "ig", "tt", "yt", "tags", "note")}, "ended": c.taken_by == -1, "who": names.get(c.taken_by, "someone") if c.taken_by > 0 else "", "at": c.created_at}
                     for c in s.scalars(select(EdClip).order_by(EdClip.id.desc()).limit(200))]
             urls = {c["url"] for c in have}
             try:
@@ -3486,7 +3596,7 @@ app = Starlette(
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
             Route("/owner/shot/{uid:int}/{n:int}", owner_shot), Route("/owner/id/{uid:int}/{n:int}", owner_id_photo), Route("/owner/editor/{uid:int}", owner_editor, methods=GP), Route("/owner/post/{pid:int}", owner_post, methods=GP),
-            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP), Route("/owner/accounts", owner_accounts, methods=GP),
+            Route("/owner/clips", owner_clips, methods=GP), Route("/owner/clips/{cid:int}/watch", owner_clip_watch, methods=["GET"]), Route("/owner/banned", owner_banned, methods=GP), Route("/owner/settings", owner_settings, methods=GP), Route("/owner/accounts", owner_accounts, methods=GP),
             Mount("/static", StaticFiles(directory="static/editors"))]), Route("/health", health)],
     middleware=[Middleware(Headers), Middleware(SessionMiddleware, secret_key=SECRET_KEY + ":editors", session_cookie="ed_session",
                                                 https_only=PUBLIC_URL.startswith("https://"), same_site="lax", path=B, max_age=14 * 86400)],
