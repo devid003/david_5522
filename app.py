@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
@@ -147,12 +148,13 @@ _FSW = {"at": 0.0, "off": set(), "signup_closed": False}
 def feature_switches(fresh: bool = False) -> dict:
     """Which features are in maintenance, and whether new accounts are closed (cached a few seconds)."""
     if fresh or time.time() - _FSW["at"] > 5:
+        vals = db.get_settings(["feature_maint", "signup_closed"])
         try:
-            off = set(json.loads(db.get_setting("feature_maint", "[]") or "[]"))
+            off = set(json.loads(vals["feature_maint"] or "[]"))
         except ValueError:
             off = set()
         _FSW.update(at=time.time(), off={k for k in off if k in FEATURE_NAME},
-                    signup_closed=db.get_setting("signup_closed", "0") == "1")
+                    signup_closed=vals["signup_closed"] == "1")
     return _FSW
 
 
@@ -3694,16 +3696,18 @@ async def _health_cached():
 SITE_KEYS = ["site_title", "site_desc", "link_discord", "link_tiktok", "link_youtube", "link_facebook"]
 
 async def _site_ctx() -> dict:
-    g = {k: await run(db.get_setting, k, "") for k in SITE_KEYS}
+    # One batched query for every landing key. Reading them one by one was
+    # ~14 network round trips to the database server (seconds on Render).
+    g = await run(db.get_settings, SITE_KEYS + ["gw_web_only"] + CONTACT_KEYS)
     stats = await run(db.public_stats)
     return {
         "title": g["site_title"] or SITE_NAME,
         "desc": g["site_desc"] or "A free creator community. Join us and start creating.",
-        "links": [("Discord", "/join" if (await run(db.get_setting, "gw_web_only", "1")) == "1" else g["link_discord"], "#5865F2"),
+        "links": [("Discord", "/join" if (g["gw_web_only"] or "1") == "1" else g["link_discord"], "#5865F2"),
                   ("TikTok", g["link_tiktok"], "#000000"),
                   ("YouTube", g["link_youtube"], "#FF0000"), ("Facebook", g["link_facebook"], "#1877F2")],
         "stats": stats,
-        "contact": await run(contact_info),
+        "contact": contact_info(g),
     }
 
 
@@ -3715,10 +3719,10 @@ CONTACT_KEYS = ["contact_note", "contact_messenger", "contact_email", "contact_t
 _EMAIL_RX = _re_c.compile(r"^[^@\s<>\"']{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$")
 
 
-def contact_info() -> dict:
+def contact_info(vals: dict | None = None) -> dict:
     """The Contact us rows for the public page, and why a filled-in field is hidden (for the Site page)."""
     from urllib.parse import urlsplit
-    v = {k: db.get_setting(k, "") for k in CONTACT_KEYS}
+    v = {k: (vals or {}).get(k, "") for k in CONTACT_KEYS} if vals is not None else db.get_settings(CONTACT_KEYS)
     rows, problems = [], {}
     if v["contact_messenger"]:
         u = _clean_url(v["contact_messenger"])
@@ -3780,9 +3784,19 @@ async def site_contact_save(request):
     return redirect("/site#contact")
 
 
+_LANDING = {"at": 0.0, "html": ""}
+
+
 async def _render_landing() -> str:
+    """Public landing page, identical for every visitor: cache the rendered
+    HTML 30 s so repeat visits skip the database entirely. Title/links/stats
+    changes show within half a minute."""
+    if _LANDING["html"] and time.time() - _LANDING["at"] < 30:
+        return _LANDING["html"]
     ctx = await _site_ctx()
-    return templates.env.get_template("landing.html").render(**ctx)
+    html = templates.env.get_template("landing.html").render(**ctx)
+    _LANDING.update(at=time.time(), html=html)
+    return html
 
 
 
@@ -3794,7 +3808,7 @@ async def public_stats_api(request):
 async def site_page(request):
     if not authed(request):
         return redirect("/login")
-    g = {k: await run(db.get_setting, k, "") for k in SITE_KEYS}
+    g = await run(db.get_settings, SITE_KEYS)
     return templates.TemplateResponse(request=request, name="site.html", context={
         "csrf": csrf_token(request), "flash": request.session.pop("flash", None),
         "g": g, "default_title": SITE_NAME,
@@ -11339,4 +11353,6 @@ app = Starlette(
 
 # Apply the production secret-path router; without this wrapper the declared
 # AdminPath class is inert and every non-root public/admin URL returns 404.
-app = AdminPath(app)
+# GZip outermost so the AdminPath landing page is compressed too (Render
+# has no Caddy in front; on the VPS, Caddy passes encoded bodies through).
+app = GZipMiddleware(AdminPath(app), minimum_size=500)

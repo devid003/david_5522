@@ -2495,21 +2495,75 @@ def _skey(key: str) -> str:
     return "h:" + hashlib.sha1(key.encode()).hexdigest()
 
 
+# Hot config keys are read on (almost) every request -- maintenance switch,
+# site title, feature switches -- while the database sits on another server,
+# so each read is a network round trip (plus the pool pre-ping). Cache those
+# in-process for a few seconds; set_setting refreshes the local copy at once,
+# other hosts see a change within the TTL. State/counter/token keys are NOT
+# cached: only the display/config keys below.
+_HOT_SETTING_KEYS = {"site_maintenance", "feature_maint", "signup_closed", "gw_web_only",
+                     "primary_site", "member_one_device", "owner_member", "shield_force",
+                     "vgen_on", "istudio_on"}
+_HOT_SETTING_PREFIXES = ("site_", "link_", "contact_")
+_SETTING_CACHE: dict = {}
+_SETTING_TTL = 3.0
+
+
+def _hot_setting(key: str) -> bool:
+    return key in _HOT_SETTING_KEYS or key.startswith(_HOT_SETTING_PREFIXES)
+
+
 def get_setting(key: str, default: str = "") -> str:
-    key = _skey(key)
+    if _hot_setting(key):
+        hit = _SETTING_CACHE.get(key)
+        if hit and time.time() - hit[0] < _SETTING_TTL:
+            return hit[1] if hit[1] is not None else default
+    skey = _skey(key)
     with Session() as s:
-        row = s.get(Setting, key)
-        return row.value if row else default
+        row = s.get(Setting, skey)
+        value = row.value if row else None
+    if _hot_setting(key):
+        if len(_SETTING_CACHE) > 500:
+            _SETTING_CACHE.clear()
+        _SETTING_CACHE[key] = (time.time(), value)
+    return value if value is not None else default
+
+
+def get_settings(keys) -> dict:
+    """Many settings in ONE query. The landing page used to read ~14 keys one
+    by one -- 14 network round trips to the database server, seconds on Render."""
+    keys = list(dict.fromkeys(keys))
+    out = {}
+    missing = []
+    now = time.time()
+    for k in keys:
+        hit = _SETTING_CACHE.get(k) if _hot_setting(k) else None
+        if hit and now - hit[0] < _SETTING_TTL:
+            out[k] = hit[1] or ""
+        else:
+            missing.append(k)
+    if missing:
+        by_skey = {_skey(k): k for k in missing}
+        with Session() as s:
+            rows = s.scalars(select(Setting).where(Setting.key.in_(list(by_skey)))).all()
+        found = {by_skey[r.key]: r.value for r in rows}
+        for k in missing:
+            out[k] = found.get(k, "")
+            if _hot_setting(k):
+                _SETTING_CACHE[k] = (now, found.get(k))
+    return out
 
 
 def set_setting(key: str, value) -> None:
-    key = _skey(key)
+    skey = _skey(key)
     with Session.begin() as s:
-        row = s.get(Setting, key)
+        row = s.get(Setting, skey)
         if row is None:
-            s.add(Setting(key=key, value=str(value)))
+            s.add(Setting(key=skey, value=str(value)))
         else:
             row.value = str(value)
+    if _hot_setting(key):
+        _SETTING_CACHE[key] = (time.time(), str(value))
 
 
 # ---------- dashboard ----------
@@ -2538,20 +2592,31 @@ def top_inviters(guild_id: int, limit: int = 10) -> list[dict]:
                  "total": int(r.total or 0)} for r in rows]
 
 
+_PUBLIC_STATS = {"at": 0.0, "v": None}
+
+
 def public_stats() -> dict:
-    """Safe aggregate numbers for the public landing page (no names or IDs)."""
+    """Safe aggregate numbers for the public landing page (no names or IDs).
+    One query (was six round trips) and cached 30 s: landing counters do not
+    need to be real-time, and the database is on another server."""
+    if _PUBLIC_STATS["v"] is not None and time.time() - _PUBLIC_STATS["at"] < 30:
+        return _PUBLIC_STATS["v"]
+    def _c(model, *where):
+        return select(func.count()).select_from(model).where(*where).scalar_subquery()
     with Session() as s:
-        servers = s.scalar(select(func.count()).select_from(Server)) or 0
-        members = s.scalar(select(func.count(func.distinct(JoinRequest.user_id)))) or 0
-        banned = s.scalar(select(func.count(func.distinct(JoinRequest.user_id)))
-                          .where(JoinRequest.status == "banned")) or 0
-        approved = s.scalar(select(func.count()).select_from(Registration)
-                            .where(Registration.status == "approved")) or 0
-        prompts_available = s.scalar(select(func.count()).select_from(Prompt)
-                                     .where(Prompt.active.is_(True))) or 0
-        prompts_sent = s.scalar(select(func.count()).select_from(PromptUse)) or 0
-    return {"servers": servers, "members": members, "banned": banned, "approved": approved,
-            "prompts_available": prompts_available, "prompts_sent": prompts_sent}
+        row = s.execute(select(
+            _c(Server).label("servers"),
+            select(func.count(func.distinct(JoinRequest.user_id))).scalar_subquery().label("members"),
+            select(func.count(func.distinct(JoinRequest.user_id)))
+            .where(JoinRequest.status == "banned").scalar_subquery().label("banned"),
+            _c(Registration, Registration.status == "approved").label("approved"),
+            _c(Prompt, Prompt.active.is_(True)).label("prompts_available"),
+            _c(PromptUse).label("prompts_sent"),
+        )).one()
+    v = {k: int(getattr(row, k) or 0) for k in
+         ("servers", "members", "banned", "approved", "prompts_available", "prompts_sent")}
+    _PUBLIC_STATS.update(at=time.time(), v=v)
+    return v
 
 
 def overview() -> dict:
