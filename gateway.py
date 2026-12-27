@@ -36,7 +36,33 @@ import db
 
 log = logging.getLogger("gateway")
 
-OWNER_IDS = {int(x) for x in os.getenv("OWNER_IDS", "").split(",") if x.strip().isdigit()}
+import re as _re
+
+def _parse_owner_ids(raw: str) -> set:
+    # Forgiving: "123, 456", quotes, semicolons, <@123> mentions all work.
+    # The old strict split silently dropped the owner if the env value had
+    # any of those, and then the owner's own ID "didn't work" anywhere.
+    return {int(x) for x in _re.findall(r"\d{15,20}", raw or "")}
+
+OWNER_IDS = _parse_owner_ids(os.getenv("OWNER_IDS", ""))
+_OWNER_REFRESH = {"at": 0.0}
+
+def owner_ids() -> set:
+    """Owner Discord IDs: OWNER_IDS env, plus any saved in the database
+    (owner_ids setting, or the Discord ID linked to the owner's own member
+    account). Mutates OWNER_IDS in place so every module that imported the
+    set sees the same owners, even on a host where the env var is missing."""
+    if time.time() - _OWNER_REFRESH["at"] > 60:
+        _OWNER_REFRESH["at"] = time.time()
+        try:
+            OWNER_IDS.update(_parse_owner_ids(db.get_setting("owner_ids", "")))
+            name = db.get_setting("owner_member", "")
+            u = db.get_web_user(name) if name else None
+            if u is not None and int(u.discord_user_id or 0):
+                OWNER_IDS.add(int(u.discord_user_id))
+        except Exception:  # noqa: BLE001 - DB down at import/startup: env only
+            pass
+    return OWNER_IDS
 PUBLIC_URL = (os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
 DISCORD_API = "https://discord.com/api/v10"
 INVITE_KEY = "gw_invite_url"
@@ -268,7 +294,7 @@ def counts() -> dict:
 def save_link(username: str, uid: int, name: str, avatar: str, ip: str, location: str, isp: str) -> str:
     """Store a Discord link. Returns the status the request ends up in.
     Re-linking keeps an approval only if it is the same Discord account."""
-    status = "approved" if uid in OWNER_IDS else "pending"
+    status = "approved" if uid in owner_ids() else "pending"
     with db.Session.begin() as s:
         row = s.scalars(select(GatewayRequest).where(GatewayRequest.username == username)).first()
         if row is None:
@@ -327,7 +353,7 @@ def grant_member_access(uid: int, name: str) -> None:
 def status_for(username: str, uid: int) -> str:
     """'approved' / 'pending' / 'rejected' / 'nolink' for a website account.
     Accounts approved under the old bot system (Discord-linked and registered) count as approved."""
-    if uid and uid in OWNER_IDS:
+    if uid and uid in owner_ids():
         return "approved"
     if not uid:
         return "nolink"   # strict: no Discord ID linked = cannot enter, no exceptions
@@ -546,17 +572,38 @@ def _norm(s: str) -> str:
     return "".join(ch for ch in (s or "").lower().lstrip("@") if ch.isalnum() or ch in "._")
 
 
+def _owner_inviter(uid: int):
+    """The owner as an inviter, even with no approved gateway row (the owner
+    never goes through approval, so he has no row to find)."""
+    from types import SimpleNamespace
+    u = db.get_web_user_by_discord(uid)
+    return SimpleNamespace(username=(u.username if u else "owner"),
+                           discord_user_id=uid,
+                           discord_name=(getattr(u, "discord_name", "") or "Owner"))
+
+
 def find_inviter(text: str):
-    """An approved member matching a Discord ID, @username or display name. None if not found."""
-    t = (text or "").strip()
+    """An approved member matching a Discord ID, @username or display name. None if not found.
+    The owner always counts: his own ID / username works as inviter."""
+    t = (text or "").strip().strip("<@!>")
     if not t:
         return None
-    rows = list_requests("approved", 100000)
+    owners = owner_ids()
     if t.isdigit():
+        if int(t) in owners:
+            return _owner_inviter(int(t))
+        rows = list_requests("approved", 100000)
         return next((r for r in rows if str(r.discord_user_id) == t), None)
     n = _norm(t)
     if len(n) < 2:
         return None
+    for uid in owners:                      # owner's username / display name
+        u = db.get_web_user_by_discord(uid)
+        names = {_norm(getattr(u, "username", "")), _norm(getattr(u, "discord_name", "")),
+                 _norm(db.get_setting("owner_member", ""))}
+        if n in names - {""}:
+            return _owner_inviter(uid)
+    rows = list_requests("approved", 100000)
     for r in rows:
         name = r.discord_name or ""
         handle = name.split("(@")[-1].rstrip(")") if "(@" in name else name

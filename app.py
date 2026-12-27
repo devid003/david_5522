@@ -3972,7 +3972,8 @@ async def join_submit(request):
         _set_dev_cookie(r, new)
         return r
     left = await run(gateway.cooldown_left, dev_hash, ip)
-    if left:
+    _inv_raw = str(form.get("inviter", "")).strip().strip("<@!>")
+    if left and not (_inv_raw.isdigit() and int(_inv_raw) in await run(gateway.owner_ids)):
         return back(f"Wait {_hours(left)} before trying again.")
     username = str(form.get("username", "")).strip()
     password = str(form.get("password", ""))
@@ -4066,7 +4067,13 @@ async def member_login_submit(request):
     if _too_many("login:" + _client_ip(request)):
         flash(request, "Too many tries. Wait a few minutes and try again.")
         return redirect("/members/login")
-    username = str(form.get("username", "")).strip()
+    username = str(form.get("username", "")).strip().strip("<@!>")
+    if username.isdigit() and 15 <= len(username) <= 20:
+        # Login with a Discord user ID works too (the owner's included):
+        # resolve it to the website account linked to that ID.
+        _by_id = await run(db.get_web_user_by_discord, int(username))
+        if _by_id is not None:
+            username = _by_id.username
     password = str(form.get("password", ""))
     u = await run(db.get_web_user, username)
     if u is not None and _hwid(request):
@@ -4615,8 +4622,10 @@ async def _member_access_check(username: str) -> str:
     if not u.active:
         return "off"
     uid = int(u.discord_user_id or 0)
-    if uid and uid in OWNER_IDS:
+    if uid and uid in await run(gateway.owner_ids):
         return ""
+    if username and username == await run(db.get_setting, "owner_member", ""):
+        return ""   # the owner's own member account, even if OWNER_IDS env is missing here
     if await run(gateway.is_banned, uid, u.username):
         return "rejected"
     if not uid:
