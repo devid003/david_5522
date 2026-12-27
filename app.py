@@ -3964,6 +3964,15 @@ async def join_page(request):
     return resp
 
 
+async def join_poster(request):
+    """Separate poster entry Dave can share: /join/poster goes to the posters' own
+    login (their dashboard/account is separate from a member account), and
+    /join/poster/apply to their own register/apply page."""
+    if os.getenv("RENDER"):          # /editors lives on the VPS only
+        return redirect("/join")
+    return redirect("/editors/apply" if request.url.path.endswith("/apply") else "/editors/login")
+
+
 async def join_submit(request):
     """Step 1 of the gateway: make a website account (one per device and network), naming the member who
     invited you. Linking Discord comes next, on /gateway."""
@@ -11280,6 +11289,8 @@ app = Starlette(
         Route("/site/save", site_save, methods=["POST"]),
         Route("/join", join_page),
         Route("/join", join_submit_1dev, methods=["POST"]),
+        Route("/join/poster", join_poster),
+        Route("/join/poster/apply", join_poster),
         Route("/members/login", member_login_page),
         Route("/members/login", member_login_submit_1dev, methods=["POST"]),
         Route("/members/logout", member_logout, methods=["GET", "POST"]),

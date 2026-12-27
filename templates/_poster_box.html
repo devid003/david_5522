@@ -1,0 +1,9 @@
+{% if editors %}<div class="poster">
+<b>🎬 Apply as poster — separate account</b>
+<p>The owner edits the clips, you post them on Instagram, TikTok or YouTube. Split 60/40: owner 60%, you keep 40%. This is <b>separate</b> from a member account — register and log in with the poster buttons below, not the member form.</p>
+<div class="posterbtns">
+{% if poster_open %}<a class="btn" href="/editors/apply">Register / Apply as poster</a>{% else %}<button class="btn" type="button" disabled style="cursor:not-allowed;opacity:.55">🔒 Poster applications closed</button>{% endif %}
+<a class="btn posterlogin" href="/editors/login">Poster log in</a>
+</div>
+</div>
+<style>.poster{margin-top:22px;padding-top:18px;border-top:1px solid rgba(255,255,255,.14);text-align:center}.poster p{margin:4px 0 12px;font-size:13px;opacity:.75}.poster .btn{border:1px solid rgba(255,255,255,.22)}.posterbtns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.posterbtns .btn{flex:1 1 160px;text-decoration:none}.posterlogin{background:transparent!important}</style>{% endif %}
