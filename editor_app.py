@@ -804,7 +804,7 @@ def link_account(uid: int, link: str, theme: str) -> str:
             return f"You can link up to {MAX_ACCOUNTS} accounts."
         if _taken(s, plat, name, uid):
             return "Another editor already linked that account."
-        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="new" if cfg()["give"] else "ask"))
+        s.add(EdAccount(user_id=uid, platform=plat, name=name, theme=theme, code="", status="ask"))   # request: the owner connects it on his Whop
     return ""
 
 
@@ -831,7 +831,7 @@ def pages_applied(uid: int) -> None:
             if (not re.fullmatch(r"[\w.\-]{1,60}", name) or plat == "youtube" and re.fullmatch(r"uc[\w\-]{22}", name)
                     or (plat, name) in have or _taken(s, plat, name, uid)):
                 continue
-            s.add(EdAccount(user_id=uid, platform=plat, name=name, theme="", code=PASSED, status="new"))
+            s.add(EdAccount(user_id=uid, platform=plat, name=name, theme="", code="", status="ask"))   # request: owner connects on his Whop
 
 
 def no_page(u) -> str:
@@ -852,14 +852,13 @@ def no_page(u) -> str:
 def check_account(uid: int, aid: int) -> tuple[str, bool, str]:
     """The editor says the page is linked, or the code is in the bio. YouTube is read here; the others wait for the owner.
     (text, good, what the owner is told: "" linked look code)"""
-    give = cfg()["give"]
     with db.Session() as s:
         a = s.get(EdAccount, aid)
         if a is None or a.user_id != uid or a.status != "new":
             return "That account isn't waiting for a check.", False, ""
         plat, name, code = a.platform, a.name, a.code
-    status = "ok" if give and code == PASSED else "check"
-    if not give and plat == "youtube" and clipfinder.api_key():
+    status = "check"
+    if plat == "youtube" and clipfinder.api_key():
         try:
             d = clipfinder._get("channels", {"part": "snippet", "forHandle": "@" + name})
             clipfinder._spend(1)
@@ -875,8 +874,6 @@ def check_account(uid: int, aid: int) -> tuple[str, bool, str]:
         if a is None:
             return "That account is gone.", False, ""
         a.status = status
-    if give:
-        return ("Linked. You can take clips now.", True, "linked") if status == "ok" else ("Sent. The owner looks at the page first. You get a Discord message.", True, "look")
     if status == "seen":
         return "Code found. Keep it there until the owner confirms the page.", True, "code"
     return "Sent. Keep the code in your bio until the owner confirms it.", True, "code"
@@ -2733,12 +2730,9 @@ async def profile(request: Request, u, f):
             theme = clean(f.get("theme"), 40)
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
                    if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
-            if not why and (await run(cfg))["give"]:
-                flash(request, "Added. Link it on your Whop account now, then press Done.", True)
-                return go("/profile#accounts")
             if not why:
-                tell_owner("🔗 Page to link on your Whop", f"{u.username} wants to link {str(f.get('link', ''))[:200]}\nGet its code on your Content Rewards profile (Linked Accounts, Add Account), then paste it here: {PUBLIC_URL}{B}/owner#pages")
-            flash(request, why or "Sent. The owner gives you a code for your bio. You get a Discord message.", not why)
+                tell_owner("🔗 Connect request: posting account", f"{u.username} ({u.full_name}, Discord {u.discord}) requests to connect their posting account: {str(f.get('link', ''))[:200]}\nStep by step: 1) Open your Content Rewards profile, Linked Accounts, Add Account. 2) Enter their page and choose the code in the bio. 3) Paste the code here: {PUBLIC_URL}{B}/owner#pages\nThey put the code in their bio, press Done, then you Verify there and press Linked here.")
+            flash(request, why or "Request sent to the owner. He connects your posting account on his Whop and sends you a code for your bio. You get a Discord message.", not why)
             return go("/profile#accounts")
         elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
             aid = int(f["id"])
