@@ -553,7 +553,8 @@ def prewarm(job, n):
 def _request_helpers(jid, n):
     """-> (how many parts, which parts this server makes itself)"""
     import json as _j
-    body = {"job": jid, "n": n, "all": True} if ALL_GH else {"job": jid, "n": n}
+    main = "gh" if os.environ.get("GITHUB_RUN_ID") else "vps" if os.environ.get("UPLOAD_RESULTS") == "1" else "local"
+    body = {"job": jid, "n": n, "all": True, "main": main} if ALL_GH else {"job": jid, "n": n, "main": main}
     got = _j.loads(_site_req("/bridge/clipper/helpers", _j.dumps(body).encode(), timeout=120) or b"{}")
     if not got.get("started"):
         raise RuntimeError("no helpers")

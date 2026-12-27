@@ -8433,16 +8433,24 @@ async def clipper_helpers(request):
     n = min(n, max(0, per - 1))
     if n <= 0:
         return JSONResponse({"ok": False, "started": 0})
-    started, k0 = 0, 1
-    vok, _w = await run(autoclipper.vps_free_for, jid)
-    if vok and await run(autoclipper.worker_alive):        # the VPS helps too, as one of the helpers
-        await run(autoclipper.vps_push, f"{jid}#1/{n + 1}")
-        started, k0 = 1, 2
-    if k0 <= n and await run(autoclipper.lite_free_for, jid):   # the website's small VPS takes one share too
-        await run(autoclipper.lite_push, f"{jid}#{k0}/{n + 1}")
-        started, k0 = started + 1, k0 + 1
-    started += sum(await _dispatch_many(jid, [f"{k}/{n + 1}" for k in range(k0, n + 1)]))
-    return JSONResponse({"ok": started > 0, "started": started})
+    # ALL servers at once (Dave: lahat sabay): every free Contabo slot takes a part,
+    # then the small website VPS (lite) one part, GitHub takes the rest. When the main
+    # server is Contabo itself, its own slot is reserved (main + its other slots help).
+    reserve = 1 if str(data.get("main", "")) == "vps" else 0
+    vps_free = await run(autoclipper.vps_free_slots, reserve) if await run(autoclipper.worker_alive) else 0
+    lite_free = await run(autoclipper.lite_free_for, jid)
+    plan = autoclipper.plan_helper_parts(n, vps_free, lite_free)
+    vps_parts = [f"{jid}#{k}/{of}" for who, k, of in plan if who == "vps"]
+    if vps_parts:
+        await run(autoclipper.vps_push_many, vps_parts)
+    started = len(vps_parts)
+    for who, k, of in plan:
+        if who == "lite":
+            await run(autoclipper.lite_push, f"{jid}#{k}/{of}")
+            started += 1
+    started += sum(await _dispatch_many(jid, [f"{k}/{of}" for who, k, of in plan if who == "gh"]))
+    return JSONResponse({"ok": started > 0, "started": started,
+                         "who": [who for who, _k, _of in plan]})
 
 
 async def clipper_src(request):

@@ -454,10 +454,10 @@ def _download(job, kind, url):
             # Zoomed crop: 1440p source is sharp enough and far smaller than 2160p (which made
             # "Getting your video" crawl for minutes). 2K/4K output still fetches its full size above.
             want = f"bv*[height<=1440][height>1080][filesize_approx<800M]+ba/" + want
-        # 8 fragment connections at once: YouTube throttles a single connection hard.
+        # 16 fragment connections at once: YouTube throttles a single connection hard.
         base = ["yt-dlp", "--no-playlist", "-f", want, "--merge-output-format", "mp4",
                 "--max-filesize", "2G", "--retries", "5", "--fragment-retries", "5",
-                "--concurrent-fragments", "8", "--http-chunk-size", "10M", "--socket-timeout", "20"]
+                "--concurrent-fragments", "16", "--http-chunk-size", "10M", "--socket-timeout", "20"]
         if os.environ.get("YT_COOKIES", "").strip():
             with open("cookies.txt", "w") as f:
                 f.write(os.environ["YT_COOKIES"])
@@ -555,6 +555,40 @@ def _groq_transcribe(src, lang):
 
 
 TR_PARTS = {"n": 1}        # helper servers already started for the speech-to-text (they stay to edit clips too)
+EARLY = {"n": 0, "at": 0.0, "t": None}   # helpers woken before the download, so ALL servers work from the start
+
+
+def _main_kind():
+    return "gh" if os.environ.get("GITHUB_RUN_ID") else "vps" if os.environ.get("UPLOAD_RESULTS") == "1" else "local"
+
+
+def _ask_helpers(job, n):
+    return int(site("/bridge/clipper/helpers", {"job": job, "n": n, "main": _main_kind()}).get("started") or 0)
+
+
+def _wake_helpers_early(job, n):
+    """Wake the helper servers NOW (before the download): they install tools while this
+    server downloads/listens, then take their share of the listening and the clips.
+    No server sits idle waiting for the main one to reach the editing stage."""
+    if not SHARE or n < 1 or EARLY["t"] is not None:
+        return
+    EARLY["at"] = time.time()
+
+    def ask():
+        try:
+            EARLY["n"] = _ask_helpers(job, n)
+            print(f"early helpers: {EARLY['n']} other servers joining this video")
+        except Exception as e:  # noqa: BLE001
+            print("early helpers off:", str(e)[:150])
+    import threading
+    EARLY["t"] = threading.Thread(target=ask, daemon=True)
+    EARLY["t"].start()
+
+
+def _early_started():
+    if EARLY["t"] is not None:
+        EARLY["t"].join(90)
+    return EARLY["n"]
 
 
 _WMODEL = {}
@@ -582,9 +616,11 @@ def _split_transcribe(job, src, lang, total):
     want = max(1, min(59, int(total // 120)))     # the site trims this to what GitHub allows
     if want < 2:
         return None
-    # Ask for the servers first: they need about a minute to start, and the sound is cut up meanwhile.
-    got = site("/bridge/clipper/helpers", {"job": job, "n": want})
-    started = int(got.get("started") or 0)
+    # The early helpers (woken before the download) are already starting: reuse them,
+    # never ask twice (a second ask would hand out colliding part numbers).
+    started = _early_started()
+    if not started:
+        started = _ask_helpers(job, want)
     if started < 1:
         return None
     TR_PARTS["n"], t_ask = started + 1, time.time()
@@ -659,7 +695,7 @@ def transcribe(src, lang, job=None):
     except Exception as e:  # noqa: BLE001
         print("Groq transcription failed, using the server's Whisper:", str(e)[:200])
     total = duration(src) or 0
-    if job and SHARE and total > 600:
+    if job and SHARE and total > (240 if EARLY["t"] is not None else 600):
         try:
             got = _split_transcribe(job, src, lang, total)
             if got:
@@ -1361,7 +1397,10 @@ def run(job):
         save_result(job, status="uploading", progress=97, message="Saving your video…", clips=done,
                source_seconds=int(duration(src)), language="")
         return
-    update(job, status="downloading", progress=5, message="Getting your video…")
+    n_ask = max(1, min(30, int(opts.get("count") or 5)))
+    _wake_helpers_early(job, min(59, n_ask - 1))   # all servers at once: helpers start while we download
+    update(job, status="downloading", progress=5,
+           message="Getting your video… (other servers are joining to help)" if SHARE and n_ask >= 2 else "Getting your video…")
     src = download(job, kind, url)
     total = duration(src)
     if total < 10:
@@ -1372,17 +1411,6 @@ def run(job):
     update(job, status="transcribing", progress=20, message="Listening to the video (speech to text)…")
     segs, lang = transcribe(src, opts.get("lang", "auto"), job)
     update(job, status="picking", progress=55, message="AI is choosing the best moments…")
-    pre = {}
-    n_ask = max(1, min(30, int(opts.get("count") or 5)))
-    if SHARE and TR_PARTS["n"] == 1 and n_ask >= 4:   # wake the helpers while the AI chooses: they need about a minute to start
-        def ask():
-            try:
-                pre["n"] = int(site("/bridge/clipper/helpers", {"job": job, "n": min(59, n_ask - 1)}).get("started") or 0)
-            except Exception as e:  # noqa: BLE001
-                print("early helpers off:", str(e)[:150])
-        import threading
-        pre["t"], pre["at"] = threading.Thread(target=ask, daemon=True), time.time()
-        pre["t"].start()
     clips = pick(segs, total, opts)
     if not clips:
         raise RuntimeError("No good moments were found in that video.")
@@ -1402,19 +1430,16 @@ def run(job):
         return i, c
     items = list(enumerate(clips, 1))
     parts, ready_at = 1, 0.0
-    if SHARE and len(clips) >= 4:     # few members busy: more GitHub servers on this video
+    if SHARE and len(clips) >= 2:     # even 2 clips split: every server makes one at the same time
         try:
             part_put(job, "plan.json", json.dumps({"clips": clips, "segs": segs, "sw": sw, "sh": sh_, "pieces": True}).encode())
-            if pre.get("t"):
-                pre["t"].join(90)
             if TR_PARTS["n"] > 1:                           # the listening helpers are already waiting
                 parts = TR_PARTS["n"]
-            elif pre.get("n"):
-                parts, ready_at = 1 + pre["n"], pre["at"] + 75
+            elif _early_started():                          # woken before the download: ready by now
+                parts, ready_at = 1 + EARLY["n"], EARLY["at"] + 75
             else:
                 ready_at = time.time() + 75
-                got = site("/bridge/clipper/helpers", {"job": job, "n": min(59, len(clips) - 1)})
-                parts = 1 + int(got.get("started") or 0)
+                parts = 1 + _ask_helpers(job, min(59, len(clips) - 1))
         except Exception as e:  # noqa: BLE001
             print("clip split off:", str(e)[:200])
     update(job, status="cutting", progress=60, message=f"Editing {len(clips)} clips" +

@@ -542,6 +542,37 @@ def vps_push(item) -> None:
     db.set_setting("vps_queue", json.dumps([item] + q))
 
 
+def vps_push_many(items) -> None:
+    """Put several helper parts at the front of the VPS line, in order."""
+    items = list(items)
+    q = [x for x in _q("vps_queue") if x not in items]
+    db.set_setting("vps_queue", json.dumps(items + q))
+
+
+def vps_free_slots(reserve: int = 0) -> int:
+    """Free video slots on the strong helper(s) (Contabo): every slot works, not just one.
+    `reserve` is the main server's own slot when the main server IS the helper, so a
+    helper part never queues behind the main job that is waiting for it."""
+    alive, jobs, slots = helper_status()
+    if not alive:
+        return 0
+    return max(0, slots - max(jobs, reserve) - len(_q("vps_queue")))
+
+
+def plan_helper_parts(n: int, vps_free: int, lite_free: bool) -> list:
+    """Who makes each helper part 1..n of a video (the main server makes part 0):
+    every free Contabo slot first, then the small website VPS (lite), then GitHub.
+    Returns [(who, k, of), …] with who in vps|lite|gh."""
+    of, out, k = n + 1, [], 1
+    for _ in range(max(0, min(n, vps_free))):
+        out.append(("vps", k, of)); k += 1
+    if lite_free and k <= n:
+        out.append(("lite", k, of)); k += 1
+    while k <= n:
+        out.append(("gh", k, of)); k += 1
+    return out
+
+
 # ---- Light helper (the website's own small VPS, e.g. InterServer) ------------------------------------
 # It never takes whole videos: only one small share of the clip editing of an Auto clip / Auto edit /
 # Long Form video at a time, so the website stays fast. Anything it doesn't send back in 10 minutes

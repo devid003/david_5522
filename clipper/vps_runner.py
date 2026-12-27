@@ -117,7 +117,7 @@ def beat_loop():
             urllib.request.urlopen(req, timeout=20).read()
         except Exception as e:  # noqa: BLE001
             print("status beat failed:", str(e)[:80], flush=True)
-        time.sleep(60)
+        time.sleep(15)
 
 
 def serve_health():
