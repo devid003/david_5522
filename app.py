@@ -3931,9 +3931,13 @@ async def join_page(request):
     blocked = ""
     if (await run(feature_switches, True))["signup_closed"]:
         blocked = "Account creation is not available right now. Please contact the owner, David_5522."
-    elif await run(gateway.accounts_on, dev_hash, ip):
-        blocked = ("This phone or network already has an account. Only one account is allowed per device "
-                   "and network. Log in to that account instead.")
+    elif await run(gateway.device_accounts, dev_hash):
+        # Same browser already made an account: point them at login. An IP or
+        # hardware-model match alone must not block (shared WiFi / carrier NAT /
+        # same phone model), and must never ban: that was false-banning new
+        # members re-registering after the database reset.
+        blocked = ("This device already has an account. Only one account is allowed per device. "
+                   "Log in to that account instead.")
     left = await run(gateway.cooldown_left, dev_hash, ip)
     resp = templates.TemplateResponse(request=request, name="join.html", context={
         "poster_open": await run(_poster_open), "editors": not os.getenv("RENDER"),
@@ -3964,13 +3968,18 @@ async def join_submit(request):
         return r
     if (await run(feature_switches, True))["signup_closed"]:
         return back("Account creation is not available right now. Please contact the owner, David_5522.")
-    existing = sorted(set(await run(gateway.accounts_on, dev_hash, ip)) | set(await run(gateway.hw_accounts, _hwid(request), ip)))
+    existing = await run(gateway.device_accounts, dev_hash)
     if existing:
-        # A second account on the same phone or WiFi is a bypass: ban this device and network.
-        r = await _ban_bypass(request, str(form.get("username", ""))[:40], 0,
-                              f"Tried to make a second account (this device/network already has: {', '.join(existing)[:150]})")
-        _set_dev_cookie(r, new)
-        return r
+        # Same browser already made an account: block the second sign-up and
+        # send them to login. Never a hardware ban for a sign-up attempt:
+        # IP / hardware-model matches are shared by households, carrier NAT
+        # and same-model phones, so banning on them false-banned new members
+        # re-registering after the database reset (and kicked them from
+        # Discord). One account is still enforced where it is provable: this
+        # device cookie, and one Discord ID = one account at link time, plus
+        # owner approval before anything opens.
+        return back(f"This device already has an account ({existing[0]}). "
+                    "Log in to that account instead. One person, one account.")
     left = await run(gateway.cooldown_left, dev_hash, ip)
     _inv_raw = str(form.get("inviter", "")).strip().strip("<@!>")
     if left and not (_inv_raw.isdigit() and int(_inv_raw) in await run(gateway.owner_ids)):
@@ -10652,6 +10661,10 @@ def _banned_page(reason: str = "") -> str:
 
 async def _ban_bypass(request, username: str, uid: int, reason: str, tag: str = ""):
     """Ban this device and network, tell the owner and the people involved, show the banned page."""
+    if uid and uid in await run(gateway.owner_ids):
+        # The owner can never hardware-ban himself by testing sign-up / linking.
+        flash(request, "Owner account: no ban applied.")
+        return redirect("/gateway")
     dev, ip = _device_hash(request), _client_ip(request)
     platform, browser, device, ua = _login_device_details(request)
     label = f"{device} · {platform} · {browser}"
@@ -10920,6 +10933,12 @@ async def lifespan(app):
             await asyncio.sleep(3)
     if _db_ok:
         log.info("Startup: database schema initialized.")
+        try:
+            _lifted = await run(gateway.clear_false_signup_bans)
+            if _lifted:
+                log.info("Startup: lifted %s false signup-attempt ban(s) from before the fix.", _lifted)
+        except Exception as e:  # noqa: BLE001 - cleanup retries next start, never blocks boot
+            log.warning("Startup: false signup-ban cleanup skipped: %s", e)
         try:
             await run(db.seed_niches, promptlib.PROMPT_NICHES)
             for gid in _env_server_ids():

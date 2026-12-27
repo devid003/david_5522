@@ -787,6 +787,20 @@ def accounts_on(device_hash: str, ip: str) -> list[str]:
     return sorted(n for n in names if db.get_web_user(n) is not None)
 
 
+def device_accounts(device_hash: str) -> list[str]:
+    """Accounts made in this exact browser (device cookie). This is the only
+    signup duplicate signal strong enough to block on: an IP address alone is
+    shared by whole households and mobile-carrier NAT pools, and a hardware
+    fingerprint alone matches every phone of the same model nearby, so after
+    the database reset those two were hardware-banning brand-new members who
+    had done nothing but re-register on shared WiFi / carrier data."""
+    if not device_hash:
+        return []
+    with db.Session() as s:
+        names = set(s.scalars(select(SignupDevice.username).where(SignupDevice.device_hash == device_hash)))
+    return sorted(n for n in names if db.get_web_user(n) is not None)
+
+
 def known_networks(username: str, uid: int = 0) -> list:
     """Every IP / device we know for a website account or Discord ID: [{ip, location, isp, device, device_hash, seen}]."""
     out, seen = [], set()
@@ -930,9 +944,11 @@ def unlinked() -> list:
 
 def forget_signup(username: str) -> None:
     """Remove the device/network record of an account that was deleted, so that person can sign up again."""
+    from sqlalchemy import delete as _del
     with db.Session.begin() as s:
         for r in s.scalars(select(SignupDevice).where(SignupDevice.username == username)):
             s.delete(r)
+        s.execute(_del(HwSeen).where(HwSeen.username == username, HwSeen.banned == 0))
         inv = s.get(GatewayInvite, username)
         if inv is not None:
             s.delete(inv)
@@ -1103,6 +1119,33 @@ def remove_device_ban(bid: int):
     hw_unban(b.username)
     _DEVBAN_CACHE["at"] = 0
     return b
+
+
+def clear_false_signup_bans() -> int:
+    """One-time cleanup after the database reset: a duplicate SIGN-UP ATTEMPT
+    used to create a permanent hardware + IP ban (and a Discord kick) on
+    IP-address or hardware-model matches alone, so new members re-registering
+    on shared WiFi / carrier NAT were banned before they ever got in. Those
+    bans are lifted here; real bans (banned Discord returning, tag ban, owner
+    pressing Hardware ban, linking a Discord that belongs to another account)
+    are untouched. Owner device bans are lifted too. Runs once, flagged in
+    settings; if the DB is down it simply retries on the next start."""
+    if db.get_setting("false_signup_ban_cleanup_v1", "") == "1":
+        return 0
+    from sqlalchemy import delete, or_
+    owners = owner_ids()
+    with db.Session.begin() as s:
+        conds = [DeviceBan.reason.like("Tried to make a second account%")]
+        if owners:
+            conds.append(DeviceBan.discord_user_id.in_(owners))
+        n = s.execute(delete(DeviceBan).where(or_(*conds))).rowcount or 0
+        m = s.execute(delete(HwSeen).where(HwSeen.banned == 1,
+                                           HwSeen.reason.like("Tried to make a second account%"))).rowcount or 0
+    db.set_setting("false_signup_ban_cleanup_v1", "1")
+    _DEVBAN_CACHE["at"] = 0
+    if n or m:
+        log.info("False signup-ban cleanup: lifted %s device ban(s), %s hardware ban(s)", n, m)
+    return int(n) + int(m)
 
 
 def discord_ids_on(device_hash: str, ip: str) -> list[int]:
