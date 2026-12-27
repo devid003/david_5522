@@ -49,20 +49,20 @@ html.device-phone main{padding-left:14px;padding-right:14px}
 </style>
 <div class="dvdev-veil" id="dvdev" role="dialog" aria-modal="true" aria-labelledby="dvdev-t" aria-describedby="dvdev-d">
   <div class="dvdev-box">
-    <h2 id="dvdev-t">Anong gamit mo?</h2>
-    <p id="dvdev-d">Piliin mo para sakto ang laki ng login sa screen mo.</p>
+    <h2 id="dvdev-t">What device are you using?</h2>
+    <p id="dvdev-d">Choose one to continue</p>
     <div class="dvdev-opts">
       <button type="button" class="dvdev-opt" data-device="pc">
         <svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="10" y="12" width="44" height="30" rx="4" stroke="#7a85ff" stroke-width="3.5"/><rect x="16" y="18" width="32" height="18" rx="2" fill="rgba(88,101,242,.35)"/><path d="M6 50h52l-4 6H10l-4-6z" fill="#5865F2"/><circle cx="32" cy="53" r="1.8" fill="#fff"/></svg>
-        <b>PC / Laptop</b><span>Malaking screen,<br>mouse at keyboard</span>
+        <b>PC / Laptop</b><span>Large screen,<br>mouse and keyboard</span>
       </button>
       <button type="button" class="dvdev-opt" data-device="phone">
         <svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="19" y="5" width="26" height="54" rx="6" stroke="#3ccf7a" stroke-width="3.5"/><rect x="24" y="13" width="16" height="34" rx="2" fill="rgba(60,207,122,.30)"/><circle cx="32" cy="53" r="2.4" fill="#3ccf7a"/></svg>
-        <b>Phone / Tablet</b><span>Touch screen,<br>pang kamay</span>
+        <b>Phone / Tablet</b><span>Touch screen,<br>tap friendly</span>
       </button>
     </div>
-    <p class="dvdev-note">Isang beses lang ito. Pwede palitan sa “Palitan device” sa baba.</p>
+    <p class="dvdev-note">You only choose once. Change it anytime with “Change device” below.</p>
   </div>
 </div>
-<button type="button" class="dvdev-swap" id="dvdev-swap" aria-haspopup="dialog">📱 Palitan device</button>
+<button type="button" class="dvdev-swap" id="dvdev-swap" aria-haspopup="dialog">📱 Change device</button>
 <script src="/static/device.js"></script>

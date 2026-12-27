@@ -1,6 +1,6 @@
 /* Device picker for login pages: PC/Laptop or Phone/Tablet.
    Choice is saved (localStorage + cookie) so the popup shows once;
-   "Palitan device" reopens it. Applies html.device-pc / html.device-phone. */
+   "Change device" reopens it. Applies html.device-pc / html.device-phone. */
 (function () {
   var KEY = "devinity_device";
   var veil = document.getElementById("dvdev");
@@ -26,7 +26,7 @@
     var h = document.documentElement;
     h.classList.remove("device-pc", "device-phone");
     if (v) h.classList.add("device-" + v);
-    swap.textContent = (v === "pc" ? "💻" : "📱") + " Palitan device";
+    swap.textContent = (v === "pc" ? "💻" : "📱") + " Change device";
   }
 
   function open() {
