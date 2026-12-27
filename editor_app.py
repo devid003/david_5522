@@ -38,7 +38,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -394,10 +394,13 @@ def play(url: str) -> str:
     return direct(url) or (url if re.search(r"\.(mp4|webm|mov)(\?|$)", url or "", re.I) else "")
 
 
-def embed(url: str) -> str:
-    """Drive preview player, only as fallback if the inline stream fails."""
-    i = drive_id(url)
-    return f"https://drive.google.com/file/d/{i}/preview" if i else ""
+def playable(url: str) -> bool:
+    return bool(play(url))
+
+
+def thumb_src(c) -> str:
+    """Thumbnail through this site when it would reveal the Drive file id."""
+    return f"{B}/clips/{c.id}/thumb" if c.thumb and ("drive.google" in c.thumb or "googleusercontent" in c.thumb) else c.thumb
 
 
 def read_hd(address: str) -> str:
@@ -2373,7 +2376,7 @@ async def clips_page(request: Request, u, f):
         sweep()
         hours = cfg()["hours"]
         with db.Session() as s:
-            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": direct(c.url), "play": play(c.url), "embed": embed(c.url), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "url": c.url, "thumb": c.thumb, "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
+            row = lambda c: {"left": left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) else "", "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
             used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
             mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
                 EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
@@ -2390,6 +2393,46 @@ async def clips_page(request: Request, u, f):
 @editor_page
 async def clips_live(request: Request, u, f):
     return JSONResponse(await run(live_clips))
+
+
+def _clip_file(cid: int, uid: int, what: str):
+    """(source address, title) for the proxy, or ("", ""): watch/thumb for free or own clips,
+    download only for the poster who took it. The Drive address never reaches the poster."""
+    with db.Session() as s:
+        c = s.get(EdClip, cid)
+        if c is None or (c.taken_by not in (0, uid) if what != "download" else c.taken_by != uid):
+            return "", ""
+        src = c.thumb if what == "thumb" else play(c.url)
+        return (src, c.title or "clip") if src else ("", "")
+
+
+@editor_page
+async def clip_file(request: Request, u, f):
+    what = request.path_params["what"]
+    if what not in ("watch", "download", "thumb"):
+        return PlainTextResponse("Not found", status_code=404)
+    src, title = await run(_clip_file, request.path_params["cid"], u.id, what)
+    if not src:
+        return PlainTextResponse("Not found", status_code=404)
+
+    def fetch():
+        req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0",
+                                      **({"Range": request.headers["range"]} if request.headers.get("range") else {})})
+        return urllib.request.urlopen(req, timeout=30)
+    try:
+        r = await run(fetch)
+    except Exception:  # noqa: BLE001
+        return PlainTextResponse("The clip could not be loaded. Try again.", status_code=502)
+    def body():
+        with r:
+            while chunk := r.read(256 * 1024):
+                yield chunk
+    h = {k: r.headers[k] for k in ("Content-Length", "Content-Range", "Accept-Ranges") if r.headers.get(k)}
+    if what == "download":
+        name = re.sub(r"[^A-Za-z0-9 _-]", "", title).strip()[:80] or "clip"
+        h["Content-Disposition"] = f'attachment; filename="{name}.mp4"'
+    return StreamingResponse(body(), status_code=getattr(r, "status", 200),
+                             media_type=r.headers.get_content_type() or "video/mp4", headers=h)
 
 
 @editor_page
@@ -3397,7 +3440,7 @@ async def _life(app):
 
 
 class Headers:
-    CSP = ("default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; frame-src https://drive.google.com; "
+    CSP = ("default-src 'self'; img-src 'self' https: data:; media-src 'self' blob:; "
            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
            "font-src https://fonts.gstatic.com; script-src 'self' 'nonce-%s'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com https://discord.com")
 
@@ -3421,7 +3464,7 @@ class Headers:
 GP = ["GET", "POST"]
 app = Starlette(
     routes=[Mount(B, routes=[Route("/", home), Route("/login", login, methods=GP), Route("/logout", logout, methods=["POST"]), Route("/apply", apply, methods=GP),
-            Route("/waiting", waiting), Route("/verify", verify_page, methods=GP), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
+            Route("/waiting", waiting), Route("/verify", verify_page, methods=GP), Route("/terms", terms), Route("/split", split_page, methods=GP), Route("/clips", clips_page, methods=GP), Route("/clips/live", clips_live), Route("/clips/{cid:int}/{what}", clip_file), Route("/posts/analytics/{pid:int}", analytics, methods=GP), Route("/proof/{pid:int}", proof), Route("/posts", posts_page, methods=GP),
             Route("/standings", standings_page), Route("/profile", profile, methods=GP), Route("/whop", whop_page), Route("/whop/connect", whop_go, methods=["POST"]),
             Route("/whop/back", whop_back), Route("/link", link_page), Route("/discord/go", discord_go, methods=["POST"]),
             Route("/discord/back", discord_back), Route("/discord/open", discord_open), Route("/enter", enter), Route("/owner/login", owner_login, methods=GP), Route("/owner", owner_home, methods=GP),
