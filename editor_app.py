@@ -96,6 +96,7 @@ class Editor(db.Base):
     hwid: Mapped[str] = mapped_column(String(64), default="")
     whop_name: Mapped[str] = mapped_column(String(60), default="")
     whop_id: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True, default=None)   # set only by Whop sign-in
+    whop_mode: Mapped[str] = mapped_column(String(12), default="")   # poster choice: "personal" (own Whop, pays owner) or "owner" (owner-given Whop)
     shots: Mapped[str] = mapped_column(String(200), default="")     # files in FILES: how their theme page is doing, sent with the application
     split: Mapped[int] = mapped_column(Integer, default=-1)         # the editor's share in % they agreed to; asked again when it changes
     split_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -266,7 +267,7 @@ def make_tables() -> None:
     for table, col, kind in (("ed_users", "late", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "missed", "INTEGER NOT NULL DEFAULT 0"), ("ed_users", "let_at", "TIMESTAMP NULL"),
                              ("ed_posts", "freed", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "warned", "INTEGER NOT NULL DEFAULT 0"), ("ed_posts", "sent", "BIGINT NOT NULL DEFAULT 0"), ("ed_posts", "said_at", "TIMESTAMP NULL"), ("ed_clips", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_posts", "camp", "VARCHAR(80) NOT NULL DEFAULT ''"), ("ed_clips", "hd", "VARCHAR(24) NOT NULL DEFAULT ''"), ("ed_clips", "kind", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_clips", "ig", "TEXT NOT NULL DEFAULT ''"),
                              ("ed_clips", "tt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "yt", "TEXT NOT NULL DEFAULT ''"), ("ed_clips", "tags", "VARCHAR(400) NOT NULL DEFAULT ''"),       # columns added after the first version
-                             ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
+                             ("ed_users", "whop_mode", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
                              ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
@@ -289,17 +290,12 @@ def make_tables() -> None:
     if not cfg()["gave"]:           # Dec 25, 2026: every poster gets a Whop account of the owner and submits there by themselves
         save_cfg(gave=True)
         who_submits(True)
-    if not cfg()["ownerwhop"]:      # Dec 27, 2026: strict - posters use only Whop accounts owned/given by Dave, never personal ones
-        try:
-            raw = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
-        except ValueError:
-            raw = {}
-        if not raw.get("give"):
-            who_submits(True)       # pages must be linked again, now on the owner's given Whop account
+    if not cfg()["acctset"]:        # Dec 27, 2026: poster chooses personal Whop or owner-given Whop
         with db.Session.begin() as s:
-            s.execute(Editor.__table__.update().values(whop_id=None, whop_name=""))  # disconnect any personal Whop
-        save_cfg(ownerwhop=True, give=True, whop="", whopreq=False)
-        give_waiting()              # approved posters without one get a free owner account now
+            s.execute(Editor.__table__.update().where(Editor.whop_id.is_not(None)).values(whop_mode="personal"))
+            given_ids = select(EdLogin.user_id).where(EdLogin.platform == WACC, EdLogin.state == "used")
+            s.execute(Editor.__table__.update().where(Editor.id.in_(given_ids), Editor.whop_mode == "").values(whop_mode="owner"))
+        save_cfg(acct="choice", acctset=True, give=True)
     if not cfg()["since"]:          # the 24-hour rule and the cash-out days count from the first start with them
         save_cfg(since=time.time(), out=time.time())
     with db.engine.begin() as c:
@@ -541,21 +537,30 @@ def cfg() -> dict:
     except ValueError:
         c = {}
     share = whole(c.get("share"), 0, 100, 40)
-    # Strict owner-Whop rule: every poster submits on a Whop account Dave owns and gives them.
-    # Personal Whop connect is disabled in code, so a saved setting can never turn it back on.
-    return {"give": True, "gave": bool(c.get("gave", False)), "ownerwhop": bool(c.get("ownerwhop", False)), "askwhop": False, "share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
+    acct = c.get("acct") if c.get("acct") in ("choice", "owner", "personal") else "choice"
+    # give stays True: owner accounts are available. acct decides who may use which kind;
+    # in choice mode each poster picks personal or owner (Editor.whop_mode).
+    return {"give": acct != "personal", "acct": acct, "acctset": bool(c.get("acctset", False)), "gave": bool(c.get("gave", False)), "askwhop": bool(c.get("whopreq", True) and c.get("whop") and acct != "owner"), "share": share, "gross": int(c.get("gross") or (int(c.get("rate") or 0) * 100 // share if share else c.get("rate") or 0)),
             "rate": int(c.get("rate") or 0), "cur": "$" if c.get("cur") == "$" else "₱",
-            "open": c.get("open", True), "whop": "", "whopreq": False, "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
+            "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
             "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
+def mode_of(u, c: dict | None = None) -> str:
+    """Which Whop this poster uses: "personal", "owner", or "" (still has to choose)."""
+    c = c or cfg()
+    if c["acct"] in ("owner", "personal"):
+        return c["acct"]
+    return u.whop_mode if getattr(u, "whop_mode", "") in ("owner", "personal") else ("personal" if getattr(u, "whop_id", None) else "")
+
+
 def whop_due(u: Editor) -> bool:
-    """True while this editor still has to connect a Whop account. Never when the Whop sign-in isn't set up."""
+    """True while a personal-account poster still has to connect Whop. Never when sign-in isn't set up."""
     c = cfg()
-    return bool(c["askwhop"] and back_url() and not u.whop_id)
+    return bool(c["askwhop"] and back_url() and mode_of(u, c) == "personal" and not u.whop_id)
 
 
 def save_cfg(**kw) -> None:
@@ -642,7 +647,7 @@ def wrong_page(pages: str, plat: str, by: str) -> bool:
 
 
 NO_LINK = "Link your page in Profile first. You can work once it is linked."
-NO_WHOP = "Your owner-given Whop account isn't ready yet. You get a Discord message when it is. Do not use a personal Whop account."
+NO_WHOP = "Your Whop account isn't ready yet. You get a Discord message when it is."
 NO_PAGE = "The owner hasn't given you a page to post on yet. Message David_5522 on Discord."
 
 
@@ -806,8 +811,13 @@ def pages_applied(uid: int) -> None:
 
 def no_page(u) -> str:
     """Why this editor can't take clips or send links yet, or ''."""
-    if cfg()["give"] and whop_of(u.id) is None:
+    c = cfg()
+    if not mode_of(u, c):
+        return "Choose your Whop account first in Profile: your personal Whop, or an owner-given Whop."
+    if mode_of(u, c) == "owner" and whop_of(u.id) is None:
         return NO_WHOP
+    if mode_of(u, c) == "personal" and whop_due(u):
+        return "Connect your personal Whop account first in Profile."
     if cfg()["mine"]:
         return "" if u.pages else NO_PAGE
     with db.Session() as s:
@@ -1042,7 +1052,7 @@ def give_pages(uid: int) -> list[str]:
         u = s.get(Editor, uid)
         if u is None or u.status != "approved":
             return []
-        for plat in [WACC] * c["give"] + list(PLATFORMS) * c["mine"]:
+        for plat in [WACC] * (c["give"] and mode_of(u, c) == "owner") + list(PLATFORMS) * c["mine"]:
             if (s.scalar(select(EdLogin.id).where(EdLogin.platform == WACC, EdLogin.user_id == uid, EdLogin.state == "used").limit(1)) if plat == WACC
                     else any(k.startswith(plat + ":") for k in u.pages.split())):
                 continue
@@ -1063,8 +1073,8 @@ def give_waiting() -> list[tuple[str, str, list[str]]]:
     c = cfg()
     with db.Session() as s:
         has = set(s.scalars(select(EdLogin.user_id).where(EdLogin.platform == WACC, EdLogin.state == "used")))
-        wait = [(i, d, n) for i, d, n, pg in s.execute(select(Editor.id, Editor.dc_id, Editor.username, Editor.pages).where(Editor.status == "approved").order_by(Editor.id))
-                if c["give"] and i not in has or c["mine"] and not pg]
+        wait = [(i, d, n) for i, d, n, pg, wm, wid in s.execute(select(Editor.id, Editor.dc_id, Editor.username, Editor.pages, Editor.whop_mode, Editor.whop_id).where(Editor.status == "approved").order_by(Editor.id))
+                if c["give"] and i not in has and (c["acct"] == "owner" or wm == "owner") or c["mine"] and not pg]
     return [(n, d or "", got) for i, d, n in wait if (got := give_pages(i))]
 
 
@@ -1475,7 +1485,7 @@ _BG: set = set()
 def hello(got: list[str], c: dict) -> str:
     """What an accepted editor gets, for the Discord message."""
     acc, pages = next((g[5:] for g in got if g.startswith("Whop ")), ""), [g for g in got if not g.startswith("Whop ")]
-    out = [f"🔑 Owner Whop account given to you: {acc}\nIts password is in the box on Home. Use only this account for every campaign, never a personal Whop."] if acc else ["Your owner-given Whop account is being prepared. You get a message when it is ready. Do not use a personal Whop account."] if c["give"] else []
+    out = [f"🔑 Your Whop account: {acc}\nIts password is in the box on Home. Use only this account for every campaign."] if acc else ["Your Whop account is being prepared. You get a message when it is ready."] if c["give"] else []
     if pages:
         out.append(f"Your page: {', '.join(pages)}. Its login is in your Profile.")
     if not c["mine"]:
@@ -1486,7 +1496,7 @@ def hello(got: list[str], c: dict) -> str:
 def ready_dm(got: list[str]) -> tuple[str, str]:
     acc = next((g[5:] for g in got if g.startswith("Whop ")), "")
     if acc:
-        return "🔑 Your owner-given Whop account is ready", f"{acc}\nUse only this account for every campaign, never a personal Whop. Its password is in the box on Home: {PUBLIC_URL}{B}/"
+        return "🔑 Your Whop account is ready", f"{acc}\nUse only this account for every campaign. Its password is in the box on Home: {PUBLIC_URL}{B}/"
     return "📄 You have a page now", f"{', '.join(got)}\nIts login is in your Profile: {PUBLIC_URL}{B}/profile#accounts"
 
 
@@ -2025,6 +2035,8 @@ async def apply(request: Request):
         why = "Read the Terms and FAQ, then tick the box to agree."
     elif not f.get("aware") or str(f.get("share")) != str((await run(cfg))["share"]):
         why = "Tick the box about how the earnings are split."
+    elif (await run(cfg))["acct"] == "choice" and f.get("whop_mode") not in ("personal", "owner"):
+        why = "Choose your Whop account: your personal Whop, or an owner-given Whop."
     if not why and age < MIN_AGE:
         flash(request, f"You need to be {MIN_AGE} or older to apply. Nothing was saved.")
         return go("/apply")
@@ -2051,7 +2063,7 @@ async def apply(request: Request):
     if not why:
         def save():
             with db.Session.begin() as s:
-                u = Editor(shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name="",
+                u = Editor(shots=",".join(shots), split=int(f["share"]), split_at=db.utcnow(), username=name, password_hash=hash_pw(pw), born=born, whop_name=handle(f.get("whop")), whop_mode=(f.get("whop_mode") if f.get("whop_mode") in ("personal", "owner") else ""),
                            ip=dv["ip"], device=dv["label"], dev=dv["dev"], hwid=dv["hw"], **d)
                 s.add(u)
                 s.flush()
@@ -2257,7 +2269,7 @@ async def send_post(request: Request, u, f, up, link: str, tier: int):
     elif limited(f"post:{u.id}", 60, 3600):
         why = "That's a lot of posts in one hour. Try again later."
     elif c["give"] and not f.get("sub"):
-        why = "Submit the link on the owner-given Whop account first, then tick the box. Personal Whop accounts are not allowed."
+        why = "Submit the link on your Whop account first, then tick the box."
     elif need and fresh and tier < 0:
         why = "Type the Tier 1 share as a number from 0 to 100."
     elif need and not fresh and plat in PLATFORMS and not (old := await run(last_proof, u.id, plat)):
@@ -2350,8 +2362,28 @@ async def profile(request: Request, u, f):
                 for p in PLATFORMS:
                     d.pop(p)
             if not why:
+                if not u.whop_id and f.get("whop") is not None:
+                    d["whop_name"] = handle(f.get("whop"))
                 await run(change, u.id, **d)
             flash(request, why or "Saved.", not why)
+        elif do == "whop_mode" and f.get("whop_mode") in ("personal", "owner"):
+            mode = f["whop_mode"]
+            if (await run(cfg))["acct"] != "choice":
+                flash(request, "The owner set the Whop account kind for everyone.")
+            elif mode == "personal":
+                await run(change, u.id, whop_mode="personal")
+                # free the owner Whop (not pages): it goes back only after owner checks it
+                def _free():
+                    with db.Session.begin() as s:
+                        for r in s.scalars(select(EdLogin).where(EdLogin.user_id == u.id, EdLogin.platform == WACC, EdLogin.state == "used")):
+                            r.state, r.user_id = "old", 0
+                await run(_free)
+                flash(request, "Personal Whop chosen. Connect it below; when campaign money reaches you, send the owner their share.", True)
+            else:
+                await run(change, u.id, whop_mode="owner", whop_id=None, whop_name="")
+                got = await run(give_pages, u.id) if u.status == "approved" else []
+                flash(request, "Owner Whop chosen." + (" Your owner account is on Home." if got or await run(whop_of, u.id) else " You get one when the owner has a free account."), True)
+            return go("/profile#whopchoice")
         elif do == "password":
             new = str(f.get("new", ""))
             if limited(f"pw:{u.id}", 6, 900) or not await run(check_pw, u.password_hash, str(f.get("old", ""))[:200]):
@@ -2423,7 +2455,7 @@ async def profile(request: Request, u, f):
             why = ("Type what the page is about, like Funny or Mixed." if not theme else "Tick the box: only theme pages that follow the requirements can be linked."
                    if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
             if not why and (await run(cfg))["give"]:
-                flash(request, "Added. Link it on the owner-given Whop account now, then press Done. Never use a personal Whop.", True)
+                flash(request, "Added. Link it on your Whop account now, then press Done.", True)
                 return go("/profile#accounts")
             if not why:
                 tell_owner("🔗 Page to link on your Whop", f"{u.username} wants to link {str(f.get('link', ''))[:200]}\nGet its code on your Content Rewards profile (Linked Accounts, Add Account), then paste it here: {PUBLIC_URL}{B}/owner#pages")
@@ -2461,9 +2493,11 @@ async def profile(request: Request, u, f):
                     tell_owner("🔎 Account to check", f"{u.username} put the code in the bio. Press Verify on your Content Rewards profile now, then Linked here: {PUBLIC_URL}{B}/owner#pages")
                 flash(request, text, good)
             return go("/profile#accounts")
+        elif do == "whop_off" and (await run(cfg))["whopreq"]:
+            flash(request, "A Whop account is required. To use another one, message the owner.")
         elif do == "whop_off":
             await run(change, u.id, whop_id=None, whop_name="")
-            flash(request, "Personal Whop disconnected. Use only the owner-given Whop account.", True)
+            flash(request, "Whop disconnected.", True)
         return go("/profile")
 
     return await show_profile(request, u)
@@ -2494,9 +2528,7 @@ def _whop(path: str, body: dict | None = None, token: str = "") -> dict:
 
 
 async def whop_go(request: Request):
-    flash(request, "Personal Whop accounts are not allowed. Use only the owner-given Whop account on Home.")
-    return go("/")
-    u = await me(request)       # unreachable: personal Whop connect is disabled
+    u = await me(request)       # also for people who still wait for the owner
     if u is None or not u.dc_id:
         return go("/login" if u is None else "/link")
     f = await form_of(request)
@@ -2521,9 +2553,7 @@ async def whop_go(request: Request):
 
 
 async def whop_back(request: Request):
-    flash(request, "Personal Whop accounts are not allowed. Use only the owner-given Whop account on Home.")
-    return go("/")
-    u = await me(request)       # unreachable: personal Whop connect is disabled
+    u = await me(request)
     if u is None or not u.dc_id:
         return go("/login" if u is None else "/link")
     st, ver, at = request.session.pop("whop", None) or ("", "", 0)
@@ -2538,7 +2568,7 @@ async def whop_back(request: Request):
             body["client_secret"] = os.getenv("WHOP_CLIENT_SECRET")
         tok = await run(_whop, "token", body)
         info = await run(_whop, "userinfo", None, tok["access_token"])     # used once; the token is never saved
-        await run(change, u.id, whop_id=str(info["sub"])[:60], whop_name=clean(info.get("preferred_username") or info.get("name") or info["sub"], 60))
+        await run(change, u.id, whop_mode="personal", whop_id=str(info["sub"])[:60], whop_name=clean(info.get("preferred_username") or info.get("name") or info["sub"], 60))
         flash(request, "Whop connected.", True)
     except IntegrityError:
         flash(request, "That Whop account is already connected to another editor.")
@@ -2641,10 +2671,10 @@ async def owner_home(request: Request, f):
             if u.ip:
                 nets.setdefault(u.ip, []).append(u.username)
         c = cfg()
-        need = bool(c["askwhop"] and back_url())
+        need = bool(c["askwhop"] and back_url())  # per-poster below: only personal choosers wait for Whop
         for u in everyone:
             u.near = [n for n in nets.get(u.ip, []) if n != u.username][:5]
-        return ([u for u in everyone if u.status == "pending" and u.dc_id and not (need and not u.whop_id)], [u for u in everyone if u.status == "pending" and (not u.dc_id or need and not u.whop_id)],
+        return ([u for u in everyone if u.status == "pending" and u.dc_id and not (need and mode_of(u, c) == "personal" and not u.whop_id)], [u for u in everyone if u.status == "pending" and (not u.dc_id or need and mode_of(u, c) == "personal" and not u.whop_id)],
                 sorted(({"u": u, **table.get(u.id, {"views": 0, "cents": 0, "rank": 0})} for u in everyone if u.status in ("approved", "paused")),
                        key=lambda r: -r["views"]),
                 len([1 for u in everyone if u.status == "rejected"]))
@@ -2697,7 +2727,7 @@ async def owner_editor(request: Request, f):
             return go(back)
         if do == "whop_reset":
             await run(change, uid, whop_id=None, whop_name="")
-            flash(request, f"{u.username} personal Whop cleared. They must use the owner-given Whop account.", True)
+            flash(request, f"{u.username} can connect another Whop account now.", True)
             return go(back)
         if do == "ban":
             why = clean(f.get("reason"), 200) or "Banned by the owner"
@@ -3050,7 +3080,7 @@ async def owner_accounts(request: Request, f):
 async def owner_settings(request: Request, f):
     if f is not None:
         # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
-        gross, share, whop = cents_of(f.get("gross") or "0"), whole(f.get("share"), 1, 100, 40), ""
+        gross, share, whop = cents_of(f.get("gross") or "0"), whole(f.get("share"), 1, 100, 40), clean(f.get("whop"), 80)
         rate = None if gross is None else round(gross * share / 100)
         role = clean(f.get("role"), 22)
         if role and not re.fullmatch(r"\d{15,22}", role):
@@ -3060,12 +3090,14 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
-            await run(save_cfg, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop="", whopreq=False, give=True, ownerwhop=True, mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
+            acct = f.get("acct") if f.get("acct") in ("choice", "owner", "personal") else "choice"
+            await run(save_cfg, acct=acct, acctset=True, give=acct != "personal", rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
                       rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
-            for n, dc, got in await run(give_waiting):
-                if dc and bridge.ready():
-                    later(bridge.dm, int(dc), *ready_dm(got))
+            if acct != "personal":
+                for n, dc, got in await run(give_waiting):
+                    if dc and bridge.ready():
+                        later(bridge.dm, int(dc), *ready_dm(got))
             fixed = await run(fill_rates)
             flash(request, "Saved." + (f" {fixed} post{'s' if fixed != 1 else ''} approved before a rate was set now count{'' if fixed != 1 else 's'} too." if fixed else ""), True)
         return go("/owner/settings")
