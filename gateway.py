@@ -44,7 +44,13 @@ def _parse_owner_ids(raw: str) -> set:
     # any of those, and then the owner's own ID "didn't work" anywhere.
     return {int(x) for x in _re.findall(r"\d{15,20}", raw or "")}
 
-OWNER_IDS = _parse_owner_ids(os.getenv("OWNER_IDS", ""))
+# Built-in owner fallback: Dave's own Discord ID always counts as owner /
+# inviter, even on a host where OWNER_IDS was never set in the environment
+# (that missing env is why his own ID got "couldn't find that member").
+# A Discord user ID is a public identifier, not a credential: owner access
+# still needs the account that actually linked that ID via Discord OAuth.
+DEFAULT_OWNER_IDS = {1407898146633420820}
+OWNER_IDS = DEFAULT_OWNER_IDS | _parse_owner_ids(os.getenv("OWNER_IDS", ""))
 _OWNER_REFRESH = {"at": 0.0}
 
 def owner_ids() -> set:
@@ -576,7 +582,10 @@ def _owner_inviter(uid: int):
     """The owner as an inviter, even with no approved gateway row (the owner
     never goes through approval, so he has no row to find)."""
     from types import SimpleNamespace
-    u = db.get_web_user_by_discord(uid)
+    try:
+        u = db.get_web_user_by_discord(uid)
+    except Exception:  # noqa: BLE001 - owner inviter must work even if lookup fails
+        u = None
     return SimpleNamespace(username=(u.username if u else "owner"),
                            discord_user_id=uid,
                            discord_name=(getattr(u, "discord_name", "") or "Owner"))

@@ -58,7 +58,8 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 B = "/editors"          # every page is under this path
 TZ = ZoneInfo(os.getenv("DISPLAY_TZ", "Asia/Manila"))
 MIN_AGE = 18
-OWNER_IDS = [int(x) for x in re.findall(r"\d{15,22}", os.getenv("OWNER_IDS", ""))]
+OWNER_IDS = sorted(gateway.DEFAULT_OWNER_IDS |
+                   {int(x) for x in re.findall(r"\d{15,22}", os.getenv("OWNER_IDS", ""))})
 PLATFORMS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 WACC = "whop"          # EdLogin.platform of a Whop account; its name is the email
 PASSED = "passed"      # EdAccount.code of a page the owner already looked at in the application
