@@ -448,6 +448,26 @@ def upload(user: str, name: str, data: bytes, mime: str = "video/mp4", folder_na
             "folder": f"https://drive.google.com/drive/folders/{folder}"}
 
 
+def upload_into(user: str, folder_id: str, sub_name: str, name: str, data: bytes, mime: str) -> dict:
+    """Put one file in a folder the owner allowed on Google's page (drive.file), in a subfolder named sub_name."""
+    try:
+        token = _access(user)
+        folder = _subfolder(user, token, folder_id, sub_name) if sub_name else folder_id
+        hdrs, _r = _api("POST", UPLOAD, token, {"name": name, "parents": [folder]}, {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(len(data))})
+        _h, raw = _api("PUT", hdrs.get("Location"), token, data, {"Content-Type": mime, "Content-Length": str(len(data))}, timeout=300)
+    except Exception:
+        _forget(user)
+        raise
+    f = json.loads(raw)
+    return {"id": f["id"], "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view",
+            "folder": f"https://drive.google.com/drive/folders/{folder}"}
+
+
+def delete_file(user: str, file_id: str) -> None:
+    """Delete a file the website itself made in the linked Drive (drive.file)."""
+    _api("DELETE", f"{API}/{urllib.parse.quote(file_id)}?supportsAllDrives=true", _access(user))
+
+
 def upload_address(user: str, name: str, size: int, mime: str = "video/mp4", folder_name: str = "") -> str:
     """A one-time Google address for ONE file of this size: the member's own computer sends the file there, not through our server."""
     token = _access(user)

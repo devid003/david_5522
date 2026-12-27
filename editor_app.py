@@ -47,6 +47,7 @@ from markupsafe import Markup
 
 import bridge
 import clipfinder
+import gdrive
 import db
 import gateway
 
@@ -104,6 +105,7 @@ class Editor(db.Base):
     id_flags: Mapped[str] = mapped_column(String(600), default="")  # anti-edit check notes for the owner (editing software, no camera data, ...)
     id_status: Mapped[str] = mapped_column(String(12), default="")  # "" none, pending, verified (owner checked face = ID = Discord), rejected
     id_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    id_drive: Mapped[str] = mapped_column(String(200), default="")  # Drive file id of photo 3 (ID + Discord) in the owner's ID folder
     split: Mapped[int] = mapped_column(Integer, default=-1)         # the editor's share in % they agreed to; asked again when it changes
     split_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     gcash: Mapped[str] = mapped_column(String(11), default="")      # where the owner sends the pay; only the owner and the editor see it
@@ -276,7 +278,7 @@ def make_tables() -> None:
                              ("ed_users", "whop_mode", "VARCHAR(12) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_type", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_users", "id_files", "VARCHAR(200) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_hash", "VARCHAR(64) NOT NULL DEFAULT ''"), ("ed_users", "id_flags", "VARCHAR(600) NOT NULL DEFAULT ''"),
-                             ("ed_users", "id_status", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "id_at", "TIMESTAMP NULL"), ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
+                             ("ed_users", "id_status", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "id_at", "TIMESTAMP NULL"), ("ed_users", "id_drive", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
                              ("ed_posts", "whop_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
                              ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
@@ -565,7 +567,7 @@ def cfg() -> dict:
             "open": c.get("open", True), "whop": str(c.get("whop") or ""), "whopreq": bool(c.get("whopreq", True)), "mine": bool(c.get("mine", False)), "own": bool(c.get("own", False)), "news": str(c.get("news") or ""), "rules": str(c.get("rules") or RULES),
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
             "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
-            "lands": str(c.get("lands") or "US, UK, Canada, Australia"),
+            "lands": str(c.get("lands") or "US, UK, Canada, Australia"), "iddrive": str(c.get("iddrive") or "1szrAQ_JEE_KUWG_-EFnWRO8v1ywCA1Cx"),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
@@ -1382,7 +1384,7 @@ def keep_shots(files: list) -> tuple[list[str], str]:
 ID_TYPES = ["PhilSys National ID", "Passport", "Driver's License", "UMID", "SSS ID", "Postal ID", "Voter's ID", "PRC ID", "Other government ID"]
 EDIT_MARKS = (b"photoshop", b"adobe", b"gimp", b"canva", b"picsart", b"pixlr", b"snapseed", b"lightroom", b"facetune", b"remini", b"fotor", b"inshot", b"capcut", b"remove.bg", b"befunky", b"photopea", b"paint.net", b"midjourney", b"dall-e", b"stable diffusion")
 ID_LABELS = ("ID front", "Face holding ID", "ID + Discord")
-ID_NAMES = ("id-front", "id-face", "id-discord")  # separate saved names, private server files, never Drive/public
+ID_NAMES = ("id-front", "id-face", "id-discord")  # separate saved names; photo 3 also copied to the owner Drive folder
 
 
 def id_photo_check(data: bytes, ext: str) -> tuple[list[str], bool]:
@@ -1447,6 +1449,41 @@ def keep_id(files: list) -> tuple[list[str], str, str, str]:
     return names, hashlib.sha256(datas[0][0]).hexdigest(), flags[:600], ""
 
 
+def owner_drive_user() -> str:
+    return db.get_setting("owner_member", "") or os.getenv("OWNER_MEMBER", "") or "david_5522"
+
+
+def id_drive_copy(username: str, names: list) -> tuple[str, str]:
+    """Copy ONLY photo 3 (ID + Discord) to the owner's Drive folder, in a subfolder named after the
+    poster, file <username>-id-discord.<ext>. Photos 1-2 stay private on the server only.
+    Returns (drive file id, note for the owner). Never blocks the application."""
+    if len(names) < 3:
+        return "", ""
+    owner, folder = owner_drive_user(), cfg()["iddrive"]
+    if not folder:
+        return "", "Drive copy of photo 3: no folder set in Settings."
+    if not gdrive.status(owner)["linked"]:
+        return "", f"Drive copy of photo 3 pending: link Google Drive on the main website as {owner}, then allow the ID folder."
+    path = os.path.join(FILES, names[2])
+    if not os.path.isfile(path):
+        return "", "Drive copy of photo 3 pending: file missing on server."
+    ext = names[2].rsplit(".", 1)[-1]
+    try:
+        with open(path, "rb") as fh:
+            got = gdrive.upload_into(owner, folder, username, f"{username}-id-discord.{ext}", fh.read(), TYPES.get(ext, "image/jpeg"))
+        return got["id"], f"Photo 3 saved to owner Drive folder / {username} / {username}-id-discord.{ext}"
+    except Exception as e:  # noqa: BLE001
+        return "", f"Drive copy of photo 3 pending: {str(e)[:160]} (allow the ID folder on Google's page, then use Settings > Send photo 3 to Drive)"
+
+
+def id_drive_drop(drive_id: str) -> None:
+    if drive_id:
+        try:
+            gdrive.delete_file(owner_drive_user(), drive_id)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def id_owner_of(id_hash: str, uid: int = 0) -> str:
     """Username already using this exact ID photo, '' when nobody (or only uid)."""
     if not id_hash:
@@ -1462,6 +1499,10 @@ def drop_id(uid: int) -> None:
             for n in u.id_files.split(","):
                 drop_file(n)
             u.id_files = ""
+            drive_id, u.id_drive = u.id_drive, ""
+        else:
+            drive_id = ""
+    id_drive_drop(drive_id)
 
 
 def drop_shots(uid: int) -> None:
@@ -2189,6 +2230,9 @@ async def apply(request: Request):
                 return u.id
         try:
             uid = await run(save)
+            drive_id, note = await run(id_drive_copy, name, id_names)
+            if drive_id or note:
+                await run(change, uid, id_drive=drive_id, id_flags=(id_flags + "; " + note)[:600] if note else id_flags)
         except IntegrityError:
             why = "That username is taken. Pick another one."
             for n in shots + id_names:
@@ -2230,11 +2274,13 @@ async def verify_page(request: Request):
                 drop_file(n)
             flash(request, why)
             return go("/verify")
-        old = u.id_files
-        await run(change, u.id, id_type=str(f.get("id_type")), id_files=",".join(names), id_hash=id_hash,
-                  id_flags=flags, id_status="pending", id_at=db.utcnow())
+        old, old_drive = u.id_files, u.id_drive
+        drive_id, note = await run(id_drive_copy, u.username, names)
+        await run(change, u.id, id_type=str(f.get("id_type")), id_files=",".join(names), id_hash=id_hash, id_drive=drive_id,
+                  id_flags=(flags + "; " + note)[:600] if note else flags, id_status="pending", id_at=db.utcnow())
         for n in old.split(",") if old else []:
             drop_file(n)
+        await run(id_drive_drop, old_drive)
         flash(request, "ID photos sent. The owner checks your face, ID and Discord, then your clips open.", True)
         return go("/verify")
     return await page(request, "verify.html", me=u)
@@ -3257,6 +3303,22 @@ async def owner_accounts(request: Request, f):
 
 @owner_page
 async def owner_settings(request: Request, f):
+    if f is not None and f.get("do") == "id_drive_all":
+        def send_all():
+            done = miss = 0
+            with db.Session() as s:
+                rows = [(u.id, u.username, u.id_files) for u in s.scalars(select(Editor).where(Editor.id_files != "", Editor.id_drive == ""))]
+            for uid, username, files in rows:
+                drive_id, note = id_drive_copy(username, files.split(","))
+                if drive_id:
+                    change(uid, id_drive=drive_id)
+                    done += 1
+                else:
+                    miss += 1
+            return done, miss
+        done, miss = await run(send_all)
+        flash(request, f"Photo 3 (ID + Discord) sent to your Drive folder for {done} poster(s)." + (f" {miss} pending: link Drive as the owner on the main website and allow the ID folder on Google's page first." if miss else ""), bool(done) or not miss)
+        return go("/owner/settings")
     if f is not None:
         # typed: what the owner receives per 1,000 views; kept: the editor's part of it, which every post is counted with
         gross, share, whop = cents_of(f.get("gross") or "0"), whole(f.get("share"), 1, 100, 40), clean(f.get("whop"), 80)
@@ -3272,7 +3334,7 @@ async def owner_settings(request: Request, f):
             acct = f.get("acct") if f.get("acct") in ("choice", "owner", "personal") else "choice"
             await run(save_cfg, acct=acct, acctset=True, give=acct != "personal", rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
-                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t))
+                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), iddrive=gdrive.folder_id(str(f.get("iddrive") or "")) or (await run(cfg))["iddrive"])
             if acct != "personal":
                 for n, dc, got in await run(give_waiting):
                     if dc and bridge.ready():
@@ -3280,7 +3342,7 @@ async def owner_settings(request: Request, f):
             fixed = await run(fill_rates)
             flash(request, "Saved." + (f" {fixed} post{'s' if fixed != 1 else ''} approved before a rate was set now count{'' if fixed != 1 else 's'} too." if fixed else ""), True)
         return go("/owner/settings")
-    return await page(request, "owner_settings.html", tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
+    return await page(request, "owner_settings.html", iddrive_status=await run(lambda: gdrive.status(owner_drive_user())), iddrive_user=await run(owner_drive_user), tagban=gateway.tag_ban_cfg(await run(db.get_setting, "gw_tag_ban", "{}")), roles=await run(server_roles), back=back_url(), yt=bool(await run(clipfinder.api_key)))
 
 
 # ---------------- app ----------------
