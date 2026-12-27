@@ -166,7 +166,11 @@ class EdPost(db.Base):
     proof_new: Mapped[int] = mapped_column(Integer, default=0)    # 1 = the owner hasn't looked yet
     tier_said: Mapped[int] = mapped_column(Integer, default=-1)   # % of viewers in Tier 1 countries, as the editor counted
     tier: Mapped[int] = mapped_column(Integer, default=-1)        # the same, confirmed by the owner
-    whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # the owner submitted it on Whop
+    whop_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)   # confirmed submitted on Whop
+    auto_state: Mapped[str] = mapped_column(String(20), default="")   # queued sending waiting failed done
+    auto_err: Mapped[str] = mapped_column(String(300), default="")
+    auto_tries: Mapped[int] = mapped_column(Integer, default=0)
+    auto_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     freed: Mapped[int] = mapped_column(BigInteger, default=0)      # cents of this post whose money reached the owner: only these can be asked for
     sent: Mapped[int] = mapped_column(BigInteger, default=0)       # cents of this post that were in the owner's last cash-out
@@ -279,7 +283,9 @@ def make_tables() -> None:
                              ("ed_users", "id_type", "VARCHAR(40) NOT NULL DEFAULT ''"), ("ed_users", "id_files", "VARCHAR(200) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_hash", "VARCHAR(64) NOT NULL DEFAULT ''"), ("ed_users", "id_flags", "VARCHAR(600) NOT NULL DEFAULT ''"),
                              ("ed_users", "id_status", "VARCHAR(12) NOT NULL DEFAULT ''"), ("ed_users", "id_at", "TIMESTAMP NULL"), ("ed_users", "id_drive", "VARCHAR(200) NOT NULL DEFAULT ''"), ("ed_users", "gcash", "VARCHAR(11) NOT NULL DEFAULT ''"), ("ed_users", "gcash_at", "TIMESTAMP NULL"),
-                             ("ed_posts", "whop_at", "TIMESTAMP NULL"),
+                             ("ed_posts", "whop_at", "TIMESTAMP NULL"), ("ed_posts", "auto_state", "VARCHAR(20) NOT NULL DEFAULT ''"),
+                             ("ed_posts", "auto_err", "VARCHAR(300) NOT NULL DEFAULT ''"), ("ed_posts", "auto_tries", "INTEGER NOT NULL DEFAULT 0"),
+                             ("ed_posts", "auto_at", "TIMESTAMP NULL"),
                              ("ed_users", "pages", "VARCHAR(400) NOT NULL DEFAULT ''"), ("ed_posts", "handle", "VARCHAR(60) NOT NULL DEFAULT ''"),
                              ("ed_accounts", "theme", "VARCHAR(40) NOT NULL DEFAULT ''"),
                              ("ed_posts", "proof", "VARCHAR(600) NOT NULL DEFAULT ''"), ("ed_posts", "proof_at", "TIMESTAMP NULL"),
@@ -506,6 +512,106 @@ def save_camp_pay(camp: str, cents: int) -> None:
     db.set_setting("ed_camp_pay", json.dumps(dict(list(d.items())[-300:])))
 
 
+def relay_secret() -> str:
+    try:
+        raw = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
+        return unlock(str(raw.get("relay_secret") or "")) if raw.get("relay_secret") else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def auto_check(s, p: EdPost) -> str:
+    """Why an owner-approved post cannot auto-submit yet, or ''."""
+    u = s.get(Editor, p.user_id)
+    if p.whop_at:
+        return "Already submitted on Whop."
+    if p.status == "rejected":
+        return "This post was rejected."
+    if u is None or u.status != "approved":
+        return "The poster is not approved."
+    if not camp_links().get(p.camp, ""):
+        return "Add the campaign link first (Owner clips)."
+    if cfg()["tier"] and not p.proof and p.tier_said < 0 and p.tier < 0:
+        return "No analytics/demographics yet."
+    accs = list(s.scalars(select(EdAccount).where(EdAccount.user_id == p.user_id, EdAccount.status == "ok")))
+    if not cfg()["mine"] and not any(a.platform == p.platform and (not p.handle or a.name.lower() == p.handle.lower()) for a in accs):
+        return "Posting page is not linked on the owner Whop yet."
+    return ""
+
+
+def approve_auto(pid: int) -> tuple[str, bool]:
+    """Owner approves the website submission: queue it for immediate auto-submit."""
+    with db.Session.begin() as s:
+        p = s.get(EdPost, pid)
+        if p is None:
+            return "That post is gone.", False
+        if why := auto_check(s, p):
+            p.auto_state, p.auto_err = "waiting", why
+            return why, False
+        p.auto_state, p.auto_err, p.auto_at = "queued", "", db.utcnow()
+        return "Approved. Auto-submit queued now.", True
+
+
+def auto_submit(pid: int) -> bool:
+    """Send one approved post to the owner-authorized relay. whop_at only on confirmed success.
+    No public Content Rewards submit API and no Whop password is stored here, so without a
+    connected relay this stays waiting for the manual Copy + open campaign fallback."""
+    with db.Session.begin() as s:
+        p = s.get(EdPost, pid)
+        if p is None or p.whop_at or p.auto_state not in ("queued", "failed", "waiting"):
+            return False
+        if why := auto_check(s, p):
+            p.auto_state, p.auto_err, p.auto_at = "waiting", why, db.utcnow()
+            return False
+        u = s.get(Editor, p.user_id)
+        payload = {"event": "whop_submit", "idempotency_key": f"edpost-{p.id}-{p.key}", "post_id": p.id,
+                   "campaign": p.camp, "campaign_url": camp_links().get(p.camp, ""), "platform": p.platform,
+                   "post_url": p.url, "handle": p.handle, "poster": u.username if u else "",
+                   "tier1_percent": p.tier if p.tier >= 0 else p.tier_said,
+                   "analytics_url": f"{PUBLIC_URL}{B}/proof/{p.id}" if p.proof and PUBLIC_URL else "",
+                   "submitted_at": p.created_at.replace(tzinfo=dt.timezone.utc).isoformat()}
+        p.auto_state, p.auto_at, p.auto_tries = "sending", db.utcnow(), p.auto_tries + 1
+    url, secret = cfg()["relay"], relay_secret()
+    if not url:
+        with db.Session.begin() as s:
+            p = s.get(EdPost, pid)
+            if p is not None and not p.whop_at:
+                p.auto_state, p.auto_err = "waiting", "Auto-submit relay not connected in Settings. Use Copy + open campaign, then Submitted."
+        return False
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "User-Agent": "DevinityEditors/1.0",
+        "X-Devinity-Signature": "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest() if secret else ""})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            answer = json.loads(r.read(65536) or b"{}")
+        ok = bool(answer.get("ok") or answer.get("submitted") or answer.get("confirmed"))
+        err = "" if ok else clean(answer.get("error") or "Relay did not confirm the Whop submission.", 300)
+    except Exception as e:  # noqa: BLE001
+        ok, err = False, clean(f"Auto-submit failed: {e}", 300)
+    with db.Session.begin() as s:
+        p = s.get(EdPost, pid)
+        if p is None:
+            return False
+        if ok:
+            p.whop_at, p.auto_state, p.auto_err, p.auto_at = p.whop_at or db.utcnow(), "done", "", db.utcnow()
+        else:
+            p.auto_state, p.auto_err, p.auto_at = "failed", err, db.utcnow()
+    if ok:
+        with contextlib.suppress(RuntimeError):
+            tell_owner("✅ Auto-submitted on Whop", f"{payload['campaign']}\n{payload['post_url']}")
+    return ok
+
+
+def auto_retry_due() -> int:
+    """Retry queued/failed auto-submits (max 5 tries, 2 minutes apart)."""
+    with db.Session() as s:
+        ids = list(s.scalars(select(EdPost.id).where(EdPost.whop_at.is_(None), EdPost.auto_tries < 5,
+                             EdPost.auto_state.in_(("queued", "failed")),
+                             (EdPost.auto_at.is_(None)) | (EdPost.auto_at < db.utcnow() - dt.timedelta(minutes=2))).limit(20)))
+    return sum(1 for pid in ids if auto_submit(pid))
+
+
 def campaigns(everything: bool = False, own: int = 0) -> list[dict]:
     """Every campaign: its free clips, its link and what an editor earns per 1,000 views. Editors see the ones they can work on."""
     c, links, pay = cfg(), camp_links(), camp_pay()
@@ -578,6 +684,7 @@ def cfg() -> dict:
             "least": int(c.get("least") or (200 if c.get("cur") == "$" else 10000)), "hours": whole(c.get("hours"), 0, 720, 8), "strict": whole(c.get("strict"), 0, 720, 24), "every": whole(c.get("every"), 1, 365, 20),
             "since": float(c.get("since") or 0), "out": float(c.get("out") or 0), "way": float(c.get("way") or 0), "told": float(c.get("told") or 0), "tier": whole(c.get("tier"), 0, 100, 40), "role": str(c.get("role") or ""),
             "lands": str(c.get("lands") or "US, UK, Canada, Australia"), "iddrive": str(c.get("iddrive") or "1szrAQ_JEE_KUWG_-EFnWRO8v1ywCA1Cx"),
+            "relay": str(c.get("relay") or ""), "relay_set": bool(c.get("relay_secret")),
             "until": float(c.get("until") or 0), "here": float(c.get("until") or 0) > time.time()}
 
 
@@ -593,8 +700,12 @@ def whop_due(u: Editor) -> bool:
 
 
 def save_cfg(**kw) -> None:
-    c = {k: v for k, v in cfg().items() if k not in ("here", "askwhop")}
-    db.set_setting("ed_cfg", json.dumps({**c, **kw}))
+    try:
+        raw = json.loads(db.get_setting("ed_cfg", "{}") or "{}")
+    except ValueError:
+        raw = {}
+    c = {k: v for k, v in cfg().items() if k not in ("here", "askwhop", "relay_set")}
+    db.set_setting("ed_cfg", json.dumps({**raw, **c, **kw}))
 
 
 def switch_open(on: bool) -> None:
@@ -1276,8 +1387,8 @@ def posts(uid: int = 0, status: str = "", limit: int = 100) -> list[dict]:
         rows = [{"id": p.id, "user": n, "nick": nick, "discord": disc, "uid": p.user_id, "plat": p.platform, "platform": PLATFORMS[p.platform],
                  "url": p.url, "title": p.title, "channel": p.channel, "status": p.status, "reason": p.reason,
                  "views": p.views, "said": p.said, "cents": _worth(p.views, p.rate) if p.status == "approved" else 0,
-                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
-                 "mins": int((db.utcnow() - p.created_at).total_seconds() // 60),
+                 "proof": p.proof, "proof_new": p.proof_new, "tier": p.tier, "tier_said": p.tier_said, "whop": p.whop_at, "handle": p.handle, "camp": p.camp, "auto": p.auto_state, "auto_err": p.auto_err, "auto_tries": p.auto_tries, "wrong": mine and not pg or wrong_page(pg + linked.get(p.user_id, ""), p.platform, p.handle),
+                 "mins": int((db.utcnow() - p.created_at).total_seconds() // 60), "left": max(0, 30 - int((db.utcnow() - p.created_at).total_seconds() // 60)),
                  "at": p.created_at} for p, n, pg, nick, disc in s.execute(q.order_by(EdPost.id.desc()).limit(limit))]
     known, now = progress([r["id"] for r in rows]), db.utcnow()
     for r in rows:
@@ -3120,10 +3231,10 @@ async def owner_post(request: Request, f):
                 p.tier, p.proof_new, need = t, 0, cfg()["tier"]
                 return f"Tier 1: {t}%. " + ("It passes." if t >= need else f"It is below {need}%."), True
             if do == "whop":
-                p.whop_at = p.whop_at or db.utcnow()
+                p.whop_at, p.auto_state, p.auto_err = p.whop_at or db.utcnow(), "done", ""
                 return "Marked as submitted on Whop.", True
             if do == "no":
-                p.status, p.reason, p.said = "rejected", clean(f.get("reason"), 200), 0
+                p.status, p.reason, p.said, p.auto_state = "rejected", clean(f.get("reason"), 200), 0, ""
                 return "Post not accepted.", True
             if do != "ok" or n is None:
                 return "Type the views as a number, like 12400 or 12.4K.", False
@@ -3134,7 +3245,13 @@ async def owner_post(request: Request, f):
                 p.said, p.said_at = 0, p.said_at or db.utcnow()
             set_views(s, p, n)
             return "Approved." + ("" if p.rate else " No rate is set yet, so it earns 0. Set one in Settings."), True
-    flash(request, *(await run(act)))
+    if do in ("whop_approve", "whop_retry"):
+        text, good = await run(approve_auto, pid)
+        if good:
+            later(auto_submit, pid)
+        flash(request, text, good)
+    else:
+        flash(request, *(await run(act)))
     back = str(f.get("back", ""))
     return go(back if re.fullmatch(r"/owner(/editor/\d+)?", back) else "/owner")
 
@@ -3402,10 +3519,15 @@ async def owner_settings(request: Request, f):
         elif rate is None or (whop and not re.fullmatch(r"[\w\-]{4,80}", whop)):
             flash(request, "Check the rate (like 50 or 1.25) and the Whop client ID (starts with app_).")
         else:
+            relay = web_link(f.get("relay")) if str(f.get("relay", "")).strip() else ""
+            if str(f.get("relay", "")).strip() and not relay:
+                flash(request, "Auto-submit relay must be an https:// link, or empty.")
+                return go("/owner/settings")
             acct = "owner"   # locked: one shared owner Whop for all members
             await run(save_cfg, acct=acct, acctset=True, give=False, sharedset=True, rate=rate, gross=gross, share=share, cur="$" if f.get("cur") == "$" else "₱", whop=whop, whopreq=f.get("whopreq") == "1", mine=f.get("mine") != "0", strict=whole(f.get("strict"), 0, 720, 24), every=whole(f.get("every"), 1, 365, 20), least=max(100, cents_of(f.get("least")) or (await run(cfg))["least"]), news=clean(f.get("news"), 400),
                       hours=whole(f.get("hours"), 0, 720, 8), tier=whole(f.get("tier"), 0, 100, 40), lands=clean(f.get("lands"), 200), role=clean(f.get("role"), 22),
-                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), iddrive=gdrive.folder_id(str(f.get("iddrive") or "")) or (await run(cfg))["iddrive"])
+                      rules="\n".join(t for t in (clean(x, 160) for x in str(f.get("rules", "")).splitlines()[:12]) if t), iddrive=gdrive.folder_id(str(f.get("iddrive") or "")) or (await run(cfg))["iddrive"], relay=relay,
+                      **({"relay_secret": lock(str(f.get("relay_secret")).strip())} if str(f.get("relay_secret", "")).strip() else {"relay_secret": ""} if f.get("relay_clear") else {}))
             if True:
                 for n, dc, got in await run(give_waiting):
                     if dc and bridge.ready():
@@ -3432,6 +3554,16 @@ async def _views_loop() -> None:
         except Exception as e:  # noqa: BLE001
             log.warning("views loop: %s", str(e)[:200])
         await asyncio.sleep(3 * 3600)
+
+
+async def _auto_loop() -> None:
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await run(auto_retry_due)
+        except Exception as e:  # noqa: BLE001
+            log.warning("auto-submit loop: %s", str(e)[:200])
+        await asyncio.sleep(60)
 
 
 async def _strict_loop() -> None:
@@ -3461,7 +3593,7 @@ async def _strict_loop() -> None:
 @contextlib.asynccontextmanager
 async def _life(app):
     await run(make_tables)
-    t = [asyncio.create_task(_views_loop()), asyncio.create_task(_strict_loop())]
+    t = [asyncio.create_task(_views_loop()), asyncio.create_task(_strict_loop()), asyncio.create_task(_auto_loop())]
     yield
     for x in t:
         x.cancel()
