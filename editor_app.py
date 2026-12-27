@@ -3397,7 +3397,8 @@ async def _life(app):
 
 
 class Headers:
-    CSP = ("default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    CSP = ("default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; frame-src https://drive.google.com; "
+           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
            "font-src https://fonts.gstatic.com; script-src 'self' 'nonce-%s'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://api.whop.com https://whop.com https://discord.com")
 
     def __init__(self, app):
