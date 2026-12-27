@@ -787,7 +787,7 @@ def wrong_page(pages: str, plat: str, by: str) -> bool:
     return bool(mine) and (not here or bool(by) and by.lower() not in here)
 
 
-NO_LINK = "Request connect of your posting account in Profile first. You can work once the owner has connected it on his Whop."
+NO_LINK = "Request connect of your posting account in Profile first, then WAIT FOR YOUR BIO CODE. You can work only after you put the BIO CODE in your bio and the owner verifies and links your account on his Whop."
 NO_WHOP = "Your Whop account isn't ready yet. You get a Discord message when it is."
 NO_PAGE = "The owner hasn't given you a page to post on yet. Message David_5522 on Discord."
 
@@ -2627,7 +2627,7 @@ async def profile(request: Request, u, f):
                    if not f.get("agree") else "Tick the box: after linking, only the owner can unlink the page." if not f.get("locked") else await run(link_account, u.id, str(f.get("link", ""))[:300], theme))
             if not why:
                 tell_owner("🔗 Connect request: posting account", f"{u.username} ({u.full_name}, Discord {u.discord}) requests to connect their posting account: {str(f.get('link', ''))[:200]}\nStep by step: 1) Open your Content Rewards profile, Linked Accounts, Add Account. 2) Enter their page and choose the code in the bio. 3) Paste the code here: {PUBLIC_URL}{B}/owner#pages\nThey put the code in their bio, press Done, then you Verify there and press Linked here.")
-            flash(request, why or "Request sent to the owner. He connects your posting account on his Whop and sends you a code for your bio. You get a Discord message.", not why)
+            flash(request, why or "⏳ WAIT FOR YOUR BIO CODE. Request sent to the owner — he adds your account on his Whop first, then sends your BIO CODE here and on Discord. Your account is NOT linked yet until you put the BIO CODE in your bio and he verifies it.", not why)
             return go("/profile#accounts")
         elif do in ("placed", "unlink") and str(f.get("id", "")).isdigit():
             aid = int(f["id"])
