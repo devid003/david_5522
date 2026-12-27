@@ -172,8 +172,13 @@ FRAMING-SAFE TEMPLATE (9:16, always): kubo/house BEHIND at dv.house((0,5,0),...)
 characters in the FRONT YARD at y=-2 to -4, x between -1.6 and 1.6, feet at z=0, fully inside the frame with head room;
 animals on the ground z=0 in the front yard too. Camera dv.shot(t0,t1,(0,-13,3.2),(0,-1,1.2)) for a group,
 (0,-8,2.4) looking at (0,-2.5,1.1) for a close-up; never put a character inside, under or in front of the roof,
-never cut off heads/feet, keep the bottom fifth empty for captions. Change the CURRENT scene (dv.start empties it:
-only for a new video), give objects clear names. Never touch files, never use os/subprocess/network.
+never cut off heads/feet, keep the bottom fifth empty for captions. ASSET SCENE (installed Spring/Rain rigs): dv.start
+keeps installed rigs and shows Spring by itself; still call dv.show_asset("spring") right after dv.start in a Spring
+scene - the Spring girl stands clearly visible in the CENTRE at (0,-2.5,0), big in frame, Rain/Snow hidden, viewport
+simplified for a smooth Blender (full quality in the render). Never build a dv.person stand-in when the Spring rig is
+installed, never move her to the edge/behind props, camera close enough that she fills the middle of the 9:16 frame.
+Change the CURRENT scene (dv.start empties it: only for a new video), give objects clear names. Never touch files,
+never use os/subprocess/network.
 print() a short summary at the end."""
 
 ROBLOX_RULES = """You control the member's open Roblox Studio by writing ONE Luau script that runs inside Studio (plugin context, edit mode).
@@ -199,7 +204,9 @@ Eevee): cinematic painterly nature, soft fog and god rays, floating dust/pollen 
 expressive characters big in frame, smooth slow camera moves, rich foreground/midground/background layers,
 saturated but natural colours, no cut-off heads or bodies. Framing-safe: house/kubo behind at y=5 (roof far behind),
 characters front yard y=-2 to -4 fully inside 9:16, camera about (0,-13,3.2) looking at (0,-1,1.2), bottom fifth free
-for captions. dv-only code, never bpy, never dv.voice("text") (website makes the English voice). Reuse the same characters, colours and world every
+for captions. Installed Spring rig: dv.show_asset("spring") right after dv.start - Spring girl clearly visible in the
+centre at (0,-2.5,0) and big in frame, Rain hidden, viewport simplified; no dv.person stand-in for her.
+dv-only code, never bpy, never dv.voice("text") (website makes the English voice). Reuse the same characters, colours and world every
 scene. Compact code: loops and the dv toolkit, no repeated blocks, no dv.box/dv.ball calls with wrong arguments.
 """
 
@@ -556,7 +563,8 @@ def ask_ai(user: str, target: str, text: str, model: str, auto: bool, mode: str 
                     "Your script was rejected before Blender: " + "; ".join(problems[:6]) + ". Rewrite the WHOLE script dv-only: "
                     "import dv, never bpy, never dv.voice(\"text\") (the website makes the English voice from SCRIPT:/VOICE:), "
                     "never dv.render. Framing-safe 9:16: house/kubo behind at y=5, characters front yard y=-2 to -4 fully inside "
-                    "the frame, camera about (0,-13,3.2) looking at (0,-1,1.2). Same scene, same English dialogue. Script only."}],
+                    "the frame, camera about (0,-13,3.2) looking at (0,-1,1.2). Installed Spring rig: dv.show_asset(\"spring\") "
+                    "after dv.start, Spring girl centre and clearly visible, Rain hidden. Same scene, same English dialogue. Script only."}],
                     rules + notes, big=True, fast=True)
                 reply2, code2 = take_script(again, target)
                 if code2:

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sys
 import time
 from mathutils import Vector
@@ -163,12 +164,110 @@ def line(points, color="white", r=0.03, parent=None, **k):
     return _tube(points, r, mat(color, **k), parent=parent)
 
 
+# ---------------------------------------------------------------- installed asset rigs (Spring, Rain, Snow)
+_ASSET_IDS = ("spring", "rain", "snow")
+
+
+def _asset_id(o):
+    """Which installed asset an object is, or "" (tagged on install; name/collection match for older installs)."""
+    aid = str(o.get("dv_asset", "") or "").lower()
+    if aid in _ASSET_IDS:
+        return aid
+    col = getattr(o, "instance_collection", None)
+    names = (o.name.lower(), (col.name.lower() if col else ""))
+    for aid in _ASSET_IDS:
+        if any(n == aid or n.startswith(aid + " ") or n.startswith(aid + ".") or n == "ch-" + aid for n in names):
+            return aid
+    return ""
+
+
+def _assets():
+    """{asset id: root object} for the installed rigs in this scene (top-most object of each)."""
+    out = {}
+    for o in _scene().objects:
+        aid = _asset_id(o)
+        if aid and (aid not in out or o.parent is None):
+            out[aid] = o
+    return out
+
+
+def _simplify_viewport(s):
+    """Heavy rigs stay smooth while editing: subdivision/particles low in the viewport, full in the render."""
+    r = s.render
+    for k, v in (("use_simplify", True), ("simplify_subdivision", 0), ("simplify_subdivision_render", 6),
+                 ("simplify_child_particles", 0.1), ("simplify_child_particles_render", 1.0)):
+        if hasattr(r, k):
+            try:
+                setattr(r, k, v)
+            except Exception:
+                pass
+    ev = getattr(s, "eevee", None)
+    if ev is not None and hasattr(ev, "taa_samples"):          # viewport samples only; render samples are set per render
+        try:
+            ev.taa_samples = 8
+        except Exception:
+            pass
+
+
+def _layer_collection(col):
+    def walk(lc):
+        if lc.collection == col:
+            return lc
+        for c in lc.children:
+            hit = walk(c)
+            if hit:
+                return hit
+        return None
+    return walk(bpy.context.view_layer.layer_collection)
+
+
+def show_asset(name="spring"):
+    """Show one installed rig clearly in the middle of the stage and hide the others (Rain hidden in a Spring scene).
+    Call right after dv.start(). Spring stands at (0,-2.5,0), big and fully inside a 9:16 frame.
+    Returns the shown object, or None when that asset is not installed in this scene."""
+    want = str(name or "spring").strip().lower()
+    s, found = _scene(), _assets()
+    _simplify_viewport(s)
+    shown = None
+    for aid, o in found.items():
+        o["dv_asset"] = aid
+        col = bpy.data.collections.get("dv asset " + aid) or bpy.data.collections.new("dv asset " + aid)
+        if col.name not in s.collection.children:
+            s.collection.children.link(col)
+        for c in list(o.users_collection):
+            if c != col:
+                c.objects.unlink(o)
+        if o.name not in col.objects:
+            col.objects.link(o)
+        on = aid == want
+        lc = _layer_collection(col)
+        if lc is not None:                                      # hides/shows the whole rig, helpers included
+            lc.exclude = not on
+            lc.hide_viewport = not on
+        o.hide_render = o.hide_viewport = not on
+        if on:
+            o.location = (0, -2.5, 0)
+            o.rotation_euler = (0, 0, 0)
+            shown = o
+    if shown is not None:
+        print(f"{want.capitalize()} rig shown in the centre at (0,-2.5,0); other installed rigs hidden; viewport simplified.")
+    return shown
+
+
 # ---------------------------------------------------------------- the stage
 def start(seconds, size="9:16", mood="day", name="My video", ground="grass", clear=True):
     """Call this first: an empty stage with sky, sun and ground, the right size and length (30 frames a second)."""
     s = _scene()
     if clear:
+        keep, stack = set(), [o for o in s.objects if _asset_id(o)]
+        while stack:                                            # installed rigs + their whole hierarchy survive
+            o = stack.pop()
+            if id(o) not in keep:
+                keep.add(id(o))
+                stack.extend(o.children)
         for o in list(s.objects):
+            if id(o) in keep:
+                continue
             bpy.data.objects.remove(o, do_unlink=True)
         for m in list(s.timeline_markers):
             s.timeline_markers.remove(m)
@@ -188,6 +287,10 @@ def start(seconds, size="9:16", mood="day", name="My video", ground="grass", cle
     if ground:
         g = cylinder(80, 0.4, (0, 0, -0.2), ground, sides=64, name="ground")
         g["dv_ground"] = 1
+    if "spring" in _assets():                                   # Spring scene by default: girl centre, Rain hidden
+        show_asset("spring")
+    else:
+        _simplify_viewport(s)
     return s
 
 
@@ -1677,6 +1780,7 @@ def install_asset(spec):
     inst = bpy.data.objects.new(name, None)
     inst.instance_type = "COLLECTION"
     inst.instance_collection = col
+    inst["dv_asset"] = aid
     bpy.context.scene.collection.objects.link(inst)
     note = "linked collection instance"
     try:
@@ -1691,7 +1795,19 @@ def install_asset(spec):
         note = f"linked collection instance (override not made: {str(e)[:80]})"
     if credit:
         bpy.context.scene[f"dv_credit_{aid}"] = credit
-    print(f"✅ {name} installed: {col.name} from {blend.name}, {note}, at the origin.")
+    root = _assets().get(aid, inst)
+    root["dv_asset"] = aid
+    if aid not in _ASSET_IDS:
+        _simplify_viewport(bpy.context.scene)
+        where = "shown in the centre at (0,-2.5,0)"
+        root.location = (0, -2.5, 0)
+    elif aid == "spring" or "spring" not in _assets():
+        show_asset(aid)                                         # centre stage, viewport simplified
+        where = "shown in the centre at (0,-2.5,0)"
+    else:
+        show_asset("spring")                                    # Spring scene: Rain/Snow installed but hidden
+        where = "installed but hidden (Spring is the shown rig; dv.show_asset('" + aid + "') swaps)"
+    print(f"✅ {name} installed: {col.name} from {blend.name}, {note}, {where}.")
     if credit:
         print(f"Credit to include in your video: {credit} ({spec.get('license', 'CC-BY')})")
     print("Save your file, then reload it once so the rig scripts and materials settle.")
