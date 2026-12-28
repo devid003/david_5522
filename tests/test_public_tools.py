@@ -5,6 +5,7 @@ os.environ["PUBLIC_TOOLS_QUEUE_DIR"] = tempfile.mkdtemp()
 os.environ["PUBLIC_TOOLS_OUTPUT_DIR"] = tempfile.mkdtemp()
 os.environ["PUBLIC_TOOLS_OWNER_EMAILS"] = "owner@gmail.com"
 os.environ["SECRET_KEY"] = "test-secret"
+os.environ["PUBLIC_TOOLS_LOCAL_WORKER"] = "0"  # tests drive the worker manually
 import public_tools as pt
 
 def test_new_user_owner_dummy_and_limit():
@@ -253,3 +254,93 @@ def test_maintenance_disabled_pages_buttons_owner_exempt():
         assert pt._blocked_json(Req()) is None
     finally:
         pt.set_site_state("live", "owner@gmail.com")
+
+
+def test_source_links_all_supported_and_folder_selection():
+    cases = {
+        "https://www.youtube.com/watch?v=abc123": "youtube",
+        "https://youtu.be/abc123": "youtube",
+        "https://drive.google.com/file/d/1234567890abcd/view": "google-drive",
+        "https://drive.google.com/drive/folders/1234567890abcd": "google-drive",
+        "https://www.dropbox.com/scl/fi/x/video.mp4?rlkey=z&dl=0": "dropbox",
+        "https://www.dropbox.com/scl/fo/x/hash?rlkey=z&dl=0": "dropbox",
+        "https://frame.io/reviews/abc": "frameio",
+        "https://vimeo.com/12345": "vimeo",
+        "https://www.tiktok.com/@user/video/123": "tiktok",
+        "https://www.instagram.com/reel/abc/": "instagram",
+        "https://fb.watch/abc/": "facebook",
+        "https://cdn.example.com/movie.mov?token=1": "direct",
+        "https://example.com/watch/123": "generic",
+    }
+    for url, provider in cases.items():
+        assert pt.classify_source(url)["provider"] == provider, url
+    # Dropbox file normalizes to dl=1; folder is flagged, never zip-downloaded
+    assert "dl=1" in pt.classify_source(
+        "https://www.dropbox.com/scl/fi/x/video.mp4?rlkey=z&dl=0")["download_url"]
+    folder = pt.classify_source("https://www.dropbox.com/scl/fo/x/hash?rlkey=z&dl=0")
+    assert folder["is_folder"] and folder["kind"] == "folder"
+    # clear errors, no credit-style surprises
+    for bad in ("not a link", "http://example.com/a.mp4", "https://127.0.0.1/a.mp4"):
+        try:
+            pt.classify_source(bad)
+            raise AssertionError(bad)
+        except pt.SourceError as exc:
+            assert exc.message
+    # folder -> needs_selection with the video list (listing mocked, no network)
+    original = pt.list_dropbox_folder
+    pt.list_dropbox_folder = lambda url: [
+        {"name": "EP1.mp4", "path": "EPISODE 1/EP1.mp4", "size": 123,
+         "url": "https://www.dropbox.com/scl/fo/x/hash/EP1.mp4?rlkey=z&raw=1"}]
+    try:
+        result = pt.inspect_source("https://www.dropbox.com/scl/fo/x/hash?rlkey=z&dl=0")
+        assert result["needs_selection"] and result["videos"][0]["name"] == "EP1.mp4"
+        assert pt.register_login("folder.user@gmail.com", "sub-folder", "F", "",
+                                 "dev-folder", "ck-folder", "10.7.7.7", "ua")[0]
+        try:
+            pt.reserve_job("folder.user@gmail.com", "auto-clip",
+                           "https://www.dropbox.com/scl/fo/x/hash?rlkey=z&dl=0")
+            raise AssertionError("folder must need selection")
+        except pt.SourceError as exc:
+            assert exc.code == "needs_selection" and exc.videos
+        assert pt.usage("folder.user@gmail.com")["reserved"] == 0  # no credit burned
+    finally:
+        pt.list_dropbox_folder = original
+
+
+def test_api_use_always_json_and_process_job_zip(tmp_path=None):
+    import asyncio, json as _json, subprocess
+    # api_use with a bad link returns clear JSON, never a 500 HTML page
+    class Req:
+        headers = {"user-agent": "Mozilla/5.0"}
+        cookies = {}
+        session = {"public_email": "owner@gmail.com", "public_csrf": "tok"}
+        client = None
+        async def form(self):
+            return {"csrf": "tok", "tool": "auto-clip", "input": "not a link",
+                    "rights": "1", "fingerprint": ""}
+    resp = asyncio.run(pt.api_use(Req()))
+    body = _json.loads(resp.body)
+    assert resp.status_code == 400 and body["ok"] is False and "Supported" in body["message"]
+    # end-to-end render: generated source -> 2 clips -> zip output
+    import tempfile
+    from pathlib import Path
+    work = Path(tempfile.mkdtemp())
+    source = work / "source.mp4"
+    subprocess.run([pt._ffmpeg_bin(), "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "testsrc=duration=30:size=640x360:rate=30",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+                    "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(source)], check=True, timeout=120)
+    original_download = pt.download_source
+    pt.download_source = lambda source_info, folder: source
+    try:
+        out = pt.process_public_job({
+            "trace_id": "abcdef0123456789abcd", "tool": "auto-clip",
+            "input_text": "https://example.com/source.mp4",
+            "options": {"clips": "2", "length": "10-20 s", "ratio": "9:16 vertical",
+                        "quality": "720p - 30 fps", "fit": "Fill - crop to ratio"}})
+        assert out.suffix == ".zip" and out.stat().st_size > 1024
+        import zipfile
+        assert len(zipfile.ZipFile(out).namelist()) == 2
+    finally:
+        pt.download_source = original_download

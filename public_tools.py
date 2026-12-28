@@ -14,6 +14,15 @@ Ad policy notes (important):
 from __future__ import annotations
 
 import asyncio
+import http.cookiejar
+import ipaddress
+import shutil
+import socket
+import subprocess
+import tempfile
+import traceback
+import urllib.error
+import zipfile
 import datetime as dt
 import hashlib
 import hmac
@@ -416,14 +425,14 @@ def active_users(day: str | None = None) -> int:
     params = {"d": day or _today()}
     params.update({f"o{i}": e for i, e in enumerate(owners)})
     row = _one(f"""SELECT COUNT(DISTINCT email) AS n FROM public_tool_jobs
-                   WHERE day=:d AND status IN ('queued','ready') AND downloaded_at=''{excl}""", params) or {}
+                   WHERE day=:d AND status IN ('queued','processing','ready') AND downloaded_at=''{excl}""", params) or {}
     return int(row.get("n") or 0)
 
 
 def capacity_state(email: str = "") -> dict:
     active = active_users()
     already = bool(email) and bool(_one(
-        "SELECT 1 AS x FROM public_tool_jobs WHERE email=:e AND day=:d AND status IN ('queued','ready') LIMIT 1",
+        "SELECT 1 AS x FROM public_tool_jobs WHERE email=:e AND day=:d AND status IN ('queued','processing','ready') LIMIT 1",
         {"e": email, "d": _today()}))
     full = active >= CAPACITY_MAX and not already and not is_owner(email)
     return {"active": active, "soft": CAPACITY_SOFT, "max": CAPACITY_MAX,
@@ -492,11 +501,294 @@ def valid_drive_link(link: str) -> bool:
             and bool(re.search(r"/(folders|file/d)/[A-Za-z0-9_-]{10,}", p.path)))
 
 
+# ---------- Source links (Auto Clip / Auto Edit) ----------
+
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".wmv", ".flv", ".ts", ".m2ts"}
+
+
+class SourceError(ValueError):
+    """A user-facing source-link problem; always returned as clear JSON."""
+
+    def __init__(self, message: str, status: int = 400, code: str = "bad_source", videos=None):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.code = code
+        self.videos = videos or []
+
+
+def extract_source_url(text: str) -> str:
+    """Pull the first HTTPS URL out of pasted text (link + notes is common)."""
+    match = re.search(r"https://[^\s<>\"']+", str(text or ""))
+    if not match:
+        raise SourceError("Paste one public HTTPS video link. Supported: YouTube, Google Drive, "
+                          "Dropbox, Frame.io, Vimeo, TikTok, Instagram, Facebook, or a direct "
+                          "MP4/MOV/WEBM link.", code="missing_url")
+    return match.group(0).rstrip(").,;!?]")
+
+
+def _host_is_public(hostname: str) -> bool:
+    host = (hostname or "").strip().lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith((".local", ".internal", ".lan", ".home")):
+        return False
+    blocked = [ipaddress.ip_network(n) for n in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+        "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+        "::1/128", "fc00::/7", "fe80::/10")]
+
+    def public_ip(value: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            return False
+        return not addr.is_multicast and not any(addr in net for net in blocked)
+
+    try:
+        ipaddress.ip_address(host)
+        return public_ip(host)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return True  # DNS failure surfaces later as a clear download error
+    return bool(infos) and all(public_ip(info[4][0]) for info in infos)
+
+
+def _with_query(url: str, **updates) -> str:
+    parts = urllib.parse.urlparse(url)
+    query = urllib.parse.parse_qs(parts.query)
+    for key, value in updates.items():
+        if value is None:
+            query.pop(key, None)
+        else:
+            query[key] = [str(value)]
+    return urllib.parse.urlunparse(parts._replace(query=urllib.parse.urlencode(query, doseq=True)))
+
+
+def classify_source(raw: str) -> dict:
+    """Classify + normalize a source link for the worker.
+
+    Folders are flagged (never downloaded whole — a shared folder can be tens
+    of GB as a zip); the caller lists videos and asks the user to pick one.
+    """
+    url = extract_source_url(raw)
+    parts = urllib.parse.urlparse(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or parts.username or parts.password:
+        raise SourceError("Paste one public HTTPS video link (no username/password in the link).",
+                          code="not_https")
+    known_hosts = {"youtube.com", "youtu.be", "drive.google.com", "docs.google.com",
+                   "dropbox.com", "frame.io", "vimeo.com", "tiktok.com", "instagram.com",
+                   "facebook.com", "fb.watch"}
+    if not any(host == known or host.endswith("." + known) for known in known_hosts) \
+            and not _host_is_public(host):
+        raise SourceError("That link points to a private/local address, so it cannot be used here.",
+                          code="private_host")
+    path = urllib.parse.unquote(parts.path or "")
+    suffix = Path(path).suffix.lower()
+    info = {"url": url, "download_url": url, "provider": "generic", "kind": "page",
+            "label": "Web video page", "is_folder": False, "folder_id": "", "file_id": ""}
+
+    def set_provider(provider, kind, label, download_url=None, is_folder=False):
+        info.update(provider=provider, kind=kind, label=label, is_folder=is_folder,
+                    download_url=download_url or url)
+        return info
+
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+                "youtu.be", "www.youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"}:
+        if "/playlist" in path and "v=" not in parts.query:
+            raise SourceError("That is a YouTube playlist. Paste one video link instead.",
+                              code="playlist")
+        return set_provider("youtube", "page", "YouTube")
+    if host in {"drive.google.com", "docs.google.com"}:
+        folder = re.search(r"/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]{10,})", path)
+        if folder:
+            info["folder_id"] = folder.group(1)
+            return set_provider("google-drive", "folder", "Google Drive folder", is_folder=True)
+        file_match = (re.search(r"/file/d/([A-Za-z0-9_-]{10,})", path)
+                      or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", "?" + parts.query))
+        if file_match:
+            info["file_id"] = file_match.group(1)
+            return set_provider("google-drive", "file", "Google Drive file",
+                                f"https://drive.google.com/uc?export=download&id={file_match.group(1)}")
+        raise SourceError("That Google Drive link has no file/folder ID. Open the file or folder, "
+                          "click Share, set 'Anyone with the link', and paste that link.",
+                          code="drive_no_id")
+    if host == "dropbox.com" or host.endswith(".dropbox.com") or host.endswith("dropboxusercontent.com"):
+        if re.search(r"/scl/fo/", path) or "/sh/" in path:
+            # A folder share: dl=1 would be the WHOLE folder as one zip.
+            return set_provider("dropbox", "folder", "Dropbox folder", is_folder=True)
+        return set_provider("dropbox", "file", "Dropbox file", _with_query(url, dl="1", raw=None))
+    if host == "frame.io" or host.endswith(".frame.io"):
+        return set_provider("frameio", "page", "Frame.io")
+    if host in {"vimeo.com", "www.vimeo.com", "player.vimeo.com"}:
+        return set_provider("vimeo", "page", "Vimeo")
+    if host == "tiktok.com" or host.endswith(".tiktok.com"):
+        return set_provider("tiktok", "page", "TikTok")
+    if host == "instagram.com" or host.endswith(".instagram.com"):
+        return set_provider("instagram", "page", "Instagram")
+    if host in {"facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "www.fb.watch"}:
+        return set_provider("facebook", "page", "Facebook")
+    if suffix in VIDEO_EXTENSIONS:
+        return set_provider("direct", "file", f"Direct {suffix[1:].upper()} file")
+    return info
+
+
+def _video_entry(name: str, url: str, size=None, path: str = "") -> dict:
+    return {"name": _clean(name, 180) or "video", "path": _clean(path or name, 300),
+            "size": int(size) if str(size or "").isdigit() else None, "url": url}
+
+
+def list_dropbox_folder(url: str, max_depth: int = 3, max_entries: int = 300) -> list[dict]:
+    """List videos in a public Dropbox folder share (recursive, no zip download).
+
+    Uses the same listing endpoint dropbox.com's own web UI uses; if Dropbox
+    changes it, the error tells the user to paste a single-file link instead.
+    """
+    match = re.search(r"/scl/fo/([^/]+)/([^/?]+)", url)
+    rlkey = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("rlkey", [""])[0]
+    if not match or not rlkey:
+        raise SourceError("That Dropbox folder link is incomplete. Copy the full Share link "
+                          "(including ?rlkey=…) or paste a link to one video file inside it.",
+                          code="dropbox_incomplete")
+    link_key, root_hash = match.group(1), match.group(2)
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; DevinityPublicTools/1.0)"}
+    try:
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            resp.read(4096)
+    except Exception as exc:
+        raise SourceError(f"Dropbox folder could not be opened ({type(exc).__name__}). "
+                          "Check the link is shared to anyone, or paste one video file link.",
+                          status=502, code="dropbox_open_failed") from exc
+    csrf = next((c.value for c in jar if c.name == "__Host-js_csrf"), "")
+    if not csrf:
+        raise SourceError("Dropbox did not allow listing this folder. Paste a link to one "
+                          "video file inside the folder instead.", status=502,
+                          code="dropbox_list_blocked")
+
+    def listing(secure_hash: str, sub_path: str) -> list[dict]:
+        entries, voucher = [], None
+        for _ in range(12):  # pagination guard
+            fields = {"t": csrf, "link_key": link_key, "secure_hash": secure_hash,
+                      "rlkey": rlkey, "sub_path": sub_path, "link_type": "s"}
+            if voucher:
+                fields["voucher"] = voucher
+            req = urllib.request.Request(
+                "https://www.dropbox.com/list_shared_link_folder_entries",
+                data=urllib.parse.urlencode(fields).encode(),
+                headers={**headers, "X-Requested-With": "XMLHttpRequest",
+                         "Content-Type": "application/x-www-form-urlencoded"})
+            try:
+                with opener.open(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8", "ignore"))
+            except Exception as exc:
+                raise SourceError("Dropbox folder listing failed. Paste a link to one video "
+                                  "file inside the folder instead.", status=502,
+                                  code="dropbox_list_failed") from exc
+            if not isinstance(data, dict) or "entries" not in data:
+                raise SourceError("Dropbox folder listing returned an unexpected format. "
+                                  "Paste a link to one video file inside the folder instead.",
+                                  status=502, code="dropbox_list_format")
+            entries.extend(data.get("entries") or [])
+            if not data.get("has_more_entries"):
+                break
+            voucher = data.get("next_request_voucher")
+            if not voucher:
+                break
+        return entries
+
+    videos: list[dict] = []
+
+    def walk(secure_hash: str, sub_path: str, depth: int) -> None:
+        for raw in listing(secure_hash, sub_path):
+            if len(videos) >= max_entries:
+                return
+            name = str(raw.get("filename") or "")
+            href = str(raw.get("href") or "")
+            if not name or not href:
+                continue
+            child_path = f"{sub_path}/{name}" if sub_path else name
+            if raw.get("is_dir"):
+                child = re.search(r"/scl/fo/[^/]+/([^/?]+)", href)
+                if child and depth < max_depth:
+                    walk(child.group(1), "/" + child_path.strip("/"), depth + 1)
+            elif Path(name).suffix.lower() in VIDEO_EXTENSIONS:
+                videos.append(_video_entry(name, _with_query(href, dl=None, raw="1"),
+                                           raw.get("bytes"), child_path))
+
+    walk(root_hash, "", 0)
+    videos.sort(key=lambda v: v["path"].lower())
+    if not videos:
+        raise SourceError("No video files (MP4/MOV/WEBM…) were found in that Dropbox folder. "
+                          "Paste a link to one video file instead.", code="folder_no_videos")
+    return videos
+
+
+def list_drive_folder(folder_id: str) -> list[dict]:
+    """List videos in a public Google Drive folder via its embedded view."""
+    url = f"https://drive.google.com/embeddedfolderview?id={folder_id}#list"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            page = resp.read(4_000_000).decode("utf-8", "ignore")
+    except Exception as exc:
+        raise SourceError(f"Google Drive folder could not be opened ({type(exc).__name__}). "
+                          "Set sharing to 'Anyone with the link', or paste one file link.",
+                          status=502, code="drive_open_failed") from exc
+    videos, seen = [], set()
+    for file_id, name in re.findall(
+            r'href="https://drive\.google\.com/file/d/([A-Za-z0-9_-]{10,})/[^"]*"[^>]*>(.*?)</a>',
+            page, re.S):
+        clean_name = html.unescape(re.sub(r"<[^>]+>", " ", name)).strip()
+        clean_name = re.sub(r"\s+", " ", clean_name)
+        if file_id in seen or Path(clean_name).suffix.lower() not in VIDEO_EXTENSIONS:
+            continue
+        seen.add(file_id)
+        videos.append(_video_entry(
+            clean_name, f"https://drive.google.com/file/d/{file_id}/view?usp=sharing"))
+    if not videos:
+        raise SourceError("No public video files were listed in that Google Drive folder. "
+                          "Set sharing to 'Anyone with the link', or paste one file link.",
+                          code="folder_no_videos")
+    return videos[:300]
+
+
+_INSPECT_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def inspect_source(raw: str) -> dict:
+    """Classify a link; for folders, list the videos to choose from."""
+    info = classify_source(raw)
+    cached = _INSPECT_CACHE.get(info["url"])
+    if cached and time.time() - cached[0] < 600:
+        return cached[1]
+    if info["is_folder"]:
+        if info["provider"] == "dropbox":
+            videos = list_dropbox_folder(info["url"])
+        elif info["provider"] == "google-drive":
+            videos = list_drive_folder(info["folder_id"])
+        else:
+            raise SourceError("That folder link is not supported. Paste one video file link.",
+                              code="folder_unsupported")
+        result = {**info, "needs_selection": True, "videos": videos,
+                  "message": f"{info['label']} found with {len(videos)} video(s). "
+                             "Choose one video, then press Make clips again."}
+        _INSPECT_CACHE[info["url"]] = (time.time(), result)
+        return result
+    return {**info, "needs_selection": False, "videos": [],
+            "message": f"{info['label']} link accepted."}
+
+
 _OPTION_KEYS = {
     "auto-clip": ("purpose", "clips", "length", "quality", "language", "ratio", "fit",
-                  "captions", "caption_style", "caption_color", "prompt"),
+                  "captions", "caption_style", "caption_color", "prompt",
+                  "source_name", "source_folder", "source_provider"),
     "studio-link": ("format", "duration", "camera", "captions", "voice", "prompt"),
-    "auto-edit": ("style", "ratio", "length", "captions", "music", "prompt"),
+    "auto-edit": ("style", "ratio", "length", "captions", "music", "prompt",
+                  "source_name", "source_folder", "source_provider"),
 }
 
 
@@ -652,9 +944,19 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
             log_event(email, "HARDWARE_IP_BANNED", tool=tool, ip=ip, device_hash=device_hash,
                       result=f"{ban.get('kind')} ban blocked job")
             return False, "This device and IP address are banned. Contact the owner for review.", None
+    source = None
+    if tool in {"auto-clip", "auto-edit"}:
+        source = classify_source(input_text)  # SourceError -> clear JSON, no credit used
+        if source["is_folder"]:
+            inspected = inspect_source(input_text)
+            raise SourceError(inspected["message"], status=422, code="needs_selection",
+                              videos=inspected["videos"])
+        input_text = source["url"]
     day = _today()
     trace = secrets.token_hex(10)
     options = clean_options(tool, options)
+    if source:
+        options["source_provider"] = source["provider"]
     drive_link = drive_link.strip()[:500] if valid_drive_link(drive_link) else ""
     worker = assign_worker(tool, trace)
     with _LOCK:
@@ -690,15 +992,438 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
                 c.execute(text("UPDATE public_tool_users SET drive_link=:d WHERE email=:e"),
                           {"d": drive_link, "e": email})
     job = {"trace_id": trace, "email": email, "tool": tool, "input": input_text[:4000],
-           "options": options, "drive_link": drive_link, "worker": worker,
+           "source": source, "options": options, "drive_link": drive_link, "worker": worker,
            "owner_drive_folder_id": _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID,
            "status": "queued", "day": day, "credit_before": before, "credit_after": after,
            "created_at": _iso(), "output_path": str(_output_dir() / f"{trace}.mp4")}
-    tmp = _queue_dir() / f".{trace}.tmp"
-    tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
-    tmp.replace(_queue_dir() / f"{trace}.json")
+    try:
+        tmp = _queue_dir() / f".{trace}.tmp"
+        tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
+        tmp.replace(_queue_dir() / f"{trace}.json")
+    except Exception as exc:
+        # Roll the reservation back: a queue failure must not burn a download
+        # or surface as a non-JSON 500 ("Unexpected response" in the browser).
+        try:
+            _exec("DELETE FROM public_tool_jobs WHERE trace_id=:t", {"t": trace})
+            _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
+                     WHERE email=:e AND day=:d""", {"e": email, "d": day})
+        except Exception:
+            pass
+        raise SourceError("The job queue is unavailable on the server right now. "
+                          "Your download was not used; try again in a few minutes.",
+                          status=503, code="queue_unavailable") from exc
     log_event(email, "PROCESS_START", tool, ip, device_hash, before, after, "queued", trace)
+    if tool in {"auto-clip", "auto-edit"}:
+        start_public_worker()
     return True, "", job
+
+
+# ---------- Public queue worker (downloads + cuts on the site server) ----------
+
+_WORKER_STARTED = False
+_WORKER_LOCK = threading.Lock()
+
+
+def _ffmpeg_bin() -> str:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
+
+
+def _run(cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise SourceError("Processing failed: " + (tail[-1][:300] if tail else "unknown error"),
+                          status=502, code="process_failed")
+    return proc
+
+
+def _media_duration(path: Path) -> float:
+    proc = subprocess.run([_ffmpeg_bin(), "-hide_banner", "-i", str(path)],
+                          capture_output=True, text=True, timeout=120)
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+    if not match:
+        raise SourceError("That file could not be read as a video. Paste a public video link "
+                          "or a direct MP4/MOV/WEBM file.", code="unreadable_video")
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def _max_source_bytes() -> int:
+    try:
+        gb = float(_env("PUBLIC_TOOLS_MAX_SOURCE_GB", "8") or 8)
+    except ValueError:
+        gb = 8.0
+    return int(max(0.1, gb) * 1024 ** 3)
+
+
+def _download_direct(url: str, dest: Path, provider: str) -> Path:
+    """Stream a direct file (Dropbox/Drive/direct link) with a hard size cap."""
+    cap = _max_source_bytes()
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; DevinityPublicTools/1.0)",
+        "Accept": "video/*,application/octet-stream,*/*;q=0.5"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            final_host = (urllib.parse.urlparse(resp.geturl()).hostname or "").lower()
+            if final_host and not _host_is_public(final_host):
+                raise SourceError("That link redirected to a private address, so it was blocked.",
+                                  code="private_redirect")
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            length = resp.headers.get("Content-Length")
+            if length and length.isdigit() and int(length) > cap:
+                raise SourceError(f"That video is {int(length) / 1024 ** 3:.1f} GB, over the "
+                                  f"{cap / 1024 ** 3:.0f} GB public limit. Choose a smaller file "
+                                  "or one episode/part instead of a whole folder.",
+                                  code="source_too_big")
+            if "text/html" in ctype or "application/zip" in ctype:
+                raise SourceError("That link opened a web page/zip, not one video file. "
+                                  "Make sure sharing is 'anyone with the link' and paste one "
+                                  "video file (for a folder, choose a video from the list).",
+                                  code="not_a_file")
+            got = 0
+            with dest.open("wb") as out:
+                while True:
+                    chunk = resp.read(8 << 20)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > cap:
+                        raise SourceError(f"That video is over the {cap / 1024 ** 3:.0f} GB "
+                                          "public limit. Choose a smaller file or one part.",
+                                          code="source_too_big")
+                    out.write(chunk)
+    except SourceError:
+        dest.unlink(missing_ok=True)
+        raise
+    except urllib.error.HTTPError as exc:
+        dest.unlink(missing_ok=True)
+        hint = (" The file may be private or the download quota was hit; set sharing to "
+                "'anyone with the link'." if provider in {"google-drive", "dropbox"} else "")
+        raise SourceError(f"Download failed (HTTP {exc.code}).{hint}", status=502,
+                          code="download_http") from exc
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise SourceError(f"Download failed ({type(exc).__name__}). Check the link is public "
+                          "and try again.", status=502, code="download_failed") from exc
+    if not dest.exists() or dest.stat().st_size < 1024:
+        raise SourceError("The downloaded file was empty. Check the link is public and try again.",
+                          code="download_empty")
+    return dest
+
+
+def _download_with_ytdlp(url: str, work: Path, provider: str) -> Path:
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        try:
+            import yt_dlp  # noqa: F401
+            cmd = [os.sys.executable, "-m", "yt_dlp"]
+        except Exception:
+            raise SourceError("The video downloader (yt-dlp) is not installed on this server yet. "
+                              "Paste a direct MP4/MOV/WEBM, Dropbox or Google Drive file link, "
+                              "or ask the owner to redeploy with requirements installed.",
+                              status=503, code="ytdlp_missing")
+    else:
+        cmd = [exe]
+    out_template = str(work / "source.%(ext)s")
+    cap_mb = max(100, _max_source_bytes() // (1024 * 1024))
+    cmd += ["--no-playlist", "--no-warnings", "--max-filesize", f"{cap_mb}M",
+            "--retries", "3", "--fragment-retries", "3", "--socket-timeout", "30",
+            "--concurrent-fragments", "16", "--http-chunk-size", "10M",
+            "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+            "--merge-output-format", "mp4", "-o", out_template, url]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    except subprocess.TimeoutExpired as exc:
+        raise SourceError("Download timed out. Try a shorter video or a direct file link.",
+                          status=504, code="download_timeout") from exc
+    files = sorted((p for p in work.glob("source.*") if p.suffix.lower() in VIDEO_EXTENSIONS),
+                   key=lambda p: p.stat().st_size, reverse=True)
+    if proc.returncode != 0 or not files:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        last = detail[-1][:260] if detail else "no video found"
+        labels = {"youtube": "YouTube", "frameio": "Frame.io", "vimeo": "Vimeo",
+                  "tiktok": "TikTok", "instagram": "Instagram", "facebook": "Facebook"}
+        label = labels.get(provider, "That site")
+        raise SourceError(f"{label} video could not be downloaded ({last}). It may be private, "
+                          "login-only, age/region blocked, or downloads are disabled. "
+                          "Paste a public link or a direct MP4/MOV/WEBM file instead.",
+                          status=502, code="ytdlp_failed")
+    return files[0]
+
+
+def download_source(source: dict, work: Path) -> Path:
+    if source["provider"] in {"dropbox", "google-drive", "direct"}:
+        suffix = Path(urllib.parse.urlparse(source["url"]).path).suffix.lower()
+        if suffix not in VIDEO_EXTENSIONS:
+            suffix = ".mp4"
+        return _download_direct(source["download_url"], work / f"source{suffix}",
+                                source["provider"])
+    return _download_with_ytdlp(source["download_url"], work, source["provider"])
+
+
+def _parse_length(value: str, default: int = 40) -> int:
+    nums = [int(n) for n in re.findall(r"\d+", value or "")]
+    if len(nums) >= 2:
+        return max(5, min(180, (nums[0] + nums[1]) // 2))
+    if nums:
+        return max(5, min(180, nums[0]))
+    return default
+
+
+def _clip_starts(source: Path, duration: float, length: int, count: int) -> list[float]:
+    """Pick loud/active windows (reactions, shouting, drama) when possible."""
+    length = min(float(length), duration)
+    if duration <= length:
+        return [0.0]
+    count = max(1, min(count, 10))
+    scores: dict[int, float] = {}
+    try:
+        proc = subprocess.run(
+            [_ffmpeg_bin(), "-hide_banner", "-v", "info", "-i", str(source), "-vn",
+             "-ac", "1", "-ar", "8000", "-af",
+             "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+             "-f", "null", "-"], capture_output=True, text=True, timeout=300)
+        stamp = None
+        for line in (proc.stderr or "").splitlines():
+            found = re.search(r"pts_time:([0-9.]+)", line)
+            if found:
+                stamp = float(found.group(1))
+            rms = re.search(r"RMS_level=(-?[0-9.]+|-inf)", line)
+            if rms and stamp is not None and rms.group(1) != "-inf":
+                scores[int(stamp)] = float(rms.group(1))
+    except Exception:
+        scores = {}
+    usable_end = max(0.0, duration - length)
+    candidates = []
+    step = max(5, int(length // 2))
+    start = min(usable_end, duration * 0.01)
+    while start <= usable_end:
+        window = [scores.get(int(t), -60.0) for t in range(int(start), int(start + length))]
+        candidates.append((sum(window) / max(1, len(window)), start))
+        start += step
+    if not candidates:
+        candidates = [(-60.0, usable_end / 2)]
+    picked: list[float] = []
+    for _score, start in sorted(candidates, reverse=True):
+        if all(abs(start - prior) >= length for prior in picked):
+            picked.append(round(start, 2))
+        if len(picked) >= count:
+            break
+    if len(picked) < count:
+        # Quiet source or short video: spread evenly so the requested clip
+        # count is still produced (slight overlap beats missing clips).
+        if count == 1:
+            picked = [round(usable_end / 2, 2)]
+        else:
+            picked = [round(usable_end * i / (count - 1), 2) for i in range(count)]
+    return sorted(picked[:count]) or [0.0]
+
+
+def _caption_ass(source: Path, start: float, length: float, options: dict, work: Path) -> Path | None:
+    """Burn auto captions when faster-whisper is installed; otherwise skip honestly."""
+    if not options.get("captions"):
+        return None
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        return None
+    try:
+        audio = work / "caption.wav"
+        _run([_ffmpeg_bin(), "-y", "-v", "error", "-ss", str(start), "-t", str(length),
+              "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", str(audio)], timeout=300)
+        model_name = _env("PUBLIC_TOOLS_WHISPER_MODEL", "tiny") or "tiny"
+        model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        language = {"english": "en", "tagalog": "tl"}.get(
+            str(options.get("language", "")).strip().lower())
+        segments, _info = model.transcribe(str(audio), language=language, word_timestamps=False)
+        colors = {"yellow": "&H0000FFFF", "white": "&H00FFFFFF",
+                  "green": "&H0000FF00", "pink": "&H00FF66CC"}
+        color = colors.get(str(options.get("caption_color", "Yellow")).strip().lower(),
+                           "&H0000FFFF")
+        lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "",
+                 "[V4+ Styles]",
+                 "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, Bold, "
+                 "Alignment, MarginV",
+                 f"Style: Cap,Arial,64,{color},&H00000000,1,2,180", "",
+                 "[Events]", "Format: Layer, Start, End, Style, Text"]
+        made = False
+        for seg in segments:
+            text_value = _clean(getattr(seg, "text", ""), 140).replace("{", "").replace("}", "")
+            if not text_value:
+                continue
+            def stamp(value: float) -> str:
+                value = max(0.0, min(length, value))
+                return f"{int(value // 3600)}:{int(value % 3600 // 60):02d}:{value % 60:05.2f}"
+            lines.append(f"Dialogue: 0,{stamp(seg.start)},{stamp(seg.end)},Cap,{text_value}")
+            made = True
+        if not made:
+            return None
+        ass = work / "captions.ass"
+        ass.write_text("\n".join(lines), encoding="utf-8")
+        return ass
+    except Exception:
+        return None
+
+
+def _render_clip(source: Path, start: float, length: float, options: dict,
+                 dest: Path, work: Path) -> Path:
+    ratio = str(options.get("ratio", "9:16 vertical"))
+    if ratio.startswith("16:9"):
+        width, height = 1920, 1080
+    elif ratio.startswith("1:1"):
+        width, height = 1080, 1080
+    elif ratio.startswith("Original"):
+        width, height = 0, 0
+    else:
+        width, height = 1080, 1920
+    quality = str(options.get("quality", "1080p - 60 fps"))
+    fps = 60 if "60" in quality else 30
+    if "720" in quality and width:
+        width, height = int(width * 2 / 3) // 2 * 2, int(height * 2 / 3) // 2 * 2
+    filters = []
+    if width:
+        if "blur" in str(options.get("fit", "")).lower():
+            filters.append(
+                f"split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},gblur=sigma=24[bg];"
+                f"[b]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+        else:
+            filters.append(f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                           f"crop={width}:{height}")
+    ass = _caption_ass(source, start, length, options, work)
+    if ass:
+        filters.append(f"ass={ass}")
+    filters.append(f"fps={fps},format=yuv420p")
+    cmd = [_ffmpeg_bin(), "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", str(source),
+           "-t", f"{length:.2f}", "-vf", ",".join(filters),
+           "-c:v", "libx264", "-preset", _env("PUBLIC_TOOLS_ENCODE_PRESET", "faster") or "faster",
+           "-crf", "20", "-threads", "0",
+           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(dest)]
+    try:
+        _run(cmd, timeout=1800)
+    except SourceError:
+        if not ass:
+            raise
+        filters = [f for f in filters if not f.startswith("ass=")]
+        cmd[cmd.index("-vf") + 1] = ",".join(filters)
+        _run(cmd, timeout=1800)
+    if not dest.exists() or dest.stat().st_size < 1024:
+        raise SourceError("Clip export produced an empty file. Try another video or length.",
+                          code="export_empty")
+    return dest
+
+
+def process_public_job(job: dict) -> Path:
+    """Download the chosen source and write <trace>.mp4 (1 clip) or .zip (many)."""
+    trace = job["trace_id"]
+    options = job.get("options") or {}
+    if isinstance(options, str):
+        try:
+            options = json.loads(options)
+        except Exception:
+            options = {}
+    source = classify_source(job.get("input_text") or "")
+    if source["is_folder"]:
+        raise SourceError("Choose one video from the folder list first, then press Make clips.",
+                          code="needs_selection")
+    with tempfile.TemporaryDirectory(prefix=f"public-{trace}-") as tmp:
+        work = Path(tmp)
+        downloaded = download_source(source, work)
+        duration = _media_duration(downloaded)
+        if job["tool"] == "auto-edit":
+            length = min(float(_parse_length(str(options.get("length", "30-60 s")), 45)), duration)
+            rendered = _render_clip(downloaded, 0.0, length, options, work / "edited.mp4", work)
+            final = _output_dir() / f"{trace}.mp4"
+            shutil.copyfile(rendered, final)
+            return final
+        count = max(1, min(10, int(str(options.get("clips", "5")).strip() or 5)))
+        length = _parse_length(str(options.get("length", "20-60 s")), 40)
+        starts = _clip_starts(downloaded, duration, length, count)
+        jobs = [(index, start, min(float(length), duration - start))
+                for index, start in enumerate(starts, 1)
+                if min(float(length), duration - start) >= 3]
+        from concurrent.futures import ThreadPoolExecutor
+        parallel = 1 if options.get("captions") else max(1, min(4, len(jobs)))
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            clips = list(pool.map(
+                lambda item: _render_clip(downloaded, item[1], item[2], options,
+                                          work / f"clip-{item[0]:02d}.mp4", work), jobs))
+        if not clips:
+            raise SourceError("No clip could be cut from that video. Try a longer source.",
+                              code="no_clips")
+        if len(clips) == 1:
+            final = _output_dir() / f"{trace}.mp4"
+            shutil.copyfile(clips[0], final)
+            return final
+        final = _output_dir() / f"{trace}.zip"
+        with zipfile.ZipFile(final, "w", compression=zipfile.ZIP_STORED) as archive:
+            for clip in clips:
+                archive.write(clip, clip.name)
+        return final
+
+
+def _finish_job_failed(job: dict, message: str) -> None:
+    trace = job["trace_id"]
+    (_output_dir() / f"{trace}.failed.txt").write_text(message[:500], encoding="utf-8")
+    _exec("UPDATE public_tool_jobs SET status='failed' WHERE trace_id=:t", {"t": trace})
+    log_event(job["email"], "PROCESS_FAILED", job["tool"], result=message[:240], trace_id=trace)
+
+
+def _worker_loop() -> None:
+    while True:
+        try:
+            with _LOCK:
+                job = _one("""SELECT * FROM public_tool_jobs
+                              WHERE status='queued' AND tool IN ('auto-clip','auto-edit')
+                              ORDER BY created_at LIMIT 1""")
+                if job:
+                    _exec("UPDATE public_tool_jobs SET status='processing' WHERE trace_id=:t",
+                          {"t": job["trace_id"]})
+            if not job:
+                time.sleep(2)
+                continue
+            try:
+                options = job.get("options_json") or "{}"
+                process_public_job({**job, "options": options})
+                _exec("UPDATE public_tool_jobs SET status='ready' WHERE trace_id=:t",
+                      {"t": job["trace_id"]})
+                log_event(job["email"], "PROCESS_DONE", job["tool"], result="ready",
+                          trace_id=job["trace_id"])
+            except SourceError as exc:
+                _finish_job_failed(job, exc.message)
+            except Exception as exc:  # never leave a job stuck in processing
+                traceback.print_exc()
+                _finish_job_failed(job, f"Processing failed ({type(exc).__name__}). "
+                                        "Your credit was refunded; try again or paste another link.")
+        except Exception:
+            traceback.print_exc()
+            time.sleep(10)
+
+
+def start_public_worker() -> bool:
+    global _WORKER_STARTED
+    if _env("PUBLIC_TOOLS_LOCAL_WORKER", "1") == "0":
+        return False
+    with _WORKER_LOCK:
+        if _WORKER_STARTED:
+            return True
+        _WORKER_STARTED = True
+        try:
+            threads = int(_env("PUBLIC_TOOLS_LOCAL_WORKERS", "4") or 4)
+        except ValueError:
+            threads = 4
+        for index in range(max(1, min(8, threads))):
+            threading.Thread(target=_worker_loop, daemon=True,
+                             name=f"public-tools-worker-{index + 1}").start()
+        return True
 
 
 # ---------- AdSense (display only; never a gate) ----------
@@ -1291,6 +2016,9 @@ two-download daily limit cannot be bypassed. Another Gmail on this device automa
 <form method="post" action="/tools/auth/start">
 <input type="hidden" name="csrf" value="{_csrf(request)}">
 <input type="hidden" name="fingerprint" value="">
+<input type="hidden" name="selected_source" value="">
+<input type="hidden" name="selected_name" value="">
+<div id="source-picker"></div>
 <input type="hidden" name="hardware_info" value="">
 <p><button class="btn" type="submit" {'disabled' if not client_id else ''}>Continue with Gmail</button></p></form>
 <p class="muted">We request only your basic Google profile and email address for public-tool sign-in.
@@ -1419,7 +2147,8 @@ def job_status(trace: str, email: str) -> dict | None:
     job = _one("SELECT * FROM public_tool_jobs WHERE trace_id=:t AND email=:e", {"t": trace, "e": email})
     if not job:
         return None
-    output = _output_dir() / f"{trace}.mp4"
+    outputs = [_output_dir() / f"{trace}.mp4", _output_dir() / f"{trace}.zip"]
+    output = next((path for path in outputs if path.exists() and path.stat().st_size), outputs[0])
     failed = _output_dir() / f"{trace}.failed.txt"
     if output.exists() and output.stat().st_size:
         if job["status"] != "ready":
@@ -1431,15 +2160,19 @@ def job_status(trace: str, email: str) -> dict | None:
         # The user's own Drive folder link is required before download so the
         # owner can trace abuse without filling the website database. Owner exempt.
         job["needs_drive_link"] = not (job.get("drive_link") or is_owner(email))
+        job["output_kind"] = output.suffix.lstrip(".")
         if not job["needs_drive_link"]:
             job["download_url"] = "/tools/download/" + _download_token(trace, email)
-    elif failed.exists() and not int(job.get("refunded") or 0):
-        with _LOCK:
-            _exec("UPDATE public_tool_jobs SET status='failed', refunded=1 WHERE trace_id=:t", {"t": trace})
-            _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
-                     WHERE email=:e AND day=:d""", {"e": email, "d": job["day"]})
+    elif failed.exists():
+        message = failed.read_text(encoding="utf-8", errors="ignore").strip()
+        if not int(job.get("refunded") or 0):
+            with _LOCK:
+                _exec("UPDATE public_tool_jobs SET status='failed', refunded=1 WHERE trace_id=:t", {"t": trace})
+                _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
+                         WHERE email=:e AND day=:d""", {"e": email, "d": job["day"]})
+            log_event(email, "PROCESS_FAILED", job["tool"], result="credit refunded", trace_id=trace)
         job["status"] = "failed"
-        log_event(email, "PROCESS_FAILED", job["tool"], result="credit refunded", trace_id=trace)
+        job["message"] = (message or "Processing failed.") + " Your credit was refunded."
     job.pop("input_text", None)
     return job
 
@@ -1465,7 +2198,7 @@ instead of filling the website database. Make one folder for each video inside i
 <label><input type="radio" name="purpose" value="My own clips" checked><span>✨ My own clips</span></label>
 </div></div>
 <div class="step"><h3>3. Your raw video</h3>
-<label for="input">Paste link (YouTube / TikTok / public HTTPS video you own)</label>
+<label for="input">Paste link (YouTube, Google Drive, Dropbox, Frame.io, Vimeo, TikTok, Instagram, Facebook, or direct MP4/MOV/WEBM)</label>
 <textarea id="input" name="input" maxlength="4000" required
  placeholder="https://…"></textarea>
 <div class="form-grid">
@@ -1504,7 +2237,7 @@ instead of filling the website database. Make one folder for each video inside i
  placeholder="https://drive.google.com/drive/folders/…">
 <p class="small muted">Required before download.</p></div>"""
     return f"""<div class="step"><h3>1. Your source video</h3>
-<label for="input">Paste a public HTTPS source URL you own or have permission to edit</label>
+<label for="input">Paste link (YouTube, Google Drive, Dropbox, Frame.io, Vimeo, TikTok, Instagram, Facebook, or direct MP4/MOV/WEBM)</label>
 <textarea id="input" name="input" maxlength="4000" required placeholder="https://…"></textarea>
 <div class="form-grid">
 {_select("style", "Edit style", ["Clean cuts", "Fast paced", "Story", "Ranking", "Effects"])}
@@ -1543,6 +2276,9 @@ async def tool_page(request):
 <input type="hidden" name="csrf" value="{_csrf(request)}">
 <input type="hidden" name="tool" value="{slug}">
 <input type="hidden" name="fingerprint" value="">
+<input type="hidden" name="selected_source" value="">
+<input type="hidden" name="selected_name" value="">
+<div id="source-picker"></div>
 {_tool_fields(slug)}
 <label class="check"><input type="checkbox" name="rights" value="1" required>
 <span>I own this material or have permission to edit it, and it is not private, paywalled or DRM-protected.</span></label>
@@ -1550,10 +2286,25 @@ async def tool_page(request):
 {ad_block(request, "ADSENSE_SLOT_BEFORE_DOWNLOAD") or ad_block(request, "ADSENSE_SLOT_TOOL")}
 <div id="job-result" aria-live="polite"></div>
 <script>
-document.getElementById('tool-form').addEventListener('submit',async e=>{{e.preventDefault();
+const _form=document.getElementById('tool-form');_form.input.addEventListener('input',()=>{{_form.selected_source.value='';_form.selected_name.value='';document.getElementById('source-picker').innerHTML='';}});
+_form.addEventListener('submit',async e=>{{e.preventDefault();
  const box=document.getElementById('job-result');box.innerHTML='<div class="notice">Submitting…</div>';
  const r=await fetch('/tools/api/use',{{method:'POST',body:new FormData(e.target),credentials:'same-origin'}});
- const d=await r.json().catch(()=>({{ok:false,message:'Unexpected response.'}}));
+ const raw=await r.text();let d=null;try{{d=JSON.parse(raw)}}catch(_e){{}}
+ if(!d){{box.innerHTML='<div class="notice error"></div>';
+  box.firstChild.textContent='Server error (HTTP '+r.status+'). Your download was not used. Try again in a few minutes.';return;}}
+ if(!d.ok&&d.needs_selection&&d.videos&&d.videos.length){{
+  const picker=document.getElementById('source-picker');
+  picker.innerHTML='<div class="notice"><label>Choose one video from the folder<select id="source-select"></select></label><p class="small muted"></p></div>';
+  const sel=picker.querySelector('select');const note=picker.querySelector('p');
+  d.videos.forEach((v,i)=>{{const o=document.createElement('option');o.value=v.url;
+   o.textContent=v.path+(v.size?' ('+(v.size/1073741824).toFixed(2)+' GB)':'');o.dataset.name=v.path;sel.appendChild(o);}});
+  const apply=()=>{{e.target.selected_source.value=sel.value;
+   e.target.selected_name.value=sel.options[sel.selectedIndex].dataset.name||'';
+   note.textContent=d.message+' Selected: '+e.target.selected_name.value;}};
+  sel.addEventListener('change',apply);apply();
+  box.innerHTML='<div class="notice ok"></div>';box.firstChild.textContent=d.message;
+  picker.scrollIntoView({{behavior:'smooth',block:'center'}});return;}}
  if(!d.ok){{box.innerHTML='<div class="notice error"></div>';box.firstChild.textContent=d.message||'Could not submit.';return;}}
  box.innerHTML='<div class="notice ok">Job queued on <b></b>. Trace ID: <code></code><br>Status: <span>queued</span></div>';
  box.querySelector('b').textContent=d.job.worker_label||d.job.worker||'worker';
@@ -1569,13 +2320,13 @@ document.getElementById('tool-form').addEventListener('submit',async e=>{{e.prev
      const sr=await fetch('/tools/api/job/'+d.job.trace_id+'/drive',{{method:'POST',body:fd,credentials:'same-origin'}});
      const sd=await sr.json().catch(()=>null);
      if(sd&&sd.ok&&sd.job.download_url){{const a=document.createElement('a');a.className='btn';
-      a.href=sd.job.download_url;a.textContent='Download finished video';p.replaceChildren(a);}}
+      a.href=sd.job.download_url;a.textContent=sd.job.output_kind==='zip'?'Download clips (.zip)':'Download finished video';p.replaceChildren(a);}}
      else alert((sd&&sd.message)||'Paste a valid Google Drive folder link.');}};
     p.appendChild(b);box.appendChild(p);}}
    else{{const a=document.createElement('a');a.className='btn';
-    a.href=dd.job.download_url;a.textContent='Download finished video';
+    a.href=dd.job.download_url;a.textContent=dd.job.output_kind==='zip'?'Download clips (.zip)':'Download finished video';
     box.appendChild(document.createElement('p')).appendChild(a);}}}}
-  if(dd.job.status==='failed'){{clearInterval(timer);status.textContent='failed — credit refunded';}}}},5000);}});
+  if(dd.job.status==='failed'){{clearInterval(timer);status.textContent=dd.job.message||'failed — credit refunded';}}}},5000);}});
 </script>"""
     guide = "".join(f"<h2>{html.escape(h)}</h2><p>{html.escape(p)}</p>" for h, p in tool["guide"][:3])
     headline = ("LONG VIDEO IN, VIRAL CLIPS OUT" if slug == "auto-clip" else tool["name"].upper())
@@ -1591,56 +2342,109 @@ document.getElementById('tool-form').addEventListener('submit',async e=>{{e.prev
     return _page(request, tool["name"], body, tool["tagline"], allow_ads=True)
 
 
-async def api_use(request):
+def _json_error(message: str, status: int = 400, code: str = "error", **extra) -> JSONResponse:
+    return JSONResponse({"ok": False, "message": message, "code": code, **extra},
+                        status_code=status)
+
+
+async def api_source_inspect(request):
+    """Check a pasted link fast; folders return the video list to choose from."""
     email = request.session.get("public_email", "")
     if not email:
-        return JSONResponse({"ok": False, "message": "Sign in with Gmail first."}, status_code=401)
-    form = await request.form()
-    if not _valid_csrf(request, form):
-        return JSONResponse({"ok": False, "message": "Reload the page and try again."}, status_code=403)
-    tool = str(form.get("tool", ""))
-    input_text = str(form.get("input", "")).strip()
-    ip = _client_ip(request)
+        return _json_error("Sign in with Gmail first.", 401, "login_required")
     blocked = _blocked_json(request)
     if blocked:
         return blocked
-    if _rate_limited("use:" + email, 10, 600) or _rate_limited("use-ip:" + ip, 30, 600):
-        await asyncio.to_thread(log_event, email, "RATE_LIMIT", tool, ip,
-                                request.session.get("public_device_hash", ""), None, None, "too many submissions")
-        return JSONResponse({"ok": False, "message": "Too many submissions. Please wait and try again."}, status_code=429)
-    # Tamper checks: credits are never accepted from the browser.
-    if any(k in form for k in ("credits", "credit", "remaining", "downloads", "ad_complete", "adsense")):
-        await asyncio.to_thread(_lock_user, email, "tampered credit/ad fields")
-        return JSONResponse({"ok": False, "message": "This account was locked for tampering. Contact the owner."}, status_code=403)
-    if form.get("rights") != "1" or not input_text or len(input_text) > 4000:
-        return JSONResponse({"ok": False, "message": "Add your input and confirm you have the right to edit it."}, status_code=400)
-    if tool in {"auto-clip", "auto-edit"}:
-        parsed = urllib.parse.urlparse(input_text)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-            return JSONResponse({"ok": False, "message": "Paste one public HTTPS source URL."}, status_code=400)
-    fingerprint = str(form.get("fingerprint", ""))[:200]
-    device_hash = _hash(fingerprint, "public-device") if fingerprint else request.session.get("public_device_hash", "")
-    user = await asyncio.to_thread(lambda: _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email}))
-    if user and not is_owner(email) and device_hash and user.get("device_hash") and \
-            not hmac.compare_digest(device_hash, user["device_hash"]):
-        await asyncio.to_thread(log_event, email, "DEVICE_MISMATCH", tool, ip, device_hash,
-                                None, None, "tool use from different fingerprint")
-        return JSONResponse({"ok": False, "message": "Use the same device you first signed in with."}, status_code=403)
-    options = {k: str(form.get(k, "")) for k in _OPTION_KEYS.get(tool, ())}
-    drive_link = str(form.get("drive_link", "")).strip()
-    if drive_link and not valid_drive_link(drive_link):
-        return JSONResponse({"ok": False, "message": "Paste a valid Google Drive folder link."}, status_code=400)
-    ok, message, job = await asyncio.to_thread(reserve_job, email, tool, input_text, ip, device_hash,
-                                               options, drive_link)
-    if not ok:
-        code = 429 if message == WAITLIST_MESSAGE else 403
-        return JSONResponse({"ok": False, "message": message, "waitlist": code == 429,
-                             "capacity": capacity_state(email)}, status_code=code)
-    return JSONResponse({"ok": True, "job": {"trace_id": job["trace_id"], "tool": tool, "status": "queued",
-                                             "worker": job["worker"],
-                                             "worker_label": WORKER_LABELS.get(job["worker"], job["worker"])},
-                         "usage": usage(email), "capacity": capacity_state(email),
-                         "workers": worker_status()})
+    try:
+        form = await request.form()
+        if not _valid_csrf(request, form):
+            return _json_error("Reload the page and try again.", 403, "csrf")
+        if _rate_limited("inspect:" + email, 30, 600):
+            return _json_error("Too many link checks. Please wait and try again.", 429, "rate_limit")
+        result = await asyncio.to_thread(inspect_source, str(form.get("input", "")))
+        return JSONResponse({"ok": True, "source": {
+            "provider": result["provider"], "kind": result["kind"], "label": result["label"],
+            "is_folder": result["is_folder"], "needs_selection": result["needs_selection"],
+            "message": result["message"], "videos": result["videos"]}})
+    except SourceError as exc:
+        return _json_error(exc.message, exc.status, exc.code, videos=exc.videos)
+    except Exception:
+        traceback.print_exc()
+        return _json_error("That link could not be checked right now. Try again, or paste a "
+                           "direct MP4/MOV/WEBM file link.", 500, "inspect_failed")
+
+
+async def api_use(request):
+    """Queue a job and return immediately; downloading/cutting runs in workers."""
+    email = request.session.get("public_email", "")
+    if not email:
+        return _json_error("Sign in with Gmail first.", 401, "login_required")
+    try:
+        form = await request.form()
+        if not _valid_csrf(request, form):
+            return _json_error("Reload the page and try again.", 403, "csrf")
+        tool = str(form.get("tool", ""))
+        selected = str(form.get("selected_source", "")).strip()
+        input_text = selected or str(form.get("input", "")).strip()
+        ip = _client_ip(request)
+        blocked = _blocked_json(request)
+        if blocked:
+            return blocked
+        if _rate_limited("use:" + email, 10, 600) or _rate_limited("use-ip:" + ip, 30, 600):
+            await asyncio.to_thread(log_event, email, "RATE_LIMIT", tool, ip,
+                                    request.session.get("public_device_hash", ""),
+                                    None, None, "too many submissions")
+            return _json_error("Too many submissions. Please wait and try again.", 429, "rate_limit")
+        # Tamper checks: credits are never accepted from the browser.
+        if any(k in form for k in ("credits", "credit", "remaining", "downloads",
+                                   "ad_complete", "adsense")):
+            await asyncio.to_thread(_lock_user, email, "tampered credit/ad fields")
+            return _json_error("This account was locked for tampering. Contact the owner.",
+                               403, "tamper")
+        if form.get("rights") != "1" or not input_text or len(input_text) > 4000:
+            return _json_error("Add your link and confirm you have the right to edit it.",
+                               400, "missing_input")
+        fingerprint = str(form.get("fingerprint", ""))[:200]
+        device_hash = (_hash(fingerprint, "public-device") if fingerprint
+                       else request.session.get("public_device_hash", ""))
+        user = await asyncio.to_thread(
+            lambda: _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email}))
+        if user and not is_owner(email) and device_hash and user.get("device_hash") and \
+                not hmac.compare_digest(device_hash, user["device_hash"]):
+            await asyncio.to_thread(log_event, email, "DEVICE_MISMATCH", tool, ip, device_hash,
+                                    None, None, "tool use from different fingerprint")
+            return _json_error("Use the same device you first signed in with.", 403, "device")
+        options = {k: str(form.get(k, "")) for k in _OPTION_KEYS.get(tool, ())}
+        if selected:
+            options["source_folder"] = str(form.get("input", "")).strip()[:500]
+            options["source_name"] = str(form.get("selected_name", "")).strip()[:300]
+        drive_link = str(form.get("drive_link", "")).strip()
+        if drive_link and not valid_drive_link(drive_link):
+            return _json_error("Paste a valid Google Drive folder link.", 400, "drive_link")
+        ok, message, job = await asyncio.to_thread(
+            reserve_job, email, tool, input_text, ip, device_hash, options, drive_link)
+        if not ok:
+            code = 429 if message == WAITLIST_MESSAGE else 403
+            return _json_error(message, code, "waitlist" if code == 429 else "blocked",
+                               waitlist=code == 429, capacity=capacity_state(email))
+        source = job.get("source") or {}
+        return JSONResponse({
+            "ok": True,
+            "message": "Queued. Downloading and cutting run in the background workers.",
+            "job": {"trace_id": job["trace_id"], "tool": tool, "status": "queued",
+                    "worker": job["worker"],
+                    "worker_label": WORKER_LABELS.get(job["worker"], job["worker"]),
+                    "source_provider": source.get("provider", ""),
+                    "source_label": source.get("label", "")},
+            "usage": usage(email), "capacity": capacity_state(email),
+            "workers": worker_status()})
+    except SourceError as exc:
+        return _json_error(exc.message, exc.status, exc.code,
+                           needs_selection=exc.code == "needs_selection", videos=exc.videos)
+    except Exception:
+        traceback.print_exc()
+        return _json_error("The server could not queue that job. Your download was not used; "
+                           "try again in a few minutes.", 500, "queue_failed")
 
 
 def _lock_user(email: str, reason: str) -> None:
@@ -1723,7 +2527,8 @@ async def download(request):
     if not trace:
         return _page(request, "Download expired", "<article><h1>Download link expired</h1><p>Return to the tool page and check the job again.</p></article>", status=403)
     job = await asyncio.to_thread(job_status, trace, email)
-    path = _output_dir() / f"{trace}.mp4"
+    candidates = [_output_dir() / f"{trace}.mp4", _output_dir() / f"{trace}.zip"]
+    path = next((item for item in candidates if item.exists()), candidates[0])
     if job and job.get("needs_drive_link"):
         return _page(request, "Drive link needed", "<article><h1>Add your Google Drive folder link first</h1><p>Return to the tool page, paste your Drive folder link, then download.</p></article>", status=403)
     if not job or job["status"] != "ready" or not path.exists():
@@ -1735,7 +2540,9 @@ async def download(request):
     await asyncio.to_thread(log_event, email, "DOWNLOAD", job["tool"], _client_ip(request),
                             request.session.get("public_device_hash", ""), job["credit_before"],
                             job["credit_after"], "signed download", trace)
-    return FileResponse(path, filename=f"devinity-{job['tool']}-{trace}.mp4", media_type="video/mp4",
+    is_zip = path.suffix == ".zip"
+    return FileResponse(path, filename=f"devinity-{job['tool']}-{trace}{path.suffix}",
+                        media_type="application/zip" if is_zip else "video/mp4",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
@@ -1907,6 +2714,7 @@ def routes() -> list[Route]:
         Route("/tools/admin/action", admin_action, methods=["POST"]),
         Route("/tools/admin/log.txt", admin_log),
         Route("/tools/api/use", api_use, methods=["POST"]),
+        Route("/tools/api/source/inspect", api_source_inspect, methods=["POST"]),
         Route("/tools/api/workers", api_workers),
         Route("/tools/api/worker/heartbeat", api_worker_heartbeat, methods=["POST"]),
         Route("/tools/api/job/{trace}", api_job),

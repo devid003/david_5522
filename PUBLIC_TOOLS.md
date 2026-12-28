@@ -19,8 +19,18 @@ Public area on the same domain, separate from the private member area.
 - Server-side limit: 2 reserved downloads/day/account, reset midnight Asia/Manila.
 - Signed download links expire in 10 minutes. Tampered credit/ad fields lock non-owner accounts.
 - Owner-only DB events + hash-chained txt logs under `PUBLIC_TOOLS_LOG_DIR`, including IP address and browser hardware info: phone/tablet/PC, model/platform when the browser provides it, RAM estimate (`deviceMemory`), CPU cores (`hardwareConcurrency`), GPU vendor/renderer, screen/pixel ratio, and storage quota/usage estimate. Exact SSD model and motherboard are not browser-accessible and are labelled unavailable, never faked. Admin shows the same hardware summary for users, bans and events.
-- Jobs are queued as JSON in `PUBLIC_TOOLS_QUEUE_DIR`; a worker writes
-  `<trace>.mp4` to `PUBLIC_TOOLS_OUTPUT_DIR`, or `<trace>.failed.txt` to refund the credit.
+- Jobs are queued as JSON in `PUBLIC_TOOLS_QUEUE_DIR` and the API returns
+  immediately (no download in the request). Parallel background worker threads
+  (`PUBLIC_TOOLS_LOCAL_WORKERS`, default 4) download + cut, writing
+  `<trace>.mp4` (one clip) or `<trace>.zip` (multiple clips) to
+  `PUBLIC_TOOLS_OUTPUT_DIR`, or `<trace>.failed.txt` to refund the credit.
+- Supported Auto Clip/Auto Edit links: YouTube, Google Drive file/folder,
+  Dropbox file/folder, Frame.io, Vimeo, TikTok, Instagram, Facebook, direct
+  MP4/MOV/WEBM/MKV, and generic public HTTPS video pages via yt-dlp.
+  Folder links are listed (recursive for Dropbox) and the user chooses one
+  video — the whole folder is never downloaded as a zip. Bad/private/
+  login-only links return clear JSON errors and do not burn a download.
+  `POST /tools/api/source/inspect` checks a link and lists folder videos.
 - Auto Clip uses the member-style layout: Drive folder step, Whop/Vyro/My own
   clips, paste link, clips/length/quality/language/ratio/fit/caption options.
   Studio Link takes a scene brief + format/duration/camera; Auto Edit takes a
