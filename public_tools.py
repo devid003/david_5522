@@ -318,9 +318,13 @@ def register_login(email: str, google_sub: str, name: str, picture: str,
         log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="locked")
         return False, "This public account is locked. Contact the owner for review.", existing
     if not existing and not owner:
-        other = _one("""SELECT email FROM public_tool_users
-                        WHERE (device_hash<>'' AND device_hash=:d) OR (cookie_hash<>'' AND cookie_hash=:k)
-                        LIMIT 1""", {"d": device_hash, "k": cookie_hash})
+        owners = sorted(owner_emails())
+        owner_filter = (" AND email NOT IN (" + ",".join(f":o{i}" for i in range(len(owners))) + ")") if owners else ""
+        params = {"d": device_hash, "k": cookie_hash}
+        params.update({f"o{i}": e for i, e in enumerate(owners)})
+        other = _one(f"""SELECT email FROM public_tool_users
+                        WHERE ((device_hash<>'' AND device_hash=:d) OR (cookie_hash<>'' AND cookie_hash=:k)){owner_filter}
+                        LIMIT 1""", params)
         if other:
             log_event(email, "DUMMY_BLOCK", ip=ip, device_hash=device_hash,
                       result=f"device already bound to {other['email']}")
@@ -342,11 +346,11 @@ def register_login(email: str, google_sub: str, name: str, picture: str,
     if existing:
         _exec("""UPDATE public_tool_users SET name=:n, picture=:p, ip_address=:ip, user_agent=:ua,
                  last_login_at=:now, mismatch_count=0,
-                 device_hash=CASE WHEN device_hash='' THEN :d ELSE device_hash END,
-                 cookie_hash=CASE WHEN cookie_hash='' THEN :k ELSE cookie_hash END
+                 device_hash=CASE WHEN :refresh=1 AND :d<>'' THEN :d ELSE device_hash END,
+                 cookie_hash=CASE WHEN :refresh=1 AND :k<>'' THEN :k ELSE cookie_hash END
                  WHERE email=:e""",
               {"n": name[:160], "p": picture[:500], "ip": ip, "ua": user_agent[:400], "now": now,
-               "d": device_hash, "k": cookie_hash, "e": existing["email"]})
+               "d": device_hash, "k": cookie_hash, "refresh": 0 if owner else 1, "e": existing["email"]})
         user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": existing["email"]})
         log_event(email, "LOGIN", ip=ip, device_hash=device_hash, result="owner" if owner else "ok")
         return True, "", user
@@ -442,29 +446,43 @@ def _adsense_script(request, allow_ads: bool) -> str:
 
 # ---------- HTML ----------
 
+
 _CSS = """
-:root{color-scheme:dark;--bg:#0b0e14;--card:#141a26;--line:#28324a;--text:#eef1ff;--muted:#a9b4cc;--accent:#8b7cff;--good:#39d98a;--bad:#ff7b7b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif}
-a{color:#b7a8ff}.wrap{max-width:1040px;margin:0 auto;padding:24px 20px 56px}
-header{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0 24px}
-.brand{font-weight:900;font-size:22px;color:var(--text);text-decoration:none}.brand span{color:var(--accent)}
-nav{display:flex;gap:16px;flex-wrap:wrap}nav a{color:var(--muted);text-decoration:none;font-weight:650}nav a:hover{color:#fff}
-.hero{padding:34px 0 22px}.hero h1{font-size:clamp(36px,6vw,62px);line-height:1.05;margin:0 0 14px}.hero p{max-width:760px;color:var(--muted);font-size:19px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:26px 0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}.card h2,.card h3{margin-top:0}
-.muted{color:var(--muted)}.btn{display:inline-block;background:var(--accent);color:#fff!important;border:0;border-radius:12px;padding:12px 18px;font-weight:800;text-decoration:none;cursor:pointer}
-.btn.secondary{background:#222b40}.btn.danger{background:#8f2f3a}.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:13px}
-article{max-width:820px}article h1{font-size:clamp(32px,5vw,50px);line-height:1.12}article h2{margin-top:34px}article p,article li{color:#d7def2}
-label{display:block;font-weight:750;margin:18px 0 7px}input,textarea,select{width:100%;background:#0f1420;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:13px;font:inherit}
+:root{color-scheme:dark;--bg:#070812;--card:rgba(20,22,44,.72);--line:rgba(150,140,255,.28);--text:#f4f2ff;--muted:#b9b4d9;--accent:#8b7cff;--accent2:#22d3ee;--good:#39d98a;--bad:#ff7b7b}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--text);font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(900px 520px at 12% -10%,rgba(139,124,255,.38),transparent 60%),radial-gradient(820px 500px at 92% 0%,rgba(34,211,238,.24),transparent 58%),radial-gradient(700px 600px at 50% 115%,rgba(236,72,153,.18),transparent 60%),var(--bg);background-attachment:fixed;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:-40%;pointer-events:none;background:conic-gradient(from 0deg at 50% 50%,transparent,rgba(139,124,255,.07),transparent,rgba(34,211,238,.06),transparent);animation:spinSlow 36s linear infinite}
+@keyframes spinSlow{to{transform:rotate(360deg)}}@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}@keyframes shine{to{background-position:200% center}}
+@keyframes pulseDot{0%,100%{box-shadow:0 0 0 0 rgba(57,217,138,.55)}50%{box-shadow:0 0 0 8px rgba(57,217,138,0)}}
+a{color:#c4b5fd}.wrap{position:relative;max-width:1080px;margin:0 auto;padding:24px 20px 56px}
+header{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 0 24px;animation:rise .6s ease both}
+.brand{font-weight:950;font-size:23px;color:var(--text);text-decoration:none;letter-spacing:-.02em}.brand span{background:linear-gradient(90deg,var(--accent),var(--accent2),#f472b6,var(--accent));background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 5s linear infinite}
+nav{display:flex;gap:16px;flex-wrap:wrap;align-items:center}nav a{color:var(--muted);text-decoration:none;font-weight:700;transition:.25s}nav a:hover{color:#fff;transform:translateY(-1px)}
+.hero{padding:44px 0 24px;animation:rise .75s .05s ease both}.hero h1{font-size:clamp(40px,6.5vw,68px);line-height:1.02;margin:16px 0;letter-spacing:-.035em}
+.hero h1 em{font-style:normal;background:linear-gradient(90deg,#a78bfa,#22d3ee,#f472b6,#a78bfa);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
+.hero p{max-width:780px;color:var(--muted);font-size:19px}.badges{display:flex;gap:10px;flex-wrap:wrap}.live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--good);margin-right:7px;animation:pulseDot 1.8s infinite}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px;margin:28px 0}
+.card{position:relative;background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.025)),var(--card);border:1px solid var(--line);border-radius:22px;padding:26px;backdrop-filter:blur(14px);box-shadow:0 18px 50px rgba(0,0,0,.32);animation:rise .75s ease both;transition:transform .35s cubic-bezier(.2,.9,.3,1.4),border-color .3s,box-shadow .3s;overflow:hidden}
+.card:before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.09) 48%,transparent 62%);transform:translateX(-120%);transition:transform .8s}.card:hover:before{transform:translateX(120%)}
+.card:hover{transform:translateY(-7px) scale(1.012);border-color:rgba(167,139,250,.75);box-shadow:0 26px 65px rgba(99,70,255,.30)}
+.grid .card:nth-child(2){animation-delay:.12s}.grid .card:nth-child(3){animation-delay:.24s}.card h2,.card h3{margin-top:0;letter-spacing:-.02em}
+.tool-icon{width:58px;height:58px;border-radius:17px;display:grid;place-items:center;font-size:29px;background:linear-gradient(145deg,rgba(139,124,255,.42),rgba(34,211,238,.24));border:1px solid var(--line);animation:floaty 3.6s ease-in-out infinite;margin-bottom:16px}
+.muted{color:var(--muted)}.btn{display:inline-block;background:linear-gradient(90deg,#7c6cff,#06b6d4,#7c6cff);background-size:200% auto;color:#fff!important;border:0;border-radius:13px;padding:12px 19px;font-weight:850;text-decoration:none;cursor:pointer;box-shadow:0 10px 28px rgba(99,70,255,.35);transition:.3s}.btn:hover{background-position:right center;transform:translateY(-2px);box-shadow:0 15px 36px rgba(6,182,212,.35)}
+.btn.secondary{background:rgba(255,255,255,.09);box-shadow:none}.btn.danger{background:#8f2f3a}.pill{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;padding:5px 12px;color:#d9d4ff;font-size:13px;font-weight:700;background:rgba(255,255,255,.05);backdrop-filter:blur(8px)}
+.lock-strip{display:flex;gap:14px;align-items:flex-start;border:1px solid rgba(57,217,138,.42);background:linear-gradient(120deg,rgba(57,217,138,.13),rgba(34,211,238,.08));border-radius:18px;padding:18px 20px;margin:22px 0;animation:rise .75s .18s ease both}.lock-strip strong{color:#a7f3c9}
+article{max-width:820px;animation:rise .7s ease both}article h1{font-size:clamp(34px,5vw,52px);line-height:1.1;letter-spacing:-.03em}article h2{margin-top:34px}article p,article li{color:#ddd9f5}
+label{display:block;font-weight:750;margin:18px 0 7px}input,textarea,select{width:100%;background:rgba(8,10,24,.72);color:var(--text);border:1px solid var(--line);border-radius:13px;padding:13px;font:inherit;transition:.25s}input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent2);box-shadow:0 0 0 4px rgba(34,211,238,.16)}
 textarea{min-height:130px}.check{display:flex;gap:10px;align-items:flex-start;font-weight:550}.check input{width:auto;margin-top:6px}
-.notice{border:1px solid var(--line);background:#101725;border-radius:14px;padding:16px;margin:18px 0}.error{border-color:#7a3440;color:#ffd7dc}.ok{border-color:#27634a;color:#d8ffe9}
-.ad-slot{margin:44px auto;max-width:820px;min-height:120px;border:1px solid var(--line);border-radius:14px;padding:12px;background:#0f1420;text-align:center}
+.notice{border:1px solid var(--line);background:rgba(16,18,40,.78);border-radius:15px;padding:16px;margin:18px 0}.error{border-color:#7a3440;color:#ffd7dc}.ok{border-color:#27634a;color:#d8ffe9}
+.ad-slot{margin:48px auto;max-width:820px;min-height:120px;border:1px solid var(--line);border-radius:16px;padding:12px;background:rgba(10,12,28,.72);text-align:center}
 .ad-label{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
-footer{border-top:1px solid var(--line);margin-top:52px;padding-top:24px;color:var(--muted);display:flex;gap:18px;flex-wrap:wrap}
+footer{border-top:1px solid var(--line);margin-top:54px;padding-top:24px;color:var(--muted);display:flex;gap:18px;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .small{font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions form{margin:0}.actions button{padding:8px 11px}
-@media(max-width:620px){.wrap{padding:18px 15px 44px}header{align-items:flex-start}nav{gap:11px}}
+@media(max-width:620px){.wrap{padding:18px 15px 44px}header{align-items:flex-start}nav{gap:11px}.hero{padding-top:28px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 """
+
 
 _FINGERPRINT_JS = """
 <script>
@@ -551,20 +569,23 @@ def _page(request, title: str, body: str, description: str = "", allow_ads: bool
 
 
 def _tool_cards() -> str:
+    icons = {"auto-clip": "✂️", "studio-link": "🎬", "auto-edit": "✨"}
     cards = []
     for slug, tool in TOOLS.items():
-        cards.append(f"""<section class="card"><h2>{tool['name']}</h2><p class="muted">{tool['tagline']}</p>
+        cards.append(f"""<section class="card"><div class="tool-icon" aria-hidden="true">{icons.get(slug, "◆")}</div><h2>{tool['name']}</h2><p class="muted">{tool['tagline']}</p>
 <p><a class="btn" href="/tools/{slug}">Open {tool['name']}</a>
 <a href="/guides/{slug}">Read the guide</a></p></section>""")
     return '<div class="grid">' + "".join(cards) + "</div>"
 
 
 async def tools_home(request):
-    body = f"""<section class="hero"><span class="pill">Public creator tools · 2 downloads per day</span>
-<h1>Three focused tools for creators.</h1>
+    body = f"""<section class="hero"><div class="badges"><span class="pill"><span class="live-dot"></span>Public creator tools</span><span class="pill">2 downloads per day</span><span class="pill">🔒 1 account per device</span></div>
+<h1>Three focused tools<br>for <em>creators.</em></h1>
 <p>Devinity Public Tools is a separate public area for Auto Clip, Studio Link and Auto Edit.
 Read the guides without an account. Sign in with Gmail only when you are ready to use a tool.</p></section>
 {_tool_cards()}
+<div class="lock-strip"><span aria-hidden="true" style="font-size:26px">🔒</span><div><strong>1 account per device.</strong>
+<span class="muted">Your first Gmail sign-in locks that account to this device. Dummy Gmail accounts on the same device are blocked, so the daily limit stays fair for everyone.</span></div></div>
 {ad_block(request, "ADSENSE_SLOT_TOOLS_HOME")}
 <section class="card"><h2>How the public limit works</h2>
 <p>Each Gmail account can reserve up to <strong>2 downloads per day</strong>. The limit is checked on the server
@@ -777,6 +798,8 @@ async def login_page(request):
     if not client_id:
         notice += '<div class="notice error">Gmail sign-in is not configured yet. The owner must set the Google OAuth environment variables.</div>'
     body = f"""<article><h1>Sign in with Gmail</h1>
+<div class="lock-strip"><span aria-hidden="true" style="font-size:26px">🔒</span><div><strong>1 account per device.</strong>
+<span class="muted">Sign in with the same Gmail on this device every time.</span></div></div>
 <p>Public tool use is Gmail-only. Your first sign-in binds this Gmail account to this device so the
 two-download daily limit cannot be bypassed with dummy accounts. Use the same Gmail and device next time.</p>
 {notice}

@@ -34,3 +34,13 @@ def test_non_gmail_and_adsense_config():
     assert not ok and "Gmail" in msg
     os.environ["ADSENSE_PUBLISHER_ID"] = "ca-pub-1234567890123456"
     assert pt._adsense_publisher() == "ca-pub-1234567890123456"
+
+def test_owner_device_does_not_block_first_legit_user():
+    assert pt.register_login("owner@gmail.com","sub-owner","Owner","","device-owner","cookie-owner","1.1.1.1","ua")[0]
+    # first legit user on owner's device is not false-banned
+    assert pt.register_login("first.legit@gmail.com","sub-first","First","","device-owner","cookie-first","1.1.1.1","ua")[0]
+    # but a second dummy Gmail on that device is blocked (1 account per device)
+    ok,msg,_ = pt.register_login("second.dummy@gmail.com","sub-second","Second","","device-owner","cookie-second","1.1.1.1","ua")
+    assert not ok and "already has" in msg
+    # same legit user with refreshed fingerprint but same device cookie still logs in
+    assert pt.register_login("first.legit@gmail.com","sub-first","First","","device-owner-v2","cookie-first","2.2.2.2","ua")[0]
