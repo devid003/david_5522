@@ -3797,6 +3797,7 @@ async def _render_landing() -> str:
     if _LANDING["html"] and time.time() - _LANDING["at"] < 30:
         return _LANDING["html"]
     ctx = await _site_ctx()
+    ctx["adsense_publisher"] = public_tools._adsense_publisher()
     html = templates.env.get_template("landing.html").render(**ctx)
     _LANDING.update(at=time.time(), html=html)
     return html

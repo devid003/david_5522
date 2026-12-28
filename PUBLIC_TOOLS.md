@@ -42,7 +42,7 @@ Display ads only, labelled “Advertisement” and separated from buttons/forms,
 sections before the paste form and before the download area on Auto Clip, Studio
 Link and Auto Edit, plus the tools home and content pages. No forced watch/click
 gate, no click/download wording, no ads on login/admin/download/contact/error
-screens. Set `ADSENSE_PUBLISHER_ID=ca-pub-...` and slot IDs
+screens. Publisher ID defaults to `ca-pub-8910402269066271` (env `ADSENSE_PUBLISHER_ID` overrides). Set slot IDs
 (`ADSENSE_SLOT_TOOLS_HOME`, `ADSENSE_SLOT_BEFORE_PASTE`,
 `ADSENSE_SLOT_BEFORE_DOWNLOAD`, `ADSENSE_SLOT_CONTENT`), then verify `/ads.txt`.
 AdSense approval is Google's decision; content pages and guides are provided,
@@ -54,7 +54,7 @@ subdomain and AdSense may require a custom domain Dave owns.
 2. Get started → enter the website → country Philippines → accept terms.
 3. Complete account info with real name/address/phone matching your ID.
 4. Copy the `ca-pub-...` publisher ID from the code AdSense shows.
-5. In Render/VPS env set `ADSENSE_PUBLISHER_ID=ca-pub-...`, redeploy, then
+5. Redeploy (publisher ID `ca-pub-8910402269066271` is the built-in default; env overrides), then
    open `https://davedevid.duckdns.org/ads.txt` and check your pub ID shows.
 6. Back in AdSense: Sites → add/verify the site → Request review. Wait for
    Google's decision (days to weeks). Never click your own ads.

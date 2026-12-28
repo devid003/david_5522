@@ -13,6 +13,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <title>{{ title }}</title>
 <meta name="description" content="{{ desc }}">
+{% if adsense_publisher %}<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{ adsense_publisher }}" crossorigin="anonymous"></script>{% endif %}
 <meta property="og:title" content="{{ title }}">
 <meta property="og:description" content="{{ desc }}">
 <link rel="preconnect" href="https://fonts.googleapis.com">

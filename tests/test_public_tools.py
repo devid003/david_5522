@@ -95,3 +95,29 @@ def test_adsense_slots_before_paste_and_download():
     for text in ("Where should the clips go", "Whop clipping", "Vyro", "My own clips",
                  "Your raw video", "Auto captions", "drive_link", "caption_style"):
         assert text in fields
+
+
+def test_adsense_default_publisher_head_script_and_ads_txt():
+    import asyncio
+    saved = {k: os.environ.pop(k, None) for k in ("ADSENSE_PUBLISHER_ID", "GOOGLE_ADSENSE_PUBLISHER_ID", "ADS_TXT_CONTENT")}
+    try:
+        assert pt._adsense_publisher() == "ca-pub-8910402269066271"
+        class Req:
+            headers = {"user-agent": "Mediapartners-Google"}
+            session = {}
+            cookies = {}
+        script = pt._adsense_script(Req(), True)
+        assert "adsbygoogle.js?client=ca-pub-8910402269066271" in script
+        assert pt._adsense_script(Req(), False) == ""
+        resp = asyncio.run(pt.ads_txt(Req()))
+        assert resp.status_code == 200
+        assert resp.body.decode() == "google.com, pub-8910402269066271, DIRECT, f08c47fec0942fa0\n"
+        os.environ["ADSENSE_PUBLISHER_ID"] = "ca-pub-9999999999999999"
+        assert pt._adsense_publisher() == "ca-pub-9999999999999999"
+        resp = asyncio.run(pt.ads_txt(Req()))
+        assert "pub-9999999999999999" in resp.body.decode()
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v

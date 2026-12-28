@@ -8,7 +8,8 @@ Ad policy notes (important):
 * AdSense is display-only here.  Nothing asks a visitor to interact with an
   ad, ads are labelled, separated from buttons/forms, and never gate a
   download or credit.  Credits are enforced server-side only.
-* No ads on login, admin, download, error, locked or contact-form screens.
+* No ad units on login, admin, download, error or locked screens. The
+  verification script is in the head of public content pages for the crawler.
 """
 from __future__ import annotations
 
@@ -542,9 +543,14 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
 
 # ---------- AdSense (display only; never a gate) ----------
 
+DEFAULT_ADSENSE_PUBLISHER_ID = "ca-pub-8910402269066271"
+
+
 def _adsense_publisher() -> str:
+    # Public publisher ID fallback so site verification/ads.txt work before env
+    # vars are set; a valid env value still overrides it.
     pub = _env("ADSENSE_PUBLISHER_ID") or _env("GOOGLE_ADSENSE_PUBLISHER_ID")
-    return pub if re.fullmatch(r"ca-pub-\d{10,25}", pub) else ""
+    return pub if re.fullmatch(r"ca-pub-\d{10,25}", pub) else DEFAULT_ADSENSE_PUBLISHER_ID
 
 
 def _adsense_slot(name: str) -> str:
@@ -571,7 +577,9 @@ def ad_block(request, slot_env: str, label: str = "Advertisement") -> str:
 
 def _adsense_script(request, allow_ads: bool) -> str:
     pub = _adsense_publisher()
-    if not allow_ads or not pub or _is_bot(request):
+    # Verification snippet must be visible to the AdSense crawler too, so do
+    # not suppress it for bot user-agents (ad units stay bot-suppressed).
+    if not allow_ads or not pub:
         return ""
     return (f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={pub}" '
             'crossorigin="anonymous"></script>')
@@ -834,7 +842,7 @@ daily limit. Do not send passwords, one-time codes, API keys or payment details.
 <label for="message">Message</label><textarea id="message" name="message" maxlength="4000" required></textarea>
 <label style="display:none">Website<input name="website" tabindex="-1" autocomplete="off"></label>
 <p><button class="btn" type="submit">Send message</button></p></form></article>"""
-    return _page(request, "Contact", body, "Contact Devinity Public Tools.")
+    return _page(request, "Contact", body, "Contact Devinity Public Tools.", True)
 
 
 async def contact_submit(request):
@@ -883,7 +891,7 @@ legal retention needs.</p>
 account permissions. Clearing cookies does not reset the daily limit or device binding.</p>
 <h2>Children</h2><p>The public tools are not directed to children under 13, or the minimum age required in your country.</p>
 <h2>Contact</h2><p>Privacy questions: {contact}.</p></article>"""
-    return _page(request, "Privacy Policy", body, "Privacy Policy for Devinity Public Tools.")
+    return _page(request, "Privacy Policy", body, "Privacy Policy for Devinity Public Tools.", True)
 
 
 async def terms_page(request):
@@ -911,7 +919,7 @@ does not use your daily limit.</p>
 A failed job may be reviewed for a credit refund, but a completed or reserved download counts toward the daily limit.</p>
 <h2>Enforcement and contact</h2><p>We may limit, lock or remove public access for abuse or policy violations.
 Questions and appeals can be sent through the <a href="/contact">contact page</a>.</p></article>"""
-    return _page(request, "Terms of Service", body, "Terms for Devinity Public Tools.")
+    return _page(request, "Terms of Service", body, "Terms for Devinity Public Tools.", True)
 
 
 async def ads_txt(request):
