@@ -210,3 +210,46 @@ def test_hardware_info_logs_admin_and_unavailable_parts():
                  "storage.estimate", "getHighEntropyValues", "hardware_info"):
         assert text in pt._FINGERPRINT_JS or text in open("public_tools.py").read()
     assert pt.clear_bans_for_user("hw.user@gmail.com", "owner@gmail.com") >= 3
+
+
+def test_maintenance_disabled_pages_buttons_owner_exempt():
+    import asyncio
+    class Req:
+        headers = {"user-agent": "Mozilla/5.0"}
+        cookies = {}
+        query_params = {}
+        path_params = {"slug": "auto-clip"}
+        def __init__(self, session=None):
+            self.session = session or {}
+    try:
+        # maintenance: animated page public, owner exempt, API 503
+        pt.set_site_state("maintenance", "owner@gmail.com")
+        assert pt.site_state() == "maintenance" and pt._maintenance()
+        resp = asyncio.run(pt.tool_page(Req({"public_email": "user@gmail.com"})))
+        body = resp.body.decode()
+        assert resp.status_code == 503 and "MAINTENANCE" in body
+        assert "state-icon gear" in body and "gearSpin" in body and "state-bar" in body
+        assert pt._blocked(Req({"public_email": "owner@gmail.com"})) is None
+        assert pt._blocked(Req({"auth": True})) is None
+        api = pt._blocked_json(Req({"public_email": "user@gmail.com"}))
+        assert api.status_code == 503 and b"MAINTENANCE" in api.body
+        # disabled: can't-be-reached page public, owner/admin exempt
+        pt.set_site_state("disabled", "owner@gmail.com")
+        resp = asyncio.run(pt.tools_home(Req()))
+        body = resp.body.decode()
+        assert resp.status_code == 503 and "SITE CAN'T BE REACHED" in body
+        assert "state-icon off" in body and "shakeX" in body
+        assert pt._blocked(Req({"public_email": "owner@gmail.com"})) is None
+        # admin card: animated buttons + status pill
+        resp = asyncio.run(pt.admin_page(Req({"auth": True, "public_email": "owner@gmail.com"})))
+        body = resp.body.decode()
+        for text in ("Website maintenance", "Enable maintenance", "Disable site",
+                     "Bring site live", "btn warn anim", "btn danger anim",
+                     "btn live anim", "status-pill disabled", "Site disabled"):
+            assert text in body, text
+        # back live: no block
+        pt.set_site_state("live", "owner@gmail.com")
+        assert pt.site_state() == "live" and pt._blocked(Req()) is None
+        assert pt._blocked_json(Req()) is None
+    finally:
+        pt.set_site_state("live", "owner@gmail.com")

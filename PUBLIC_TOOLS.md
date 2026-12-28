@@ -74,3 +74,16 @@ subdomain and AdSense may require a custom domain Dave owns.
 4. Optional: Drive webhook or owner Drive user + folder ID.
 5. Redeploy Render and restart/update VPS; verify `/tools`, `/ads.txt`, owner login,
    new Gmail login, second download, third blocked, dummy triggers hardware/IP ban, owner unban clears it.
+
+## Maintenance / disable site (owner admin)
+
+Owner admin (`/tools/admin`) has animated **Enable maintenance**, **Disable site** and
+**Bring site live** buttons with a live status pill.
+
+- **Maintenance ON:** `/tools`, `/tools/auto-clip`, `/tools/studio-link`, `/tools/auto-edit`,
+  job APIs and downloads show the animated **MAINTENANCE** page (503) to the public.
+- **Disable site:** the same public routes show the animated **SITE CAN'T BE REACHED** page (503).
+- Owner (private admin session or owner Gmail) always keeps access, including
+  `/tools/admin`, so the site can be brought back live. Login stays reachable for the owner.
+- State is stored in `public_tool_settings.site_state`; emergency env overrides:
+  `PUBLIC_TOOLS_MAINTENANCE=1` or `PUBLIC_TOOLS_DISABLED=1`.

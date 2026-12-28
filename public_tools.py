@@ -189,6 +189,8 @@ def _init_db(engine) -> None:
             email TEXT DEFAULT '', bound_email TEXT DEFAULT '', reason TEXT DEFAULT '',
             hardware_json TEXT DEFAULT '{}', active INTEGER DEFAULT 1, created_at TEXT NOT NULL, unbanned_at TEXT DEFAULT '',
             unbanned_by TEXT DEFAULT '')""",
+        """CREATE TABLE IF NOT EXISTS public_tool_settings (
+            key TEXT PRIMARY KEY, value TEXT DEFAULT '', updated_at TEXT DEFAULT '')""",
         """CREATE TABLE IF NOT EXISTS public_tool_workers (
             worker TEXT PRIMARY KEY, slots INTEGER DEFAULT 0, busy INTEGER DEFAULT 0,
             note TEXT DEFAULT '', seen_at TEXT NOT NULL)""",
@@ -792,6 +794,30 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px
 .step h3{margin:0 0 8px}.popup-back{position:fixed;inset:0;background:rgba(3,4,12,.78);backdrop-filter:blur(6px);display:grid;place-items:center;z-index:50;padding:20px}
 .popup{max-width:480px;width:100%;text-align:center;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03)),var(--card);border:1px solid rgba(250,204,21,.55);border-radius:24px;padding:34px 28px;animation:rise .5s cubic-bezier(.2,.9,.3,1.4) both;box-shadow:0 30px 80px rgba(0,0,0,.55)}
 .popup h2{font-size:30px;margin:10px 0;letter-spacing:-.02em}.popup .big{font-size:46px;animation:floaty 3s ease-in-out infinite}
+@keyframes gearSpin{to{transform:rotate(360deg)}}@keyframes blinkDot{0%,100%{opacity:1}50%{opacity:.25}}
+@keyframes shakeX{0%,100%{transform:translateX(0)}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+@keyframes loadBar{0%{width:8%}55%{width:72%}100%{width:8%}}
+.state-hero{min-height:62vh;display:grid;place-items:center;text-align:center;padding:40px 0}
+.state-card{max-width:620px;width:100%;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03)),var(--card);border:1px solid var(--line);border-radius:28px;padding:44px 34px;animation:rise .6s cubic-bezier(.2,.9,.3,1.3) both;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.state-icon{font-size:72px;line-height:1;display:inline-block}
+.state-icon.gear{animation:gearSpin 5s linear infinite}.state-icon.off{animation:shakeX 1.6s ease-in-out infinite}
+.state-title{font-size:clamp(38px,7vw,64px);letter-spacing:.04em;margin:14px 0 6px;background:linear-gradient(90deg,#fff,#facc15,#fff);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
+.state-title.off{background:linear-gradient(90deg,#fff,#ff7b7b,#fff);background-size:200% auto;-webkit-background-clip:text;background-clip:text}
+.state-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.10);overflow:hidden;margin:24px auto 6px;max-width:420px}
+.state-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7c6cff,#22d3ee,#facc15);animation:loadBar 2.4s ease-in-out infinite}
+.state-dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#facc15;margin:0 3px;animation:blinkDot 1.2s infinite}
+.state-dots i:nth-child(2){animation-delay:.2s}.state-dots i:nth-child(3){animation-delay:.4s}
+.btn.warn{background:linear-gradient(90deg,#f59e0b,#ec4899,#f59e0b);background-size:200% auto}
+.btn.danger{background:linear-gradient(90deg,#ef4444,#7c3aed,#ef4444);background-size:200% auto}
+.btn.live{background:linear-gradient(90deg,#16a34a,#06b6d4,#16a34a);background-size:200% auto}
+.btn.anim{animation:shine 2.6s linear infinite}.btn.anim:hover{transform:translateY(-3px) scale(1.03)}
+.btn:active{transform:scale(.97)}
+.status-pill{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:6px 14px;font-weight:800;font-size:13px;border:1px solid var(--line)}
+.status-pill .dot{width:9px;height:9px;border-radius:50%}
+.status-pill.live{color:#8ff5bd}.status-pill.live .dot{background:#39d98a;animation:pulseDot 1.8s infinite}
+.status-pill.maintenance{color:#fde68a}.status-pill.maintenance .dot{background:#facc15;animation:blinkDot 1s infinite}
+.status-pill.disabled{color:#fecaca}.status-pill.disabled .dot{background:#ef4444;animation:blinkDot .7s infinite}
+.state-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}.state-actions form{display:inline}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 """
 
@@ -870,14 +896,98 @@ def _rate_limited(key: str, limit: int, window: int = 300) -> bool:
     return len(hits) > limit
 
 
-def _maintenance() -> bool:
-    if _env("PUBLIC_TOOLS_MAINTENANCE") == "1":
-        return True
+SITE_STATES = ("live", "maintenance", "disabled")
+
+
+def _site_setting() -> str:
+    try:
+        row = _one("SELECT value FROM public_tool_settings WHERE key='site_state'")
+        if row and row.get("value") in SITE_STATES:
+            return row["value"]
+    except Exception:
+        pass
     try:
         import db
-        return db.get_setting("public_tools_maintenance", "0") == "1"
+        if db.get_setting("public_tools_maintenance", "0") == "1":
+            return "maintenance"
     except Exception:
-        return False
+        pass
+    return "live"
+
+
+def site_state() -> str:
+    """live | maintenance | disabled. Env kill-switches win over the admin setting."""
+    if _env("PUBLIC_TOOLS_DISABLED") == "1":
+        return "disabled"
+    if _env("PUBLIC_TOOLS_MAINTENANCE") == "1":
+        return "maintenance"
+    return _site_setting()
+
+
+def set_site_state(state: str, actor: str = "owner") -> str:
+    if state not in SITE_STATES:
+        raise ValueError(state)
+    _exec("""INSERT INTO public_tool_settings(key,value,updated_at) VALUES ('site_state',:v,:now)
+             ON CONFLICT(key) DO UPDATE SET value=:v, updated_at=:now""",
+          {"v": state, "now": _iso()})
+    try:
+        import db
+        db.set_setting("public_tools_maintenance", "1" if state == "maintenance" else "0")
+    except Exception:
+        pass
+    log_event(actor, "OWNER_SITE_STATE", result=state)
+    return state
+
+
+def _maintenance() -> bool:
+    return site_state() == "maintenance"
+
+
+def _owner_request(request) -> bool:
+    return request.session.get("auth") is True or is_owner(request.session.get("public_email", ""))
+
+
+def _state_page(request, state: str):
+    """Animated public page for maintenance / disabled. Owner never sees this."""
+    if state == "disabled":
+        body = """<section class="state-hero"><div class="state-card">
+<span class="state-icon off" aria-hidden="true">🚫</span>
+<h1 class="state-title off">SITE CAN'T BE REACHED</h1>
+<p class="muted">This site is currently disabled by the owner.<br>
+Auto Clip, Studio Link and Auto Edit are unavailable right now.</p>
+<div class="state-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+<p class="muted">Please check back later. TikTok: <strong>@_Devidz</strong></p>
+</div></section>"""
+        return _page(request, "Site can't be reached", body, status=503)
+    body = """<section class="state-hero"><div class="state-card">
+<span class="state-icon gear" aria-hidden="true">⚙️</span>
+<h1 class="state-title">MAINTENANCE</h1>
+<p class="muted">Devinity Public Tools is under maintenance.<br>
+Auto Clip, Studio Link and Auto Edit will be back shortly.</p>
+<div class="state-bar" aria-hidden="true"><i></i></div>
+<div class="state-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+<p class="muted">BE RIGHT BACK at your service · TikTok: <strong>@_Devidz</strong></p>
+<p><a class="btn anim" href="/guides">Read the guides while waiting</a></p>
+</div></section>"""
+    return _page(request, "Maintenance", body, status=503)
+
+
+def _blocked(request):
+    """Return the animated state page when public tools are not live (owner exempt)."""
+    state = site_state()
+    if state == "live" or _owner_request(request):
+        return None
+    return _state_page(request, state)
+
+
+def _blocked_json(request):
+    state = site_state()
+    if state == "live" or _owner_request(request):
+        return None
+    message = ("Site can't be reached. This site is currently disabled."
+               if state == "disabled" else
+               "MAINTENANCE — public tools are paused. Please check back shortly.")
+    return JSONResponse({"ok": False, "message": message, "site_state": state}, status_code=503)
 
 
 def _page(request, title: str, body: str, description: str = "", allow_ads: bool = False,
@@ -944,6 +1054,9 @@ def _tool_cards() -> str:
 
 
 async def tools_home(request):
+    blocked = _blocked(request)
+    if blocked:
+        return blocked
     body = f"""<section class="hero"><div class="badges"><span class="pill"><span class="live-dot"></span>Public creator tools</span><span class="pill">2 downloads per day</span><span class="pill">🔒 1 account per device</span></div>
 <h1>Three focused tools<br>for <em>creators.</em></h1>
 <p>Devinity Public Tools is a separate public area for Auto Clip, Studio Link and Auto Edit.
@@ -1415,13 +1528,13 @@ async def tool_page(request):
     tool = TOOLS.get(slug)
     if not tool:
         return _page(request, "Tool not found", "<article><h1>Tool not found</h1><p><a href='/tools'>Browse public tools</a></p></article>", status=404)
+    blocked = _blocked(request)
+    if blocked:
+        return blocked
     email = request.session.get("public_email", "")
     use = usage(email) if email else None
-    maint = _maintenance() and not (request.session.get("auth") is True or is_owner(email))
     if not email:
         action = '<p><a class="btn" href="/tools/login">Sign in with Gmail to use this tool</a></p>'
-    elif maint:
-        action = '<div class="notice">Public tool processing is paused for maintenance. Guides remain available.</div>'
     else:
         action = f"""<div class="notice">Downloads remaining today: <strong>{use['remaining']} of {use['limit']}</strong>.
         Submitting reserves one download. The limit resets at midnight Asia/Manila.</div>
@@ -1488,8 +1601,9 @@ async def api_use(request):
     tool = str(form.get("tool", ""))
     input_text = str(form.get("input", "")).strip()
     ip = _client_ip(request)
-    if _maintenance() and not (request.session.get("auth") is True or is_owner(email)):
-        return JSONResponse({"ok": False, "message": "Public tool processing is paused for maintenance."}, status_code=503)
+    blocked = _blocked_json(request)
+    if blocked:
+        return blocked
     if _rate_limited("use:" + email, 10, 600) or _rate_limited("use-ip:" + ip, 30, 600):
         await asyncio.to_thread(log_event, email, "RATE_LIMIT", tool, ip,
                                 request.session.get("public_device_hash", ""), None, None, "too many submissions")
@@ -1538,6 +1652,9 @@ def _lock_user(email: str, reason: str) -> None:
 
 
 async def api_job(request):
+    blocked = _blocked_json(request)
+    if blocked:
+        return blocked
     email = request.session.get("public_email", "")
     if not email:
         return JSONResponse({"ok": False, "message": "Sign in first."}, status_code=401)
@@ -1548,6 +1665,9 @@ async def api_job(request):
 
 
 async def api_job_drive(request):
+    blocked = _blocked_json(request)
+    if blocked:
+        return blocked
     email = request.session.get("public_email", "")
     if not email:
         return JSONResponse({"ok": False, "message": "Sign in first."}, status_code=401)
@@ -1595,6 +1715,9 @@ async def api_worker_heartbeat(request):
 
 
 async def download(request):
+    blocked = _blocked(request)
+    if blocked:
+        return blocked
     email = request.session.get("public_email", "")
     trace = _verify_download_token(request.path_params["token"], email) if email else ""
     if not trace:
@@ -1674,7 +1797,7 @@ async def admin_page(request):
         "Drive webhook/folder": bool(_env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL") or _env("PUBLIC_TOOLS_DRIVE_OWNER_USER")),
         "Drive logs folder": bool(_env("PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID") or OWNER_LOG_DRIVE_FOLDER_ID),
         "Worker heartbeat token": bool(_env("PUBLIC_TOOLS_WORKER_TOKEN")),
-        "Maintenance": _maintenance(),
+        "Site state": site_state(),
     }
     config_rows = "".join(f"<li>{html.escape(k)}: <strong>{'configured' if v else 'not configured'}</strong></li>"
                           for k, v in config.items())
@@ -1684,10 +1807,21 @@ async def admin_page(request):
 (notice from {CAPACITY_SOFT}). Owner Drive folder:
 <a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_DRIVE_FOLDER_ID') or OWNER_DRIVE_FOLDER_ID)}">open outputs folder</a> ·
 Owner logs folder: <a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID') or OWNER_LOG_DRIVE_FOLDER_ID)}">open logs folder</a></p>
-<section class="card"><h2>Configuration status</h2><ul>{config_rows}</ul>
-<p><a class="btn secondary" href="/tools/admin/log.txt">Download today's txt log</a></p>
+<section class="card"><h2>Website maintenance</h2>
+<p class="muted">Temporarily block public tool pages (Auto Clip, Studio Link, Auto Edit)
+while keeping this admin dashboard available. Maintenance shows the animated MAINTENANCE page;
+Disable site shows SITE CAN'T BE REACHED. Owner always keeps access.</p>
+<p><span class="status-pill {site_state()}"><span class="dot"></span>{'Website live' if site_state() == 'live' else ('Maintenance ON' if site_state() == 'maintenance' else 'Site disabled')}</span></p>
+<div class="state-actions">
 <form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
-<button class="btn secondary" name="action" value="maintenance">Toggle public-tool maintenance</button></form></section>
+<button class="btn warn anim" name="action" value="maintenance-on">⚙️ Enable maintenance</button></form>
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<button class="btn danger anim" name="action" value="disable-site">🚫 Disable site</button></form>
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<button class="btn live anim" name="action" value="site-live">✅ Bring site live</button></form>
+</div></section>
+<section class="card"><h2>Configuration status</h2><ul>{config_rows}</ul>
+<p><a class="btn secondary" href="/tools/admin/log.txt">Download today's txt log</a></p></section>
 <form method="get" action="/tools/admin"><label>Search Gmail</label>
 <input name="q" value="{html.escape(q)}" placeholder="name@gmail.com"><p><button class="btn" type="submit">Search</button></p></form>
 <h2>Users today ({_today()})</h2><div style="overflow:auto"><table><thead><tr><th>Gmail</th><th>Credits</th><th>IP/device</th><th>Status</th><th>Actions</th></tr></thead>
@@ -1710,14 +1844,15 @@ async def admin_action(request):
     action, email = str(form.get("action", "")), str(form.get("email", "")).lower()
     ban_key = str(form.get("ban_key", ""))
     actor = request.session.get("public_email", "admin")
-    if action == "maintenance":
+    if action in ("maintenance", "maintenance-on", "maintenance-off", "disable-site", "site-live"):
+        target = {"maintenance-on": "maintenance", "disable-site": "disabled",
+                  "maintenance-off": "live", "site-live": "live"}.get(action)
+        if target is None:  # legacy toggle
+            target = "live" if site_state() == "maintenance" else "maintenance"
         try:
-            import db
-            current = db.get_setting("public_tools_maintenance", "0") == "1"
-            db.set_setting("public_tools_maintenance", "0" if current else "1")
-            log_event(actor, "OWNER_MAINTENANCE", result="off" if current else "on")
+            set_site_state(target, actor)
         except Exception:
-            return PlainTextResponse("Maintenance setting needs the website database.", status_code=503)
+            return PlainTextResponse("Site state setting needs the website database.", status_code=503)
     elif action == "unban" and ban_key:
         # Unbanning one key clears the whole hardware+cookie+IP set for that attempt.
         ban = _one("SELECT * FROM public_tool_bans WHERE ban_key=:k", {"k": ban_key}) or {}
