@@ -447,3 +447,35 @@ def test_parallel_range_download_and_progress(tmp_path=None):
     pt._set_progress(job["trace_id"], 20, "older update must not rewind")
     status = pt.job_status(job["trace_id"], "owner@gmail.com")
     assert status["progress"] == 45 and "500 of 1000" in status["progress_message"]
+
+
+def test_dropbox_selected_file_stored_dl1_and_mirror_fallback():
+    # Picker file inside a folder share: stored job input is the direct
+    # dl=1 file URL, never the folder or raw=1 page.
+    picked = ("https://www.dropbox.com/scl/fo/abc123/hash456/EPISODE%202/clip.mp4"
+              "?rlkey=xyz&raw=1")
+    ok, _, job = pt.reserve_job("owner@gmail.com", "auto-clip", picked,
+                                options={"source_name": "/EPISODE 2/clip.mp4"})
+    assert ok and "dl=1" in job["input"] and "raw=" not in job["input"]
+    assert "clip.mp4" in job["input"]
+    mirrors = pt._dropbox_mirrors(job["input"])
+    assert "dl=1" in mirrors[0]
+    assert any("raw=1" in m for m in mirrors)
+    assert any("dl.dropboxusercontent.com" in m for m in mirrors)
+    # download_source tries mirrors in order, never yt-dlp for Dropbox
+    tried = []
+    orig_direct, orig_ytdlp = pt._download_direct, pt._download_with_ytdlp
+    def fake_direct(url, dest, provider, progress_cb=None):
+        tried.append(url)
+        if len(tried) < 3:
+            raise pt.SourceError("mirror down", status=502, code="download_failed")
+        dest.write_bytes(b"x" * 2048)
+        return dest
+    pt._download_direct = fake_direct
+    pt._download_with_ytdlp = lambda *a, **k: (_ for _ in ()).throw(AssertionError("yt-dlp"))
+    try:
+        source = pt.classify_source(picked)
+        out = pt.download_source(source, pt.Path(tempfile.mkdtemp()))
+        assert out.exists() and len(tried) == 3
+    finally:
+        pt._download_direct, pt._download_with_ytdlp = orig_direct, orig_ytdlp

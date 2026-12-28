@@ -107,6 +107,17 @@ _LEADCOL = [False]
 _LAST = [""]
 
 
+def _redact(text) -> str:
+    """Never let secrets reach member logs / stdout: DB URLs, tokens, share keys."""
+    t = str(text or "")
+    t = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "[hidden]", t)
+    t = re.sub(r"(?i)\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s'\"]+", r"\1://[hidden]", t)
+    t = re.sub(r"(?i)\b(Bearer|token|secret|password|api[_-]?key|rlkey|st|dlkey)=?\s*[:=]?\s*[^\s&'\"]+", r"\1=[hidden]", t)
+    t = re.sub(r"\bAQ\.[A-Za-z0-9_\-\.]{8,}", "[hidden]", t)
+    t = re.sub(r"::add-mask::\S+", "::add-mask::[hidden]", t)
+    return t
+
+
 def _logline(f) -> str:
     """The line members see in the job's build log (no IPs, no secrets)."""
     import re
@@ -116,7 +127,7 @@ def _logline(f) -> str:
         return ""
     lvl = "ERROR" if st == "failed" else ("DONE" if st == "done" else "INFO")
     pct = f" [{f['progress']}%]" if isinstance(f.get("progress"), int) and st not in ("done", "failed") else ""
-    msg = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "[hidden]", " ".join(str(msg or st).split()))[:300]
+    msg = _redact(" ".join(str(msg or st).split()))[:300]
     line = f"{int(time.time())}|{lvl}|{msg}{pct}"
     if line.split("|", 1)[1] == _LAST[0]:
         return ""
@@ -255,17 +266,159 @@ def is_adult(url):
     return any(w in host for w in ADULT)
 
 
+
+VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
+
+
+def _is_dropbox(url):
+    return "dropbox.com" in urllib.parse.urlparse(url or "").netloc.lower() or \
+        "dropboxusercontent.com" in urllib.parse.urlparse(url or "").netloc.lower()
+
+
+def _is_dropbox_folder(url):
+    """Folder share = /scl/fo/ or /sh/ with no video file named in the path.
+    A picker file inside a folder share (.../EPISODE 1/clip.mp4) is a FILE."""
+    if not _is_dropbox(url):
+        return False
+    path = urllib.parse.unquote(urllib.parse.urlparse(url).path or "").lower()
+    if path.endswith(VIDEO_EXTS):
+        return False
+    return "/scl/fo/" in path or "/sh/" in path
+
+
+def _dropbox_mirrors(url):
+    """Direct-download mirrors for one Dropbox file, best first. dl=1 serves
+    application/binary; raw=1 and the dl.dropboxusercontent.com host serve
+    video/mp4. All honour Range. Never a folder zip."""
+    u = urllib.parse.urlparse(url)
+    q = urllib.parse.parse_qs(u.query)
+    out = []
+    for host, extra in ((u.netloc, {"dl": "1"}), (u.netloc, {"raw": "1"}),
+                        ("dl.dropboxusercontent.com", {"dl": "1"}),
+                        ("dl.dropboxusercontent.com", {"raw": "1"})):
+        qq = {k: v for k, v in q.items() if k not in ("dl", "raw", "st", "e")}
+        qq.update({k: [v] for k, v in extra.items()})
+        cand = urllib.parse.urlunparse(u._replace(netloc=host, query=urllib.parse.urlencode(qq, doseq=True)))
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
+def _dropbox_listing_curl(folder_url, link_key, secure_hash, rlkey, sub_path):
+    """List one folder level via curl. Dropbox truncates urllib's chunked
+    gzip listing response (IncompleteRead); curl/requests get it whole."""
+    import shutil as _sh
+    import tempfile
+    curl = _sh.which("curl")
+    if not curl:
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        jar = os.path.join(td, "cj.txt")
+        subprocess.run([curl, "-s", "-c", jar, "-A", "Mozilla/5.0", "-o", os.devnull,
+                        "--max-time", "30", folder_url], capture_output=True, timeout=60)
+        csrf = ""
+        try:
+            for line in open(jar):
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) >= 7 and parts[5] == "__Host-js_csrf":
+                    csrf = parts[6]
+        except OSError:
+            pass
+        if not csrf:
+            return None
+        cmd = [curl, "-s", "--compressed", "-b", jar, "-A", "Mozilla/5.0",
+               "-H", "X-Requested-With: XMLHttpRequest", "--max-time", "60"]
+        for k, v in (("t", csrf), ("link_key", link_key), ("secure_hash", secure_hash),
+                     ("rlkey", rlkey), ("sub_path", sub_path), ("link_type", "s")):
+            cmd += ["--data-urlencode", f"{k}={v}"]
+        cmd.append("https://www.dropbox.com/list_shared_link_folder_entries")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        data = json.loads(r.stdout)
+        return data.get("entries") or []
+
+
+def list_dropbox_videos(folder_url, max_depth=3):
+    """Videos inside a public Dropbox folder share (recursive, no zip)."""
+    m = re.search(r"/scl/fo/([^/]+)/([^/?]+)", folder_url)
+    rlkey = urllib.parse.parse_qs(urllib.parse.urlparse(folder_url).query).get("rlkey", [""])[0]
+    if not m or not rlkey:
+        raise RuntimeError("That Dropbox folder link is incomplete. Copy the full Share "
+                           "link (including ?rlkey=...) or paste one video file link.")
+    link_key, root_hash = m.group(1), m.group(2)
+    videos = []
+
+    def walk(secure_hash, sub_path, depth):
+        entries = None
+        last = None
+        for _ in range(3):  # listing is flaky; retry before giving up
+            try:
+                entries = _dropbox_listing_curl(folder_url, link_key, secure_hash, rlkey, sub_path)
+                if entries is not None:
+                    break
+            except Exception as e:  # noqa: BLE001
+                last = e
+            time.sleep(2)
+        if entries is None:
+            raise RuntimeError("Dropbox folder could not be listed. Paste a link to one "
+                               "video file inside the folder instead.") from last
+        for raw in entries:
+            name, href = str(raw.get("filename") or ""), str(raw.get("href") or "")
+            if not name or not href:
+                continue
+            child_path = f"{sub_path}/{name}" if sub_path else name
+            if raw.get("is_dir"):
+                child = re.search(r"/scl/fo/[^/]+/([^/?]+)", href)
+                if child and depth < max_depth:
+                    walk(child.group(1), "/" + child_path.strip("/"), depth + 1)
+            elif name.lower().endswith(VIDEO_EXTS):
+                videos.append({"name": name, "path": child_path,
+                               "size": raw.get("bytes"), "url": href})
+
+    walk(root_hash, "", 0)
+    videos.sort(key=lambda v: v["path"].lower())
+    if not videos:
+        raise RuntimeError("No video files were found in that Dropbox folder.")
+    return videos
+
+
+def resolve_dropbox(url, opts=None):
+    """Folder share -> the selected picker file (opts source_name/source_path/
+    selected_source) or the first video by path. File -> itself. The returned
+    URL is always ONE file; a folder is never handed to yt-dlp or dl=1-zipped."""
+    opts = opts or {}
+    selected = str(opts.get("selected_source") or opts.get("source_url") or "").strip()
+    if selected and _is_dropbox(selected) and not _is_dropbox_folder(selected):
+        return selected
+    if not _is_dropbox_folder(url):
+        return url
+    videos = list_dropbox_videos(url)
+    want = str(opts.get("source_name") or opts.get("source_path") or "").strip().lower()
+    chosen = None
+    if want:
+        chosen = next((v for v in videos if v["path"].lower().lstrip("/") == want.lstrip("/")
+                       or v["name"].lower() == want), None)
+    chosen = chosen or videos[0]
+    print(f"Dropbox folder: {len(videos)} videos, using {chosen['path']}")
+    return chosen["url"]
+
 def _fix_link(url):
     """Share links that hide the real file behind a page: point them at the file itself."""
     u = urllib.parse.urlparse(url)
     h = u.netloc.lower()
     if "dropbox.com" in h:
-        q = urllib.parse.parse_qs(u.query)
-        q["dl"] = ["1"]
-        return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(q, doseq=True)))
+        if _is_dropbox_folder(url):
+            return url  # resolve_dropbox picks one file first; dl=1 here = whole-folder zip
+        return _dropbox_mirrors(url)[0]
     if h.endswith("1drv.ms") or "onedrive.live.com" in h:
         return url + ("&" if "?" in url else "?") + "download=1"
     return url
+
+
+def _is_video_ct(ct):
+    ct = (ct or "").lower()
+    return (ct.startswith("video/") or ct.startswith("binary/")
+            or ct in ("application/octet-stream", "application/binary",
+                      "application/x-binary", "application/mp4"))
 
 
 def _direct(url, out, headers=None):
@@ -273,7 +426,7 @@ def _direct(url, out, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
     with urllib.request.urlopen(req, timeout=60) as r:
         ct = (r.headers.get("Content-Type") or "").lower()
-        if not (ct.startswith("video/") or ct.startswith("application/octet-stream") or ct.startswith("binary/")):
+        if not _is_video_ct(ct):
             return False
         with open(out + ".part", "wb") as f:
             got = 0
@@ -313,12 +466,11 @@ def _direct_parallel(url, out, parts=8):
             cr = r.headers.get("Content-Range") or ""
             if getattr(r, "status", 200) != 206 or "/" not in cr:
                 return False
-            if not (ct.startswith("video/") or ct.startswith("application/octet-stream")
-                    or ct.startswith("binary/")):
+            if not _is_video_ct(ct):
                 return False
             total = int(cr.rsplit("/", 1)[1])
     except Exception as e:  # noqa: BLE001
-        print("parallel probe failed:", str(e)[:160])
+        print("parallel probe failed:", _redact(str(e))[:160])
         return False
     if total < 8 * 1024 * 1024:
         return False
@@ -375,7 +527,7 @@ def _try_parallel(url, out):
     except RuntimeError as e:
         if "over 10 GB" in str(e):
             raise
-        print("parallel download failed, falling back:", str(e)[:200])
+        print("parallel download failed, falling back:", _redact(str(e))[:200])
         for f in os.listdir("."):
             if f.startswith("src.mp4.part"):
                 os.remove(f)
@@ -490,20 +642,22 @@ def _dl_watch(job, stop):
             pass
 
 
-def download(job, kind, url):
+def download(job, kind, url, opts=None):
     import threading
     stop = threading.Event()
     threading.Thread(target=_dl_watch, args=(job, stop), daemon=True).start()
     try:
-        return _download(job, kind, url)
+        return _download(job, kind, url, opts)
     finally:
         stop.set()
 
 
-def _download(job, kind, url):
+def _download(job, kind, url, opts=None):
     src = "src.mp4"
     if kind != "upload" and is_adult(url):
         raise RuntimeError("Adult sites are not allowed.")
+    if kind != "upload" and _is_dropbox(url):
+        url = resolve_dropbox(url, opts)  # selected picker file, never the folder
     if kind != "upload":
         url = _fix_link(url)
     if kind == "upload":
@@ -542,8 +696,25 @@ def _download(job, kind, url):
                 break
             print(f"upload download short ({have}/{total}), resuming")
             time.sleep(3)
+    elif _is_dropbox(url):
+        # Dropbox file: parallel Range on dl=1, then raw=1 / mirror hosts.
+        # NEVER yt-dlp (it reads the share page and fails) and never the folder.
+        got = False
+        for mirror in _dropbox_mirrors(url):
+            try:
+                if _try_parallel(mirror, src) or _direct(mirror, src):
+                    got = True
+                    break
+            except Exception as e:  # noqa: BLE001
+                print("dropbox mirror failed:", _redact(str(e))[:160])
+                for f in os.listdir("."):
+                    if f.startswith("src.mp4.part"):
+                        os.remove(f)
+        if not got:
+            raise RuntimeError("Couldn't get that Dropbox video. Make sure sharing is "
+                               "'anyone with the link', or download it and upload the file instead.")
     elif _looks_direct(url) and _try_parallel(url, src):
-        pass  # Dropbox/Drive/MP4: 8 parallel Range connections, no yt-dlp wait
+        pass  # Drive/MP4: 8 parallel Range connections, no yt-dlp wait
     else:
         qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
         want = f"bv*[height<={qh}]+ba/b[height<={qh}]/b"
@@ -569,7 +740,7 @@ def _download(job, kind, url):
                 break
             except RuntimeError as e:
                 last = str(e)
-                print("yt-dlp try failed:", last.strip().split("\n")[-1][:200])
+                print("yt-dlp try failed:", _redact(last.strip().split("\n")[-1])[:200])
                 if "took too long" in last:
                     break            # a 20-minute download won't get faster on another client
                 for f in os.listdir("."):
@@ -580,7 +751,7 @@ def _download(job, kind, url):
                 if _direct(url, src) or _sniff(url, src):
                     last = ""
             except Exception as e:  # noqa: BLE001
-                print("other ways failed:", str(e)[:200])
+                print("other ways failed:", _redact(str(e))[:200])
         if last:
             if "youtu" in url and ("Sign in" in last or "bot" in last.lower() or "player response" in last):
                 raise RuntimeError("YouTube blocked the clip server. Download the video and upload the file instead"
@@ -1384,7 +1555,7 @@ def run(job):
             src = animskills.kokoro_voice(opts.get("script", ""), os.path.abspath("vo.wav"), opts.get("kvoice", "am_michael"))
         else:
             update(job, status="downloading", progress=5, message="Getting your voice-over…")
-            src = download(job, kind, url)
+            src = download(job, kind, url, opts)
         total = duration(src)
         cap = max(15, min(skillvideo.MAX_SECONDS, int(opts.get("max_seconds") or skillvideo.MAX_SECONDS)))
         if total > cap + 0.5:      # trim to the chosen length with a short fade out
@@ -1450,7 +1621,7 @@ def run(job):
     if opts.get("style") == "explainer":
         import explainer
         update(job, status="downloading", progress=5, message="Getting your voice-over…")
-        src = download(job, kind, url)
+        src = download(job, kind, url, opts)
         total = duration(src)
         if total < 3:
             raise RuntimeError("That voice-over is too short.")
@@ -1473,7 +1644,7 @@ def run(job):
     if opts.get("style") == "megaeditzz":
         import megaeditzz
         update(job, status="downloading", progress=5, message="Getting your clip…")
-        src = download(job, kind, url)
+        src = download(job, kind, url, opts)
         ref = None
         if opts.get("has_ref"):
             update(job, status="downloading", progress=10, message="Getting your reference video…")
@@ -1498,7 +1669,7 @@ def run(job):
     _wake_helpers_early(job, min(59, n_ask - 1))   # all servers at once: helpers start while we download
     update(job, status="downloading", progress=5,
            message="Getting your video… (other servers are joining to help)" if SHARE and n_ask >= 2 else "Getting your video…")
-    src = download(job, kind, url)
+    src = download(job, kind, url, opts)
     total = duration(src)
     if total < 10:
         raise RuntimeError("That video is too short.")
@@ -1812,7 +1983,7 @@ def help_clips(job, part, plan):
                         ok = None
             if ok is None:
                 if not full:
-                    full.append(download(job, kind, url))
+                    full.append(download(job, kind, url, opts))
                 ok = edit_clip(job, full[0], c, i, segs, opts, sw, sh_)
             c = ok
             for fn in _clip_files(c):

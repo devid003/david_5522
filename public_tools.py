@@ -704,6 +704,49 @@ def _video_entry(name: str, url: str, size=None, path: str = "") -> dict:
             "size": int(size) if str(size or "").isdigit() else None, "url": url}
 
 
+
+def _dropbox_listing_curl(folder_url: str, link_key: str, secure_hash: str,
+                          rlkey: str, sub_path: str):
+    """One folder level via curl; None when curl/csrf unavailable (caller
+    falls back to urllib). Retries: the listing endpoint is flaky."""
+    import shutil as _shutil
+    import tempfile as _tempfile
+    curl = _shutil.which("curl")
+    if not curl:
+        return None
+    for _attempt in range(3):
+        try:
+            with _tempfile.TemporaryDirectory() as td:
+                jar = os.path.join(td, "cj.txt")
+                subprocess.run([curl, "-s", "-c", jar, "-A", "Mozilla/5.0", "-o", os.devnull,
+                                "--max-time", "30", folder_url],
+                               capture_output=True, timeout=60)
+                csrf = ""
+                try:
+                    for line in open(jar, encoding="utf-8", errors="ignore"):
+                        parts = line.rstrip("\n").split("\t")
+                        if len(parts) >= 7 and parts[5] == "__Host-js_csrf":
+                            csrf = parts[6]
+                except OSError:
+                    pass
+                if not csrf:
+                    return None
+                cmd = [curl, "-s", "--compressed", "-b", jar, "-A", "Mozilla/5.0",
+                       "-H", "X-Requested-With: XMLHttpRequest", "--max-time", "60"]
+                for k, v in (("t", csrf), ("link_key", link_key),
+                             ("secure_hash", secure_hash), ("rlkey", rlkey),
+                             ("sub_path", sub_path), ("link_type", "s")):
+                    cmd += ["--data-urlencode", f"{k}={v}"]
+                cmd.append("https://www.dropbox.com/list_shared_link_folder_entries")
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+                data = json.loads(proc.stdout)
+                if isinstance(data, dict) and "entries" in data:
+                    return data.get("entries") or []
+        except Exception:
+            time.sleep(2)
+    return None
+
+
 def list_dropbox_folder(url: str, max_depth: int = 3, max_entries: int = 300) -> list[dict]:
     """List videos in a public Dropbox folder share (recursive, no zip download).
 
@@ -734,6 +777,11 @@ def list_dropbox_folder(url: str, max_depth: int = 3, max_entries: int = 300) ->
                           code="dropbox_list_blocked")
 
     def listing(secure_hash: str, sub_path: str) -> list[dict]:
+        # Dropbox truncates urllib's chunked listing response (IncompleteRead
+        # at ~64 KB); curl gets it whole. Try curl first when available.
+        curl_entries = _dropbox_listing_curl(url, link_key, secure_hash, rlkey, sub_path)
+        if curl_entries is not None:
+            return curl_entries
         entries, voucher = [], None
         for _ in range(12):  # pagination guard
             fields = {"t": csrf, "link_key": link_key, "secure_hash": secure_hash,
@@ -1015,7 +1063,9 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
             inspected = inspect_source(input_text)
             raise SourceError(inspected["message"], status=422, code="needs_selection",
                               videos=inspected["videos"])
-        input_text = source["url"]
+        # Store the ONE selected file's direct download URL (Dropbox dl=1),
+        # never the folder share or the raw=1 picker page.
+        input_text = source["download_url"]
     day = _today()
     trace = secrets.token_hex(10)
     options = clean_options(tool, options)
@@ -1323,13 +1373,46 @@ def _download_with_ytdlp(url: str, work: Path, provider: str) -> Path:
     return files[0]
 
 
+def _dropbox_mirrors(url: str) -> list[str]:
+    """Direct mirrors for one Dropbox file: dl=1, raw=1, then the
+    dl.dropboxusercontent.com host. All honour Range."""
+    parts = urllib.parse.urlparse(url)
+    out = []
+    for host, extra in ((parts.netloc, {"dl": "1", "raw": None}),
+                        (parts.netloc, {"raw": "1", "dl": None}),
+                        ("dl.dropboxusercontent.com", {"dl": "1", "raw": None}),
+                        ("dl.dropboxusercontent.com", {"raw": "1", "dl": None})):
+        cand = _with_query(urllib.parse.urlunparse(parts._replace(netloc=host)),
+                           st=None, e=None, **extra)
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
 def download_source(source: dict, work: Path, progress_cb=None) -> Path:
     if source["provider"] in {"dropbox", "google-drive", "direct"}:
         suffix = Path(urllib.parse.urlparse(source["url"]).path).suffix.lower()
         if suffix not in VIDEO_EXTENSIONS:
             suffix = ".mp4"
-        return _download_direct(source["download_url"], work / f"source{suffix}",
+        dest = work / f"source{suffix}"
+        if source["provider"] == "dropbox":
+            # Selected picker file only, parallel Range, mirror fallbacks.
+            # Never yt-dlp: it reads the Dropbox share page and fails.
+            last = None
+            for mirror in _dropbox_mirrors(source["download_url"]):
+                try:
+                    return _download_direct(mirror, dest, "dropbox", progress_cb)
+                except SourceError as exc:
+                    if exc.code in {"source_too_big", "private_redirect"}:
+                        raise
+                    last = exc
+            raise last or SourceError("Dropbox download failed.", status=502,
+                                      code="download_failed")
+        return _download_direct(source["download_url"], dest,
                                 source["provider"], progress_cb)
+    if source["provider"] == "dropbox":  # unreachable guard, belt and braces
+        raise SourceError("Dropbox links download directly, never via yt-dlp.",
+                          code="dropbox_no_ytdlp")
     return _download_with_ytdlp(source["download_url"], work, source["provider"])
 
 
