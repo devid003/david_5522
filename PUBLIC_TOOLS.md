@@ -20,14 +20,49 @@ Public area on the same domain, separate from the private member area.
 - Owner-only DB events + hash-chained txt logs under `PUBLIC_TOOLS_LOG_DIR`.
 - Jobs are queued as JSON in `PUBLIC_TOOLS_QUEUE_DIR`; a worker writes
   `<trace>.mp4` to `PUBLIC_TOOLS_OUTPUT_DIR`, or `<trace>.failed.txt` to refund the credit.
-- Optional Drive save via webhook, or existing linked owner Drive user + folder ID.
+- Auto Clip uses the member-style layout: Drive folder step, Whop/Vyro/My own
+  clips, paste link, clips/length/quality/language/ratio/fit/caption options.
+  Studio Link takes a scene brief + format/duration/camera; Auto Edit takes a
+  source URL + style/ratio/length/captions/music. Options are saved with the job.
+- The user's own Google Drive folder link is required before download (owner
+  exempt) and is logged owner-only, so abuse can be traced without filling the
+  website database.
+- Jobs are routed across all three servers — InterServer VPS, GitHub workers
+  (`GH_SLOTS=40`) and Contabo VPS (4 workers) — and each server can report live
+  status via `POST /tools/api/worker/heartbeat` with `PUBLIC_TOOLS_WORKER_TOKEN`.
+  Status shows on `/tools`, every tool page, `/tools/api/workers` and admin.
+- Capacity: a notice says only 15–20 members can use the public tools at once
+  while the server is small. At 20 active users, new jobs get the waitlist popup
+  “BE RIGHT BACK at your service TIKTOK: @_Devidz” and do not burn the daily limit.
+- Optional Drive save via webhook, or existing linked owner Drive user + folder
+  ID (defaults to Dave's folder `1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY`).
 
 ## AdSense safety
-Display ads only, labelled and separated from buttons/forms. No ad gate, no
-click/download wording, no ads on login/admin/download/contact/error screens.
-Set `ADSENSE_PUBLISHER_ID=ca-pub-...` and slot IDs, then verify `/ads.txt`.
+Display ads only, labelled “Advertisement” and separated from buttons/forms, in
+sections before the paste form and before the download area on Auto Clip, Studio
+Link and Auto Edit, plus the tools home and content pages. No forced watch/click
+gate, no click/download wording, no ads on login/admin/download/contact/error
+screens. Set `ADSENSE_PUBLISHER_ID=ca-pub-...` and slot IDs
+(`ADSENSE_SLOT_TOOLS_HOME`, `ADSENSE_SLOT_BEFORE_PASTE`,
+`ADSENSE_SLOT_BEFORE_DOWNLOAD`, `ADSENSE_SLOT_CONTENT`), then verify `/ads.txt`.
 AdSense approval is Google's decision; content pages and guides are provided,
-but approval is not guaranteed.
+but approval is not guaranteed. Note: `davedevid.duckdns.org` is a free
+subdomain and AdSense may require a custom domain Dave owns.
+
+## AdSense setup (Dave, one step at a time)
+1. Go to https://adsense.google.com and sign in with your main Gmail.
+2. Get started → enter the website → country Philippines → accept terms.
+3. Complete account info with real name/address/phone matching your ID.
+4. Copy the `ca-pub-...` publisher ID from the code AdSense shows.
+5. In Render/VPS env set `ADSENSE_PUBLISHER_ID=ca-pub-...`, redeploy, then
+   open `https://davedevid.duckdns.org/ads.txt` and check your pub ID shows.
+6. Back in AdSense: Sites → add/verify the site → Request review. Wait for
+   Google's decision (days to weeks). Never click your own ads.
+7. After approval: Ads → By ad unit → create Display ad units, copy each slot
+   ID into `ADSENSE_SLOT_TOOLS_HOME`, `ADSENSE_SLOT_BEFORE_PASTE`,
+   `ADSENSE_SLOT_BEFORE_DOWNLOAD`, `ADSENSE_SLOT_CONTENT`, redeploy.
+8. Payments → add payment method, verify identity/address/PIN when asked.
+   Payout threshold is usually $100. One AdSense account per person.
 
 ## Required setup
 1. Google Cloud OAuth web client: add redirect URI

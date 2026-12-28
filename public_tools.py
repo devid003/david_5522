@@ -75,6 +75,13 @@ TOOLS = {
     },
 }
 DAILY_LIMIT = 2
+CAPACITY_SOFT = 15          # show the "15-20 members" notice from here
+CAPACITY_MAX = 20           # at 20 active public users, new jobs waitlist
+WAITLIST_MESSAGE = "BE RIGHT BACK at your service TIKTOK: @_Devidz"
+OWNER_DRIVE_FOLDER_ID = "1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY"
+WORKERS = ("interserver", "github", "contabo")
+WORKER_LABELS = {"interserver": "InterServer VPS", "github": "GitHub workers",
+                 "contabo": "Contabo VPS"}
 _LOCK = threading.RLock()
 _ENGINE = None
 _RATES: dict[str, list[float]] = {}
@@ -174,10 +181,24 @@ def _init_db(engine) -> None:
         """CREATE TABLE IF NOT EXISTS public_tool_messages (
             id TEXT PRIMARY KEY, ts TEXT NOT NULL, name TEXT DEFAULT '', email TEXT DEFAULT '',
             subject TEXT DEFAULT '', message TEXT NOT NULL, ip_address TEXT DEFAULT '', status TEXT DEFAULT 'new')""",
+        """CREATE TABLE IF NOT EXISTS public_tool_workers (
+            worker TEXT PRIMARY KEY, slots INTEGER DEFAULT 0, busy INTEGER DEFAULT 0,
+            note TEXT DEFAULT '', seen_at TEXT NOT NULL)""",
     ]
     with engine.begin() as c:
         for stmt in stmts:
             c.execute(text(stmt))
+        # Additive migrations for databases created by earlier versions.
+        for table, column, ddl in (
+            ("public_tool_users", "drive_link", "TEXT DEFAULT ''"),
+            ("public_tool_jobs", "options_json", "TEXT DEFAULT '{}'"),
+            ("public_tool_jobs", "drive_link", "TEXT DEFAULT ''"),
+            ("public_tool_jobs", "worker", "TEXT DEFAULT ''"),
+        ):
+            try:
+                c.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+            except Exception:
+                pass  # column already exists
 
 
 def _rows(sql: str, params: dict | None = None) -> list[dict]:
@@ -258,7 +279,7 @@ def _drive_hook(payload: dict) -> None:
     """Optional owner Drive/webhook hook; never blocks or grants access."""
     url = _env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL")
     owner_user = _env("PUBLIC_TOOLS_DRIVE_OWNER_USER")
-    folder_id = _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID")
+    folder_id = _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID
     if not url and not (owner_user and folder_id):
         return
 
@@ -296,6 +317,102 @@ def usage(email: str, day: str | None = None) -> dict:
     reserved = int(row.get("reserved") or 0)
     return {"day": day, "reserved": reserved, "downloaded": int(row.get("downloaded") or 0),
             "remaining": max(0, DAILY_LIMIT - reserved), "limit": DAILY_LIMIT}
+
+
+def active_users(day: str | None = None) -> int:
+    """Distinct non-owner users with a queued/ready public job today."""
+    owners = sorted(owner_emails())
+    excl = (" AND email NOT IN (" + ",".join(f":o{i}" for i in range(len(owners))) + ")") if owners else ""
+    params = {"d": day or _today()}
+    params.update({f"o{i}": e for i, e in enumerate(owners)})
+    row = _one(f"""SELECT COUNT(DISTINCT email) AS n FROM public_tool_jobs
+                   WHERE day=:d AND status IN ('queued','ready') AND downloaded_at=''{excl}""", params) or {}
+    return int(row.get("n") or 0)
+
+
+def capacity_state(email: str = "") -> dict:
+    active = active_users()
+    already = bool(email) and bool(_one(
+        "SELECT 1 AS x FROM public_tool_jobs WHERE email=:e AND day=:d AND status IN ('queued','ready') LIMIT 1",
+        {"e": email, "d": _today()}))
+    full = active >= CAPACITY_MAX and not already and not is_owner(email)
+    return {"active": active, "soft": CAPACITY_SOFT, "max": CAPACITY_MAX,
+            "notice": active >= CAPACITY_SOFT, "waitlist": full, "message": WAITLIST_MESSAGE}
+
+
+def worker_status() -> list[dict]:
+    """Status for all three servers: heartbeat rows first, then live signals."""
+    beats = {r["worker"]: r for r in _rows("SELECT * FROM public_tool_workers")}
+    out = []
+    for name in WORKERS:
+        beat = beats.get(name) or {}
+        slots = int(beat.get("slots") or 0)
+        busy = int(beat.get("busy") or 0)
+        online = False
+        note = beat.get("note") or ""
+        if beat.get("seen_at"):
+            try:
+                seen = dt.datetime.fromisoformat(beat["seen_at"])
+                online = (_now() - seen).total_seconds() < 300
+            except ValueError:
+                online = False
+        if name == "github" and not slots:
+            try:
+                slots = int(_env("GH_SLOTS") or _env("CLIPPER_GH_SLOTS") or 40)
+            except ValueError:
+                slots = 40
+            online = online or bool(_env("GH_TOKEN") or _env("GITHUB_TOKEN") or _env("CLIPPER_GH_TOKEN"))
+            note = note or f"{slots} GitHub worker slots"
+        if name == "contabo" and not beat:
+            try:
+                import autoclipper
+                online = bool(autoclipper.worker_alive())
+                slots = 4
+                note = note or "4 Contabo video workers"
+            except Exception:
+                note = note or "heartbeat not received yet"
+        if name == "interserver" and not beat:
+            online = True
+            slots = slots or 1
+            note = note or "website VPS queue"
+        queued = _one("SELECT COUNT(*) AS n FROM public_tool_jobs WHERE worker=:w AND status='queued'",
+                      {"w": name}) or {}
+        out.append({"worker": name, "label": WORKER_LABELS[name], "online": bool(online),
+                    "slots": slots, "busy": busy, "queued": int(queued.get("n") or 0),
+                    "note": note, "seen_at": beat.get("seen_at") or ""})
+    return out
+
+
+def assign_worker(tool: str, trace: str) -> str:
+    """Route across InterServer / GitHub / Contabo; Studio Link stays on the VPS queue."""
+    if tool == "studio-link":
+        return "interserver"
+    pool = ["github", "contabo", "interserver"] if tool == "auto-clip" else ["contabo", "github", "interserver"]
+    status = {w["worker"]: w for w in worker_status()}
+    online = [w for w in pool if status.get(w, {}).get("online")] or pool
+    return online[int(trace[:8], 16) % len(online)]
+
+
+def valid_drive_link(link: str) -> bool:
+    try:
+        p = urllib.parse.urlparse((link or "").strip())
+    except ValueError:
+        return False
+    return (p.scheme == "https" and p.hostname in {"drive.google.com", "docs.google.com"}
+            and bool(re.search(r"/(folders|file/d)/[A-Za-z0-9_-]{10,}", p.path)))
+
+
+_OPTION_KEYS = {
+    "auto-clip": ("purpose", "clips", "length", "quality", "language", "ratio", "fit",
+                  "captions", "caption_style", "caption_color", "prompt"),
+    "studio-link": ("format", "duration", "camera", "captions", "voice", "prompt"),
+    "auto-edit": ("style", "ratio", "length", "captions", "music", "prompt"),
+}
+
+
+def clean_options(tool: str, raw: dict | None) -> dict:
+    raw = raw or {}
+    return {k: _clean(raw.get(k), 300) for k in _OPTION_KEYS.get(tool, ()) if _clean(raw.get(k), 300)}
 
 
 def register_login(email: str, google_sub: str, name: str, picture: str,
@@ -364,7 +481,8 @@ def register_login(email: str, google_sub: str, name: str, picture: str,
     return True, "", user
 
 
-def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_hash: str = "") -> tuple[bool, str, dict | None]:
+def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_hash: str = "",
+                options: dict | None = None, drive_link: str = "") -> tuple[bool, str, dict | None]:
     if tool not in TOOLS:
         log_event(email, "BYPASS_LOCK", tool=tool, ip=ip, device_hash=device_hash, result="invalid tool")
         return False, "Unknown tool.", None
@@ -375,6 +493,9 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
         return False, "This public account is locked. Contact the owner for review.", None
     day = _today()
     trace = secrets.token_hex(10)
+    options = clean_options(tool, options)
+    drive_link = drive_link.strip()[:500] if valid_drive_link(drive_link) else ""
+    worker = assign_worker(tool, trace)
     with _LOCK:
         # BEGIN IMMEDIATE is SQLite-specific; the process lock + conditional
         # update below keep the 2/day rule server-side on both databases.
@@ -382,6 +503,11 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
         if before >= DAILY_LIMIT and not is_owner(email):
             log_event(email, "LIMIT_HIT", tool, ip, device_hash, before, before, "daily limit", trace)
             return False, "You have used today's 2 public downloads. The limit resets at midnight Asia/Manila.", None
+        cap = capacity_state(email)
+        if cap["waitlist"]:
+            log_event(email, "WAITLIST", tool, ip, device_hash, before, before,
+                      f"{cap['active']} active users", trace)
+            return False, WAITLIST_MESSAGE, None
         after = before + 1
         with _engine().begin() as c:
             row = c.execute(text("SELECT reserved FROM public_tool_usage WHERE email=:e AND day=:d"),
@@ -393,11 +519,18 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
                 c.execute(text("INSERT INTO public_tool_usage(email,day,reserved,downloaded) VALUES (:e,:d,:r,0)"),
                           {"e": email, "d": day, "r": after})
             c.execute(text("""INSERT INTO public_tool_jobs
-                (trace_id,email,tool,input_text,status,day,credit_before,credit_after,created_at)
-                VALUES (:t,:e,:tool,:input,'queued',:day,:cb,:ca,:now)"""),
+                (trace_id,email,tool,input_text,status,day,credit_before,credit_after,created_at,
+                 options_json,drive_link,worker)
+                VALUES (:t,:e,:tool,:input,'queued',:day,:cb,:ca,:now,:opts,:drive,:worker)"""),
                 {"t": trace, "e": email, "tool": tool, "input": input_text[:4000], "day": day,
-                 "cb": before, "ca": after, "now": _iso()})
+                 "cb": before, "ca": after, "now": _iso(), "opts": json.dumps(options),
+                 "drive": drive_link, "worker": worker})
+            if drive_link:
+                c.execute(text("UPDATE public_tool_users SET drive_link=:d WHERE email=:e"),
+                          {"d": drive_link, "e": email})
     job = {"trace_id": trace, "email": email, "tool": tool, "input": input_text[:4000],
+           "options": options, "drive_link": drive_link, "worker": worker,
+           "owner_drive_folder_id": _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID,
            "status": "queued", "day": day, "credit_before": before, "credit_after": after,
            "created_at": _iso(), "output_path": str(_output_dir() / f"{trace}.mp4")}
     tmp = _queue_dir() / f".{trace}.tmp"
@@ -480,6 +613,17 @@ footer{border-top:1px solid var(--line);margin-top:54px;padding-top:24px;color:v
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .small{font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions form{margin:0}.actions button{padding:8px 11px}
 @media(max-width:620px){.wrap{padding:18px 15px 44px}header{align-items:flex-start}nav{gap:11px}.hero{padding-top:28px}}
+.capacity{border:1px solid rgba(250,204,21,.5);background:linear-gradient(120deg,rgba(250,204,21,.14),rgba(236,72,153,.10));border-radius:18px;padding:16px 20px;margin:20px 0;animation:rise .7s ease both}
+.workers{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.worker{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:rgba(10,12,28,.66);font-size:14px}
+.worker b{color:#fff}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:7px}.dot.on{background:var(--good);animation:pulseDot 1.8s infinite}
+.chips{display:flex;gap:9px;flex-wrap:wrap;margin:8px 0 4px}.chips label{margin:0}.chips input{position:absolute;opacity:0;pointer-events:none}
+.chips span{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:8px 15px;cursor:pointer;font-weight:750;color:var(--muted);transition:.25s}
+.chips input:checked+span{background:linear-gradient(90deg,#ec4899,#8b7cff);color:#fff;border-color:transparent;box-shadow:0 8px 24px rgba(236,72,153,.35)}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 16px}
+.step{border:1px solid var(--line);border-radius:18px;padding:18px 20px;margin:16px 0;background:rgba(10,12,28,.55)}
+.step h3{margin:0 0 8px}.popup-back{position:fixed;inset:0;background:rgba(3,4,12,.78);backdrop-filter:blur(6px);display:grid;place-items:center;z-index:50;padding:20px}
+.popup{max-width:480px;width:100%;text-align:center;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03)),var(--card);border:1px solid rgba(250,204,21,.55);border-radius:24px;padding:34px 28px;animation:rise .5s cubic-bezier(.2,.9,.3,1.4) both;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.popup h2{font-size:30px;margin:10px 0;letter-spacing:-.02em}.popup .big{font-size:46px;animation:floaty 3s ease-in-out infinite}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 """
 
@@ -568,6 +712,33 @@ def _page(request, title: str, body: str, description: str = "", allow_ads: bool
         "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY"})
 
 
+def _capacity_html(email: str = "") -> str:
+    cap = capacity_state(email)
+    if cap["waitlist"]:
+        return f"""<div class="popup-back" role="dialog" aria-modal="true" aria-label="Waitlist">
+<div class="popup"><div class="big" aria-hidden="true">⏳</div>
+<h2>{html.escape(WAITLIST_MESSAGE)}</h2>
+<p class="muted">The public servers are full right now ({cap['active']} active users).
+Please wait for a slot to open, then try again. Your daily limit is not used while you wait.</p>
+<p><a class="btn" href="/guides">Read the guides while waiting</a></p></div></div>"""
+    if cap["notice"]:
+        return f"""<div class="capacity" role="status">⚠️ <strong>Heads up:</strong>
+<span class="muted">only {CAPACITY_SOFT}–{CAPACITY_MAX} members can use the public tools at the same time
+because the server is still small. {cap['active']} active now — jobs may queue.</span></div>"""
+    return (f'<div class="capacity" role="status">ℹ️ <span class="muted">Public capacity is '
+            f'{CAPACITY_SOFT}–{CAPACITY_MAX} members at a time while the server is still small. '
+            f'{cap["active"]} active now.</span></div>')
+
+
+def _workers_html() -> str:
+    items = []
+    for w in worker_status():
+        items.append(f'<span class="worker"><span class="dot {"on" if w["online"] else ""}"></span>'
+                     f'<b>{html.escape(w["label"])}</b> · {"online" if w["online"] else "waiting"}'
+                     f' · {w["slots"]} slots · {w["queued"]} queued</span>')
+    return '<div class="workers" aria-label="Worker servers">' + "".join(items) + "</div>"
+
+
 def _tool_cards() -> str:
     icons = {"auto-clip": "✂️", "studio-link": "🎬", "auto-edit": "✨"}
     cards = []
@@ -583,6 +754,8 @@ async def tools_home(request):
 <h1>Three focused tools<br>for <em>creators.</em></h1>
 <p>Devinity Public Tools is a separate public area for Auto Clip, Studio Link and Auto Edit.
 Read the guides without an account. Sign in with Gmail only when you are ready to use a tool.</p></section>
+{_capacity_html(request.session.get("public_email", ""))}
+{_workers_html()}
 {_tool_cards()}
 <div class="lock-strip"><span aria-hidden="true" style="font-size:26px">🔒</span><div><strong>1 account per device.</strong>
 <span class="muted">Your first Gmail sign-in locks that account to this device. Dummy Gmail accounts on the same device are blocked, so the daily limit stays fair for everyone.</span></div></div>
@@ -689,7 +862,8 @@ async def privacy_page(request):
 <h2>Information we collect</h2><ul>
 <li>Google sign-in information: Gmail address, Google account identifier, display name and profile picture.</li>
 <li>Security information: IP address, browser/device signals and a device fingerprint hash used to bind one Gmail account to one device, stop dummy accounts and investigate abuse.</li>
-<li>Tool activity: tool used, submitted URL or brief, job status, daily download count, timestamps and owner-only activity logs.</li>
+<li>Tool activity: tool used, submitted URL or brief, tool options, your Google Drive folder link,
+job status, daily download count, timestamps and owner-only activity logs.</li>
 <li>Contact messages you send us.</li></ul>
 <h2>How we use it</h2><p>We use this information to operate the tools, enforce the two-download daily limit,
 prevent account sharing and bypassing, secure the service, respond to contact messages and investigate abuse.
@@ -727,8 +901,12 @@ images, fonts, voices, characters and other assets in your project.</p>
 <li>Spam, scraping, denial-of-service, credential attacks or security probing.</li>
 <li>Fake engagement, invalid advertising traffic, or encouraging anyone to interact with ads.</li>
 <li>Uploading malware or content containing another person's private information.</li></ul>
-<h2>Advertising</h2><p>Display advertising may appear on content pages. Ads are labelled and separated from tool
-controls. Tool access and downloads are not conditioned on viewing or interacting with an ad.</p>
+<h2>Advertising</h2><p>Display advertising may appear on content pages and in clearly labelled sections
+before the paste form and before the download area. Ads are separated from tool controls. Tool access and
+downloads are not conditioned on viewing or interacting with an ad.</p>
+<h2>Capacity and waitlist</h2><p>While the public server is small, only about 15–20 members can use the
+public tools at the same time. At 20 active users, new jobs may be waitlisted until a slot opens. Waiting
+does not use your daily limit.</p>
 <h2>Availability</h2><p>The public tools are provided as-is. Processing may queue, fail, or be paused for maintenance.
 A failed job may be reviewed for a credit refund, but a completed or reserved download counts toward the daily limit.</p>
 <h2>Enforcement and contact</h2><p>We may limit, lock or remove public access for abuse or policy violations.
@@ -941,7 +1119,11 @@ def job_status(trace: str, email: str) -> dict | None:
             _drive_hook({"type": "output", "email": email, "tool": job["tool"],
                          "trace_id": trace, "path": str(output)})
         job["status"] = "ready"
-        job["download_url"] = "/tools/download/" + _download_token(trace, email)
+        # The user's own Drive folder link is required before download so the
+        # owner can trace abuse without filling the website database. Owner exempt.
+        job["needs_drive_link"] = not (job.get("drive_link") or is_owner(email))
+        if not job["needs_drive_link"]:
+            job["download_url"] = "/tools/download/" + _download_token(trace, email)
     elif failed.exists() and not int(job.get("refunded") or 0):
         with _LOCK:
             _exec("UPDATE public_tool_jobs SET status='failed', refunded=1 WHERE trace_id=:t", {"t": trace})
@@ -951,6 +1133,85 @@ def job_status(trace: str, email: str) -> dict | None:
         log_event(email, "PROCESS_FAILED", job["tool"], result="credit refunded", trace_id=trace)
     job.pop("input_text", None)
     return job
+
+
+def _select(name: str, label: str, options: list[str], selected: str = "") -> str:
+    opts = "".join(f'<option value="{html.escape(o)}"{" selected" if o == selected else ""}>{html.escape(o)}</option>'
+                   for o in options)
+    return f'<div><label for="{name}">{html.escape(label)}</label><select id="{name}" name="{name}">{opts}</select></div>'
+
+
+def _tool_fields(slug: str) -> str:
+    if slug == "auto-clip":
+        return f"""<div class="step"><h3>1. Where should the clips go?</h3>
+<label for="drive_link">Your Google Drive folder link</label>
+<input id="drive_link" name="drive_link" type="url" maxlength="500"
+ placeholder="https://drive.google.com/drive/folders/…">
+<p class="small muted">Required before download, so finished clips can be traced to your folder
+instead of filling the website database. Make one folder for each video inside it.</p></div>
+<div class="step"><h3>2. What are the clips for?</h3>
+<div class="chips">
+<label><input type="radio" name="purpose" value="Whop clipping"><span>💸 Whop clipping</span></label>
+<label><input type="radio" name="purpose" value="Vyro"><span>🎯 Vyro</span></label>
+<label><input type="radio" name="purpose" value="My own clips" checked><span>✨ My own clips</span></label>
+</div></div>
+<div class="step"><h3>3. Your raw video</h3>
+<label for="input">Paste link (YouTube / TikTok / public HTTPS video you own)</label>
+<textarea id="input" name="input" maxlength="4000" required
+ placeholder="https://…"></textarea>
+<div class="form-grid">
+{_select("clips", "Clips", ["1", "2", "3", "5"], "5")}
+{_select("length", "Length", ["15-30 s", "20-60 s", "30-90 s"], "20-60 s")}
+{_select("quality", "Quality", ["720p - 30 fps", "1080p - 60 fps"], "1080p - 60 fps")}
+{_select("language", "Language", ["Auto", "English", "Tagalog"])}
+{_select("ratio", "Ratio", ["9:16 vertical", "Original - same as my video", "1:1 square", "16:9 wide"], "9:16 vertical")}
+{_select("fit", "How it fits", ["Fit - nothing cut (blur fill)", "Fill - crop to ratio"])}
+{_select("caption_style", "Caption style", ["Word highlight", "Bold line", "Minimal"])}
+{_select("caption_color", "Caption color", ["Yellow", "White", "Green", "Pink"])}
+</div>
+<label class="check"><input type="checkbox" name="captions" value="Auto captions" checked>
+<span>Auto captions</span></label>
+<label for="prompt">Optional: tell the AI what to look for</label>
+<input id="prompt" name="prompt" maxlength="300" placeholder="e.g. funny parts only, money tips, skip the intro">
+</div>"""
+    if slug == "studio-link":
+        return f"""<div class="step"><h3>1. Your scene brief</h3>
+<label for="input">Characters, setting, action, camera and duration</label>
+<textarea id="input" name="input" maxlength="4000" required
+ placeholder="Example: 9:16, 12 seconds, a small robot walks through a rainy market, slow push-in…"></textarea>
+<div class="form-grid">
+{_select("format", "Format", ["9:16 vertical", "16:9 wide", "1:1 square"])}
+{_select("duration", "Duration", ["8 seconds", "12 seconds", "18 seconds", "30 seconds"], "12 seconds")}
+{_select("camera", "Camera", ["Slow push-in", "Static", "Orbit", "Follow character", "Pan"])}
+</div>
+<label class="check"><input type="checkbox" name="captions" value="English captions" checked><span>English captions</span></label>
+<label class="check"><input type="checkbox" name="voice" value="English voice" checked><span>English voice</span></label>
+<label for="prompt">Optional style notes</label>
+<input id="prompt" name="prompt" maxlength="300" placeholder="e.g. warm sunset light, full body in frame">
+</div>
+<div class="step"><h3>2. Delivery</h3>
+<label for="drive_link">Your Google Drive folder link</label>
+<input id="drive_link" name="drive_link" type="url" maxlength="500"
+ placeholder="https://drive.google.com/drive/folders/…">
+<p class="small muted">Required before download.</p></div>"""
+    return f"""<div class="step"><h3>1. Your source video</h3>
+<label for="input">Paste a public HTTPS source URL you own or have permission to edit</label>
+<textarea id="input" name="input" maxlength="4000" required placeholder="https://…"></textarea>
+<div class="form-grid">
+{_select("style", "Edit style", ["Clean cuts", "Fast paced", "Story", "Ranking", "Effects"])}
+{_select("ratio", "Ratio", ["9:16 vertical", "16:9 wide", "1:1 square", "Original"])}
+{_select("length", "Length", ["15-30 s", "30-60 s", "1-3 min"], "30-60 s")}
+</div>
+<label class="check"><input type="checkbox" name="captions" value="Auto captions" checked><span>Auto captions</span></label>
+<label class="check"><input type="checkbox" name="music" value="Background music"><span>Background music (only if licensed)</span></label>
+<label for="prompt">Optional edit notes</label>
+<input id="prompt" name="prompt" maxlength="300" placeholder="e.g. hook first, remove silence, zoom on reactions">
+</div>
+<div class="step"><h3>2. Delivery</h3>
+<label for="drive_link">Your Google Drive folder link</label>
+<input id="drive_link" name="drive_link" type="url" maxlength="500"
+ placeholder="https://drive.google.com/drive/folders/…">
+<p class="small muted">Required before download.</p></div>"""
 
 
 async def tool_page(request):
@@ -968,15 +1229,16 @@ async def tool_page(request):
     else:
         action = f"""<div class="notice">Downloads remaining today: <strong>{use['remaining']} of {use['limit']}</strong>.
         Submitting reserves one download. The limit resets at midnight Asia/Manila.</div>
+{ad_block(request, "ADSENSE_SLOT_BEFORE_PASTE") or ad_block(request, "ADSENSE_SLOT_TOOL")}
 <form id="tool-form" method="post" action="/tools/api/use">
 <input type="hidden" name="csrf" value="{_csrf(request)}">
 <input type="hidden" name="tool" value="{slug}">
 <input type="hidden" name="fingerprint" value="">
-<label for="input">{html.escape(tool['input_label'])}</label>
-<textarea id="input" name="input" maxlength="4000" required placeholder="{html.escape(tool['placeholder'])}"></textarea>
+{_tool_fields(slug)}
 <label class="check"><input type="checkbox" name="rights" value="1" required>
 <span>I own this material or have permission to edit it, and it is not private, paywalled or DRM-protected.</span></label>
-<p><button class="btn" type="submit">Submit {tool['name']} job</button></p></form>
+<p><button class="btn" type="submit">{'Make clips' if slug == 'auto-clip' else 'Submit ' + tool['name'] + ' job'}</button></p></form>
+{ad_block(request, "ADSENSE_SLOT_BEFORE_DOWNLOAD") or ad_block(request, "ADSENSE_SLOT_TOOL")}
 <div id="job-result" aria-live="polite"></div>
 <script>
 document.getElementById('tool-form').addEventListener('submit',async e=>{{e.preventDefault();
@@ -984,17 +1246,37 @@ document.getElementById('tool-form').addEventListener('submit',async e=>{{e.prev
  const r=await fetch('/tools/api/use',{{method:'POST',body:new FormData(e.target),credentials:'same-origin'}});
  const d=await r.json().catch(()=>({{ok:false,message:'Unexpected response.'}}));
  if(!d.ok){{box.innerHTML='<div class="notice error"></div>';box.firstChild.textContent=d.message||'Could not submit.';return;}}
- box.innerHTML='<div class="notice ok">Job queued. Trace ID: <code></code><br>Status: <span>queued</span></div>';
+ box.innerHTML='<div class="notice ok">Job queued on <b></b>. Trace ID: <code></code><br>Status: <span>queued</span></div>';
+ box.querySelector('b').textContent=d.job.worker_label||d.job.worker||'worker';
  box.querySelector('code').textContent=d.job.trace_id;const status=box.querySelector('span');
  const timer=setInterval(async()=>{{const rr=await fetch('/tools/api/job/'+d.job.trace_id,{{credentials:'same-origin'}});
   const dd=await rr.json().catch(()=>null);if(!dd||!dd.ok)return;status.textContent=dd.job.status;
-  if(dd.job.status==='ready'){{clearInterval(timer);const a=document.createElement('a');a.className='btn';
-   a.href=dd.job.download_url;a.textContent='Download finished video';box.appendChild(document.createElement('p')).appendChild(a);}}
+  if(dd.job.status==='ready'){{clearInterval(timer);
+   if(dd.job.needs_drive_link){{const p=document.createElement('p');
+    p.innerHTML='<label>Your Google Drive folder link (required before download)<input type="url" placeholder="https://drive.google.com/drive/folders/…"></label>';
+    const b=document.createElement('button');b.className='btn';b.textContent='Save Drive link';
+    b.onclick=async()=>{{const fd=new FormData();fd.append('csrf','{_csrf(request)}');
+     fd.append('drive_link',p.querySelector('input').value);
+     const sr=await fetch('/tools/api/job/'+d.job.trace_id+'/drive',{{method:'POST',body:fd,credentials:'same-origin'}});
+     const sd=await sr.json().catch(()=>null);
+     if(sd&&sd.ok&&sd.job.download_url){{const a=document.createElement('a');a.className='btn';
+      a.href=sd.job.download_url;a.textContent='Download finished video';p.replaceChildren(a);}}
+     else alert((sd&&sd.message)||'Paste a valid Google Drive folder link.');}};
+    p.appendChild(b);box.appendChild(p);}}
+   else{{const a=document.createElement('a');a.className='btn';
+    a.href=dd.job.download_url;a.textContent='Download finished video';
+    box.appendChild(document.createElement('p')).appendChild(a);}}}}
   if(dd.job.status==='failed'){{clearInterval(timer);status.textContent='failed — credit refunded';}}}},5000);}});
 </script>"""
     guide = "".join(f"<h2>{html.escape(h)}</h2><p>{html.escape(p)}</p>" for h, p in tool["guide"][:3])
-    body = f"""<article><span class="pill">Public tool</span><h1>{tool['name']}</h1><p>{tool['tagline']}</p>
-{action}</article>{ad_block(request, "ADSENSE_SLOT_TOOL")}
+    headline = ("LONG VIDEO IN, VIRAL CLIPS OUT" if slug == "auto-clip" else tool["name"].upper())
+    sub = ("Upload a video or paste a YouTube / TikTok link. AI listens to it, picks the best moments, "
+           "cuts them to the shape you choose and adds captions if you want."
+           if slug == "auto-clip" else tool["tagline"])
+    body = f"""<article><span class="pill">{tool['name']}</span><h1>{headline}</h1><p>{sub}</p>
+{_capacity_html(email)}
+{_workers_html()}
+{action}</article>
 <article><h2>How to get a better result</h2>{guide}
 <p><a href="/guides/{slug}">Read the full {tool['name']} guide</a></p></article>"""
     return _page(request, tool["name"], body, tool["tagline"], allow_ads=True)
@@ -1034,11 +1316,21 @@ async def api_use(request):
         await asyncio.to_thread(log_event, email, "DEVICE_MISMATCH", tool, ip, device_hash,
                                 None, None, "tool use from different fingerprint")
         return JSONResponse({"ok": False, "message": "Use the same device you first signed in with."}, status_code=403)
-    ok, message, job = await asyncio.to_thread(reserve_job, email, tool, input_text, ip, device_hash)
+    options = {k: str(form.get(k, "")) for k in _OPTION_KEYS.get(tool, ())}
+    drive_link = str(form.get("drive_link", "")).strip()
+    if drive_link and not valid_drive_link(drive_link):
+        return JSONResponse({"ok": False, "message": "Paste a valid Google Drive folder link."}, status_code=400)
+    ok, message, job = await asyncio.to_thread(reserve_job, email, tool, input_text, ip, device_hash,
+                                               options, drive_link)
     if not ok:
-        return JSONResponse({"ok": False, "message": message}, status_code=403)
-    return JSONResponse({"ok": True, "job": {"trace_id": job["trace_id"], "tool": tool, "status": "queued"},
-                         "usage": usage(email)})
+        code = 429 if message == WAITLIST_MESSAGE else 403
+        return JSONResponse({"ok": False, "message": message, "waitlist": code == 429,
+                             "capacity": capacity_state(email)}, status_code=code)
+    return JSONResponse({"ok": True, "job": {"trace_id": job["trace_id"], "tool": tool, "status": "queued",
+                                             "worker": job["worker"],
+                                             "worker_label": WORKER_LABELS.get(job["worker"], job["worker"])},
+                         "usage": usage(email), "capacity": capacity_state(email),
+                         "workers": worker_status()})
 
 
 def _lock_user(email: str, reason: str) -> None:
@@ -1059,6 +1351,53 @@ async def api_job(request):
     return JSONResponse({"ok": True, "job": job, "usage": usage(email)})
 
 
+async def api_job_drive(request):
+    email = request.session.get("public_email", "")
+    if not email:
+        return JSONResponse({"ok": False, "message": "Sign in first."}, status_code=401)
+    form = await request.form()
+    if not _valid_csrf(request, form):
+        return JSONResponse({"ok": False, "message": "Reload the page and try again."}, status_code=403)
+    link = str(form.get("drive_link", "")).strip()[:500]
+    if not valid_drive_link(link):
+        return JSONResponse({"ok": False, "message": "Paste a valid Google Drive folder link."}, status_code=400)
+    trace = request.path_params["trace"]
+    job = await asyncio.to_thread(job_status, trace, email)
+    if not job:
+        return JSONResponse({"ok": False, "message": "Job not found."}, status_code=404)
+    _exec("UPDATE public_tool_jobs SET drive_link=:d WHERE trace_id=:t AND email=:e",
+          {"d": link, "t": trace, "e": email})
+    _exec("UPDATE public_tool_users SET drive_link=:d WHERE email=:e", {"d": link, "e": email})
+    await asyncio.to_thread(log_event, email, "DRIVE_LINK", job["tool"], _client_ip(request),
+                            request.session.get("public_device_hash", ""), None, None, link, trace)
+    job = await asyncio.to_thread(job_status, trace, email)
+    return JSONResponse({"ok": True, "job": job})
+
+
+async def api_workers(request):
+    return JSONResponse({"ok": True, "workers": worker_status(),
+                         "capacity": capacity_state(request.session.get("public_email", ""))})
+
+
+async def api_worker_heartbeat(request):
+    token = _env("PUBLIC_TOOLS_WORKER_TOKEN")
+    supplied = request.headers.get("x-worker-token", "")
+    if not token or not hmac.compare_digest(supplied, token):
+        return JSONResponse({"ok": False, "message": "Worker token required."}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    worker = str(data.get("worker", "")).lower()
+    if worker not in WORKERS:
+        return JSONResponse({"ok": False, "message": "Unknown worker."}, status_code=400)
+    _exec("""INSERT INTO public_tool_workers(worker,slots,busy,note,seen_at) VALUES (:w,:s,:b,:n,:now)
+             ON CONFLICT(worker) DO UPDATE SET slots=:s, busy=:b, note=:n, seen_at=:now""",
+          {"w": worker, "s": int(data.get("slots") or 0), "b": int(data.get("busy") or 0),
+           "n": _clean(data.get("note"), 160), "now": _iso()})
+    return JSONResponse({"ok": True, "workers": worker_status()})
+
+
 async def download(request):
     email = request.session.get("public_email", "")
     trace = _verify_download_token(request.path_params["token"], email) if email else ""
@@ -1066,6 +1405,8 @@ async def download(request):
         return _page(request, "Download expired", "<article><h1>Download link expired</h1><p>Return to the tool page and check the job again.</p></article>", status=403)
     job = await asyncio.to_thread(job_status, trace, email)
     path = _output_dir() / f"{trace}.mp4"
+    if job and job.get("needs_drive_link"):
+        return _page(request, "Drive link needed", "<article><h1>Add your Google Drive folder link first</h1><p>Return to the tool page, paste your Drive folder link, then download.</p></article>", status=403)
     if not job or job["status"] != "ready" or not path.exists():
         return _page(request, "Not ready", "<article><h1>Video is not ready yet</h1><p>Check the job status again shortly.</p></article>", status=404)
     if not job.get("downloaded_at"):
@@ -1126,12 +1467,18 @@ async def admin_page(request):
         "Owner emails": bool(owner_emails()),
         "AdSense publisher": bool(_adsense_publisher()),
         "Drive webhook/folder": bool(_env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL") or
-                                     (_env("PUBLIC_TOOLS_DRIVE_OWNER_USER") and _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID"))),
+                                     (_env("PUBLIC_TOOLS_DRIVE_OWNER_USER") and
+                                      (_env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID))),
+        "Worker heartbeat token": bool(_env("PUBLIC_TOOLS_WORKER_TOKEN")),
         "Maintenance": _maintenance(),
     }
     config_rows = "".join(f"<li>{html.escape(k)}: <strong>{'configured' if v else 'not configured'}</strong></li>"
                           for k, v in config.items())
     body = f"""<h1>Public Tools Admin</h1><p class="muted">Owner-only. Public users cannot see this page, the txt logger, device data or other users.</p>
+{_workers_html()}
+<p class="muted">Capacity: {capacity_state()['active']} active / {CAPACITY_MAX} max
+(notice from {CAPACITY_SOFT}). Owner Drive folder:
+<a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_DRIVE_FOLDER_ID') or OWNER_DRIVE_FOLDER_ID)}">open folder</a></p>
 <section class="card"><h2>Configuration status</h2><ul>{config_rows}</ul>
 <p><a class="btn secondary" href="/tools/admin/log.txt">Download today's txt log</a></p>
 <form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
@@ -1204,7 +1551,10 @@ def routes() -> list[Route]:
         Route("/tools/admin/action", admin_action, methods=["POST"]),
         Route("/tools/admin/log.txt", admin_log),
         Route("/tools/api/use", api_use, methods=["POST"]),
+        Route("/tools/api/workers", api_workers),
+        Route("/tools/api/worker/heartbeat", api_worker_heartbeat, methods=["POST"]),
         Route("/tools/api/job/{trace}", api_job),
+        Route("/tools/api/job/{trace}/drive", api_job_drive, methods=["POST"]),
         Route("/tools/download/{token}", download),
         Route("/tools/{slug}", tool_page),
         Route("/about", about_page),
