@@ -13,15 +13,22 @@ def test_new_user_owner_dummy_and_limit():
     # same user, same device: ok (logout/login)
     ok,_,_ = pt.register_login("newuser@gmail.com","sub1","New","","device-a","cookie-a","5.6.7.8","ua")
     assert ok
-    # dummy second Gmail on same device: blocked, first account not locked
+    # dummy second Gmail on same device: automatic hardware + cookie + IP ban
     ok,msg,_ = pt.register_login("dummy@gmail.com","sub2","Dummy","","device-a","cookie-b","1.2.3.4","ua")
-    assert not ok and "already has" in msg
-    assert not pt._one("SELECT locked FROM public_tool_users WHERE email='new.user@gmail.com'")["locked"]
-    # owner exempt from device lock
+    assert not ok and "now banned" in msg
+    assert pt.active_ban("device-a","","") and pt.active_ban("","cookie-b","") and pt.active_ban("","","1.2.3.4")
+    # bound account is also blocked on the banned device/IP; changed IP still hits hardware ban
+    ok,msg,_ = pt.register_login("new.user@gmail.com","sub1","New","","device-a","cookie-a","8.8.8.8","ua")
+    assert not ok and "are banned" in msg
+    # owner exempt from device/IP ban
     ok,_,_ = pt.register_login("owner@gmail.com","sub-owner","Owner","","device-a","cookie-a","1.2.3.4","ua")
     assert ok
     ok,_,_ = pt.register_login("owner@gmail.com","sub-owner","Owner","","device-z","cookie-z","9.9.9.9","ua")
     assert ok
+    # owner unban clears the whole hardware/cookie/IP set
+    assert pt.clear_bans_for_user("new.user@gmail.com", "owner@gmail.com") >= 3
+    assert not pt.active_ban("device-a","cookie-b","1.2.3.4")
+    assert pt.register_login("new.user@gmail.com","sub1","New","","device-a","cookie-a","1.2.3.4","ua")[0]
     # exactly 2/day for normal user
     assert pt.reserve_job("new.user@gmail.com","auto-clip","https://example.com/a")[0]
     assert pt.reserve_job("new.user@gmail.com","auto-edit","https://example.com/b")[0]
@@ -39,14 +46,16 @@ def test_owner_device_does_not_block_first_legit_user():
     assert pt.register_login("owner@gmail.com","sub-owner","Owner","","device-owner","cookie-owner","1.1.1.1","ua")[0]
     # first legit user on owner's device is not false-banned
     assert pt.register_login("first.legit@gmail.com","sub-first","First","","device-owner","cookie-first","1.1.1.1","ua")[0]
-    # but a second dummy Gmail on that device is blocked (1 account per device)
-    ok,msg,_ = pt.register_login("second.dummy@gmail.com","sub-second","Second","","device-owner","cookie-second","1.1.1.1","ua")
-    assert not ok and "already has" in msg
-    # same legit user with refreshed fingerprint but same device cookie still logs in
+    # second dummy Gmail on that device triggers hardware + IP ban
+    ok,msg,_ = pt.register_login("second.dummy@gmail.com","sub-second","Second","","device-owner","cookie-second","10.0.0.1","ua")
+    assert not ok and "now banned" in msg
+    # owner still exempt; after owner unban, refreshed fingerprint + same cookie logs in
+    assert pt.register_login("owner@gmail.com","sub-owner","Owner","","device-owner","cookie-owner","10.0.0.1","ua")[0]
+    assert pt.clear_bans_for_user("first.legit@gmail.com", "owner@gmail.com") >= 3
     assert pt.register_login("first.legit@gmail.com","sub-first","First","","device-owner-v2","cookie-first","2.2.2.2","ua")[0]
 
 def test_drive_link_required_before_download_and_options_worker():
-    assert pt.register_login("drive.user@gmail.com", "sub-drive", "Drive", "", "dev-drive", "ck-drive", "1.1.1.1", "ua")[0]
+    assert pt.register_login("drive.user@gmail.com", "sub-drive", "Drive", "", "dev-drive", "ck-drive", "10.0.0.2", "ua")[0]
     ok, _, job = pt.reserve_job("drive.user@gmail.com", "auto-clip", "https://example.com/v",
                                 options={"purpose": "Whop clipping", "clips": "5", "evil": "x"})
     assert ok and job["worker"] in pt.WORKERS and job["options"]["clips"] == "5" and "evil" not in job["options"]
@@ -72,11 +81,11 @@ def test_capacity_waitlist_at_20_active():
     i = 0
     while pt.active_users() < 20:
         email = f"cap{i}@gmail.com"
-        assert pt.register_login(email, f"sub-cap{i}", "Cap", "", f"dev-cap{i}", f"ck-cap{i}", "1.1.1.1", "ua")[0]
+        assert pt.register_login(email, f"sub-cap{i}", "Cap", "", f"dev-cap{i}", f"ck-cap{i}", f"10.1.0.{i+1}", "ua")[0]
         assert pt.reserve_job(email, "auto-edit", "https://example.com/x")[0]
         i += 1
     assert pt.active_users() >= 20
-    assert pt.register_login("late.user@gmail.com", "sub-late", "Late", "", "dev-late", "ck-late", "1.1.1.1", "ua")[0]
+    assert pt.register_login("late.user@gmail.com", "sub-late", "Late", "", "dev-late", "ck-late", "10.0.0.3", "ua")[0]
     ok, msg, _ = pt.reserve_job("late.user@gmail.com", "auto-clip", "https://example.com/y")
     assert not ok and msg == "BE RIGHT BACK at your service TIKTOK: @_Devidz"
     assert pt.usage("late.user@gmail.com")["reserved"] == 0  # waiting does not burn the limit
@@ -129,3 +138,71 @@ def test_adsense_default_publisher_head_script_and_ads_txt():
 def test_public_tools_background_image():
     assert "data:image/webp;base64," in pt._CSS
     assert "bgDrift" in pt._CSS
+
+
+def test_logs_drive_folder_default_and_hook_routing():
+    import sys, time, types
+    assert pt.OWNER_LOG_DRIVE_FOLDER_ID == "1XeFt6EFH5JTdNeI9QVfF_RIbJ7MgfkcW"
+    calls = []
+    fake = types.SimpleNamespace(upload_into=lambda *args: calls.append(args))
+    old_module = sys.modules.get("gdrive")
+    old_env = {k: os.environ.get(k) for k in
+               ("PUBLIC_TOOLS_DRIVE_OWNER_USER", "PUBLIC_TOOLS_DRIVE_WEBHOOK_URL",
+                "PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID")}
+    try:
+        sys.modules["gdrive"] = fake
+        os.environ["PUBLIC_TOOLS_DRIVE_OWNER_USER"] = "owner-drive-user"
+        os.environ.pop("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL", None)
+        os.environ.pop("PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID", None)
+        pt.log_event("ban.test@gmail.com", "HARDWARE_IP_BAN", ip="10.9.9.9",
+                     device_hash="dev-ban", result="test")
+        for _ in range(50):
+            if calls:
+                break
+            time.sleep(0.02)
+        assert calls and calls[-1][1] == pt.OWNER_LOG_DRIVE_FOLDER_ID
+        assert calls[-1][3].endswith(".txt")
+    finally:
+        if old_module is None:
+            sys.modules.pop("gdrive", None)
+        else:
+            sys.modules["gdrive"] = old_module
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_hardware_info_logs_admin_and_unavailable_parts():
+    hw = {"device_type": "Phone", "model": "Pixel 8", "platform": "Android",
+          "platform_version": "14", "ram_gb": 8, "cpu_cores": 8,
+          "gpu_vendor": "Google", "gpu_renderer": "Mali-G715",
+          "screen": "1080x2400", "pixel_ratio": 2.625,
+          "storage_quota_gb": 100.5, "storage_usage_gb": 1.25,
+          "ssd": "Fake SSD 990", "motherboard": "Fake Board", "evil": "x"}
+    clean = pt.clean_hardware_info(hw)
+    assert clean["model"] == "Pixel 8" and "evil" not in clean
+    assert clean["ssd"].startswith("unavailable") and clean["motherboard"].startswith("unavailable")
+    summary = pt.hardware_summary(hw)
+    for text in ("Phone", "Pixel 8", "RAM 8", "CPU 8 cores", "Mali-G715",
+                 "1080x2400", "storage quota 100.5 GB", "SSD unavailable",
+                 "motherboard unavailable"):
+        assert text in summary
+    assert pt.register_login("hw.user@gmail.com", "sub-hw", "HW", "", "dev-hw", "ck-hw",
+                             "10.8.8.8", "ua", hw)[0]
+    row = pt._one("SELECT hardware_json, ip_address FROM public_tool_users WHERE email='hw.user@gmail.com'")
+    assert row["ip_address"] == "10.8.8.8" and "Pixel 8" in row["hardware_json"]
+    ok, msg, _ = pt.register_login("hw.dummy@gmail.com", "sub-hw2", "Dummy", "", "dev-hw",
+                                   "ck-hw2", "10.8.8.8", "ua", hw)
+    assert not ok and "now banned" in msg
+    ban = pt.active_ban("dev-hw", "", "")
+    assert ban and "Mali-G715" in ban["hardware_json"]
+    event = pt._one("SELECT hardware_json FROM public_tool_events WHERE event='HARDWARE_IP_BAN' AND email='hw.dummy@gmail.com' ORDER BY ts DESC LIMIT 1")
+    assert event and "Pixel 8" in event["hardware_json"]
+    log_text = (pt._log_dir() / f"{pt._today()}.txt").read_text()
+    assert "10.8.8.8" in log_text and "Mali-G715" in log_text and "SSD unavailable" in log_text
+    for text in ("deviceMemory", "hardwareConcurrency", "WEBGL_debug_renderer_info",
+                 "storage.estimate", "getHighEntropyValues", "hardware_info"):
+        assert text in pt._FINGERPRINT_JS or text in open("public_tools.py").read()
+    assert pt.clear_bans_for_user("hw.user@gmail.com", "owner@gmail.com") >= 3

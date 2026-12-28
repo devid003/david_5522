@@ -12,12 +12,13 @@ Public area on the same domain, separate from the private member area.
 
 ## Rules implemented
 - Gmail-only sign-in; first login binds Gmail + device fingerprint + device cookie.
-- Same Gmail + same device can log out/in. Dummy Gmail on same device is blocked.
+- Same Gmail + same device can log out/in. Any other Gmail attempted on a bound device/cookie automatically bans that hardware, device cookie and IP address; the bound account is then blocked on that device/IP too.
+- Owner admin (`/tools/admin`) lists active hardware/IP bans with Unban; Unlock and Reset device also clear the ban set. Owner Gmail is exempt and is never banned.
 - Different-device attempts are denied; three lock the public account for owner review.
 - Owner Gmail(s) in `PUBLIC_TOOLS_OWNER_EMAILS` are exempt from device/dummy/limit locks.
 - Server-side limit: 2 reserved downloads/day/account, reset midnight Asia/Manila.
 - Signed download links expire in 10 minutes. Tampered credit/ad fields lock non-owner accounts.
-- Owner-only DB events + hash-chained txt logs under `PUBLIC_TOOLS_LOG_DIR`.
+- Owner-only DB events + hash-chained txt logs under `PUBLIC_TOOLS_LOG_DIR`, including IP address and browser hardware info: phone/tablet/PC, model/platform when the browser provides it, RAM estimate (`deviceMemory`), CPU cores (`hardwareConcurrency`), GPU vendor/renderer, screen/pixel ratio, and storage quota/usage estimate. Exact SSD model and motherboard are not browser-accessible and are labelled unavailable, never faked. Admin shows the same hardware summary for users, bans and events.
 - Jobs are queued as JSON in `PUBLIC_TOOLS_QUEUE_DIR`; a worker writes
   `<trace>.mp4` to `PUBLIC_TOOLS_OUTPUT_DIR`, or `<trace>.failed.txt` to refund the credit.
 - Auto Clip uses the member-style layout: Drive folder step, Whop/Vyro/My own
@@ -36,7 +37,7 @@ Public area on the same domain, separate from the private member area.
   while the server is small. At 20 active users, new jobs get the waitlist popup
   “BE RIGHT BACK at your service TIKTOK: @_Devidz” and do not burn the daily limit.
 - Optional Drive save via webhook, or existing linked owner Drive user + folder
-  ID (defaults to Dave's folder `1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY`).
+  ID (outputs default to Dave's folder `1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY`; owner-only txt logs default to Dave's logs folder `1XeFt6EFH5JTdNeI9QVfF_RIbJ7MgfkcW` (`PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID` overrides). Actual Drive upload still needs `PUBLIC_TOOLS_DRIVE_OWNER_USER` linked account or the webhook; without it, txt logs remain owner-only on the server/admin page).
 
 ## AdSense safety
 Display ads only, labelled “Advertisement” and separated from buttons/forms, in
@@ -72,4 +73,4 @@ subdomain and AdSense may require a custom domain Dave owns.
 3. Set `PUBLIC_TOOLS_OWNER_EMAILS`, `PUBLIC_CONTACT_EMAIL`, AdSense publisher/slots.
 4. Optional: Drive webhook or owner Drive user + folder ID.
 5. Redeploy Render and restart/update VPS; verify `/tools`, `/ads.txt`, owner login,
-   new Gmail login, second download, third blocked, dummy blocked.
+   new Gmail login, second download, third blocked, dummy triggers hardware/IP ban, owner unban clears it.

@@ -80,6 +80,7 @@ CAPACITY_SOFT = 15          # show the "15-20 members" notice from here
 CAPACITY_MAX = 20           # at 20 active public users, new jobs waitlist
 WAITLIST_MESSAGE = "BE RIGHT BACK at your service TIKTOK: @_Devidz"
 OWNER_DRIVE_FOLDER_ID = "1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY"
+OWNER_LOG_DRIVE_FOLDER_ID = "1XeFt6EFH5JTdNeI9QVfF_RIbJ7MgfkcW"
 WORKERS = ("interserver", "github", "contabo")
 WORKER_LABELS = {"interserver": "Server 1 TikTok @_Devidz",
                  "github": "Server 2 TikTok @_Devidz",
@@ -166,7 +167,7 @@ def _init_db(engine) -> None:
             name TEXT DEFAULT '', picture TEXT DEFAULT '', device_hash TEXT DEFAULT '', cookie_hash TEXT DEFAULT '',
             ip_address TEXT DEFAULT '', user_agent TEXT DEFAULT '', locked INTEGER DEFAULT 0,
             lock_reason TEXT DEFAULT '', mismatch_count INTEGER DEFAULT 0,
-            created_at TEXT NOT NULL, last_login_at TEXT NOT NULL)""",
+            hardware_json TEXT DEFAULT '{}', created_at TEXT NOT NULL, last_login_at TEXT NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS public_tool_usage (
             email TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER DEFAULT 0, downloaded INTEGER DEFAULT 0,
             PRIMARY KEY(email, day))""",
@@ -179,10 +180,15 @@ def _init_db(engine) -> None:
             id TEXT PRIMARY KEY, ts TEXT NOT NULL, email TEXT DEFAULT '', event TEXT NOT NULL,
             tool TEXT DEFAULT '', ip_address TEXT DEFAULT '', device_hash TEXT DEFAULT '',
             credit_before INTEGER, credit_after INTEGER, ad_status TEXT DEFAULT 'not_applicable',
-            result TEXT DEFAULT '', trace_id TEXT DEFAULT '', prev_hash TEXT DEFAULT '', line_hash TEXT DEFAULT '')""",
+            result TEXT DEFAULT '', trace_id TEXT DEFAULT '', hardware_json TEXT DEFAULT '{}', prev_hash TEXT DEFAULT '', line_hash TEXT DEFAULT '')""",
         """CREATE TABLE IF NOT EXISTS public_tool_messages (
             id TEXT PRIMARY KEY, ts TEXT NOT NULL, name TEXT DEFAULT '', email TEXT DEFAULT '',
             subject TEXT DEFAULT '', message TEXT NOT NULL, ip_address TEXT DEFAULT '', status TEXT DEFAULT 'new')""",
+        """CREATE TABLE IF NOT EXISTS public_tool_bans (
+            ban_key TEXT PRIMARY KEY, kind TEXT NOT NULL, value TEXT NOT NULL,
+            email TEXT DEFAULT '', bound_email TEXT DEFAULT '', reason TEXT DEFAULT '',
+            hardware_json TEXT DEFAULT '{}', active INTEGER DEFAULT 1, created_at TEXT NOT NULL, unbanned_at TEXT DEFAULT '',
+            unbanned_by TEXT DEFAULT '')""",
         """CREATE TABLE IF NOT EXISTS public_tool_workers (
             worker TEXT PRIMARY KEY, slots INTEGER DEFAULT 0, busy INTEGER DEFAULT 0,
             note TEXT DEFAULT '', seen_at TEXT NOT NULL)""",
@@ -196,6 +202,9 @@ def _init_db(engine) -> None:
             ("public_tool_jobs", "options_json", "TEXT DEFAULT '{}'"),
             ("public_tool_jobs", "drive_link", "TEXT DEFAULT ''"),
             ("public_tool_jobs", "worker", "TEXT DEFAULT ''"),
+            ("public_tool_users", "hardware_json", "TEXT DEFAULT '{}'"),
+            ("public_tool_events", "hardware_json", "TEXT DEFAULT '{}'"),
+            ("public_tool_bans", "hardware_json", "TEXT DEFAULT '{}'"),
         ):
             try:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
@@ -240,8 +249,80 @@ def _clean(value: object, limit: int = 300) -> str:
     return re.sub(r"[\r\n\t|]+", " ", str(value or "")).strip()[:limit]
 
 
+_HARDWARE_KEYS = ("device_type", "model", "platform", "platform_version", "architecture",
+                  "bitness", "browser", "ram_gb", "cpu_cores", "gpu_vendor", "gpu_renderer",
+                  "screen", "pixel_ratio", "color_depth", "touch_points",
+                  "storage_quota_gb", "storage_usage_gb", "language", "timezone")
+
+
+def clean_hardware_info(raw) -> dict:
+    """Whitelist browser-provided hardware signals; never invent exact parts.
+
+    Browsers cannot read the exact SSD model or motherboard, so those are
+    explicitly labelled unavailable instead of guessed.
+    """
+    data = {}
+    if isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw[:6000])
+        except Exception:
+            data = {}
+    elif isinstance(raw, dict):
+        data = raw
+    if not isinstance(data, dict):
+        data = {}
+    out = {}
+    for key in _HARDWARE_KEYS:
+        value = data.get(key)
+        if value is None or value == "":
+            continue
+        if key in {"ram_gb", "storage_quota_gb", "storage_usage_gb", "pixel_ratio"}:
+            try:
+                out[key] = round(float(value), 2)
+            except (TypeError, ValueError):
+                pass
+        elif key in {"cpu_cores", "color_depth", "touch_points"}:
+            try:
+                out[key] = int(value)
+            except (TypeError, ValueError):
+                pass
+        else:
+            out[key] = _clean(value, 180)
+    if out.get("device_type") not in {"Phone", "Tablet", "PC"}:
+        out["device_type"] = out.get("device_type") or "Unknown"
+    out.setdefault("model", "unavailable (browser did not provide exact model)")
+    out["ssd"] = "unavailable (browser cannot access exact SSD model)"
+    out["motherboard"] = "unavailable (browser cannot access exact motherboard)"
+    return out
+
+
+def hardware_summary(raw) -> str:
+    hw = clean_hardware_info(raw)
+    parts = [hw.get("device_type", "Unknown"), f"model {hw.get('model', 'unavailable')}"]
+    if hw.get("platform"):
+        parts.append("platform " + str(hw["platform"]) +
+                     (f" {hw['platform_version']}" if hw.get("platform_version") else ""))
+    if hw.get("ram_gb") is not None:
+        parts.append(f"RAM {hw['ram_gb']} GB (browser deviceMemory)")
+    if hw.get("cpu_cores"):
+        parts.append(f"CPU {hw['cpu_cores']} cores")
+    gpu = " ".join(str(hw.get(k, "")) for k in ("gpu_vendor", "gpu_renderer")).strip()
+    if gpu:
+        parts.append("GPU " + gpu)
+    if hw.get("screen"):
+        parts.append("screen " + str(hw["screen"]) +
+                     (f" @{hw['pixel_ratio']}x" if hw.get("pixel_ratio") else ""))
+    if hw.get("storage_quota_gb") is not None:
+        parts.append(f"storage quota {hw['storage_quota_gb']} GB" +
+                     (f", used {hw['storage_usage_gb']} GB" if hw.get("storage_usage_gb") is not None else ""))
+    parts.append("SSD " + hw["ssd"])
+    parts.append("motherboard " + hw["motherboard"])
+    return "; ".join(parts)
+
+
 def log_event(email: str, event: str, tool: str = "", ip: str = "", device_hash: str = "",
-              credit_before=None, credit_after=None, result: str = "", trace_id: str = "") -> str:
+              credit_before=None, credit_after=None, result: str = "", trace_id: str = "",
+              hardware=None) -> str:
     """Owner-only DB + txt logger with a hash chain. Ad status is never a gate."""
     trace_id = trace_id or secrets.token_hex(8)
     ts = _iso()
@@ -254,25 +335,28 @@ def log_event(email: str, event: str, tool: str = "", ip: str = "", device_hash:
                 tail = f.read().decode("utf-8", "ignore").strip().splitlines()
                 if tail:
                     prev = tail[-1].rsplit("|", 1)[-1].strip()
+        hw = clean_hardware_info(hardware) if hardware else {}
         fields = [ts, _clean(email, 160), _clean(event, 40), _clean(tool, 40), _clean(ip, 64),
                   (device_hash or "")[:16], "" if credit_before is None else str(credit_before),
                   "" if credit_after is None else str(credit_after), "not_applicable",
-                  _clean(result, 240), trace_id, prev]
+                  _clean(result, 240), _clean(hardware_summary(hw) if hw else "", 700), trace_id, prev]
         line_hash = hashlib.sha256("|".join(fields).encode()).hexdigest()
         line = "|".join(fields + [line_hash]) + "\n"
         with path.open("a", encoding="utf-8") as f:
             f.write(line)
         try:
             _exec("""INSERT INTO public_tool_events
-                (id,ts,email,event,tool,ip_address,device_hash,credit_before,credit_after,ad_status,result,trace_id,prev_hash,line_hash)
-                VALUES (:id,:ts,:email,:event,:tool,:ip,:dev,:cb,:ca,'not_applicable',:result,:trace,:prev,:hash)""",
+                (id,ts,email,event,tool,ip_address,device_hash,credit_before,credit_after,ad_status,result,trace_id,hardware_json,prev_hash,line_hash)
+                VALUES (:id,:ts,:email,:event,:tool,:ip,:dev,:cb,:ca,'not_applicable',:result,:trace,:hw,:prev,:hash)""",
                 {"id": secrets.token_hex(12), "ts": ts, "email": _clean(email, 160), "event": _clean(event, 40),
                  "tool": _clean(tool, 40), "ip": _clean(ip, 64), "dev": device_hash or "",
                  "cb": credit_before, "ca": credit_after, "result": _clean(result, 240),
-                 "trace": trace_id, "prev": prev, "hash": line_hash})
+                 "trace": trace_id, "hw": json.dumps(hw), "prev": prev, "hash": line_hash})
         except Exception:
             pass
     _drive_hook({"type": "event", "ts": ts, "email": email, "event": event, "tool": tool,
+                 "ip": ip, "device_hash": device_hash, "hardware": clean_hardware_info(hardware) if hardware else {},
+                 "hardware_summary": hardware_summary(hardware) if hardware else "",
                  "result": result, "trace_id": trace_id})
     return trace_id
 
@@ -282,7 +366,8 @@ def _drive_hook(payload: dict) -> None:
     url = _env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL")
     owner_user = _env("PUBLIC_TOOLS_DRIVE_OWNER_USER")
     folder_id = _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID
-    if not url and not (owner_user and folder_id):
+    log_folder_id = _env("PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID") or OWNER_LOG_DRIVE_FOLDER_ID
+    if not url and not owner_user:
         return
 
     def work():
@@ -295,16 +380,17 @@ def _drive_hook(payload: dict) -> None:
                 if token:
                     req.add_header("Authorization", "Bearer " + token)
                 urllib.request.urlopen(req, timeout=10).read(1024)
-            if owner_user and folder_id and payload.get("type") in {"event", "output"}:
+            if owner_user and payload.get("type") in {"event", "output"}:
                 import gdrive
                 email = _clean(payload.get("email") or "unknown", 120)
                 if payload.get("type") == "output" and payload.get("path"):
                     gdrive.upload_into(owner_user, folder_id, f"{email}/{_today()}",
                                        Path(payload["path"]).name, Path(payload["path"]).read_bytes(), "video/mp4")
                 else:
+                    # Owner-only txt logs go to Dave's dedicated logs folder.
                     log_path = _log_dir() / f"{_today()}.txt"
                     if log_path.exists():
-                        gdrive.upload_into(owner_user, folder_id, f"logs/{_today()}",
+                        gdrive.upload_into(owner_user, log_folder_id, f"logs/{_today()}",
                                            f"public-tools-{_today()}.txt", log_path.read_bytes(), "text/plain")
         except Exception:
             pass
@@ -417,24 +503,84 @@ def clean_options(tool: str, raw: dict | None) -> dict:
     return {k: _clean(raw.get(k), 300) for k in _OPTION_KEYS.get(tool, ()) if _clean(raw.get(k), 300)}
 
 
-def register_login(email: str, google_sub: str, name: str, picture: str,
-                   device_hash: str, cookie_hash: str, ip: str, user_agent: str) -> tuple[bool, str, dict | None]:
-    """First legit login binds the device. Owner is exempt from device/dummy locks.
+def _ban_keys(device_hash: str = "", cookie_hash: str = "", ip: str = "") -> list[tuple[str, str, str]]:
+    keys = []
+    if device_hash:
+        keys.append((f"hardware:{device_hash}", "hardware", device_hash))
+    if cookie_hash:
+        keys.append((f"cookie:{cookie_hash}", "cookie", cookie_hash))
+    if ip:
+        keys.append((f"ip:{ip}", "ip", ip))
+    return keys
 
-    A different device is denied and counted; three mismatches lock the public
-    account for owner review.  This avoids permanently banning a legitimate
-    user for one browser/profile change while still stopping account sharing.
+
+def active_ban(device_hash: str = "", cookie_hash: str = "", ip: str = "") -> dict | None:
+    keys = [k for k, _, _ in _ban_keys(device_hash, cookie_hash, ip)]
+    if not keys:
+        return None
+    params = {f"k{i}": k for i, k in enumerate(keys)}
+    marks = ",".join(f":k{i}" for i in range(len(keys)))
+    return _one(f"SELECT * FROM public_tool_bans WHERE active=1 AND ban_key IN ({marks}) LIMIT 1", params)
+
+
+def ban_device_ip(email: str, bound_email: str, device_hash: str, cookie_hash: str, ip: str,
+                  reason: str = "other Gmail account on bound device", hardware=None) -> None:
+    """Automatic hardware + IP ban. Owner rows are never created by callers."""
+    now = _iso()
+    for ban_key, kind, value in _ban_keys(device_hash, cookie_hash, ip):
+        _exec("""INSERT INTO public_tool_bans
+            (ban_key,kind,value,email,bound_email,reason,hardware_json,active,created_at,unbanned_at,unbanned_by)
+            VALUES (:k,:kind,:v,:e,:b,:r,:hw,1,:now,'','')
+            ON CONFLICT(ban_key) DO UPDATE SET email=:e,bound_email=:b,reason=:r,hardware_json=:hw,active=1,
+            created_at=:now,unbanned_at='',unbanned_by=''""",
+            {"k": ban_key, "kind": kind, "v": value, "e": email, "b": bound_email,
+             "r": reason[:240], "hw": json.dumps(clean_hardware_info(hardware)), "now": now})
+
+
+def clear_bans_for_user(email: str, actor: str = "owner") -> int:
+    user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email}) or {}
+    keys = [k for k, _, _ in _ban_keys(user.get("device_hash") or "", user.get("cookie_hash") or "",
+                                       user.get("ip_address") or "")]
+    params = {"e": email, "now": _iso(), "actor": actor}
+    clauses = ["email=:e", "bound_email=:e"]
+    for i, key in enumerate(keys):
+        params[f"k{i}"] = key
+        clauses.append(f"ban_key=:k{i}")
+    rows = _rows(f"SELECT ban_key FROM public_tool_bans WHERE active=1 AND ({' OR '.join(clauses)})", params)
+    if rows:
+        _exec(f"""UPDATE public_tool_bans SET active=0, unbanned_at=:now, unbanned_by=:actor
+                  WHERE active=1 AND ({' OR '.join(clauses)})""", params)
+    return len(rows)
+
+
+def register_login(email: str, google_sub: str, name: str, picture: str,
+                   device_hash: str, cookie_hash: str, ip: str, user_agent: str,
+                   hardware_info=None) -> tuple[bool, str, dict | None]:
+    """First legit login binds the device. Owner is exempt from all bans/locks.
+
+    Any other Gmail account attempted on a bound device/cookie automatically
+    bans that hardware/cookie and IP. A bound account on a different device is
+    denied and counted; three mismatches lock it for owner review, so one
+    browser/profile change does not false-ban a legitimate user.
     """
     email = email.strip().lower()
     canon = canonical_email(email)
+    hardware = clean_hardware_info(hardware_info)
     if not is_gmail(email):
-        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="not_gmail")
+        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="not_gmail", hardware=hardware)
         return False, "Please sign in with a Gmail account.", None
     owner = is_owner(email)
     existing = _one("SELECT * FROM public_tool_users WHERE canonical_email=:c OR google_sub=:s",
                     {"c": canon, "s": google_sub})
+    if not owner:
+        ban = active_ban(device_hash, cookie_hash, ip)
+        if ban:
+            log_event(email, "HARDWARE_IP_BANNED", ip=ip, device_hash=device_hash,
+                      result=f"{ban.get('kind')} ban; bound={ban.get('bound_email') or ''}; attempted={ban.get('email') or ''}",
+                      hardware=hardware)
+            return False, "This device and IP address are banned. Contact the owner for review.", existing
     if existing and int(existing.get("locked") or 0) and not owner:
-        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="locked")
+        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="locked", hardware=hardware)
         return False, "This public account is locked. Contact the owner for review.", existing
     if not existing and not owner:
         owners = sorted(owner_emails())
@@ -445,9 +591,11 @@ def register_login(email: str, google_sub: str, name: str, picture: str,
                         WHERE ((device_hash<>'' AND device_hash=:d) OR (cookie_hash<>'' AND cookie_hash=:k)){owner_filter}
                         LIMIT 1""", params)
         if other:
-            log_event(email, "DUMMY_BLOCK", ip=ip, device_hash=device_hash,
-                      result=f"device already bound to {other['email']}")
-            return False, "This device already has a public account. Use the same Gmail you first signed in with.", None
+            ban_device_ip(email, other["email"], device_hash, cookie_hash, ip, hardware=hardware)
+            log_event(email, "HARDWARE_IP_BAN", ip=ip, device_hash=device_hash,
+                      result=f"other Gmail on bound device; bound={other['email']}; hardware+cookie+IP banned",
+                      hardware=hardware)
+            return False, "This device and IP address are now banned because another Gmail account was used on a bound device. Contact the owner for review.", None
     if existing and not owner:
         same_device = bool(device_hash and hmac.compare_digest(device_hash, existing.get("device_hash") or ""))
         same_cookie = bool(cookie_hash and hmac.compare_digest(cookie_hash, existing.get("cookie_hash") or ""))
@@ -458,28 +606,30 @@ def register_login(email: str, google_sub: str, name: str, picture: str,
                   {"n": count, "l": locked, "r": "repeated different-device login" if locked else existing.get("lock_reason") or "",
                    "e": existing["email"]})
             log_event(email, "BYPASS_LOCK" if locked else "DEVICE_MISMATCH", ip=ip,
-                      device_hash=device_hash, result=f"different device attempt {count}")
+                      device_hash=device_hash, result=f"different device attempt {count}", hardware=hardware)
             return False, ("This account is locked after repeated different-device attempts. Contact the owner."
                            if locked else "Use the same device and Gmail you first signed in with."), existing
     now = _iso()
     if existing:
         _exec("""UPDATE public_tool_users SET name=:n, picture=:p, ip_address=:ip, user_agent=:ua,
-                 last_login_at=:now, mismatch_count=0,
+                 hardware_json=:hw, last_login_at=:now, mismatch_count=0,
                  device_hash=CASE WHEN :refresh=1 AND :d<>'' THEN :d ELSE device_hash END,
                  cookie_hash=CASE WHEN :refresh=1 AND :k<>'' THEN :k ELSE cookie_hash END
                  WHERE email=:e""",
-              {"n": name[:160], "p": picture[:500], "ip": ip, "ua": user_agent[:400], "now": now,
+              {"n": name[:160], "p": picture[:500], "ip": ip, "ua": user_agent[:400],
+               "hw": json.dumps(hardware), "now": now,
                "d": device_hash, "k": cookie_hash, "refresh": 0 if owner else 1, "e": existing["email"]})
         user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": existing["email"]})
-        log_event(email, "LOGIN", ip=ip, device_hash=device_hash, result="owner" if owner else "ok")
+        log_event(email, "LOGIN", ip=ip, device_hash=device_hash, result="owner" if owner else "ok", hardware=hardware)
         return True, "", user
     _exec("""INSERT INTO public_tool_users
-        (email,canonical_email,google_sub,name,picture,device_hash,cookie_hash,ip_address,user_agent,created_at,last_login_at)
-        VALUES (:e,:c,:s,:n,:p,:d,:k,:ip,:ua,:now,:now)""",
+        (email,canonical_email,google_sub,name,picture,device_hash,cookie_hash,ip_address,user_agent,hardware_json,created_at,last_login_at)
+        VALUES (:e,:c,:s,:n,:p,:d,:k,:ip,:ua,:hw,:now,:now)""",
         {"e": email, "c": canon, "s": google_sub, "n": name[:160], "p": picture[:500],
-         "d": device_hash, "k": cookie_hash, "ip": ip, "ua": user_agent[:400], "now": now})
+         "d": device_hash, "k": cookie_hash, "ip": ip, "ua": user_agent[:400],
+         "hw": json.dumps(hardware), "now": now})
     user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email})
-    log_event(email, "SIGNUP", ip=ip, device_hash=device_hash, result="owner" if owner else "ok")
+    log_event(email, "SIGNUP", ip=ip, device_hash=device_hash, result="owner" if owner else "ok", hardware=hardware)
     return True, "", user
 
 
@@ -493,6 +643,13 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
         return False, "Please sign in again.", None
     if int(user.get("locked") or 0) and not is_owner(email):
         return False, "This public account is locked. Contact the owner for review.", None
+    if not is_owner(email):
+        ban = active_ban(device_hash or user.get("device_hash") or "",
+                         user.get("cookie_hash") or "", ip or user.get("ip_address") or "")
+        if ban:
+            log_event(email, "HARDWARE_IP_BANNED", tool=tool, ip=ip, device_hash=device_hash,
+                      result=f"{ban.get('kind')} ban blocked job")
+            return False, "This device and IP address are banned. Contact the owner for review.", None
     day = _today()
     trace = secrets.token_hex(10)
     options = clean_options(tool, options)
@@ -648,9 +805,35 @@ async function devinityFingerprint(){
  const data=new TextEncoder().encode(parts.join('|'));const digest=await crypto.subtle.digest('SHA-256',data);
  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
+async function devinityHardware(){
+ const ua=navigator.userAgent||'';let model='',platform=navigator.platform||'',platformVersion='',architecture='',bitness='',browser='';
+ try{if(navigator.userAgentData){const h=await navigator.userAgentData.getHighEntropyValues(['model','platform','platformVersion','architecture','bitness','uaFullVersion']);
+  model=h.model||'';platform=h.platform||platform;platformVersion=h.platformVersion||'';architecture=h.architecture||'';bitness=h.bitness||'';browser=h.uaFullVersion||'';}}catch(e){}
+ let gpuVendor='',gpuRenderer='';
+ try{const c=document.createElement('canvas');const gl=c.getContext('webgl')||c.getContext('experimental-webgl');
+  if(gl){const ext=gl.getExtension('WEBGL_debug_renderer_info');
+   gpuVendor=ext?gl.getParameter(ext.UNMASKED_VENDOR_WEBGL):gl.getParameter(gl.VENDOR);
+   gpuRenderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);}}catch(e){}
+ let storageQuota='',storageUsage='';
+ try{if(navigator.storage&&navigator.storage.estimate){const est=await navigator.storage.estimate();
+  storageQuota=est.quota?Math.round(est.quota/1073741824*100)/100:'';
+  storageUsage=est.usage?Math.round(est.usage/1073741824*100)/100:'';}}catch(e){}
+ const mobile=(navigator.userAgentData&&navigator.userAgentData.mobile)||/Android|iPhone|iPod/i.test(ua);
+ const tablet=/iPad|Tablet/i.test(ua)||(mobile&&Math.min(screen.width,screen.height)>=600);
+ return {device_type:tablet?'Tablet':(mobile?'Phone':'PC'),model:model,platform:platform,
+  platform_version:platformVersion,architecture:architecture,bitness:bitness,browser:browser,
+  ram_gb:navigator.deviceMemory||'',cpu_cores:navigator.hardwareConcurrency||'',
+  gpu_vendor:String(gpuVendor||''),gpu_renderer:String(gpuRenderer||''),
+  screen:screen.width+'x'+screen.height,pixel_ratio:window.devicePixelRatio||1,
+  color_depth:screen.colorDepth||'',touch_points:navigator.maxTouchPoints||0,
+  storage_quota_gb:storageQuota,storage_usage_gb:storageUsage,
+  language:navigator.language||'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||''};
+}
 document.addEventListener('DOMContentLoaded',async()=>{const fp=await devinityFingerprint();
  document.querySelectorAll('input[name=fingerprint]').forEach(i=>i.value=fp);
- try{localStorage.setItem('devinity_public_fp',fp)}catch(e){}});
+ try{localStorage.setItem('devinity_public_fp',fp)}catch(e){}
+ try{const hw=JSON.stringify(await devinityHardware());
+  document.querySelectorAll('input[name=hardware_info]').forEach(i=>i.value=hw);}catch(e){}});
 </script>"""
 
 
@@ -769,7 +952,7 @@ Read the guides without an account. Sign in with Gmail only when you are ready t
 {_workers_html()}
 {_tool_cards()}
 <div class="lock-strip"><span aria-hidden="true" style="font-size:26px">🔒</span><div><strong>1 account per device.</strong>
-<span class="muted">Your first Gmail sign-in locks that account to this device. Dummy Gmail accounts on the same device are blocked, so the daily limit stays fair for everyone.</span></div></div>
+<span class="muted">Your first Gmail sign-in locks that account to this device. Using another Gmail account on this device automatically bans the device/hardware and IP address.</span></div></div>
 {ad_block(request, "ADSENSE_SLOT_TOOLS_HOME")}
 <section class="card"><h2>How the public limit works</h2>
 <p>Each Gmail account can reserve up to <strong>2 downloads per day</strong>. The limit is checked on the server
@@ -872,7 +1055,7 @@ async def privacy_page(request):
 <p>This policy covers the public Auto Clip, Studio Link and Auto Edit area. The private Devinity member area is separate.</p>
 <h2>Information we collect</h2><ul>
 <li>Google sign-in information: Gmail address, Google account identifier, display name and profile picture.</li>
-<li>Security information: IP address, browser/device signals and a device fingerprint hash used to bind one Gmail account to one device, stop dummy accounts and investigate abuse.</li>
+<li>Security information: IP address, device type (phone/tablet/PC), model/platform when the browser provides it, RAM estimate (deviceMemory), CPU cores, GPU renderer, screen, storage estimate, browser/device signals and a device fingerprint hash used to bind one Gmail account to one device, stop dummy accounts and investigate abuse. Browsers cannot provide the exact SSD model or motherboard, so those are recorded as unavailable.</li>
 <li>Tool activity: tool used, submitted URL or brief, tool options, your Google Drive folder link,
 job status, daily download count, timestamps and owner-only activity logs.</li>
 <li>Contact messages you send us.</li></ul>
@@ -904,7 +1087,7 @@ without an account. Tool use requires Gmail sign-in and is limited to two reserv
 resetting at midnight Asia/Manila.</p>
 <h2>One account, one device</h2><p>Use one Gmail account on the first device you sign in with. Do not create dummy
 accounts, share accounts, automate sign-ups, tamper with credits, or try to bypass device, limit or security checks.
-Repeated bypass attempts may lock the public account and device. The owner may review a genuine device change.</p>
+Using another Gmail account on a bound device automatically bans that device/hardware and IP address. The owner may review and unban a genuine mistake.</p>
 <h2>Your content and rights</h2><p>Only submit material you own or have permission to edit and publish. Do not submit
 private, paywalled, login-only or DRM-protected material. You are responsible for licences covering video, music,
 images, fonts, voices, characters and other assets in your project.</p>
@@ -990,11 +1173,12 @@ async def login_page(request):
 <div class="lock-strip"><span aria-hidden="true" style="font-size:26px">🔒</span><div><strong>1 account per device.</strong>
 <span class="muted">Sign in with the same Gmail on this device every time.</span></div></div>
 <p>Public tool use is Gmail-only. Your first sign-in binds this Gmail account to this device so the
-two-download daily limit cannot be bypassed with dummy accounts. Use the same Gmail and device next time.</p>
+two-download daily limit cannot be bypassed. Another Gmail on this device automatically bans the device/hardware and IP address.</p>
 {notice}
 <form method="post" action="/tools/auth/start">
 <input type="hidden" name="csrf" value="{_csrf(request)}">
 <input type="hidden" name="fingerprint" value="">
+<input type="hidden" name="hardware_info" value="">
 <p><button class="btn" type="submit" {'disabled' if not client_id else ''}>Continue with Gmail</button></p></form>
 <p class="muted">We request only your basic Google profile and email address for public-tool sign-in.
 Read the <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms</a>.</p></article>"""
@@ -1019,7 +1203,8 @@ async def auth_start(request):
     challenge = __import__("base64").urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     request.session.update(public_oauth_state=state, public_oauth_nonce=nonce,
                            public_oauth_verifier=verifier,
-                           public_fingerprint=str(form.get("fingerprint", ""))[:200])
+                           public_fingerprint=str(form.get("fingerprint", ""))[:200],
+                           public_hardware=str(form.get("hardware_info", ""))[:6000])
     query = urllib.parse.urlencode({
         "client_id": client_id, "redirect_uri": _redirect_uri(request), "response_type": "code",
         "scope": "openid email profile", "state": state, "nonce": nonce,
@@ -1074,8 +1259,8 @@ async def auth_callback(request):
     ok, message, _user = await asyncio.to_thread(
         register_login, email, str(claims.get("sub", "")), str(claims.get("name", "")),
         str(claims.get("picture", "")), device_hash, cookie_hash, _client_ip(request),
-        request.headers.get("user-agent", ""))
-    for key in ("public_oauth_state", "public_oauth_nonce", "public_oauth_verifier", "public_fingerprint"):
+        request.headers.get("user-agent", ""), request.session.get("public_hardware", ""))
+    for key in ("public_oauth_state", "public_oauth_nonce", "public_oauth_verifier", "public_fingerprint", "public_hardware"):
         request.session.pop(key, None)
     if not ok:
         return RedirectResponse("/tools/login?error=" + urllib.parse.quote(message), status_code=303)
@@ -1447,13 +1632,14 @@ async def admin_page(request):
                      WHERE (:q='' OR lower(u.email) LIKE :like) ORDER BY u.last_login_at DESC LIMIT 200""",
                   {"day": _today(), "q": q, "like": f"%{q}%"})
     events = _rows("SELECT * FROM public_tool_events ORDER BY ts DESC LIMIT 100")
+    bans = _rows("SELECT * FROM public_tool_bans WHERE active=1 ORDER BY created_at DESC LIMIT 200")
     messages = _rows("SELECT * FROM public_tool_messages ORDER BY ts DESC LIMIT 50")
     rows = []
     for u in users:
         locked = int(u.get("locked") or 0)
         rows.append(f"""<tr><td>{html.escape(u['email'])}<br><span class="small muted">{html.escape(u.get('name') or '')}</span></td>
 <td>{u['reserved']} reserved<br>{u['downloaded']} downloaded</td>
-<td>{html.escape(u.get('ip_address') or '')}<br><span class="small muted">device {(u.get('device_hash') or '')[:12]}</span></td>
+<td>{html.escape(u.get('ip_address') or '')}<br><span class="small muted">device {(u.get('device_hash') or '')[:12]}<br>{html.escape(hardware_summary(u.get('hardware_json') or '{}'))}</span></td>
 <td>{'Locked: ' + html.escape(u.get('lock_reason') or '') if locked else 'Active'}<br><span class="small muted">{html.escape(u.get('last_login_at') or '')}</span></td>
 <td><div class="actions">
 <form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
@@ -1468,8 +1654,16 @@ async def admin_page(request):
 </div></td></tr>""")
     event_rows = "".join(
         f"<tr><td>{html.escape(e['ts'])}</td><td>{html.escape(e['email'])}</td><td>{html.escape(e['event'])}</td>"
-        f"<td>{html.escape(e['tool'])}</td><td>{html.escape(e['result'])}</td><td>{html.escape(e['trace_id'])}</td></tr>"
+        f"<td>{html.escape(e['tool'])}</td><td>{html.escape(e['result'])}<br><span class='small muted'>IP {html.escape(e.get('ip_address') or '')} · {html.escape(hardware_summary(e.get('hardware_json') or '{}')) if e.get('hardware_json') not in ('', '{}', None) else ''}</span></td><td>{html.escape(e['trace_id'])}</td></tr>"
         for e in events)
+    ban_rows = "".join(
+        f"<tr><td>{html.escape(b['kind'])}</td><td>{html.escape((b['value'] or '')[:64])}</td>"
+        f"<td>{html.escape(b.get('email') or '')}<br><span class='small muted'>bound: {html.escape(b.get('bound_email') or '')}</span></td>"
+        f"<td>{html.escape(b.get('reason') or '')}<br><span class='small muted'>{html.escape(b.get('created_at') or '')}<br>{html.escape(hardware_summary(b.get('hardware_json') or '{}'))}</span></td>"
+        f"<td><form method='post' action='/tools/admin/action'><input type='hidden' name='csrf' value='{_csrf(request)}'>"
+        f"<input type='hidden' name='ban_key' value='{html.escape(b['ban_key'])}'>"
+        f"<button class='btn secondary' name='action' value='unban'>Unban</button></form></td></tr>"
+        for b in bans)
     message_rows = "".join(
         f"<tr><td>{html.escape(m['ts'])}</td><td>{html.escape(m['email'])}</td><td>{html.escape(m['subject'])}</td>"
         f"<td>{html.escape(m['message'][:500])}</td></tr>" for m in messages)
@@ -1477,9 +1671,8 @@ async def admin_page(request):
         "Google OAuth": bool(_google_client()[0] and _google_client()[1]),
         "Owner emails": bool(owner_emails()),
         "AdSense publisher": bool(_adsense_publisher()),
-        "Drive webhook/folder": bool(_env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL") or
-                                     (_env("PUBLIC_TOOLS_DRIVE_OWNER_USER") and
-                                      (_env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID))),
+        "Drive webhook/folder": bool(_env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL") or _env("PUBLIC_TOOLS_DRIVE_OWNER_USER")),
+        "Drive logs folder": bool(_env("PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID") or OWNER_LOG_DRIVE_FOLDER_ID),
         "Worker heartbeat token": bool(_env("PUBLIC_TOOLS_WORKER_TOKEN")),
         "Maintenance": _maintenance(),
     }
@@ -1489,7 +1682,8 @@ async def admin_page(request):
 {_workers_html()}
 <p class="muted">Capacity: {capacity_state()['active']} active / {CAPACITY_MAX} max
 (notice from {CAPACITY_SOFT}). Owner Drive folder:
-<a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_DRIVE_FOLDER_ID') or OWNER_DRIVE_FOLDER_ID)}">open folder</a></p>
+<a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_DRIVE_FOLDER_ID') or OWNER_DRIVE_FOLDER_ID)}">open outputs folder</a> ·
+Owner logs folder: <a href="https://drive.google.com/drive/folders/{html.escape(_env('PUBLIC_TOOLS_LOG_DRIVE_FOLDER_ID') or OWNER_LOG_DRIVE_FOLDER_ID)}">open logs folder</a></p>
 <section class="card"><h2>Configuration status</h2><ul>{config_rows}</ul>
 <p><a class="btn secondary" href="/tools/admin/log.txt">Download today's txt log</a></p>
 <form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
@@ -1498,6 +1692,8 @@ async def admin_page(request):
 <input name="q" value="{html.escape(q)}" placeholder="name@gmail.com"><p><button class="btn" type="submit">Search</button></p></form>
 <h2>Users today ({_today()})</h2><div style="overflow:auto"><table><thead><tr><th>Gmail</th><th>Credits</th><th>IP/device</th><th>Status</th><th>Actions</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="5">No public users yet.</td></tr>'}</tbody></table></div>
+<h2>Active hardware / IP bans</h2><div style="overflow:auto"><table><thead><tr><th>Kind</th><th>Value</th><th>Attempted / bound Gmail</th><th>Reason</th><th>Action</th></tr></thead>
+<tbody>{ban_rows or '<tr><td colspan="5">No active bans.</td></tr>'}</tbody></table></div>
 <h2>Recent events</h2><div style="overflow:auto"><table><thead><tr><th>Time</th><th>Gmail</th><th>Event</th><th>Tool</th><th>Result</th><th>Trace</th></tr></thead>
 <tbody>{event_rows or '<tr><td colspan="6">No events yet.</td></tr>'}</tbody></table></div>
 <h2>Contact messages</h2><div style="overflow:auto"><table><thead><tr><th>Time</th><th>Email</th><th>Subject</th><th>Message</th></tr></thead>
@@ -1512,6 +1708,7 @@ async def admin_action(request):
     if not _valid_csrf(request, form):
         return PlainTextResponse("Bad CSRF token", status_code=403)
     action, email = str(form.get("action", "")), str(form.get("email", "")).lower()
+    ban_key = str(form.get("ban_key", ""))
     actor = request.session.get("public_email", "admin")
     if action == "maintenance":
         try:
@@ -1521,20 +1718,33 @@ async def admin_action(request):
             log_event(actor, "OWNER_MAINTENANCE", result="off" if current else "on")
         except Exception:
             return PlainTextResponse("Maintenance setting needs the website database.", status_code=503)
+    elif action == "unban" and ban_key:
+        # Unbanning one key clears the whole hardware+cookie+IP set for that attempt.
+        ban = _one("SELECT * FROM public_tool_bans WHERE ban_key=:k", {"k": ban_key}) or {}
+        cleared = clear_bans_for_user(ban.get("bound_email") or ban.get("email") or "", actor)
+        if not cleared:
+            _exec("UPDATE public_tool_bans SET active=0, unbanned_at=:now, unbanned_by=:actor WHERE ban_key=:k",
+                  {"now": _iso(), "actor": actor, "k": ban_key})
+        if ban.get("bound_email"):
+            _exec("UPDATE public_tool_users SET locked=0, lock_reason='', mismatch_count=0 WHERE email=:e",
+                  {"e": ban["bound_email"]})
+        log_event(ban.get("email") or actor, "OWNER_UNBAN", result=f"by {actor}; key={ban_key[:80]}")
     elif email:
         if action == "lock":
             _exec("UPDATE public_tool_users SET locked=1, lock_reason='owner lock' WHERE email=:e", {"e": email})
             log_event(email, "OWNER_LOCK", result=f"by {actor}")
         elif action == "unlock":
             _exec("UPDATE public_tool_users SET locked=0, lock_reason='', mismatch_count=0 WHERE email=:e", {"e": email})
-            log_event(email, "OWNER_UNLOCK", result=f"by {actor}")
+            clear_bans_for_user(email, actor)
+            log_event(email, "OWNER_UNLOCK", result=f"by {actor}; hardware/IP bans cleared")
         elif action == "reset":
             _exec("DELETE FROM public_tool_usage WHERE email=:e AND day=:d", {"e": email, "d": _today()})
             log_event(email, "OWNER_RESET_CREDITS", result=f"by {actor}")
         elif action == "reset-device":
+            clear_bans_for_user(email, actor)
             _exec("""UPDATE public_tool_users SET device_hash='', cookie_hash='', mismatch_count=0,
                      locked=0, lock_reason='' WHERE email=:e""", {"e": email})
-            log_event(email, "OWNER_RESET_DEVICE", result=f"by {actor}")
+            log_event(email, "OWNER_RESET_DEVICE", result=f"by {actor}; hardware/IP bans cleared")
     return RedirectResponse("/tools/admin", status_code=303)
 
 
