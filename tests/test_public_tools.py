@@ -124,3 +124,8 @@ def test_adsense_default_publisher_head_script_and_ads_txt():
             os.environ.pop(k, None)
             if v is not None:
                 os.environ[k] = v
+
+
+def test_public_tools_background_image():
+    assert "data:image/webp;base64," in pt._CSS
+    assert "bgDrift" in pt._CSS
