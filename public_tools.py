@@ -81,8 +81,9 @@ CAPACITY_MAX = 20           # at 20 active public users, new jobs waitlist
 WAITLIST_MESSAGE = "BE RIGHT BACK at your service TIKTOK: @_Devidz"
 OWNER_DRIVE_FOLDER_ID = "1yW9FE85jQpPNeW8LbN5Atp21_1xvoVcY"
 WORKERS = ("interserver", "github", "contabo")
-WORKER_LABELS = {"interserver": "InterServer VPS", "github": "GitHub workers",
-                 "contabo": "Contabo VPS"}
+WORKER_LABELS = {"interserver": "Server 1 TikTok @_Devidz",
+                 "github": "Server 2 TikTok @_Devidz",
+                 "contabo": "Server 3 TikTok @_Devidz"}
 _LOCK = threading.RLock()
 _ENGINE = None
 _RATES: dict[str, list[float]] = {}
@@ -363,19 +364,19 @@ def worker_status() -> list[dict]:
             except ValueError:
                 slots = 40
             online = online or bool(_env("GH_TOKEN") or _env("GITHUB_TOKEN") or _env("CLIPPER_GH_TOKEN"))
-            note = note or f"{slots} GitHub worker slots"
+            note = note or f"{slots} Server 2 TikTok @_Devidz slots"
         if name == "contabo" and not beat:
             try:
                 import autoclipper
                 online = bool(autoclipper.worker_alive())
                 slots = 4
-                note = note or "4 Contabo video workers"
+                note = note or "4 Server 3 TikTok @_Devidz video workers"
             except Exception:
                 note = note or "heartbeat not received yet"
         if name == "interserver" and not beat:
             online = True
             slots = slots or 1
-            note = note or "website VPS queue"
+            note = note or "Server 1 TikTok @_Devidz queue"
         queued = _one("SELECT COUNT(*) AS n FROM public_tool_jobs WHERE worker=:w AND status='queued'",
                       {"w": name}) or {}
         out.append({"worker": name, "label": WORKER_LABELS[name], "online": bool(online),

@@ -63,6 +63,9 @@ def test_drive_link_required_before_download_and_options_worker():
     assert not status["needs_drive_link"] and status["download_url"].startswith("/tools/download/")
     workers = pt.worker_status()
     assert [w["worker"] for w in workers] == ["interserver", "github", "contabo"]
+    assert [w["label"] for w in workers] == [
+        "Server 1 TikTok @_Devidz", "Server 2 TikTok @_Devidz",
+        "Server 3 TikTok @_Devidz"]
     assert workers[1]["slots"] == 40
 
 def test_capacity_waitlist_at_20_active():

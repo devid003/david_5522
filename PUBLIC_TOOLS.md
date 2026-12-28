@@ -27,8 +27,9 @@ Public area on the same domain, separate from the private member area.
 - The user's own Google Drive folder link is required before download (owner
   exempt) and is logged owner-only, so abuse can be traced without filling the
   website database.
-- Jobs are routed across all three servers — InterServer VPS, GitHub workers
-  (`GH_SLOTS=40`) and Contabo VPS (4 workers) — and each server can report live
+- Jobs are routed across all three servers, displayed as Server 1 TikTok
+  @_Devidz, Server 2 TikTok @_Devidz (`GH_SLOTS=40`) and Server 3 TikTok
+  @_Devidz (4 workers) — and each server can report live
   status via `POST /tools/api/worker/heartbeat` with `PUBLIC_TOOLS_WORKER_TOKEN`.
   Status shows on `/tools`, every tool page, `/tools/api/workers` and admin.
 - Capacity: a notice says only 15–20 members can use the public tools at once
