@@ -19,8 +19,12 @@ Public area on the same domain, separate from the private member area.
 - Server-side limit: 2 reserved downloads/day/account, reset midnight Asia/Manila.
 - Signed download links expire in 10 minutes. Tampered credit/ad fields lock non-owner accounts.
 - Owner-only DB events + hash-chained txt logs under `PUBLIC_TOOLS_LOG_DIR`, including IP address and browser hardware info: phone/tablet/PC, model/platform when the browser provides it, RAM estimate (`deviceMemory`), CPU cores (`hardwareConcurrency`), GPU vendor/renderer, screen/pixel ratio, and storage quota/usage estimate. Exact SSD model and motherboard are not browser-accessible and are labelled unavailable, never faked. Admin shows the same hardware summary for users, bans and events.
-- Jobs are queued as JSON in `PUBLIC_TOOLS_QUEUE_DIR` and the API returns
-  immediately (no download in the request). Parallel background worker threads
+- Jobs are queued in the database (`public_tool_jobs` is authoritative; a JSON
+  mirror is written to `PUBLIC_TOOLS_QUEUE_DIR` for external workers) and the
+  API returns immediately (no download in the request). If a configured
+  queue/log/output directory is unwritable, the server falls back to a data
+  dir beside the app, then the system temp dir — queueing never fails on a
+  filesystem path. Parallel background worker threads
   (`PUBLIC_TOOLS_LOCAL_WORKERS`, default 4) download + cut, writing
   `<trace>.mp4` (one clip) or `<trace>.zip` (multiple clips) to
   `PUBLIC_TOOLS_OUTPUT_DIR`, or `<trace>.failed.txt` to refund the credit.

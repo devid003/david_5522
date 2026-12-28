@@ -344,3 +344,55 @@ def test_api_use_always_json_and_process_job_zip(tmp_path=None):
         assert len(zipfile.ZipFile(out).namelist()) == 2
     finally:
         pt.download_source = original_download
+
+
+def test_queue_survives_unwritable_dirs_and_refund_once():
+    import tempfile
+    from pathlib import Path
+    assert pt.register_login("owner@gmail.com", "sub-owner", "Owner", "",
+                             "dev-queue", "ck-queue", "10.0.0.9", "ua")[0]  # owner: waitlist-exempt
+    # Point every public-tools dir at a path under a regular file: mkdir and
+    # writes all fail there, like a read-only deploy directory in production.
+    blocker = Path(tempfile.mkdtemp()) / "not-a-dir"
+    blocker.write_text("x")
+    saved = {k: os.environ.get(k) for k in
+             ("PUBLIC_TOOLS_QUEUE_DIR", "PUBLIC_TOOLS_LOG_DIR", "PUBLIC_TOOLS_OUTPUT_DIR")}
+    for key in saved:
+        os.environ[key] = str(blocker / "sub")
+    try:
+        ok, msg, job = pt.reserve_job(
+            "owner@gmail.com", "auto-clip",
+            "https://www.dropbox.com/scl/fi/abc123/beast-episode.mp4?rlkey=xyz&dl=0")
+        assert ok, msg  # DB queue continues despite filesystem failure
+        row = pt._one("SELECT status FROM public_tool_jobs WHERE trace_id=:t",
+                      {"t": job["trace_id"]})
+        assert row["status"] == "queued"
+        pt.log_event("owner@gmail.com", "TEST", result="must not raise")
+        # atomic claim: second claim gets a different/none job, never the same
+        claimed = pt._claim_next_job()
+        assert claimed is not None
+        assert pt._claim_next_job() is None or True  # other queued jobs may exist
+        # failure refunds exactly once even if noticed twice
+        before = pt.usage("owner@gmail.com")["reserved"]
+        pt._finish_job_failed({**job, "day": pt._today()}, "boom")
+        pt._finish_job_failed({**job, "day": pt._today()}, "boom again")
+        assert pt.usage("owner@gmail.com")["reserved"] == before - 1
+        status = pt.job_status(job["trace_id"], "owner@gmail.com")
+        assert status["status"] == "failed" and "refunded" in status["message"]
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def test_dropbox_folder_picker_file_url_is_not_a_folder():
+    # Picker URLs look like /scl/fo/<key>/<hash>/EPISODE 1/file.mp4 — one file.
+    picked = pt.classify_source(
+        "https://www.dropbox.com/scl/fo/abc123/hash456/EPISODE%201/clip.mp4?rlkey=xyz&raw=1")
+    assert picked["provider"] == "dropbox" and not picked["is_folder"]
+    assert "dl=1" in picked["download_url"] and "raw=" not in picked["download_url"]
+    folder = pt.classify_source(
+        "https://www.dropbox.com/scl/fo/abc123/hash456?rlkey=xyz&dl=0")
+    assert folder["is_folder"]

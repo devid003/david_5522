@@ -160,12 +160,13 @@ def _engine():
                 url = "postgresql+psycopg2://" + url[len("postgres://"):]
             elif url.startswith("postgresql://"):
                 url = "postgresql+psycopg2://" + url[len("postgresql://"):]
-            _ENGINE = create_engine(url, pool_pre_ping=True,
-                                    connect_args={"check_same_thread": False} if url.startswith("sqlite") else {})
+            engine = create_engine(url, pool_pre_ping=True,
+                                   connect_args={"check_same_thread": False} if url.startswith("sqlite") else {})
         else:
             import db  # existing website database; public tables are separate
-            _ENGINE = db.engine
-        _init_db(_ENGINE)
+            engine = db.engine
+        _init_db(engine)  # only cache after init succeeds, so a transient DB
+        _ENGINE = engine  # failure retries on the next request instead of sticking
         return _ENGINE
 
 
@@ -207,20 +208,24 @@ def _init_db(engine) -> None:
     with engine.begin() as c:
         for stmt in stmts:
             c.execute(text(stmt))
-        # Additive migrations for databases created by earlier versions.
-        for table, column, ddl in (
-            ("public_tool_users", "drive_link", "TEXT DEFAULT ''"),
-            ("public_tool_jobs", "options_json", "TEXT DEFAULT '{}'"),
-            ("public_tool_jobs", "drive_link", "TEXT DEFAULT ''"),
-            ("public_tool_jobs", "worker", "TEXT DEFAULT ''"),
-            ("public_tool_users", "hardware_json", "TEXT DEFAULT '{}'"),
-            ("public_tool_events", "hardware_json", "TEXT DEFAULT '{}'"),
-            ("public_tool_bans", "hardware_json", "TEXT DEFAULT '{}'"),
-        ):
-            try:
+    # Additive migrations for databases created by earlier versions. Each ALTER
+    # gets its own transaction: on Postgres a duplicate-column error aborts the
+    # whole transaction, so sharing one would silently skip every later column
+    # (options_json/worker/…) and break job queueing on upgraded databases.
+    for table, column, ddl in (
+        ("public_tool_users", "drive_link", "TEXT DEFAULT ''"),
+        ("public_tool_jobs", "options_json", "TEXT DEFAULT '{}'"),
+        ("public_tool_jobs", "drive_link", "TEXT DEFAULT ''"),
+        ("public_tool_jobs", "worker", "TEXT DEFAULT ''"),
+        ("public_tool_users", "hardware_json", "TEXT DEFAULT '{}'"),
+        ("public_tool_events", "hardware_json", "TEXT DEFAULT '{}'"),
+        ("public_tool_bans", "hardware_json", "TEXT DEFAULT '{}'"),
+    ):
+        try:
+            with engine.begin() as c:
                 c.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
-            except Exception:
-                pass  # column already exists
+        except Exception:
+            pass  # column already exists
 
 
 def _rows(sql: str, params: dict | None = None) -> list[dict]:
@@ -233,27 +238,62 @@ def _one(sql: str, params: dict | None = None) -> dict | None:
     return rows[0] if rows else None
 
 
-def _exec(sql: str, params: dict | None = None) -> None:
+def _exec(sql: str, params: dict | None = None) -> int:
     with _engine().begin() as c:
-        c.execute(text(sql), params or {})
+        return c.execute(text(sql), params or {}).rowcount or 0
+
+
+_DIR_CACHE: dict[tuple[str, str], Path] = {}
+
+
+def _safe_dir(env_name: str, default_rel: str, name: str) -> Path:
+    """First writable directory wins; queueing must never die on a bad path.
+
+    The configured/default path can be unwritable in production (read-only
+    deploy dir, wrong CWD, a file where a folder should be). Fall back to a
+    data dir beside this module, then to the system temp dir. Relative paths
+    resolve beside the module, not the process CWD, so the web process and
+    workers always agree on the location.
+    """
+    configured = _env(env_name)
+    key = (name, configured)
+    cached = _DIR_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base = Path(__file__).resolve().parent
+    candidates = []
+    if configured:
+        p = Path(configured)
+        candidates.append(p if p.is_absolute() else base / p)
+    candidates.append(base / default_rel)
+    candidates.append(Path(tempfile.gettempdir()) / "devinity-public-tools" / name)
+    for cand in candidates:
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / f".write-test-{os.getpid()}"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            _DIR_CACHE[key] = cand
+            return cand
+        except Exception:
+            continue
+    # Last resort: return the temp path anyway; callers that write files treat
+    # failures as non-fatal (the DB row is the authoritative queue).
+    fallback = candidates[-1]
+    _DIR_CACHE[key] = fallback
+    return fallback
 
 
 def _log_dir() -> Path:
-    p = Path(_env("PUBLIC_TOOLS_LOG_DIR", "data/public-tools-logs"))
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _safe_dir("PUBLIC_TOOLS_LOG_DIR", "data/public-tools-logs", "logs")
 
 
 def _queue_dir() -> Path:
-    p = Path(_env("PUBLIC_TOOLS_QUEUE_DIR", "data/public-tools-queue"))
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _safe_dir("PUBLIC_TOOLS_QUEUE_DIR", "data/public-tools-queue", "queue")
 
 
 def _output_dir() -> Path:
-    p = Path(_env("PUBLIC_TOOLS_OUTPUT_DIR", "data/public-tools-output"))
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _safe_dir("PUBLIC_TOOLS_OUTPUT_DIR", "data/public-tools-output", "output")
 
 
 def _clean(value: object, limit: int = 300) -> str:
@@ -334,41 +374,59 @@ def hardware_summary(raw) -> str:
 def log_event(email: str, event: str, tool: str = "", ip: str = "", device_hash: str = "",
               credit_before=None, credit_after=None, result: str = "", trace_id: str = "",
               hardware=None) -> str:
-    """Owner-only DB + txt logger with a hash chain. Ad status is never a gate."""
+    """Owner-only DB + txt logger with a hash chain. Ad status is never a gate.
+
+    Logging must never break the action it records: a full/read-only disk or a
+    missing events table previously turned a successfully queued job into a
+    "could not queue" error after the credit was already reserved.
+    """
     trace_id = trace_id or secrets.token_hex(8)
     ts = _iso()
-    with _LOCK:
-        path = _log_dir() / f"{_today()}.txt"
-        prev = ""
-        if path.exists() and path.stat().st_size:
-            with path.open("rb") as f:
-                f.seek(max(0, path.stat().st_size - 8192))
-                tail = f.read().decode("utf-8", "ignore").strip().splitlines()
-                if tail:
-                    prev = tail[-1].rsplit("|", 1)[-1].strip()
-        hw = clean_hardware_info(hardware) if hardware else {}
-        fields = [ts, _clean(email, 160), _clean(event, 40), _clean(tool, 40), _clean(ip, 64),
-                  (device_hash or "")[:16], "" if credit_before is None else str(credit_before),
-                  "" if credit_after is None else str(credit_after), "not_applicable",
-                  _clean(result, 240), _clean(hardware_summary(hw) if hw else "", 700), trace_id, prev]
-        line_hash = hashlib.sha256("|".join(fields).encode()).hexdigest()
-        line = "|".join(fields + [line_hash]) + "\n"
-        with path.open("a", encoding="utf-8") as f:
-            f.write(line)
-        try:
-            _exec("""INSERT INTO public_tool_events
-                (id,ts,email,event,tool,ip_address,device_hash,credit_before,credit_after,ad_status,result,trace_id,hardware_json,prev_hash,line_hash)
-                VALUES (:id,:ts,:email,:event,:tool,:ip,:dev,:cb,:ca,'not_applicable',:result,:trace,:hw,:prev,:hash)""",
-                {"id": secrets.token_hex(12), "ts": ts, "email": _clean(email, 160), "event": _clean(event, 40),
-                 "tool": _clean(tool, 40), "ip": _clean(ip, 64), "dev": device_hash or "",
-                 "cb": credit_before, "ca": credit_after, "result": _clean(result, 240),
-                 "trace": trace_id, "hw": json.dumps(hw), "prev": prev, "hash": line_hash})
-        except Exception:
-            pass
-    _drive_hook({"type": "event", "ts": ts, "email": email, "event": event, "tool": tool,
-                 "ip": ip, "device_hash": device_hash, "hardware": clean_hardware_info(hardware) if hardware else {},
-                 "hardware_summary": hardware_summary(hardware) if hardware else "",
-                 "result": result, "trace_id": trace_id})
+    try:
+        with _LOCK:
+            hw = clean_hardware_info(hardware) if hardware else {}
+            prev = ""
+            path = None
+            try:
+                path = _log_dir() / f"{_today()}.txt"
+                if path.exists() and path.stat().st_size:
+                    with path.open("rb") as f:
+                        f.seek(max(0, path.stat().st_size - 8192))
+                        tail = f.read().decode("utf-8", "ignore").strip().splitlines()
+                        if tail:
+                            prev = tail[-1].rsplit("|", 1)[-1].strip()
+            except Exception:
+                path = None
+            fields = [ts, _clean(email, 160), _clean(event, 40), _clean(tool, 40), _clean(ip, 64),
+                      (device_hash or "")[:16], "" if credit_before is None else str(credit_before),
+                      "" if credit_after is None else str(credit_after), "not_applicable",
+                      _clean(result, 240), _clean(hardware_summary(hw) if hw else "", 700), trace_id, prev]
+            line_hash = hashlib.sha256("|".join(fields).encode()).hexdigest()
+            if path is not None:
+                try:
+                    with path.open("a", encoding="utf-8") as f:
+                        f.write("|".join(fields + [line_hash]) + "\n")
+                except Exception:
+                    pass
+            try:
+                _exec("""INSERT INTO public_tool_events
+                    (id,ts,email,event,tool,ip_address,device_hash,credit_before,credit_after,ad_status,result,trace_id,hardware_json,prev_hash,line_hash)
+                    VALUES (:id,:ts,:email,:event,:tool,:ip,:dev,:cb,:ca,'not_applicable',:result,:trace,:hw,:prev,:hash)""",
+                    {"id": secrets.token_hex(12), "ts": ts, "email": _clean(email, 160), "event": _clean(event, 40),
+                     "tool": _clean(tool, 40), "ip": _clean(ip, 64), "dev": device_hash or "",
+                     "cb": credit_before, "ca": credit_after, "result": _clean(result, 240),
+                     "trace": trace_id, "hw": json.dumps(hw), "prev": prev, "hash": line_hash})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        _drive_hook({"type": "event", "ts": ts, "email": email, "event": event, "tool": tool,
+                     "ip": ip, "device_hash": device_hash, "hardware": clean_hardware_info(hardware) if hardware else {},
+                     "hardware_summary": hardware_summary(hardware) if hardware else "",
+                     "result": result, "trace_id": trace_id})
+    except Exception:
+        pass
     return trace_id
 
 
@@ -616,6 +674,10 @@ def classify_source(raw: str) -> dict:
                           "click Share, set 'Anyone with the link', and paste that link.",
                           code="drive_no_id")
     if host == "dropbox.com" or host.endswith(".dropbox.com") or host.endswith("dropboxusercontent.com"):
+        if suffix in VIDEO_EXTENSIONS:
+            # Includes picker URLs from a folder share:
+            # /scl/fo/<key>/<hash>/EPISODE 1/file.mp4 is ONE file, not a folder.
+            return set_provider("dropbox", "file", "Dropbox file", _with_query(url, dl="1", raw=None))
         if re.search(r"/scl/fo/", path) or "/sh/" in path:
             # A folder share: dl=1 would be the WHOLE folder as one zip.
             return set_provider("dropbox", "folder", "Dropbox folder", is_folder=True)
@@ -958,7 +1020,10 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
     if source:
         options["source_provider"] = source["provider"]
     drive_link = drive_link.strip()[:500] if valid_drive_link(drive_link) else ""
-    worker = assign_worker(tool, trace)
+    try:
+        worker = assign_worker(tool, trace)
+    except Exception:
+        worker = "interserver"  # routing/status problems must not block queueing
     with _LOCK:
         # BEGIN IMMEDIATE is SQLite-specific; the process lock + conditional
         # update below keep the 2/day rule server-side on both databases.
@@ -996,22 +1061,19 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
            "owner_drive_folder_id": _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID") or OWNER_DRIVE_FOLDER_ID,
            "status": "queued", "day": day, "credit_before": before, "credit_after": after,
            "created_at": _iso(), "output_path": str(_output_dir() / f"{trace}.mp4")}
+    # The DB row above IS the queue (workers claim from public_tool_jobs).
+    # The JSON file is only a mirror for external workers, so a filesystem
+    # failure must not roll back the reservation or fail the request.
+    job["queue_file"] = ""
     try:
-        tmp = _queue_dir() / f".{trace}.tmp"
+        queue_dir = _queue_dir()
+        tmp = queue_dir / f".{trace}.tmp"
         tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
-        tmp.replace(_queue_dir() / f"{trace}.json")
+        tmp.replace(queue_dir / f"{trace}.json")
+        job["queue_file"] = str(queue_dir / f"{trace}.json")
     except Exception as exc:
-        # Roll the reservation back: a queue failure must not burn a download
-        # or surface as a non-JSON 500 ("Unexpected response" in the browser).
-        try:
-            _exec("DELETE FROM public_tool_jobs WHERE trace_id=:t", {"t": trace})
-            _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
-                     WHERE email=:e AND day=:d""", {"e": email, "d": day})
-        except Exception:
-            pass
-        raise SourceError("The job queue is unavailable on the server right now. "
-                          "Your download was not used; try again in a few minutes.",
-                          status=503, code="queue_unavailable") from exc
+        log_event(email, "QUEUE_FILE_FALLBACK", tool, ip, device_hash, before, after,
+                  f"queue JSON not written ({type(exc).__name__}); DB queue continues", trace)
     log_event(email, "PROCESS_START", tool, ip, device_hash, before, after, "queued", trace)
     if tool in {"auto-clip", "auto-edit"}:
         start_public_worker()
@@ -1344,7 +1406,8 @@ def process_public_job(job: dict) -> Path:
             final = _output_dir() / f"{trace}.mp4"
             shutil.copyfile(rendered, final)
             return final
-        count = max(1, min(10, int(str(options.get("clips", "5")).strip() or 5)))
+        count_match = re.search(r"\d+", str(options.get("clips", "5")))
+        count = max(1, min(10, int(count_match.group()) if count_match else 5))
         length = _parse_length(str(options.get("length", "20-60 s")), 40)
         starts = _clip_starts(downloaded, duration, length, count)
         jobs = [(index, start, min(float(length), duration - start))
@@ -1370,23 +1433,57 @@ def process_public_job(job: dict) -> Path:
         return final
 
 
+def _refund_job_once(job: dict) -> bool:
+    """Refund the reserved download exactly once, whoever notices first."""
+    try:
+        changed = _exec("""UPDATE public_tool_jobs SET refunded=1
+                           WHERE trace_id=:t AND COALESCE(refunded,0)=0""",
+                        {"t": job["trace_id"]})
+        if changed:
+            _exec("""UPDATE public_tool_usage
+                     SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
+                     WHERE email=:e AND day=:d""",
+                  {"e": job["email"], "d": job.get("day") or _today()})
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _finish_job_failed(job: dict, message: str) -> None:
     trace = job["trace_id"]
-    (_output_dir() / f"{trace}.failed.txt").write_text(message[:500], encoding="utf-8")
-    _exec("UPDATE public_tool_jobs SET status='failed' WHERE trace_id=:t", {"t": trace})
+    try:
+        (_output_dir() / f"{trace}.failed.txt").write_text(message[:500], encoding="utf-8")
+    except Exception:
+        pass  # DB status below is authoritative; file is only the message mirror
+    try:
+        _exec("UPDATE public_tool_jobs SET status='failed' WHERE trace_id=:t", {"t": trace})
+    except Exception:
+        pass
+    _refund_job_once(job)
     log_event(job["email"], "PROCESS_FAILED", job["tool"], result=message[:240], trace_id=trace)
+
+
+def _claim_next_job() -> dict | None:
+    """Atomically claim one queued job (safe across threads and processes)."""
+    for _ in range(5):
+        job = _one("""SELECT * FROM public_tool_jobs
+                      WHERE status='queued' AND tool IN ('auto-clip','auto-edit')
+                      ORDER BY created_at LIMIT 1""")
+        if not job:
+            return None
+        changed = _exec("""UPDATE public_tool_jobs SET status='processing'
+                           WHERE trace_id=:t AND status='queued'""",
+                        {"t": job["trace_id"]})
+        if changed:
+            return job
+    return None
 
 
 def _worker_loop() -> None:
     while True:
         try:
-            with _LOCK:
-                job = _one("""SELECT * FROM public_tool_jobs
-                              WHERE status='queued' AND tool IN ('auto-clip','auto-edit')
-                              ORDER BY created_at LIMIT 1""")
-                if job:
-                    _exec("UPDATE public_tool_jobs SET status='processing' WHERE trace_id=:t",
-                          {"t": job["trace_id"]})
+            job = _claim_next_job()
             if not job:
                 time.sleep(2)
                 continue
@@ -1416,6 +1513,15 @@ def start_public_worker() -> bool:
         if _WORKER_STARTED:
             return True
         _WORKER_STARTED = True
+        try:
+            # Recover jobs orphaned in 'processing' by a restart/crash. Only
+            # very old ones, so a live long download is never double-claimed.
+            cutoff = (_now() - dt.timedelta(hours=3)).isoformat(timespec="seconds")
+            _exec("""UPDATE public_tool_jobs SET status='queued'
+                     WHERE status='processing' AND created_at<:cutoff""",
+                  {"cutoff": cutoff})
+        except Exception:
+            pass
         try:
             threads = int(_env("PUBLIC_TOOLS_LOCAL_WORKERS", "4") or 4)
         except ValueError:
@@ -2163,13 +2269,15 @@ def job_status(trace: str, email: str) -> dict | None:
         job["output_kind"] = output.suffix.lstrip(".")
         if not job["needs_drive_link"]:
             job["download_url"] = "/tools/download/" + _download_token(trace, email)
-    elif failed.exists():
-        message = failed.read_text(encoding="utf-8", errors="ignore").strip()
-        if not int(job.get("refunded") or 0):
-            with _LOCK:
-                _exec("UPDATE public_tool_jobs SET status='failed', refunded=1 WHERE trace_id=:t", {"t": trace})
-                _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
-                         WHERE email=:e AND day=:d""", {"e": email, "d": job["day"]})
+    elif failed.exists() or job["status"] == "failed":
+        message = ""
+        if failed.exists():
+            try:
+                message = failed.read_text(encoding="utf-8", errors="ignore").strip()
+            except Exception:
+                message = ""
+        if _refund_job_once(job):
+            _exec("UPDATE public_tool_jobs SET status='failed' WHERE trace_id=:t", {"t": trace})
             log_event(email, "PROCESS_FAILED", job["tool"], result="credit refunded", trace_id=trace)
         job["status"] = "failed"
         job["message"] = (message or "Processing failed.") + " Your credit was refunded."
@@ -2379,6 +2487,7 @@ async def api_use(request):
     email = request.session.get("public_email", "")
     if not email:
         return _json_error("Sign in with Gmail first.", 401, "login_required")
+    form = {}
     try:
         form = await request.form()
         if not _valid_csrf(request, form):
@@ -2428,6 +2537,15 @@ async def api_use(request):
             return _json_error(message, code, "waitlist" if code == 429 else "blocked",
                                waitlist=code == 429, capacity=capacity_state(email))
         source = job.get("source") or {}
+
+        def _extra(fn, fallback):
+            # The job is already queued; status extras must never turn that
+            # success into a "could not queue" error.
+            try:
+                return fn()
+            except Exception:
+                return fallback
+
         return JSONResponse({
             "ok": True,
             "message": "Queued. Downloading and cutting run in the background workers.",
@@ -2436,15 +2554,19 @@ async def api_use(request):
                     "worker_label": WORKER_LABELS.get(job["worker"], job["worker"]),
                     "source_provider": source.get("provider", ""),
                     "source_label": source.get("label", "")},
-            "usage": usage(email), "capacity": capacity_state(email),
-            "workers": worker_status()})
+            "usage": _extra(lambda: usage(email), {}),
+            "capacity": _extra(lambda: capacity_state(email), {}),
+            "workers": _extra(worker_status, [])})
     except SourceError as exc:
         return _json_error(exc.message, exc.status, exc.code,
                            needs_selection=exc.code == "needs_selection", videos=exc.videos)
-    except Exception:
+    except Exception as exc:
         traceback.print_exc()
+        log_event(email, "QUEUE_FAILED", str(form.get("tool", "")),
+                  result=f"{type(exc).__name__}: {str(exc)[:180]}")
         return _json_error("The server could not queue that job. Your download was not used; "
-                           "try again in a few minutes.", 500, "queue_failed")
+                           f"try again in a few minutes. ({type(exc).__name__})",
+                           500, "queue_failed")
 
 
 def _lock_user(email: str, reason: str) -> None:
