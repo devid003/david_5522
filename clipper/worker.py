@@ -289,6 +289,98 @@ def _direct(url, out, headers=None):
     os.remove(out + ".part")
     return True
 
+def _looks_direct(url):
+    u = urllib.parse.urlparse(url)
+    h, path = u.netloc.lower(), u.path.lower()
+    return ("dropbox.com" in h or "drive.google.com" in h or "googleusercontent.com" in h
+            or path.endswith((".mp4", ".mov", ".webm", ".mkv", ".m4v")))
+
+
+DL_TOTAL = [0]      # real source size when known, for honest download %
+
+
+def _direct_parallel(url, out, parts=8):
+    """Split one direct file (Dropbox/Drive/MP4 link) across parallel Range
+    connections instead of one slow stream. Returns False when the server
+    does not honour Range (caller falls back to yt-dlp / single stream)."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    hdr = {"User-Agent": "Mozilla/5.0"}
+    try:
+        req = urllib.request.Request(url, headers={**hdr, "Range": "bytes=0-0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            ct = (r.headers.get("Content-Type") or "").lower()
+            cr = r.headers.get("Content-Range") or ""
+            if getattr(r, "status", 200) != 206 or "/" not in cr:
+                return False
+            if not (ct.startswith("video/") or ct.startswith("application/octet-stream")
+                    or ct.startswith("binary/")):
+                return False
+            total = int(cr.rsplit("/", 1)[1])
+    except Exception as e:  # noqa: BLE001
+        print("parallel probe failed:", str(e)[:160])
+        return False
+    if total < 8 * 1024 * 1024:
+        return False
+    if total > 10 * 1024 ** 3:
+        raise RuntimeError("That video is over 10 GB.")
+    DL_TOTAL[0] = total
+    bounds = [(total * i // parts, total * (i + 1) // parts - 1) for i in range(parts)]
+
+    def fetch(item):
+        index, (start, end) = item
+        part = f"{out}.part{index}"
+        for attempt in range(4):
+            have = os.path.getsize(part) if os.path.exists(part) else 0
+            if have >= end - start + 1:
+                return part
+            req = urllib.request.Request(url, headers={**hdr, "Range": f"bytes={start + have}-{end}"})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    if getattr(r, "status", 200) != 206:
+                        raise RuntimeError("range not honoured")
+                    with open(part, "ab" if have else "wb") as f:
+                        while True:
+                            b = r.read(4 << 20)
+                            if not b:
+                                break
+                            f.write(b)
+            except Exception:
+                if attempt == 3:
+                    raise
+                time.sleep(2 * (attempt + 1))
+        return part
+
+    with ThreadPoolExecutor(max_workers=parts) as pool:
+        files = list(pool.map(fetch, enumerate(bounds)))
+    with open(out + ".part", "wb") as f:
+        for part in files:
+            with open(part, "rb") as fh:
+                while True:
+                    b = fh.read(8 << 20)
+                    if not b:
+                        break
+                    f.write(b)
+            os.remove(part)
+    sh("ffmpeg", "-v", "error", "-y", "-i", out + ".part", "-c", "copy",
+       "-movflags", "+faststart", out)
+    os.remove(out + ".part")
+    return True
+
+
+
+def _try_parallel(url, out):
+    try:
+        return _direct_parallel(url, out)
+    except RuntimeError as e:
+        if "over 10 GB" in str(e):
+            raise
+        print("parallel download failed, falling back:", str(e)[:200])
+        for f in os.listdir("."):
+            if f.startswith("src.mp4.part"):
+                os.remove(f)
+        return False
+
 
 def _sniff(url, out):
     """Last try: open the page in a real browser, press play and save the video it loads (Frame.io, review links…)."""
@@ -377,10 +469,10 @@ def _dl_watch(job, stop):
     """While the video downloads, tell the member how much arrived (MB + speed) every 12 s,
     so a big download never looks stuck at 5%."""
     t0, last_mb, last_t = time.time(), 0.0, time.time()
-    while not stop.wait(12):
+    while not stop.wait(5):
         try:
             got = sum(os.path.getsize(f) for f in os.listdir(".")
-                      if f.startswith("src.") and os.path.isfile(f))
+                      if f.startswith("src") and os.path.isfile(f))
         except OSError:
             continue
         mb, now = got / 1048576, time.time()
@@ -389,8 +481,11 @@ def _dl_watch(job, stop):
         speed = max(0.0, (mb - last_mb) / max(1.0, now - last_t))
         last_mb, last_t = mb, now
         try:
-            update(job, status="downloading", progress=min(18, 5 + int(mb // 60)),
-                   message=f"Getting your video… {mb:,.0f} MB" + (f" ({speed:,.0f} MB/s)" if speed >= 1 else ""))
+            total_mb = DL_TOTAL[0] / 1048576
+            pct = min(18, 5 + int(13 * mb / total_mb)) if total_mb else min(18, 5 + int(mb // 60))
+            of = f" of {total_mb:,.0f} MB" if total_mb else ""
+            update(job, status="downloading", progress=pct,
+                   message=f"Getting your video… {mb:,.0f} MB{of}" + (f" ({speed:,.0f} MB/s)" if speed >= 1 else ""))
         except Exception:  # noqa: BLE001 - progress is decoration, never kill the download
             pass
 
@@ -447,6 +542,8 @@ def _download(job, kind, url):
                 break
             print(f"upload download short ({have}/{total}), resuming")
             time.sleep(3)
+    elif _looks_direct(url) and _try_parallel(url, src):
+        pass  # Dropbox/Drive/MP4: 8 parallel Range connections, no yt-dlp wait
     else:
         qh = max(1080, QUAL["h"])                       # 2K / 4K clips: get the sharper source when there is one
         want = f"bv*[height<={qh}]+ba/b[height<={qh}]/b"
@@ -457,7 +554,7 @@ def _download(job, kind, url):
         # 16 fragment connections at once: YouTube throttles a single connection hard.
         base = ["yt-dlp", "--no-playlist", "-f", want, "--merge-output-format", "mp4",
                 "--max-filesize", "2G", "--retries", "5", "--fragment-retries", "5",
-                "--concurrent-fragments", "16", "--http-chunk-size", "10M", "--socket-timeout", "20"]
+                "--concurrent-fragments", "32", "--http-chunk-size", "10M", "--socket-timeout", "20"]
         if os.environ.get("YT_COOKIES", "").strip():
             with open("cookies.txt", "w") as f:
                 f.write(os.environ["YT_COOKIES"])

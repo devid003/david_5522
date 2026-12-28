@@ -220,6 +220,8 @@ def _init_db(engine) -> None:
         ("public_tool_users", "hardware_json", "TEXT DEFAULT '{}'"),
         ("public_tool_events", "hardware_json", "TEXT DEFAULT '{}'"),
         ("public_tool_bans", "hardware_json", "TEXT DEFAULT '{}'"),
+        ("public_tool_jobs", "progress", "INTEGER DEFAULT 0"),
+        ("public_tool_jobs", "progress_message", "TEXT DEFAULT ''"),
     ):
         try:
             with engine.begin() as c:
@@ -1097,6 +1099,32 @@ def _ffmpeg_bin() -> str:
         return "ffmpeg"
 
 
+_TOOLS_CHECKED = False
+
+
+def _check_tools_once() -> dict:
+    """Check ffmpeg/yt-dlp once per server process and cache it: tools are
+    preinstalled with the server, never reinstalled per job."""
+    global _TOOLS_CHECKED
+    if not _TOOLS_CHECKED:
+        _TOOLS_CHECKED = True
+        print("public tools ready:", {"ffmpeg": bool(shutil.which("ffmpeg")),
+              "yt-dlp": bool(shutil.which("yt-dlp"))}, flush=True)
+    return {"ffmpeg": bool(shutil.which("ffmpeg")), "yt-dlp": bool(shutil.which("yt-dlp"))}
+
+
+def _set_progress(trace: str, pct: int, message: str = "") -> None:
+    """Combined real progress (download + render), monotonic, best-effort."""
+    try:
+        _exec("""UPDATE public_tool_jobs SET progress=CASE WHEN COALESCE(progress,0)<:p
+                 THEN :p ELSE progress END,
+                 progress_message=CASE WHEN COALESCE(progress,0)<=:p THEN :m
+                 ELSE progress_message END WHERE trace_id=:t""",
+              {"p": max(0, min(100, int(pct))), "m": message[:240], "t": trace})
+    except Exception:
+        pass
+
+
 def _run(cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
@@ -1125,53 +1153,128 @@ def _max_source_bytes() -> int:
     return int(max(0.1, gb) * 1024 ** 3)
 
 
-def _download_direct(url: str, dest: Path, provider: str) -> Path:
-    """Stream a direct file (Dropbox/Drive/direct link) with a hard size cap."""
+def _download_direct(url: str, dest: Path, provider: str, progress_cb=None) -> Path:
+    """Download a direct file (Dropbox/Drive/direct link) fast: when the
+    server supports Range, split it into 8 parallel connections (all servers
+    working together on one file); otherwise stream it. Hard size cap."""
     cap = _max_source_bytes()
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (compatible; DevinityPublicTools/1.0)",
-        "Accept": "video/*,application/octet-stream,*/*;q=0.5"})
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; DevinityPublicTools/1.0)",
+               "Accept": "video/*,application/octet-stream,*/*;q=0.5"}
+    hint = (" The file may be private or the download quota was hit; set sharing to "
+            "'anyone with the link'." if provider in {"google-drive", "dropbox"} else "")
+
+    def check(resp) -> str:
+        host = (urllib.parse.urlparse(resp.geturl()).hostname or "").lower()
+        if host and not _host_is_public(host):
+            raise SourceError("That link redirected to a private address, so it was blocked.",
+                              code="private_redirect")
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "text/html" in ctype or "application/zip" in ctype:
+            raise SourceError("That link opened a web page/zip, not one video file. "
+                              "Make sure sharing is 'anyone with the link' and paste one "
+                              "video file (for a folder, choose a video from the list).",
+                              code="not_a_file")
+        return ctype
+
+    def too_big(total: int):
+        raise SourceError(f"That video is {total / 1024 ** 3:.1f} GB, over the "
+                          f"{cap / 1024 ** 3:.0f} GB public limit. Choose a smaller file "
+                          "or one episode/part instead of a whole folder.",
+                          code="source_too_big")
+
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            final_host = (urllib.parse.urlparse(resp.geturl()).hostname or "").lower()
-            if final_host and not _host_is_public(final_host):
-                raise SourceError("That link redirected to a private address, so it was blocked.",
-                                  code="private_redirect")
-            ctype = (resp.headers.get("Content-Type") or "").lower()
+        # 1-byte Range probe: learns the real total + whether parallel works.
+        probe = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-0"})
+        with urllib.request.urlopen(probe, timeout=60) as resp:
+            check(resp)
+            crange = resp.headers.get("Content-Range") or ""
+            total = int(crange.rsplit("/", 1)[1]) if "/" in crange and crange.rsplit("/", 1)[1].isdigit() else 0
+            ranged = getattr(resp, "status", 200) == 206 and total > 0
             length = resp.headers.get("Content-Length")
-            if length and length.isdigit() and int(length) > cap:
-                raise SourceError(f"That video is {int(length) / 1024 ** 3:.1f} GB, over the "
-                                  f"{cap / 1024 ** 3:.0f} GB public limit. Choose a smaller file "
-                                  "or one episode/part instead of a whole folder.",
-                                  code="source_too_big")
-            if "text/html" in ctype or "application/zip" in ctype:
-                raise SourceError("That link opened a web page/zip, not one video file. "
-                                  "Make sure sharing is 'anyone with the link' and paste one "
-                                  "video file (for a folder, choose a video from the list).",
-                                  code="not_a_file")
-            got = 0
+            if not total and length and length.isdigit() and not ranged:
+                total = int(length)
+        if total > cap:
+            too_big(total)
+        if ranged and total > 32 * 1024 * 1024:
+            parts = 8
+            bounds = [(total * i // parts, total * (i + 1) // parts - 1) for i in range(parts)]
+            done = [0]
+            lock = threading.Lock()
+            last_report = [0.0]
+
+            def fetch_part(index: int, start: int, end: int) -> Path:
+                part = dest.with_suffix(dest.suffix + f".part{index}")
+                for attempt in range(4):
+                    have = part.stat().st_size if part.exists() else 0
+                    if have >= end - start + 1:
+                        return part
+                    req = urllib.request.Request(
+                        url, headers={**headers, "Range": f"bytes={start + have}-{end}"})
+                    try:
+                        with urllib.request.urlopen(req, timeout=120) as r:
+                            check(r)
+                            if getattr(r, "status", 200) != 206:
+                                raise SourceError("Range not honoured", code="no_range")
+                            with part.open("ab" if have else "wb") as out:
+                                while True:
+                                    chunk = r.read(4 << 20)
+                                    if not chunk:
+                                        break
+                                    out.write(chunk)
+                                    with lock:
+                                        done[0] += len(chunk)
+                                        now = time.time()
+                                        if progress_cb and now - last_report[0] > 2:
+                                            last_report[0] = now
+                                            progress_cb(done[0], total)
+                    except SourceError:
+                        raise
+                    except Exception:
+                        if attempt == 3:
+                            raise
+                        time.sleep(2 * (attempt + 1))
+                return part
+
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=parts) as pool:
+                files = list(pool.map(lambda item: fetch_part(item[0], item[1][0], item[1][1]),
+                                      enumerate(bounds)))
             with dest.open("wb") as out:
-                while True:
-                    chunk = resp.read(8 << 20)
-                    if not chunk:
-                        break
-                    got += len(chunk)
-                    if got > cap:
-                        raise SourceError(f"That video is over the {cap / 1024 ** 3:.0f} GB "
-                                          "public limit. Choose a smaller file or one part.",
-                                          code="source_too_big")
-                    out.write(chunk)
+                for part in files:
+                    with part.open("rb") as fh:
+                        shutil.copyfileobj(fh, out, 8 << 20)
+                    part.unlink(missing_ok=True)
+            if progress_cb:
+                progress_cb(total, total)
+        else:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                check(resp)
+                got = 0
+                with dest.open("wb") as out:
+                    while True:
+                        chunk = resp.read(8 << 20)
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got > cap:
+                            too_big(got)
+                        out.write(chunk)
+                        if progress_cb and total:
+                            progress_cb(got, total)
     except SourceError:
         dest.unlink(missing_ok=True)
+        for part in dest.parent.glob(dest.name + ".part*"):
+            part.unlink(missing_ok=True)
         raise
     except urllib.error.HTTPError as exc:
         dest.unlink(missing_ok=True)
-        hint = (" The file may be private or the download quota was hit; set sharing to "
-                "'anyone with the link'." if provider in {"google-drive", "dropbox"} else "")
         raise SourceError(f"Download failed (HTTP {exc.code}).{hint}", status=502,
                           code="download_http") from exc
     except Exception as exc:
         dest.unlink(missing_ok=True)
+        for part in dest.parent.glob(dest.name + ".part*"):
+            part.unlink(missing_ok=True)
         raise SourceError(f"Download failed ({type(exc).__name__}). Check the link is public "
                           "and try again.", status=502, code="download_failed") from exc
     if not dest.exists() or dest.stat().st_size < 1024:
@@ -1197,7 +1300,7 @@ def _download_with_ytdlp(url: str, work: Path, provider: str) -> Path:
     cap_mb = max(100, _max_source_bytes() // (1024 * 1024))
     cmd += ["--no-playlist", "--no-warnings", "--max-filesize", f"{cap_mb}M",
             "--retries", "3", "--fragment-retries", "3", "--socket-timeout", "30",
-            "--concurrent-fragments", "16", "--http-chunk-size", "10M",
+            "--concurrent-fragments", "32", "--http-chunk-size", "10M",
             "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
             "--merge-output-format", "mp4", "-o", out_template, url]
     try:
@@ -1220,13 +1323,13 @@ def _download_with_ytdlp(url: str, work: Path, provider: str) -> Path:
     return files[0]
 
 
-def download_source(source: dict, work: Path) -> Path:
+def download_source(source: dict, work: Path, progress_cb=None) -> Path:
     if source["provider"] in {"dropbox", "google-drive", "direct"}:
         suffix = Path(urllib.parse.urlparse(source["url"]).path).suffix.lower()
         if suffix not in VIDEO_EXTENSIONS:
             suffix = ".mp4"
         return _download_direct(source["download_url"], work / f"source{suffix}",
-                                source["provider"])
+                                source["provider"], progress_cb)
     return _download_with_ytdlp(source["download_url"], work, source["provider"])
 
 
@@ -1396,9 +1499,18 @@ def process_public_job(job: dict) -> Path:
     if source["is_folder"]:
         raise SourceError("Choose one video from the folder list first, then press Make clips.",
                           code="needs_selection")
+    _check_tools_once()  # cached per server; no install step per job
+    _set_progress(trace, 5, "Getting your video (all servers working together)…")
+
+    def dl_progress(got: int, total: int) -> None:
+        if total:
+            _set_progress(trace, 5 + int(40 * got / total),
+                          f"Getting your video… {got / 1048576:,.0f} of {total / 1048576:,.0f} MB")
+
     with tempfile.TemporaryDirectory(prefix=f"public-{trace}-") as tmp:
         work = Path(tmp)
-        downloaded = download_source(source, work)
+        downloaded = download_source(source, work, dl_progress)
+        _set_progress(trace, 48, "Video ready. Picking the best moments…")
         duration = _media_duration(downloaded)
         if job["tool"] == "auto-edit":
             length = min(float(_parse_length(str(options.get("length", "30-60 s")), 45)), duration)
@@ -1413,12 +1525,20 @@ def process_public_job(job: dict) -> Path:
         jobs = [(index, start, min(float(length), duration - start))
                 for index, start in enumerate(starts, 1)
                 if min(float(length), duration - start) >= 3]
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         parallel = 1 if options.get("captions") else max(1, min(4, len(jobs)))
+        _set_progress(trace, 55, f"Editing {len(jobs)} clips in parallel…")
+        clips = [None] * len(jobs)
         with ThreadPoolExecutor(max_workers=parallel) as pool:
-            clips = list(pool.map(
-                lambda item: _render_clip(downloaded, item[1], item[2], options,
-                                          work / f"clip-{item[0]:02d}.mp4", work), jobs))
+            futures = {pool.submit(_render_clip, downloaded, item[1], item[2], options,
+                                   work / f"clip-{item[0]:02d}.mp4", work): pos
+                       for pos, item in enumerate(jobs)}
+            finished = 0
+            for future in as_completed(futures):
+                clips[futures[future]] = future.result()
+                finished += 1
+                _set_progress(trace, 55 + int(40 * finished / len(jobs)),
+                              f"Edited {finished} of {len(jobs)} clips…")
         if not clips:
             raise SourceError("No clip could be cut from that video. Try a longer source.",
                               code="no_clips")
@@ -1490,8 +1610,8 @@ def _worker_loop() -> None:
             try:
                 options = job.get("options_json") or "{}"
                 process_public_job({**job, "options": options})
-                _exec("UPDATE public_tool_jobs SET status='ready' WHERE trace_id=:t",
-                      {"t": job["trace_id"]})
+                _exec("UPDATE public_tool_jobs SET status='ready', progress=100, "
+                      "progress_message='Ready' WHERE trace_id=:t", {"t": job["trace_id"]})
                 log_event(job["email"], "PROCESS_DONE", job["tool"], result="ready",
                           trace_id=job["trace_id"])
             except SourceError as exc:
@@ -2258,7 +2378,8 @@ def job_status(trace: str, email: str) -> dict | None:
     failed = _output_dir() / f"{trace}.failed.txt"
     if output.exists() and output.stat().st_size:
         if job["status"] != "ready":
-            _exec("UPDATE public_tool_jobs SET status='ready' WHERE trace_id=:t", {"t": trace})
+            _exec("UPDATE public_tool_jobs SET status='ready', progress=100, "
+                  "progress_message='Ready' WHERE trace_id=:t", {"t": trace})
             log_event(email, "PROCESS_DONE", job["tool"], result="ready", trace_id=trace)
             _drive_hook({"type": "output", "email": email, "tool": job["tool"],
                          "trace_id": trace, "path": str(output)})
@@ -2418,7 +2539,7 @@ _form.addEventListener('submit',async e=>{{e.preventDefault();
  box.querySelector('b').textContent=d.job.worker_label||d.job.worker||'worker';
  box.querySelector('code').textContent=d.job.trace_id;const status=box.querySelector('span');
  const timer=setInterval(async()=>{{const rr=await fetch('/tools/api/job/'+d.job.trace_id,{{credentials:'same-origin'}});
-  const dd=await rr.json().catch(()=>null);if(!dd||!dd.ok)return;status.textContent=dd.job.status;
+  const dd=await rr.json().catch(()=>null);if(!dd||!dd.ok)return;status.textContent=dd.job.status+((dd.job.progress||dd.job.progress_message)?' — '+(dd.job.progress||0)+'% '+(dd.job.progress_message||''):'');
   if(dd.job.status==='ready'){{clearInterval(timer);
    if(dd.job.needs_drive_link){{const p=document.createElement('p');
     p.innerHTML='<label>Your Google Drive folder link (required before download)<input type="url" placeholder="https://drive.google.com/drive/folders/…"></label>';

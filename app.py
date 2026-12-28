@@ -8549,7 +8549,7 @@ async def clipper_callback(request):
     if data.get("status") == "starting":
         if j.status == "queued":
             await run(autoclipper.set_status, jid, status="starting", progress=3,
-                      message="Clip server started. Installing tools (1-3 min)…")
+                      message="Clip server started. All servers checking tools in parallel (cached, no reinstall)…")
         return JSONResponse({"ok": True})
     await run(autoclipper.drop_src, jid)
     await run(autoclipper.drop_src, jid + "_ref")

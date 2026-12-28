@@ -101,3 +101,16 @@ Owner admin (`/tools/admin`) has animated **Enable maintenance**, **Disable site
   `/tools/admin`, so the site can be brought back live. Login stays reachable for the owner.
 - State is stored in `public_tool_settings.site_state`; emergency env overrides:
   `PUBLIC_TOOLS_MAINTENANCE=1` or `PUBLIC_TOOLS_DISABLED=1`.
+
+## Speed: all servers together
+
+- Tools are cached/preinstalled once per server (GitHub workflow tool cache with
+  a stable key + restore-keys; ffmpeg/debs and the Python venv are checked and
+  installed in parallel and skipped when present). No per-job reinstall, and
+  yt-dlp is no longer reinstalled on every job.
+- Direct files (Dropbox / Google Drive / MP4 links) download through 8 parallel
+  Range connections with per-part resume; yt-dlp uses 32 concurrent fragments.
+  Dropbox/Drive/MP4 links skip yt-dlp entirely on the clip worker.
+- Clips render in parallel and job progress is real and combined: download
+  MB/total drives 5–45%, clip rendering drives 55–95%, ready is 100%. The tool
+  page poll shows `status — NN% message`.

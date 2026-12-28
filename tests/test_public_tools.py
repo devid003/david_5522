@@ -332,7 +332,7 @@ def test_api_use_always_json_and_process_job_zip(tmp_path=None):
                     "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", str(source)], check=True, timeout=120)
     original_download = pt.download_source
-    pt.download_source = lambda source_info, folder: source
+    pt.download_source = lambda source_info, folder, progress_cb=None: source
     try:
         out = pt.process_public_job({
             "trace_id": "abcdef0123456789abcd", "tool": "auto-clip",
@@ -396,3 +396,54 @@ def test_dropbox_folder_picker_file_url_is_not_a_folder():
     folder = pt.classify_source(
         "https://www.dropbox.com/scl/fo/abc123/hash456?rlkey=xyz&dl=0")
     assert folder["is_folder"]
+
+def test_parallel_range_download_and_progress(tmp_path=None):
+    # Local Range-capable server: big file must arrive via parallel parts,
+    # byte-identical, with real progress callbacks ending at 100%.
+    import http.server, threading
+    from pathlib import Path
+    data = (b"Devinity-parallel-" * 3000000)[:40 * 1024 * 1024]
+    ranges = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            rng = self.headers.get("Range") or ""
+            if rng.startswith("bytes="):
+                lo, _, hi = rng[6:].partition("-")
+                start, end = int(lo), int(hi) if hi else len(data) - 1
+                ranges.append((start, end))
+                body = data[start:end + 1]
+                self.send_response(206)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # localhost would be blocked as private; allow it for this test only
+        orig = pt._host_is_public
+        pt._host_is_public = lambda host: True
+        seen = []
+        dest = Path(tempfile.mkdtemp()) / "source.mp4"
+        out = pt._download_direct(f"http://127.0.0.1:{server.server_port}/v.mp4",
+                                  dest, "direct", lambda got, total: seen.append((got, total)))
+        pt._host_is_public = orig
+        assert out.read_bytes() == data
+        assert len(ranges) >= 8  # probe + parallel parts, not one stream
+        assert seen and seen[-1] == (len(data), len(data))
+        assert not list(dest.parent.glob("*.part*"))
+    finally:
+        server.shutdown()
+    # combined progress is stored and monotonic
+    ok, _, job = pt.reserve_job("owner@gmail.com", "auto-clip", "https://example.com/v")  # owner exempt from waitlist
+    assert ok
+    pt._set_progress(job["trace_id"], 45, "Getting your video… 500 of 1000 MB")
+    pt._set_progress(job["trace_id"], 20, "older update must not rewind")
+    status = pt.job_status(job["trace_id"], "owner@gmail.com")
+    assert status["progress"] == 45 and "500 of 1000" in status["progress_message"]
