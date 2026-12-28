@@ -138,6 +138,10 @@ def test_adsense_default_publisher_head_script_and_ads_txt():
 def test_public_tools_background_image():
     assert "data:image/webp;base64," in pt._CSS
     assert "bgDrift" in pt._CSS
+    assert "cloudDrift" in pt._CSS
+    # lighter overlay so the samurai background is clearly visible
+    assert "rgba(5,6,20,.14)" in pt._CSS
+    assert "rgba(5,6,20,.90)" not in pt._CSS
 
 
 def test_logs_drive_folder_default_and_hook_routing():
