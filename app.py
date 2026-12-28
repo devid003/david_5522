@@ -74,6 +74,7 @@ import topup
 import credits  # noqa: E402  (Skill video credits)
 import toolkeys  # noqa: E402  (DAVID_5522-xxxxxxxx access keys for member tools)
 import apikeys  # noqa: E402
+import public_tools  # noqa: E402  (public Auto Clip / Studio Link / Auto Edit, separate from members)
 
 # Accept either POLLINATIONS_KEY or POLLINATIONS_TOKEN (render.yaml set TOKEN; the code reads KEY).
 if not os.getenv("POLLINATIONS_KEY", "").strip() and os.getenv("POLLINATIONS_TOKEN", "").strip():
@@ -351,7 +352,8 @@ class MaintenanceGate(BaseHTTPMiddleware):
         def _admin_path(p: str) -> bool:
             return any(p == a or (a != "/" and p.startswith(a + "/")) for a in admin_paths)
 
-        if maintenance_on and not _admin_path(path) and not path.startswith(("/static/", "/a/")):
+        public_info = path in {"/about", "/contact", "/guides", "/privacy", "/terms", "/ads.txt", "/robots.txt", "/sitemap.xml"} or path.startswith("/guides/") or (request.method == "GET" and (path == "/tools" or path.startswith("/tools/")))
+        if maintenance_on and not public_info and not _admin_path(path) and not path.startswith(("/static/", "/a/")):
             if not _wants_html(request):
                 return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
             page = _maintenance_page("OFFICIAL MAINTENANCE NOTICE", [
@@ -3132,7 +3134,7 @@ async def android_logcat_page(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Devinity")
-_PUBLIC = ("/privacy", "/terms", "/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
+_PUBLIC = ("/privacy", "/terms", "/tools", "/about", "/contact", "/guides", "/ads.txt", "/robots.txt", "/sitemap.xml", "/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
@@ -11285,8 +11287,6 @@ app = Starlette(
         Route("/watch/monid-key", member_monid_key, methods=["POST"]),
         Route("/watch/drive/start", member_drive_start),
         Route("/watch/drive/folder", member_drive_folder, methods=["POST"]),
-        Route("/privacy", privacy_page),
-        Route("/terms", terms_page),
         Route("/watch/drive/callback", member_drive_callback),
         Route("/watch/skills/{what}", member_skills_api, methods=["GET", "POST"]),
         Route("/watch/autoclip/feed", member_autoclip_feed),
@@ -11367,6 +11367,7 @@ app = Starlette(
         Route("/watch/imagine", watch_imagine, methods=["POST"]),
         Route("/watch/chat", watch_chat, methods=["POST"]),
         Route("/watch/imagine/key", watch_imagine_key, methods=["POST"]),
+        *public_tools.routes(),
         *autoedit.routes(),
         Route("/watch/aivideo/create", aivideo_create_1dev, methods=["POST"]),
         Route("/watch/aivideo/file/{filename}", aivideo_file_1dev),

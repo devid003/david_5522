@@ -1,0 +1,1197 @@
+"""Devinity public tools: a small public area on the same domain.
+
+Only Auto Clip, Studio Link and Auto Edit are exposed here.  This module is
+intentionally separate from the private member area: a public Gmail session
+never grants member/admin access, and the private tools are not linked.
+
+Ad policy notes (important):
+* AdSense is display-only here.  Nothing asks a visitor to interact with an
+  ad, ads are labelled, separated from buttons/forms, and never gate a
+  download or credit.  Credits are enforced server-side only.
+* No ads on login, admin, download, error, locked or contact-form screens.
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import create_engine, text
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.routing import Route
+
+TZ = ZoneInfo("Asia/Manila")
+TOOLS = {
+    "auto-clip": {
+        "name": "Auto Clip",
+        "tagline": "Turn a long video you own into short, vertical clips.",
+        "input_label": "Public video URL you own or have permission to edit",
+        "placeholder": "https://…",
+        "guide": [
+            ("Start with rights and a clear moment", "Use only a video you recorded, licensed, or have written permission to edit. The strongest clips usually contain one complete idea: a question and answer, a before-and-after, a mistake and correction, or a short story with a payoff. Avoid starting in the middle of a sentence."),
+            ("Choose the source", "Paste a public HTTPS link to your source. Private, login-only, paywalled and DRM-protected material is not accepted. A clean original file or a public link from your own channel works best."),
+            ("Frame for vertical viewing", "Keep faces, hands and the product away from the extreme edges. Leave room at the bottom for captions and platform controls. If the important action is wide, a centre crop may cut it off, so choose a moment that still reads on a phone."),
+            ("Captions and sound", "Check names, numbers and product words in captions. Keep speech clear above music, remove long silence, and do not add music or sound effects unless you have the right to use them commercially."),
+            ("Review before publishing", "Watch the whole clip once. Confirm the first two seconds make sense without context, the ending is complete, no private information is visible, and the title does not promise something the clip does not show."),
+        ],
+    },
+    "studio-link": {
+        "name": "Studio Link",
+        "tagline": "Plan and queue a Blender or studio scene from the browser.",
+        "input_label": "Scene brief (characters, setting, action, camera and duration)",
+        "placeholder": "Example: 9:16, 12 seconds, a small robot walks through a rainy market, slow push-in…",
+        "guide": [
+            ("Write a shootable brief", "Name the format, duration, characters, setting, one main action and the camera move. A brief such as “9:16, 12 seconds, a robot crosses a rainy market while the camera slowly pushes in” is easier to build than a long list of unrelated effects."),
+            ("Separate character motion from camera motion", "Say what the character does and what the camera does. Walking, turning, waving, picking up an object and reacting are character actions; pan, tilt, dolly and orbit are camera actions. A good scene normally needs both."),
+            ("Keep assets legal and consistent", "Use characters, fonts, textures, music and models you created or are licensed to use. Keep character colours, clothing and proportions consistent from scene to scene, and credit assets when their licence requires it."),
+            ("Preview before a final render", "Check framing, feet contact, hand grips, lip movement, captions and spelling in a fast preview. Fixing a stiff pose or cropped head in preview is much cheaper than discovering it after a final render."),
+            ("Prepare the delivery", "State the final size, frame rate, caption language and whether you need voice, music and sound effects as separate files. Keep a copy of the project and the approved preview with the final video."),
+        ],
+    },
+    "auto-edit": {
+        "name": "Auto Edit",
+        "tagline": "Assemble a clean edit from a source you have the right to use.",
+        "input_label": "Public source URL you own or have permission to edit",
+        "placeholder": "https://…",
+        "guide": [
+            ("Define the finished video first", "Write the audience, length, format and one-sentence promise before editing. Every cut should support that promise. If a section does not add information, emotion or proof, it is a candidate to remove."),
+            ("Build a clean structure", "Open with the result or problem, show the process in logical order, then finish with the outcome and one clear next step. Avoid repeating the same point in the hook, body and ending."),
+            ("Protect picture and audio quality", "Use the best source available, keep faces in frame, balance dialogue, and avoid stretching vertical or horizontal video. Captions should be readable on a phone and should not cover faces or important action."),
+            ("Use only cleared material", "Music, clips, images, fonts and voice recordings need a licence that covers your intended use. Keep licence receipts and source links with the project."),
+            ("Final quality check", "Check the first frame, captions, spelling, audio peaks, black frames, frozen frames, export size and the final second. Publish only after watching the exported file, not only the editor preview."),
+        ],
+    },
+}
+DAILY_LIMIT = 2
+_LOCK = threading.RLock()
+_ENGINE = None
+_RATES: dict[str, list[float]] = {}
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+def _secret() -> bytes:
+    return (_env("SECRET_KEY") or "devinity-public-tools-local-secret").encode()
+
+
+def _hash(value: str, label: str = "") -> str:
+    return hmac.new(_secret(), f"{label}:{value}".encode(), hashlib.sha256).hexdigest()
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(TZ)
+
+
+def _today() -> str:
+    return _now().date().isoformat()
+
+
+def _iso() -> str:
+    return _now().isoformat(timespec="seconds")
+
+
+def canonical_email(email: str) -> str:
+    email = (email or "").strip().lower()
+    local, sep, domain = email.partition("@")
+    if not sep:
+        return email
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.split("+", 1)[0].replace(".", "")
+        domain = "gmail.com"
+    return f"{local}@{domain}"
+
+
+def is_gmail(email: str) -> bool:
+    return bool(re.fullmatch(r"[^@\s]+@(gmail\.com|googlemail\.com)", (email or "").strip().lower()))
+
+
+def owner_emails() -> set[str]:
+    raw = _env("PUBLIC_TOOLS_OWNER_EMAILS") or _env("PUBLIC_TOOLS_OWNER_EMAIL")
+    return {canonical_email(x) for x in re.split(r"[,;\s]+", raw) if x.strip()}
+
+
+def is_owner(email: str) -> bool:
+    return canonical_email(email) in owner_emails()
+
+
+def _engine():
+    global _ENGINE
+    if _ENGINE is not None:
+        return _ENGINE
+    with _LOCK:
+        if _ENGINE is not None:
+            return _ENGINE
+        url = _env("PUBLIC_TOOLS_DATABASE_URL")
+        if url:
+            if url.startswith("postgres://"):
+                url = "postgresql+psycopg2://" + url[len("postgres://"):]
+            elif url.startswith("postgresql://"):
+                url = "postgresql+psycopg2://" + url[len("postgresql://"):]
+            _ENGINE = create_engine(url, pool_pre_ping=True,
+                                    connect_args={"check_same_thread": False} if url.startswith("sqlite") else {})
+        else:
+            import db  # existing website database; public tables are separate
+            _ENGINE = db.engine
+        _init_db(_ENGINE)
+        return _ENGINE
+
+
+def _init_db(engine) -> None:
+    stmts = [
+        """CREATE TABLE IF NOT EXISTS public_tool_users (
+            email TEXT PRIMARY KEY, canonical_email TEXT UNIQUE NOT NULL, google_sub TEXT UNIQUE NOT NULL,
+            name TEXT DEFAULT '', picture TEXT DEFAULT '', device_hash TEXT DEFAULT '', cookie_hash TEXT DEFAULT '',
+            ip_address TEXT DEFAULT '', user_agent TEXT DEFAULT '', locked INTEGER DEFAULT 0,
+            lock_reason TEXT DEFAULT '', mismatch_count INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL, last_login_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS public_tool_usage (
+            email TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER DEFAULT 0, downloaded INTEGER DEFAULT 0,
+            PRIMARY KEY(email, day))""",
+        """CREATE TABLE IF NOT EXISTS public_tool_jobs (
+            trace_id TEXT PRIMARY KEY, email TEXT NOT NULL, tool TEXT NOT NULL, input_text TEXT DEFAULT '',
+            status TEXT DEFAULT 'queued', day TEXT NOT NULL, credit_before INTEGER DEFAULT 0,
+            credit_after INTEGER DEFAULT 0, refunded INTEGER DEFAULT 0, created_at TEXT NOT NULL,
+            downloaded_at TEXT DEFAULT '')""",
+        """CREATE TABLE IF NOT EXISTS public_tool_events (
+            id TEXT PRIMARY KEY, ts TEXT NOT NULL, email TEXT DEFAULT '', event TEXT NOT NULL,
+            tool TEXT DEFAULT '', ip_address TEXT DEFAULT '', device_hash TEXT DEFAULT '',
+            credit_before INTEGER, credit_after INTEGER, ad_status TEXT DEFAULT 'not_applicable',
+            result TEXT DEFAULT '', trace_id TEXT DEFAULT '', prev_hash TEXT DEFAULT '', line_hash TEXT DEFAULT '')""",
+        """CREATE TABLE IF NOT EXISTS public_tool_messages (
+            id TEXT PRIMARY KEY, ts TEXT NOT NULL, name TEXT DEFAULT '', email TEXT DEFAULT '',
+            subject TEXT DEFAULT '', message TEXT NOT NULL, ip_address TEXT DEFAULT '', status TEXT DEFAULT 'new')""",
+    ]
+    with engine.begin() as c:
+        for stmt in stmts:
+            c.execute(text(stmt))
+
+
+def _rows(sql: str, params: dict | None = None) -> list[dict]:
+    with _engine().connect() as c:
+        return [dict(r) for r in c.execute(text(sql), params or {}).mappings().all()]
+
+
+def _one(sql: str, params: dict | None = None) -> dict | None:
+    rows = _rows(sql, params)
+    return rows[0] if rows else None
+
+
+def _exec(sql: str, params: dict | None = None) -> None:
+    with _engine().begin() as c:
+        c.execute(text(sql), params or {})
+
+
+def _log_dir() -> Path:
+    p = Path(_env("PUBLIC_TOOLS_LOG_DIR", "data/public-tools-logs"))
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _queue_dir() -> Path:
+    p = Path(_env("PUBLIC_TOOLS_QUEUE_DIR", "data/public-tools-queue"))
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _output_dir() -> Path:
+    p = Path(_env("PUBLIC_TOOLS_OUTPUT_DIR", "data/public-tools-output"))
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _clean(value: object, limit: int = 300) -> str:
+    return re.sub(r"[\r\n\t|]+", " ", str(value or "")).strip()[:limit]
+
+
+def log_event(email: str, event: str, tool: str = "", ip: str = "", device_hash: str = "",
+              credit_before=None, credit_after=None, result: str = "", trace_id: str = "") -> str:
+    """Owner-only DB + txt logger with a hash chain. Ad status is never a gate."""
+    trace_id = trace_id or secrets.token_hex(8)
+    ts = _iso()
+    with _LOCK:
+        path = _log_dir() / f"{_today()}.txt"
+        prev = ""
+        if path.exists() and path.stat().st_size:
+            with path.open("rb") as f:
+                f.seek(max(0, path.stat().st_size - 8192))
+                tail = f.read().decode("utf-8", "ignore").strip().splitlines()
+                if tail:
+                    prev = tail[-1].rsplit("|", 1)[-1].strip()
+        fields = [ts, _clean(email, 160), _clean(event, 40), _clean(tool, 40), _clean(ip, 64),
+                  (device_hash or "")[:16], "" if credit_before is None else str(credit_before),
+                  "" if credit_after is None else str(credit_after), "not_applicable",
+                  _clean(result, 240), trace_id, prev]
+        line_hash = hashlib.sha256("|".join(fields).encode()).hexdigest()
+        line = "|".join(fields + [line_hash]) + "\n"
+        with path.open("a", encoding="utf-8") as f:
+            f.write(line)
+        try:
+            _exec("""INSERT INTO public_tool_events
+                (id,ts,email,event,tool,ip_address,device_hash,credit_before,credit_after,ad_status,result,trace_id,prev_hash,line_hash)
+                VALUES (:id,:ts,:email,:event,:tool,:ip,:dev,:cb,:ca,'not_applicable',:result,:trace,:prev,:hash)""",
+                {"id": secrets.token_hex(12), "ts": ts, "email": _clean(email, 160), "event": _clean(event, 40),
+                 "tool": _clean(tool, 40), "ip": _clean(ip, 64), "dev": device_hash or "",
+                 "cb": credit_before, "ca": credit_after, "result": _clean(result, 240),
+                 "trace": trace_id, "prev": prev, "hash": line_hash})
+        except Exception:
+            pass
+    _drive_hook({"type": "event", "ts": ts, "email": email, "event": event, "tool": tool,
+                 "result": result, "trace_id": trace_id})
+    return trace_id
+
+
+def _drive_hook(payload: dict) -> None:
+    """Optional owner Drive/webhook hook; never blocks or grants access."""
+    url = _env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL")
+    owner_user = _env("PUBLIC_TOOLS_DRIVE_OWNER_USER")
+    folder_id = _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID")
+    if not url and not (owner_user and folder_id):
+        return
+
+    def work():
+        try:
+            if url:
+                data = json.dumps(payload).encode()
+                req = urllib.request.Request(url, data=data, method="POST",
+                                             headers={"Content-Type": "application/json"})
+                token = _env("PUBLIC_TOOLS_DRIVE_WEBHOOK_TOKEN")
+                if token:
+                    req.add_header("Authorization", "Bearer " + token)
+                urllib.request.urlopen(req, timeout=10).read(1024)
+            if owner_user and folder_id and payload.get("type") in {"event", "output"}:
+                import gdrive
+                email = _clean(payload.get("email") or "unknown", 120)
+                if payload.get("type") == "output" and payload.get("path"):
+                    gdrive.upload_into(owner_user, folder_id, f"{email}/{_today()}",
+                                       Path(payload["path"]).name, Path(payload["path"]).read_bytes(), "video/mp4")
+                else:
+                    log_path = _log_dir() / f"{_today()}.txt"
+                    if log_path.exists():
+                        gdrive.upload_into(owner_user, folder_id, f"logs/{_today()}",
+                                           f"public-tools-{_today()}.txt", log_path.read_bytes(), "text/plain")
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True, name="public-tools-drive-hook").start()
+
+
+def usage(email: str, day: str | None = None) -> dict:
+    day = day or _today()
+    row = _one("SELECT reserved, downloaded FROM public_tool_usage WHERE email=:e AND day=:d",
+               {"e": email, "d": day}) or {}
+    reserved = int(row.get("reserved") or 0)
+    return {"day": day, "reserved": reserved, "downloaded": int(row.get("downloaded") or 0),
+            "remaining": max(0, DAILY_LIMIT - reserved), "limit": DAILY_LIMIT}
+
+
+def register_login(email: str, google_sub: str, name: str, picture: str,
+                   device_hash: str, cookie_hash: str, ip: str, user_agent: str) -> tuple[bool, str, dict | None]:
+    """First legit login binds the device. Owner is exempt from device/dummy locks.
+
+    A different device is denied and counted; three mismatches lock the public
+    account for owner review.  This avoids permanently banning a legitimate
+    user for one browser/profile change while still stopping account sharing.
+    """
+    email = email.strip().lower()
+    canon = canonical_email(email)
+    if not is_gmail(email):
+        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="not_gmail")
+        return False, "Please sign in with a Gmail account.", None
+    owner = is_owner(email)
+    existing = _one("SELECT * FROM public_tool_users WHERE canonical_email=:c OR google_sub=:s",
+                    {"c": canon, "s": google_sub})
+    if existing and int(existing.get("locked") or 0) and not owner:
+        log_event(email, "LOGIN_DENIED", ip=ip, device_hash=device_hash, result="locked")
+        return False, "This public account is locked. Contact the owner for review.", existing
+    if not existing and not owner:
+        other = _one("""SELECT email FROM public_tool_users
+                        WHERE (device_hash<>'' AND device_hash=:d) OR (cookie_hash<>'' AND cookie_hash=:k)
+                        LIMIT 1""", {"d": device_hash, "k": cookie_hash})
+        if other:
+            log_event(email, "DUMMY_BLOCK", ip=ip, device_hash=device_hash,
+                      result=f"device already bound to {other['email']}")
+            return False, "This device already has a public account. Use the same Gmail you first signed in with.", None
+    if existing and not owner:
+        same_device = bool(device_hash and hmac.compare_digest(device_hash, existing.get("device_hash") or ""))
+        same_cookie = bool(cookie_hash and hmac.compare_digest(cookie_hash, existing.get("cookie_hash") or ""))
+        if not (same_device or same_cookie):
+            count = int(existing.get("mismatch_count") or 0) + 1
+            locked = 1 if count >= 3 else 0
+            _exec("UPDATE public_tool_users SET mismatch_count=:n, locked=:l, lock_reason=:r WHERE email=:e",
+                  {"n": count, "l": locked, "r": "repeated different-device login" if locked else existing.get("lock_reason") or "",
+                   "e": existing["email"]})
+            log_event(email, "BYPASS_LOCK" if locked else "DEVICE_MISMATCH", ip=ip,
+                      device_hash=device_hash, result=f"different device attempt {count}")
+            return False, ("This account is locked after repeated different-device attempts. Contact the owner."
+                           if locked else "Use the same device and Gmail you first signed in with."), existing
+    now = _iso()
+    if existing:
+        _exec("""UPDATE public_tool_users SET name=:n, picture=:p, ip_address=:ip, user_agent=:ua,
+                 last_login_at=:now, mismatch_count=0,
+                 device_hash=CASE WHEN device_hash='' THEN :d ELSE device_hash END,
+                 cookie_hash=CASE WHEN cookie_hash='' THEN :k ELSE cookie_hash END
+                 WHERE email=:e""",
+              {"n": name[:160], "p": picture[:500], "ip": ip, "ua": user_agent[:400], "now": now,
+               "d": device_hash, "k": cookie_hash, "e": existing["email"]})
+        user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": existing["email"]})
+        log_event(email, "LOGIN", ip=ip, device_hash=device_hash, result="owner" if owner else "ok")
+        return True, "", user
+    _exec("""INSERT INTO public_tool_users
+        (email,canonical_email,google_sub,name,picture,device_hash,cookie_hash,ip_address,user_agent,created_at,last_login_at)
+        VALUES (:e,:c,:s,:n,:p,:d,:k,:ip,:ua,:now,:now)""",
+        {"e": email, "c": canon, "s": google_sub, "n": name[:160], "p": picture[:500],
+         "d": device_hash, "k": cookie_hash, "ip": ip, "ua": user_agent[:400], "now": now})
+    user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email})
+    log_event(email, "SIGNUP", ip=ip, device_hash=device_hash, result="owner" if owner else "ok")
+    return True, "", user
+
+
+def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_hash: str = "") -> tuple[bool, str, dict | None]:
+    if tool not in TOOLS:
+        log_event(email, "BYPASS_LOCK", tool=tool, ip=ip, device_hash=device_hash, result="invalid tool")
+        return False, "Unknown tool.", None
+    user = _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email})
+    if not user:
+        return False, "Please sign in again.", None
+    if int(user.get("locked") or 0) and not is_owner(email):
+        return False, "This public account is locked. Contact the owner for review.", None
+    day = _today()
+    trace = secrets.token_hex(10)
+    with _LOCK:
+        # BEGIN IMMEDIATE is SQLite-specific; the process lock + conditional
+        # update below keep the 2/day rule server-side on both databases.
+        before = usage(email, day)["reserved"]
+        if before >= DAILY_LIMIT and not is_owner(email):
+            log_event(email, "LIMIT_HIT", tool, ip, device_hash, before, before, "daily limit", trace)
+            return False, "You have used today's 2 public downloads. The limit resets at midnight Asia/Manila.", None
+        after = before + 1
+        with _engine().begin() as c:
+            row = c.execute(text("SELECT reserved FROM public_tool_usage WHERE email=:e AND day=:d"),
+                            {"e": email, "d": day}).mappings().first()
+            if row:
+                c.execute(text("UPDATE public_tool_usage SET reserved=:r WHERE email=:e AND day=:d"),
+                          {"r": after, "e": email, "d": day})
+            else:
+                c.execute(text("INSERT INTO public_tool_usage(email,day,reserved,downloaded) VALUES (:e,:d,:r,0)"),
+                          {"e": email, "d": day, "r": after})
+            c.execute(text("""INSERT INTO public_tool_jobs
+                (trace_id,email,tool,input_text,status,day,credit_before,credit_after,created_at)
+                VALUES (:t,:e,:tool,:input,'queued',:day,:cb,:ca,:now)"""),
+                {"t": trace, "e": email, "tool": tool, "input": input_text[:4000], "day": day,
+                 "cb": before, "ca": after, "now": _iso()})
+    job = {"trace_id": trace, "email": email, "tool": tool, "input": input_text[:4000],
+           "status": "queued", "day": day, "credit_before": before, "credit_after": after,
+           "created_at": _iso(), "output_path": str(_output_dir() / f"{trace}.mp4")}
+    tmp = _queue_dir() / f".{trace}.tmp"
+    tmp.write_text(json.dumps(job, indent=2), encoding="utf-8")
+    tmp.replace(_queue_dir() / f"{trace}.json")
+    log_event(email, "PROCESS_START", tool, ip, device_hash, before, after, "queued", trace)
+    return True, "", job
+
+
+# ---------- AdSense (display only; never a gate) ----------
+
+def _adsense_publisher() -> str:
+    pub = _env("ADSENSE_PUBLISHER_ID") or _env("GOOGLE_ADSENSE_PUBLISHER_ID")
+    return pub if re.fullmatch(r"ca-pub-\d{10,25}", pub) else ""
+
+
+def _adsense_slot(name: str) -> str:
+    slot = _env(name)
+    return slot if re.fullmatch(r"\d{6,25}", slot) else ""
+
+
+def _is_bot(request) -> bool:
+    ua = request.headers.get("user-agent", "").lower()
+    return any(x in ua for x in ("bot", "crawler", "spider", "headless", "preview"))
+
+
+def ad_block(request, slot_env: str, label: str = "Advertisement") -> str:
+    """A clearly separated, labelled slot. Empty until Dave configures AdSense."""
+    pub, slot = _adsense_publisher(), _adsense_slot(slot_env)
+    if not pub or not slot or _is_bot(request):
+        return ""
+    return f"""<aside class="ad-slot" aria-label="{html.escape(label)}">
+<div class="ad-label">{html.escape(label)}</div>
+<ins class="adsbygoogle" style="display:block" data-ad-client="{pub}" data-ad-slot="{slot}"
+ data-ad-format="auto" data-full-width-responsive="true"></ins>
+<script>(adsbygoogle=window.adsbygoogle||[]).push({{}});</script></aside>"""
+
+
+def _adsense_script(request, allow_ads: bool) -> str:
+    pub = _adsense_publisher()
+    if not allow_ads or not pub or _is_bot(request):
+        return ""
+    return (f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={pub}" '
+            'crossorigin="anonymous"></script>')
+
+
+# ---------- HTML ----------
+
+_CSS = """
+:root{color-scheme:dark;--bg:#0b0e14;--card:#141a26;--line:#28324a;--text:#eef1ff;--muted:#a9b4cc;--accent:#8b7cff;--good:#39d98a;--bad:#ff7b7b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif}
+a{color:#b7a8ff}.wrap{max-width:1040px;margin:0 auto;padding:24px 20px 56px}
+header{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0 24px}
+.brand{font-weight:900;font-size:22px;color:var(--text);text-decoration:none}.brand span{color:var(--accent)}
+nav{display:flex;gap:16px;flex-wrap:wrap}nav a{color:var(--muted);text-decoration:none;font-weight:650}nav a:hover{color:#fff}
+.hero{padding:34px 0 22px}.hero h1{font-size:clamp(36px,6vw,62px);line-height:1.05;margin:0 0 14px}.hero p{max-width:760px;color:var(--muted);font-size:19px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:26px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}.card h2,.card h3{margin-top:0}
+.muted{color:var(--muted)}.btn{display:inline-block;background:var(--accent);color:#fff!important;border:0;border-radius:12px;padding:12px 18px;font-weight:800;text-decoration:none;cursor:pointer}
+.btn.secondary{background:#222b40}.btn.danger{background:#8f2f3a}.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:13px}
+article{max-width:820px}article h1{font-size:clamp(32px,5vw,50px);line-height:1.12}article h2{margin-top:34px}article p,article li{color:#d7def2}
+label{display:block;font-weight:750;margin:18px 0 7px}input,textarea,select{width:100%;background:#0f1420;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:13px;font:inherit}
+textarea{min-height:130px}.check{display:flex;gap:10px;align-items:flex-start;font-weight:550}.check input{width:auto;margin-top:6px}
+.notice{border:1px solid var(--line);background:#101725;border-radius:14px;padding:16px;margin:18px 0}.error{border-color:#7a3440;color:#ffd7dc}.ok{border-color:#27634a;color:#d8ffe9}
+.ad-slot{margin:44px auto;max-width:820px;min-height:120px;border:1px solid var(--line);border-radius:14px;padding:12px;background:#0f1420;text-align:center}
+.ad-label{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+footer{border-top:1px solid var(--line);margin-top:52px;padding-top:24px;color:var(--muted);display:flex;gap:18px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.small{font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions form{margin:0}.actions button{padding:8px 11px}
+@media(max-width:620px){.wrap{padding:18px 15px 44px}header{align-items:flex-start}nav{gap:11px}}
+"""
+
+_FINGERPRINT_JS = """
+<script>
+async function devinityFingerprint(){
+ const parts=[navigator.userAgent,navigator.language,(navigator.languages||[]).join(','),screen.width+'x'+screen.height+'x'+screen.colorDepth,
+ Intl.DateTimeFormat().resolvedOptions().timeZone,navigator.hardwareConcurrency||'',navigator.platform||''];
+ try{const c=document.createElement('canvas');const x=c.getContext('2d');x.textBaseline='top';x.font='16px Arial';x.fillStyle='#8b7cff';x.fillText('Devinity public tools',2,2);parts.push(c.toDataURL());}catch(e){}
+ const data=new TextEncoder().encode(parts.join('|'));const digest=await crypto.subtle.digest('SHA-256',data);
+ return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+document.addEventListener('DOMContentLoaded',async()=>{const fp=await devinityFingerprint();
+ document.querySelectorAll('input[name=fingerprint]').forEach(i=>i.value=fp);
+ try{localStorage.setItem('devinity_public_fp',fp)}catch(e){}});
+</script>"""
+
+
+def _csrf(request) -> str:
+    if "public_csrf" not in request.session:
+        request.session["public_csrf"] = secrets.token_urlsafe(24)
+    return request.session["public_csrf"]
+
+
+def _valid_csrf(request, form) -> bool:
+    expected = request.session.get("public_csrf", "")
+    supplied = str(form.get("csrf", ""))
+    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+
+
+def _client_ip(request) -> str:
+    import ipaddress
+    def valid(v):
+        try:
+            return str(ipaddress.ip_address((v or "").strip().strip('"').strip("[]")))
+        except ValueError:
+            return ""
+    xff = [x for x in request.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    if xff and valid(xff[-1]):
+        return valid(xff[-1])
+    return valid(request.headers.get("x-real-ip", "")) or valid(request.client.host if request.client else "")
+
+
+def _rate_limited(key: str, limit: int, window: int = 300) -> bool:
+    now = time.time()
+    hits = [t for t in _RATES.get(key, []) if now - t < window]
+    hits.append(now)
+    _RATES[key] = hits[-100:]
+    return len(hits) > limit
+
+
+def _maintenance() -> bool:
+    if _env("PUBLIC_TOOLS_MAINTENANCE") == "1":
+        return True
+    try:
+        import db
+        return db.get_setting("public_tools_maintenance", "0") == "1"
+    except Exception:
+        return False
+
+
+def _page(request, title: str, body: str, description: str = "", allow_ads: bool = False,
+          status: int = 200) -> HTMLResponse:
+    email = request.session.get("public_email", "")
+    account = (f'<span class="pill">{html.escape(email)}</span> '
+               f'<form method="post" action="/tools/logout" style="display:inline">'
+               f'<input type="hidden" name="csrf" value="{_csrf(request)}">'
+               '<button class="btn secondary" type="submit">Log out</button></form>') if email else \
+              '<a class="btn" href="/tools/login">Sign in with Gmail</a>'
+    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)} · Devinity Public Tools</title>
+<meta name="description" content="{html.escape(description or title)}">
+<link rel="icon" href="/static/app-icon.png">{_adsense_script(request, allow_ads)}
+<style>{_CSS}</style></head><body><div class="wrap">
+<header><a class="brand" href="/tools">Devinity <span>Public Tools</span></a>
+<nav aria-label="Public tools"><a href="/tools">Tools</a><a href="/guides">Guides</a>
+<a href="/about">About</a><a href="/contact">Contact</a>{account}</nav></header>
+<main>{body}</main>
+<footer><span>© Devinity</span><a href="/about">About</a><a href="/contact">Contact</a>
+<a href="/guides">Guides</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></footer>
+</div>{_FINGERPRINT_JS}</body></html>"""
+    return HTMLResponse(doc, status_code=status, headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY"})
+
+
+def _tool_cards() -> str:
+    cards = []
+    for slug, tool in TOOLS.items():
+        cards.append(f"""<section class="card"><h2>{tool['name']}</h2><p class="muted">{tool['tagline']}</p>
+<p><a class="btn" href="/tools/{slug}">Open {tool['name']}</a>
+<a href="/guides/{slug}">Read the guide</a></p></section>""")
+    return '<div class="grid">' + "".join(cards) + "</div>"
+
+
+async def tools_home(request):
+    body = f"""<section class="hero"><span class="pill">Public creator tools · 2 downloads per day</span>
+<h1>Three focused tools for creators.</h1>
+<p>Devinity Public Tools is a separate public area for Auto Clip, Studio Link and Auto Edit.
+Read the guides without an account. Sign in with Gmail only when you are ready to use a tool.</p></section>
+{_tool_cards()}
+{ad_block(request, "ADSENSE_SLOT_TOOLS_HOME")}
+<section class="card"><h2>How the public limit works</h2>
+<p>Each Gmail account can reserve up to <strong>2 downloads per day</strong>. The limit is checked on the server
+and resets at midnight Asia/Manila. One account is bound to the first device used, which helps stop dummy
+accounts and limit bypassing. If you change devices, contact the owner for review instead of creating another account.</p>
+<p>Only submit material you own or have permission to edit. Private, paywalled and DRM-protected material is not accepted.</p></section>"""
+    return _page(request, "Auto Clip, Studio Link and Auto Edit", body,
+                 "Public Devinity tools: Auto Clip, Studio Link and Auto Edit, with practical creator guides.",
+                 allow_ads=True)
+
+
+async def about_page(request):
+    body = f"""<article><h1>About Devinity Public Tools</h1>
+<p>Devinity Public Tools is the public creator-tools area of Devinity. It exists for people who want a simple,
+focused way to plan short clips, prepare a studio scene, or assemble a clean edit without joining the private
+member community.</p>
+<h2>What is public here?</h2><p>Only three tools are public: <strong>Auto Clip</strong>, <strong>Studio Link</strong>
+and <strong>Auto Edit</strong>. The guides, About, Contact, Privacy and Terms pages can be read without signing in.
+Tool use requires Gmail sign-in so the daily limit and abuse protections can work fairly.</p>
+<h2>Why there is a daily limit</h2><p>Video processing uses real server time. Limiting each account to two
+downloads per day keeps the public tools available to more people and discourages automated abuse. The limit is
+not a paid upgrade prompt and cannot be changed from the browser.</p>
+<h2>Our content rule</h2><p>Creators should only submit work they own or have permission to edit. We do not
+accept private, paywalled or DRM-protected material, and users are responsible for music, images, fonts, voices
+and clips included in their projects.</p>
+<h2>Private community</h2><p>The private Devinity member area is separate. A public Gmail session does not grant
+member access, and public users cannot see private member tools or data.</p></article>
+{ad_block(request, "ADSENSE_SLOT_CONTENT")}"""
+    return _page(request, "About", body, "About Devinity Public Tools and its three public creator tools.", True)
+
+
+async def guides_home(request):
+    links = "".join(f'<section class="card"><h2>{t["name"]} guide</h2><p class="muted">{t["tagline"]}</p>'
+                    f'<p><a href="/guides/{slug}">Read the {t["name"]} guide</a></p></section>'
+                    for slug, t in TOOLS.items())
+    body = f"""<section class="hero"><h1>Creator guides</h1><p>Practical, original guidance for planning clips,
+studio scenes and clean edits. These guides are free to read and do not require an account.</p></section>
+<div class="grid">{links}</div>{ad_block(request, "ADSENSE_SLOT_CONTENT")}"""
+    return _page(request, "Guides", body, "Original guides for Auto Clip, Studio Link and Auto Edit.", True)
+
+
+async def guide_page(request):
+    slug = request.path_params["slug"]
+    tool = TOOLS.get(slug)
+    if not tool:
+        return _page(request, "Guide not found", "<article><h1>Guide not found</h1><p><a href='/guides'>Browse all guides</a></p></article>", status=404)
+    sections = "".join(f"<h2>{html.escape(h)}</h2><p>{html.escape(p)}</p>" for h, p in tool["guide"])
+    body = f"""<article><span class="pill">Guide</span><h1>{tool['name']}: a practical workflow</h1>
+<p>{tool['tagline']} This guide explains how to prepare a good input, avoid common quality problems, and review
+the result before publishing.</p>{sections}
+<h2>Before you submit</h2><ul><li>Confirm you own the material or have permission to edit it.</li>
+<li>Remove private information from the source and captions.</li><li>Check spelling, names and numbers.</li>
+<li>Remember the public limit is two downloads per Gmail account per day.</li></ul>
+<p><a class="btn" href="/tools/{slug}">Open {tool['name']}</a></p></article>
+{ad_block(request, "ADSENSE_SLOT_CONTENT")}"""
+    return _page(request, f"{tool['name']} guide", body, f"A practical guide to using {tool['name']} well.", True)
+
+
+async def contact_page(request):
+    sent = request.query_params.get("sent") == "1"
+    contact_email = _env("PUBLIC_CONTACT_EMAIL") or _env("CONTACT_EMAIL")
+    email_line = (f'<p>Email: <a href="mailto:{html.escape(contact_email)}">{html.escape(contact_email)}</a></p>'
+                  if contact_email else "<p>Use the form below and include the Gmail address used for the public tools.</p>")
+    body = f"""<article><h1>Contact Devinity</h1>
+<p>Contact us about a public-tool problem, a device-change review, privacy, copyright, or a question about the
+daily limit. Do not send passwords, one-time codes, API keys or payment details.</p>{email_line}
+{'<div class="notice ok">Your message was received.</div>' if sent else ''}
+<form method="post" action="/contact">
+<input type="hidden" name="csrf" value="{_csrf(request)}">
+<label for="name">Name</label><input id="name" name="name" maxlength="120" autocomplete="name">
+<label for="email">Email</label><input id="email" name="email" type="email" maxlength="160" required autocomplete="email">
+<label for="subject">Subject</label><input id="subject" name="subject" maxlength="160" required>
+<label for="message">Message</label><textarea id="message" name="message" maxlength="4000" required></textarea>
+<label style="display:none">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+<p><button class="btn" type="submit">Send message</button></p></form></article>"""
+    return _page(request, "Contact", body, "Contact Devinity Public Tools.")
+
+
+async def contact_submit(request):
+    form = await request.form()
+    if not _valid_csrf(request, form) or str(form.get("website", "")).strip():
+        return _page(request, "Contact", "<article><h1>Message not sent</h1><p>Please reload the contact page and try again.</p></article>", status=400)
+    ip = _client_ip(request)
+    if _rate_limited("contact:" + ip, 5, 3600):
+        return _page(request, "Contact", "<article><h1>Too many messages</h1><p>Please try again later.</p></article>", status=429)
+    name, email = _clean(form.get("name"), 120), _clean(form.get("email"), 160).lower()
+    subject, message = _clean(form.get("subject"), 160), str(form.get("message", "")).strip()[:4000]
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or not subject or len(message) < 5:
+        return _page(request, "Contact", "<article><h1>Check your message</h1><p>Enter a valid email, subject and message.</p></article>", status=400)
+    _exec("INSERT INTO public_tool_messages(id,ts,name,email,subject,message,ip_address) VALUES (:id,:ts,:n,:e,:s,:m,:ip)",
+          {"id": secrets.token_hex(12), "ts": _iso(), "n": name, "e": email, "s": subject, "m": message, "ip": ip})
+    log_event(email, "CONTACT", ip=ip, result=subject)
+    return RedirectResponse("/contact?sent=1", status_code=303)
+
+
+async def privacy_page(request):
+    contact_email = _env("PUBLIC_CONTACT_EMAIL") or _env("CONTACT_EMAIL")
+    contact = f'<a href="mailto:{html.escape(contact_email)}">{html.escape(contact_email)}</a>' if contact_email else '<a href="/contact">the contact page</a>'
+    body = f"""<article><h1>Privacy Policy</h1><p><i>Devinity Public Tools · last updated December 28, 2026</i></p>
+<p>This policy covers the public Auto Clip, Studio Link and Auto Edit area. The private Devinity member area is separate.</p>
+<h2>Information we collect</h2><ul>
+<li>Google sign-in information: Gmail address, Google account identifier, display name and profile picture.</li>
+<li>Security information: IP address, browser/device signals and a device fingerprint hash used to bind one Gmail account to one device, stop dummy accounts and investigate abuse.</li>
+<li>Tool activity: tool used, submitted URL or brief, job status, daily download count, timestamps and owner-only activity logs.</li>
+<li>Contact messages you send us.</li></ul>
+<h2>How we use it</h2><p>We use this information to operate the tools, enforce the two-download daily limit,
+prevent account sharing and bypassing, secure the service, respond to contact messages and investigate abuse.
+We do not sell personal information.</p>
+<h2>Google Drive</h2><p>If the owner enables the Drive hook, public-tool activity logs and finished outputs may be
+saved to an owner-only Google Drive folder so the owner can trace abuse and recover job records. Other public users
+cannot see that folder. Google data is not used for advertising or AI training.</p>
+<h2>Cookies and advertising</h2><p>We use essential cookies/session storage for sign-in, security, device binding
+and the daily limit. If Google AdSense is enabled, Google and its partners may use cookies or similar technologies
+to serve and measure ads, subject to Google's policies and your ad settings. Ads are display-only on this site;
+using a tool or downloading a file never requires interacting with an ad.</p>
+<h2>Retention</h2><p>Account, security and activity records are kept while needed to operate the public tools,
+enforce limits, resolve abuse and meet legal obligations. Job inputs and outputs may be deleted after processing
+or when storage is cleaned. Contact the owner to request access, correction or deletion, subject to security and
+legal retention needs.</p>
+<h2>Your choices</h2><p>You may stop using the tools, log out, and remove Google account access from your Google
+account permissions. Clearing cookies does not reset the daily limit or device binding.</p>
+<h2>Children</h2><p>The public tools are not directed to children under 13, or the minimum age required in your country.</p>
+<h2>Contact</h2><p>Privacy questions: {contact}.</p></article>"""
+    return _page(request, "Privacy Policy", body, "Privacy Policy for Devinity Public Tools.")
+
+
+async def terms_page(request):
+    body = """<article><h1>Terms of Service</h1><p><i>Devinity Public Tools · last updated December 28, 2026</i></p>
+<h2>Public tools</h2><p>Devinity provides public access to Auto Clip, Studio Link and Auto Edit. Guides may be read
+without an account. Tool use requires Gmail sign-in and is limited to two reserved downloads per account per day,
+resetting at midnight Asia/Manila.</p>
+<h2>One account, one device</h2><p>Use one Gmail account on the first device you sign in with. Do not create dummy
+accounts, share accounts, automate sign-ups, tamper with credits, or try to bypass device, limit or security checks.
+Repeated bypass attempts may lock the public account and device. The owner may review a genuine device change.</p>
+<h2>Your content and rights</h2><p>Only submit material you own or have permission to edit and publish. Do not submit
+private, paywalled, login-only or DRM-protected material. You are responsible for licences covering video, music,
+images, fonts, voices, characters and other assets in your project.</p>
+<h2>Prohibited use</h2><ul><li>Illegal, infringing, deceptive or harmful content.</li>
+<li>Spam, scraping, denial-of-service, credential attacks or security probing.</li>
+<li>Fake engagement, invalid advertising traffic, or encouraging anyone to interact with ads.</li>
+<li>Uploading malware or content containing another person's private information.</li></ul>
+<h2>Advertising</h2><p>Display advertising may appear on content pages. Ads are labelled and separated from tool
+controls. Tool access and downloads are not conditioned on viewing or interacting with an ad.</p>
+<h2>Availability</h2><p>The public tools are provided as-is. Processing may queue, fail, or be paused for maintenance.
+A failed job may be reviewed for a credit refund, but a completed or reserved download counts toward the daily limit.</p>
+<h2>Enforcement and contact</h2><p>We may limit, lock or remove public access for abuse or policy violations.
+Questions and appeals can be sent through the <a href="/contact">contact page</a>.</p></article>"""
+    return _page(request, "Terms of Service", body, "Terms for Devinity Public Tools.")
+
+
+async def ads_txt(request):
+    override = _env("ADS_TXT_CONTENT")
+    if override:
+        return PlainTextResponse(override.replace("\\n", "\n") + "\n")
+    pub = _adsense_publisher()
+    if not pub:
+        return PlainTextResponse("# AdSense publisher ID is not configured yet.\n", status_code=404)
+    return PlainTextResponse(f"google.com, {pub.replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")
+
+
+async def robots_txt(request):
+    base = (_env("PUBLIC_URL") or "https://davedevid.duckdns.org").rstrip("/")
+    return PlainTextResponse(f"User-agent: *\nAllow: /tools\nAllow: /guides\nAllow: /about\nAllow: /contact\nAllow: /privacy\nAllow: /terms\nDisallow: /tools/admin\nDisallow: /tools/api/\nDisallow: /tools/download/\nSitemap: {base}/sitemap.xml\n")
+
+
+async def sitemap_xml(request):
+    base = (_env("PUBLIC_URL") or "https://davedevid.duckdns.org").rstrip("/")
+    paths = ["/tools", "/about", "/contact", "/guides", "/privacy", "/terms"] + \
+            [f"/tools/{s}" for s in TOOLS] + [f"/guides/{s}" for s in TOOLS]
+    urls = "".join(f"<url><loc>{html.escape(base + p)}</loc></url>" for p in paths)
+    return PlainTextResponse(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+                             media_type="application/xml")
+
+
+# ---------- Gmail OAuth ----------
+
+def _google_client() -> tuple[str, str]:
+    return (_env("PUBLIC_GOOGLE_CLIENT_ID") or _env("GOOGLE_CLIENT_ID"),
+            _env("PUBLIC_GOOGLE_CLIENT_SECRET") or _env("GOOGLE_CLIENT_SECRET"))
+
+
+def _redirect_uri(request) -> str:
+    configured = _env("PUBLIC_GOOGLE_REDIRECT_URI")
+    if configured:
+        return configured
+    base = (_env("PUBLIC_URL") or str(request.base_url)).rstrip("/")
+    return base + "/tools/auth/google/callback"
+
+
+def _device_cookie(request, response=None) -> tuple[str, bool]:
+    token = request.cookies.get("devinity_public_device", "")
+    if re.fullmatch(r"[A-Za-z0-9_-]{32,100}", token or ""):
+        return token, False
+    token = secrets.token_urlsafe(36)
+    return token, True
+
+
+def _set_device_cookie(request, response, token: str) -> None:
+    https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+    response.set_cookie("devinity_public_device", token, max_age=400 * 86400, httponly=True,
+                        secure=https, samesite="lax", path="/tools")
+
+
+async def login_page(request):
+    if request.session.get("public_email"):
+        return RedirectResponse("/tools", status_code=303)
+    client_id, _ = _google_client()
+    error = request.query_params.get("error", "")
+    notice = f'<div class="notice error">{html.escape(error)}</div>' if error else ""
+    if not client_id:
+        notice += '<div class="notice error">Gmail sign-in is not configured yet. The owner must set the Google OAuth environment variables.</div>'
+    body = f"""<article><h1>Sign in with Gmail</h1>
+<p>Public tool use is Gmail-only. Your first sign-in binds this Gmail account to this device so the
+two-download daily limit cannot be bypassed with dummy accounts. Use the same Gmail and device next time.</p>
+{notice}
+<form method="post" action="/tools/auth/start">
+<input type="hidden" name="csrf" value="{_csrf(request)}">
+<input type="hidden" name="fingerprint" value="">
+<p><button class="btn" type="submit" {'disabled' if not client_id else ''}>Continue with Gmail</button></p></form>
+<p class="muted">We request only your basic Google profile and email address for public-tool sign-in.
+Read the <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms</a>.</p></article>"""
+    response = _page(request, "Sign in with Gmail", body)
+    token, is_new = _device_cookie(request)
+    if is_new:
+        _set_device_cookie(request, response, token)
+    return response
+
+
+async def auth_start(request):
+    form = await request.form()
+    if not _valid_csrf(request, form):
+        return RedirectResponse("/tools/login?error=Please+reload+and+try+again.", status_code=303)
+    client_id, _ = _google_client()
+    if not client_id:
+        return RedirectResponse("/tools/login?error=Gmail+sign-in+is+not+configured+yet.", status_code=303)
+    if _rate_limited("auth:" + _client_ip(request), 20, 600):
+        return RedirectResponse("/tools/login?error=Too+many+sign-in+attempts.+Try+again+later.", status_code=303)
+    state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    challenge = __import__("base64").urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    request.session.update(public_oauth_state=state, public_oauth_nonce=nonce,
+                           public_oauth_verifier=verifier,
+                           public_fingerprint=str(form.get("fingerprint", ""))[:200])
+    query = urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": _redirect_uri(request), "response_type": "code",
+        "scope": "openid email profile", "state": state, "nonce": nonce,
+        "code_challenge": challenge, "code_challenge_method": "S256",
+        "prompt": "select_account", "access_type": "online"})
+    response = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + query, status_code=303)
+    token, is_new = _device_cookie(request)
+    if is_new:
+        _set_device_cookie(request, response, token)
+    return response
+
+
+def _post_json(url: str, data: dict) -> dict:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode())
+
+
+def _get_json(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return json.loads(r.read().decode())
+
+
+async def auth_callback(request):
+    code = request.query_params.get("code", "")
+    state = request.query_params.get("state", "")
+    if not code or not state or not hmac.compare_digest(state, request.session.get("public_oauth_state", "")):
+        return RedirectResponse("/tools/login?error=Sign-in+expired.+Please+try+again.", status_code=303)
+    client_id, client_secret = _google_client()
+    if not client_id or not client_secret:
+        return RedirectResponse("/tools/login?error=Gmail+sign-in+is+not+configured+yet.", status_code=303)
+    try:
+        token = await asyncio.to_thread(_post_json, "https://oauth2.googleapis.com/token", {
+            "code": code, "client_id": client_id, "client_secret": client_secret,
+            "redirect_uri": _redirect_uri(request), "grant_type": "authorization_code",
+            "code_verifier": request.session.get("public_oauth_verifier", "")})
+        id_token = token.get("id_token", "")
+        claims = await asyncio.to_thread(
+            _get_json, "https://oauth2.googleapis.com/tokeninfo?id_token=" + urllib.parse.quote(id_token))
+    except Exception:
+        return RedirectResponse("/tools/login?error=Google+sign-in+failed.+Please+try+again.", status_code=303)
+    if (claims.get("aud") != client_id or claims.get("iss") not in {"accounts.google.com", "https://accounts.google.com"}
+            or str(claims.get("email_verified")).lower() != "true"
+            or claims.get("nonce") != request.session.get("public_oauth_nonce")):
+        return RedirectResponse("/tools/login?error=Google+sign-in+could+not+be+verified.", status_code=303)
+    email = str(claims.get("email", "")).lower()
+    fingerprint = request.session.get("public_fingerprint", "")
+    device_hash = _hash(fingerprint or request.headers.get("user-agent", ""), "public-device")
+    cookie_token, _ = _device_cookie(request)
+    cookie_hash = _hash(cookie_token, "public-cookie")
+    ok, message, _user = await asyncio.to_thread(
+        register_login, email, str(claims.get("sub", "")), str(claims.get("name", "")),
+        str(claims.get("picture", "")), device_hash, cookie_hash, _client_ip(request),
+        request.headers.get("user-agent", ""))
+    for key in ("public_oauth_state", "public_oauth_nonce", "public_oauth_verifier", "public_fingerprint"):
+        request.session.pop(key, None)
+    if not ok:
+        return RedirectResponse("/tools/login?error=" + urllib.parse.quote(message), status_code=303)
+    request.session["public_email"] = email
+    request.session["public_device_hash"] = device_hash
+    response = RedirectResponse("/tools", status_code=303)
+    _set_device_cookie(request, response, cookie_token)
+    return response
+
+
+async def logout(request):
+    form = await request.form()
+    email = request.session.get("public_email", "")
+    if _valid_csrf(request, form):
+        if email:
+            await asyncio.to_thread(log_event, email, "LOGOUT", "", _client_ip(request),
+                                    request.session.get("public_device_hash", ""), None, None, "ok")
+        request.session.pop("public_email", None)
+        request.session.pop("public_device_hash", None)
+    return RedirectResponse("/tools", status_code=303)
+
+
+# ---------- Tool use / jobs / download ----------
+
+def _download_token(trace: str, email: str) -> str:
+    exp = int(time.time()) + 600
+    sig = hmac.new(_secret(), f"download:{trace}:{email}:{exp}".encode(), hashlib.sha256).hexdigest()
+    return f"{trace}.{exp}.{sig}"
+
+
+def _verify_download_token(token: str, email: str) -> str:
+    parts = token.split(".")
+    if len(parts) != 3:
+        return ""
+    trace, exp, sig = parts
+    if not re.fullmatch(r"[a-f0-9]{20}", trace) or not exp.isdigit() or int(exp) < time.time():
+        return ""
+    expected = hmac.new(_secret(), f"download:{trace}:{email}:{exp}".encode(), hashlib.sha256).hexdigest()
+    return trace if hmac.compare_digest(sig, expected) else ""
+
+
+def job_status(trace: str, email: str) -> dict | None:
+    job = _one("SELECT * FROM public_tool_jobs WHERE trace_id=:t AND email=:e", {"t": trace, "e": email})
+    if not job:
+        return None
+    output = _output_dir() / f"{trace}.mp4"
+    failed = _output_dir() / f"{trace}.failed.txt"
+    if output.exists() and output.stat().st_size:
+        if job["status"] != "ready":
+            _exec("UPDATE public_tool_jobs SET status='ready' WHERE trace_id=:t", {"t": trace})
+            log_event(email, "PROCESS_DONE", job["tool"], result="ready", trace_id=trace)
+            _drive_hook({"type": "output", "email": email, "tool": job["tool"],
+                         "trace_id": trace, "path": str(output)})
+        job["status"] = "ready"
+        job["download_url"] = "/tools/download/" + _download_token(trace, email)
+    elif failed.exists() and not int(job.get("refunded") or 0):
+        with _LOCK:
+            _exec("UPDATE public_tool_jobs SET status='failed', refunded=1 WHERE trace_id=:t", {"t": trace})
+            _exec("""UPDATE public_tool_usage SET reserved=CASE WHEN reserved>0 THEN reserved-1 ELSE 0 END
+                     WHERE email=:e AND day=:d""", {"e": email, "d": job["day"]})
+        job["status"] = "failed"
+        log_event(email, "PROCESS_FAILED", job["tool"], result="credit refunded", trace_id=trace)
+    job.pop("input_text", None)
+    return job
+
+
+async def tool_page(request):
+    slug = request.path_params["slug"]
+    tool = TOOLS.get(slug)
+    if not tool:
+        return _page(request, "Tool not found", "<article><h1>Tool not found</h1><p><a href='/tools'>Browse public tools</a></p></article>", status=404)
+    email = request.session.get("public_email", "")
+    use = usage(email) if email else None
+    maint = _maintenance() and not (request.session.get("auth") is True or is_owner(email))
+    if not email:
+        action = '<p><a class="btn" href="/tools/login">Sign in with Gmail to use this tool</a></p>'
+    elif maint:
+        action = '<div class="notice">Public tool processing is paused for maintenance. Guides remain available.</div>'
+    else:
+        action = f"""<div class="notice">Downloads remaining today: <strong>{use['remaining']} of {use['limit']}</strong>.
+        Submitting reserves one download. The limit resets at midnight Asia/Manila.</div>
+<form id="tool-form" method="post" action="/tools/api/use">
+<input type="hidden" name="csrf" value="{_csrf(request)}">
+<input type="hidden" name="tool" value="{slug}">
+<input type="hidden" name="fingerprint" value="">
+<label for="input">{html.escape(tool['input_label'])}</label>
+<textarea id="input" name="input" maxlength="4000" required placeholder="{html.escape(tool['placeholder'])}"></textarea>
+<label class="check"><input type="checkbox" name="rights" value="1" required>
+<span>I own this material or have permission to edit it, and it is not private, paywalled or DRM-protected.</span></label>
+<p><button class="btn" type="submit">Submit {tool['name']} job</button></p></form>
+<div id="job-result" aria-live="polite"></div>
+<script>
+document.getElementById('tool-form').addEventListener('submit',async e=>{{e.preventDefault();
+ const box=document.getElementById('job-result');box.innerHTML='<div class="notice">Submitting…</div>';
+ const r=await fetch('/tools/api/use',{{method:'POST',body:new FormData(e.target),credentials:'same-origin'}});
+ const d=await r.json().catch(()=>({{ok:false,message:'Unexpected response.'}}));
+ if(!d.ok){{box.innerHTML='<div class="notice error"></div>';box.firstChild.textContent=d.message||'Could not submit.';return;}}
+ box.innerHTML='<div class="notice ok">Job queued. Trace ID: <code></code><br>Status: <span>queued</span></div>';
+ box.querySelector('code').textContent=d.job.trace_id;const status=box.querySelector('span');
+ const timer=setInterval(async()=>{{const rr=await fetch('/tools/api/job/'+d.job.trace_id,{{credentials:'same-origin'}});
+  const dd=await rr.json().catch(()=>null);if(!dd||!dd.ok)return;status.textContent=dd.job.status;
+  if(dd.job.status==='ready'){{clearInterval(timer);const a=document.createElement('a');a.className='btn';
+   a.href=dd.job.download_url;a.textContent='Download finished video';box.appendChild(document.createElement('p')).appendChild(a);}}
+  if(dd.job.status==='failed'){{clearInterval(timer);status.textContent='failed — credit refunded';}}}},5000);}});
+</script>"""
+    guide = "".join(f"<h2>{html.escape(h)}</h2><p>{html.escape(p)}</p>" for h, p in tool["guide"][:3])
+    body = f"""<article><span class="pill">Public tool</span><h1>{tool['name']}</h1><p>{tool['tagline']}</p>
+{action}</article>{ad_block(request, "ADSENSE_SLOT_TOOL")}
+<article><h2>How to get a better result</h2>{guide}
+<p><a href="/guides/{slug}">Read the full {tool['name']} guide</a></p></article>"""
+    return _page(request, tool["name"], body, tool["tagline"], allow_ads=True)
+
+
+async def api_use(request):
+    email = request.session.get("public_email", "")
+    if not email:
+        return JSONResponse({"ok": False, "message": "Sign in with Gmail first."}, status_code=401)
+    form = await request.form()
+    if not _valid_csrf(request, form):
+        return JSONResponse({"ok": False, "message": "Reload the page and try again."}, status_code=403)
+    tool = str(form.get("tool", ""))
+    input_text = str(form.get("input", "")).strip()
+    ip = _client_ip(request)
+    if _maintenance() and not (request.session.get("auth") is True or is_owner(email)):
+        return JSONResponse({"ok": False, "message": "Public tool processing is paused for maintenance."}, status_code=503)
+    if _rate_limited("use:" + email, 10, 600) or _rate_limited("use-ip:" + ip, 30, 600):
+        await asyncio.to_thread(log_event, email, "RATE_LIMIT", tool, ip,
+                                request.session.get("public_device_hash", ""), None, None, "too many submissions")
+        return JSONResponse({"ok": False, "message": "Too many submissions. Please wait and try again."}, status_code=429)
+    # Tamper checks: credits are never accepted from the browser.
+    if any(k in form for k in ("credits", "credit", "remaining", "downloads", "ad_complete", "adsense")):
+        await asyncio.to_thread(_lock_user, email, "tampered credit/ad fields")
+        return JSONResponse({"ok": False, "message": "This account was locked for tampering. Contact the owner."}, status_code=403)
+    if form.get("rights") != "1" or not input_text or len(input_text) > 4000:
+        return JSONResponse({"ok": False, "message": "Add your input and confirm you have the right to edit it."}, status_code=400)
+    if tool in {"auto-clip", "auto-edit"}:
+        parsed = urllib.parse.urlparse(input_text)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            return JSONResponse({"ok": False, "message": "Paste one public HTTPS source URL."}, status_code=400)
+    fingerprint = str(form.get("fingerprint", ""))[:200]
+    device_hash = _hash(fingerprint, "public-device") if fingerprint else request.session.get("public_device_hash", "")
+    user = await asyncio.to_thread(lambda: _one("SELECT * FROM public_tool_users WHERE email=:e", {"e": email}))
+    if user and not is_owner(email) and device_hash and user.get("device_hash") and \
+            not hmac.compare_digest(device_hash, user["device_hash"]):
+        await asyncio.to_thread(log_event, email, "DEVICE_MISMATCH", tool, ip, device_hash,
+                                None, None, "tool use from different fingerprint")
+        return JSONResponse({"ok": False, "message": "Use the same device you first signed in with."}, status_code=403)
+    ok, message, job = await asyncio.to_thread(reserve_job, email, tool, input_text, ip, device_hash)
+    if not ok:
+        return JSONResponse({"ok": False, "message": message}, status_code=403)
+    return JSONResponse({"ok": True, "job": {"trace_id": job["trace_id"], "tool": tool, "status": "queued"},
+                         "usage": usage(email)})
+
+
+def _lock_user(email: str, reason: str) -> None:
+    if is_owner(email):
+        log_event(email, "OWNER_TAMPER_IGNORED", result=reason)
+        return
+    _exec("UPDATE public_tool_users SET locked=1, lock_reason=:r WHERE email=:e", {"r": reason[:240], "e": email})
+    log_event(email, "BYPASS_LOCK", result=reason)
+
+
+async def api_job(request):
+    email = request.session.get("public_email", "")
+    if not email:
+        return JSONResponse({"ok": False, "message": "Sign in first."}, status_code=401)
+    job = await asyncio.to_thread(job_status, request.path_params["trace"], email)
+    if not job:
+        return JSONResponse({"ok": False, "message": "Job not found."}, status_code=404)
+    return JSONResponse({"ok": True, "job": job, "usage": usage(email)})
+
+
+async def download(request):
+    email = request.session.get("public_email", "")
+    trace = _verify_download_token(request.path_params["token"], email) if email else ""
+    if not trace:
+        return _page(request, "Download expired", "<article><h1>Download link expired</h1><p>Return to the tool page and check the job again.</p></article>", status=403)
+    job = await asyncio.to_thread(job_status, trace, email)
+    path = _output_dir() / f"{trace}.mp4"
+    if not job or job["status"] != "ready" or not path.exists():
+        return _page(request, "Not ready", "<article><h1>Video is not ready yet</h1><p>Check the job status again shortly.</p></article>", status=404)
+    if not job.get("downloaded_at"):
+        _exec("UPDATE public_tool_jobs SET downloaded_at=:now WHERE trace_id=:t", {"now": _iso(), "t": trace})
+        _exec("UPDATE public_tool_usage SET downloaded=downloaded+1 WHERE email=:e AND day=:d",
+              {"e": email, "d": job["day"]})
+    await asyncio.to_thread(log_event, email, "DOWNLOAD", job["tool"], _client_ip(request),
+                            request.session.get("public_device_hash", ""), job["credit_before"],
+                            job["credit_after"], "signed download", trace)
+    return FileResponse(path, filename=f"devinity-{job['tool']}-{trace}.mp4", media_type="video/mp4",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+# ---------- Owner-only admin / logger ----------
+
+def _is_admin(request) -> bool:
+    return request.session.get("auth") is True or is_owner(request.session.get("public_email", ""))
+
+
+async def admin_page(request):
+    if not _is_admin(request):
+        return _page(request, "Owner only", "<article><h1>Owner only</h1><p>Sign in as the owner to view public-tool users and logs.</p></article>", status=403)
+    q = request.query_params.get("q", "").strip().lower()
+    users = _rows("""SELECT u.*, COALESCE(us.reserved,0) reserved, COALESCE(us.downloaded,0) downloaded
+                     FROM public_tool_users u LEFT JOIN public_tool_usage us
+                     ON us.email=u.email AND us.day=:day
+                     WHERE (:q='' OR lower(u.email) LIKE :like) ORDER BY u.last_login_at DESC LIMIT 200""",
+                  {"day": _today(), "q": q, "like": f"%{q}%"})
+    events = _rows("SELECT * FROM public_tool_events ORDER BY ts DESC LIMIT 100")
+    messages = _rows("SELECT * FROM public_tool_messages ORDER BY ts DESC LIMIT 50")
+    rows = []
+    for u in users:
+        locked = int(u.get("locked") or 0)
+        rows.append(f"""<tr><td>{html.escape(u['email'])}<br><span class="small muted">{html.escape(u.get('name') or '')}</span></td>
+<td>{u['reserved']} reserved<br>{u['downloaded']} downloaded</td>
+<td>{html.escape(u.get('ip_address') or '')}<br><span class="small muted">device {(u.get('device_hash') or '')[:12]}</span></td>
+<td>{'Locked: ' + html.escape(u.get('lock_reason') or '') if locked else 'Active'}<br><span class="small muted">{html.escape(u.get('last_login_at') or '')}</span></td>
+<td><div class="actions">
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<input type="hidden" name="email" value="{html.escape(u['email'])}">
+<button class="btn secondary" name="action" value="{'unlock' if locked else 'lock'}">{'Unlock' if locked else 'Lock'}</button></form>
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<input type="hidden" name="email" value="{html.escape(u['email'])}">
+<button class="btn secondary" name="action" value="reset">Reset today</button></form>
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<input type="hidden" name="email" value="{html.escape(u['email'])}">
+<button class="btn secondary" name="action" value="reset-device">Reset device</button></form>
+</div></td></tr>""")
+    event_rows = "".join(
+        f"<tr><td>{html.escape(e['ts'])}</td><td>{html.escape(e['email'])}</td><td>{html.escape(e['event'])}</td>"
+        f"<td>{html.escape(e['tool'])}</td><td>{html.escape(e['result'])}</td><td>{html.escape(e['trace_id'])}</td></tr>"
+        for e in events)
+    message_rows = "".join(
+        f"<tr><td>{html.escape(m['ts'])}</td><td>{html.escape(m['email'])}</td><td>{html.escape(m['subject'])}</td>"
+        f"<td>{html.escape(m['message'][:500])}</td></tr>" for m in messages)
+    config = {
+        "Google OAuth": bool(_google_client()[0] and _google_client()[1]),
+        "Owner emails": bool(owner_emails()),
+        "AdSense publisher": bool(_adsense_publisher()),
+        "Drive webhook/folder": bool(_env("PUBLIC_TOOLS_DRIVE_WEBHOOK_URL") or
+                                     (_env("PUBLIC_TOOLS_DRIVE_OWNER_USER") and _env("PUBLIC_TOOLS_DRIVE_FOLDER_ID"))),
+        "Maintenance": _maintenance(),
+    }
+    config_rows = "".join(f"<li>{html.escape(k)}: <strong>{'configured' if v else 'not configured'}</strong></li>"
+                          for k, v in config.items())
+    body = f"""<h1>Public Tools Admin</h1><p class="muted">Owner-only. Public users cannot see this page, the txt logger, device data or other users.</p>
+<section class="card"><h2>Configuration status</h2><ul>{config_rows}</ul>
+<p><a class="btn secondary" href="/tools/admin/log.txt">Download today's txt log</a></p>
+<form method="post" action="/tools/admin/action"><input type="hidden" name="csrf" value="{_csrf(request)}">
+<button class="btn secondary" name="action" value="maintenance">Toggle public-tool maintenance</button></form></section>
+<form method="get" action="/tools/admin"><label>Search Gmail</label>
+<input name="q" value="{html.escape(q)}" placeholder="name@gmail.com"><p><button class="btn" type="submit">Search</button></p></form>
+<h2>Users today ({_today()})</h2><div style="overflow:auto"><table><thead><tr><th>Gmail</th><th>Credits</th><th>IP/device</th><th>Status</th><th>Actions</th></tr></thead>
+<tbody>{''.join(rows) or '<tr><td colspan="5">No public users yet.</td></tr>'}</tbody></table></div>
+<h2>Recent events</h2><div style="overflow:auto"><table><thead><tr><th>Time</th><th>Gmail</th><th>Event</th><th>Tool</th><th>Result</th><th>Trace</th></tr></thead>
+<tbody>{event_rows or '<tr><td colspan="6">No events yet.</td></tr>'}</tbody></table></div>
+<h2>Contact messages</h2><div style="overflow:auto"><table><thead><tr><th>Time</th><th>Email</th><th>Subject</th><th>Message</th></tr></thead>
+<tbody>{message_rows or '<tr><td colspan="4">No messages yet.</td></tr>'}</tbody></table></div>"""
+    return _page(request, "Public Tools Admin", body)
+
+
+async def admin_action(request):
+    if not _is_admin(request):
+        return PlainTextResponse("Owner only", status_code=403)
+    form = await request.form()
+    if not _valid_csrf(request, form):
+        return PlainTextResponse("Bad CSRF token", status_code=403)
+    action, email = str(form.get("action", "")), str(form.get("email", "")).lower()
+    actor = request.session.get("public_email", "admin")
+    if action == "maintenance":
+        try:
+            import db
+            current = db.get_setting("public_tools_maintenance", "0") == "1"
+            db.set_setting("public_tools_maintenance", "0" if current else "1")
+            log_event(actor, "OWNER_MAINTENANCE", result="off" if current else "on")
+        except Exception:
+            return PlainTextResponse("Maintenance setting needs the website database.", status_code=503)
+    elif email:
+        if action == "lock":
+            _exec("UPDATE public_tool_users SET locked=1, lock_reason='owner lock' WHERE email=:e", {"e": email})
+            log_event(email, "OWNER_LOCK", result=f"by {actor}")
+        elif action == "unlock":
+            _exec("UPDATE public_tool_users SET locked=0, lock_reason='', mismatch_count=0 WHERE email=:e", {"e": email})
+            log_event(email, "OWNER_UNLOCK", result=f"by {actor}")
+        elif action == "reset":
+            _exec("DELETE FROM public_tool_usage WHERE email=:e AND day=:d", {"e": email, "d": _today()})
+            log_event(email, "OWNER_RESET_CREDITS", result=f"by {actor}")
+        elif action == "reset-device":
+            _exec("""UPDATE public_tool_users SET device_hash='', cookie_hash='', mismatch_count=0,
+                     locked=0, lock_reason='' WHERE email=:e""", {"e": email})
+            log_event(email, "OWNER_RESET_DEVICE", result=f"by {actor}")
+    return RedirectResponse("/tools/admin", status_code=303)
+
+
+async def admin_log(request):
+    if not _is_admin(request):
+        return PlainTextResponse("Owner only", status_code=403)
+    date = request.query_params.get("date", _today())
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        return PlainTextResponse("Bad date", status_code=400)
+    path = _log_dir() / f"{date}.txt"
+    if not path.exists():
+        return PlainTextResponse("No log for that date yet.\n", status_code=404)
+    return FileResponse(path, filename=f"public-tools-{date}.txt", media_type="text/plain",
+                        headers={"Cache-Control": "no-store"})
+
+
+def routes() -> list[Route]:
+    return [
+        Route("/tools", tools_home),
+        Route("/tools/login", login_page),
+        Route("/tools/auth/start", auth_start, methods=["POST"]),
+        Route("/tools/auth/google/callback", auth_callback),
+        Route("/tools/logout", logout, methods=["POST"]),
+        Route("/tools/admin", admin_page),
+        Route("/tools/admin/action", admin_action, methods=["POST"]),
+        Route("/tools/admin/log.txt", admin_log),
+        Route("/tools/api/use", api_use, methods=["POST"]),
+        Route("/tools/api/job/{trace}", api_job),
+        Route("/tools/download/{token}", download),
+        Route("/tools/{slug}", tool_page),
+        Route("/about", about_page),
+        Route("/contact", contact_page),
+        Route("/contact", contact_submit, methods=["POST"]),
+        Route("/guides", guides_home),
+        Route("/guides/{slug}", guide_page),
+        Route("/privacy", privacy_page),
+        Route("/terms", terms_page),
+        Route("/ads.txt", ads_txt),
+        Route("/robots.txt", robots_txt),
+        Route("/sitemap.xml", sitemap_xml),
+    ]
