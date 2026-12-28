@@ -32,7 +32,9 @@ def test_mirrors_are_direct_file_downloads():
     assert "dl=1" in mirrors[0] and "raw=" not in mirrors[0]
     assert any("raw=1" in m for m in mirrors)
     assert any("dl.dropboxusercontent.com" in m for m in mirrors)
-    assert all("st=" not in m for m in mirrors)
+    assert all("rlkey=secretkey" in m for m in mirrors)  # rlkey preserved
+    picked_st = worker._dropbox_mirrors(PICKER_FILE + "&st=xyz")
+    assert all("st=xyz" in m for m in picked_st)  # st preserved
 
 
 def test_application_binary_is_video():
@@ -48,8 +50,10 @@ def test_resolve_folder_uses_selected_picker_file(monkeypatch):
         {"name": "clip.mp4", "path": "/EPISODE 2/clip.mp4", "size": 3, "url": PICKER_FILE},
     ]
     monkeypatch.setattr(worker, "list_dropbox_videos", lambda url: videos)
-    assert worker.resolve_dropbox(FOLDER, {"source_name": "/EPISODE 2/clip.mp4"}) == PICKER_FILE
-    assert worker.resolve_dropbox(FOLDER, {}) == videos[0]["url"]  # first by path, never folder
+    out = worker.resolve_dropbox(FOLDER, {"source_name": "/EPISODE 2/clip.mp4"})
+    assert out.startswith(PICKER_FILE) and "st=xyz" in out  # st merged from folder
+    first = worker.resolve_dropbox(FOLDER, {})
+    assert first.startswith(videos[0]["url"]) and "st=xyz" in first  # first by path, never folder
     assert worker.resolve_dropbox(PICKER_FILE, {}) == PICKER_FILE
 
 
@@ -70,3 +74,18 @@ def test_redact_secrets():
                          "AQ.abcdefghijklmnop rlkey=secretkey ::add-mask::tok123")
     assert "palitan" not in out and "AQ." not in out
     assert "secretkey" not in out and "tok123" not in out and "1.2.3.4" not in out
+
+
+def test_resolve_recovers_rlkey_st_from_folder_option(monkeypatch):
+    # UI/job dropped rlkey from the folder URL; source_folder still has it.
+    seen = {}
+    def fake_list(url):
+        seen["url"] = url
+        return [{"name": "a.mp4", "path": "/a.mp4", "size": 5,
+                 "url": "https://www.dropbox.com/scl/fo/k/h/a.mp4"}]  # href dropped params
+    monkeypatch.setattr(worker, "list_dropbox_videos", fake_list)
+    out = worker.resolve_dropbox(
+        "https://www.dropbox.com/scl/fo/abc123/hash456?e=1&dl=0",
+        {"source_folder": FOLDER})
+    assert "rlkey=secretkey" in seen["url"] and "st=xyz" in seen["url"]
+    assert "rlkey=secretkey" in out and "st=xyz" in out

@@ -626,6 +626,15 @@ def _with_query(url: str, **updates) -> str:
     return urllib.parse.urlunparse(parts._replace(query=urllib.parse.urlencode(query, doseq=True)))
 
 
+def _merge_share_params(url: str, donor: str) -> str:
+    """Copy rlkey/st from a Dropbox folder share into a picker file URL
+    when the listing href dropped them (rlkey is required, st must survive)."""
+    have = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    give = urllib.parse.parse_qs(urllib.parse.urlparse(donor or "").query)
+    updates = {k: give[k][0] for k in ("rlkey", "st") if give.get(k) and not have.get(k)}
+    return _with_query(url, **updates) if updates else url
+
+
 def classify_source(raw: str) -> dict:
     """Classify + normalize a source link for the worker.
 
@@ -682,6 +691,13 @@ def classify_source(raw: str) -> dict:
             return set_provider("dropbox", "file", "Dropbox file", _with_query(url, dl="1", raw=None))
         if re.search(r"/scl/fo/", path) or "/sh/" in path:
             # A folder share: dl=1 would be the WHOLE folder as one zip.
+            # rlkey is required to list it; an address-bar copy often drops
+            # it, so fail here with a clear message, before any credit/job.
+            if "/scl/fo/" in path and not urllib.parse.parse_qs(parts.query).get("rlkey"):
+                raise SourceError(
+                    "That Dropbox folder link is incomplete. Copy the full Share "
+                    "link (including ?rlkey=…) or paste a link to one video file "
+                    "inside it.", code="dropbox_incomplete")
             return set_provider("dropbox", "folder", "Dropbox folder", is_folder=True)
         return set_provider("dropbox", "file", "Dropbox file", _with_query(url, dl="1", raw=None))
     if host == "frame.io" or host.endswith(".frame.io"):
@@ -828,8 +844,9 @@ def list_dropbox_folder(url: str, max_depth: int = 3, max_entries: int = 300) ->
                 if child and depth < max_depth:
                     walk(child.group(1), "/" + child_path.strip("/"), depth + 1)
             elif Path(name).suffix.lower() in VIDEO_EXTENSIONS:
-                videos.append(_video_entry(name, _with_query(href, dl=None, raw="1"),
-                                           raw.get("bytes"), child_path))
+                videos.append(_video_entry(
+                    name, _with_query(_merge_share_params(href, url), dl=None, raw="1"),
+                    raw.get("bytes"), child_path))
 
     walk(root_hash, "", 0)
     videos.sort(key=lambda v: v["path"].lower())
@@ -897,16 +914,23 @@ def inspect_source(raw: str) -> dict:
 _OPTION_KEYS = {
     "auto-clip": ("purpose", "clips", "length", "quality", "language", "ratio", "fit",
                   "captions", "caption_style", "caption_color", "prompt",
-                  "source_name", "source_folder", "source_provider"),
+                  "source_name", "source_folder", "source_provider", "selected_source"),
     "studio-link": ("format", "duration", "camera", "captions", "voice", "prompt"),
     "auto-edit": ("style", "ratio", "length", "captions", "music", "prompt",
-                  "source_name", "source_folder", "source_provider"),
+                  "source_name", "source_folder", "source_provider", "selected_source"),
 }
 
 
 def clean_options(tool: str, raw: dict | None) -> dict:
     raw = raw or {}
-    return {k: _clean(raw.get(k), 300) for k in _OPTION_KEYS.get(tool, ()) if _clean(raw.get(k), 300)}
+    out = {}
+    for k in _OPTION_KEYS.get(tool, ()):
+        # Source URLs carry rlkey/st; never truncate them at 300 chars.
+        limit = 1000 if k in {"source_folder", "selected_source"} else 300
+        value = _clean(raw.get(k), limit)
+        if value:
+            out[k] = value
+    return out
 
 
 def _ban_keys(device_hash: str = "", cookie_hash: str = "", ip: str = "") -> list[tuple[str, str, str]]:
@@ -1059,6 +1083,13 @@ def reserve_job(email: str, tool: str, input_text: str, ip: str = "", device_has
     source = None
     if tool in {"auto-clip", "auto-edit"}:
         source = classify_source(input_text)  # SourceError -> clear JSON, no credit used
+        if source["is_folder"] and (options or {}).get("selected_source"):
+            # UI sent folder + picker choice: queue the chosen file, with
+            # rlkey/st merged from the folder share if the picker dropped them.
+            picked = _merge_share_params(str(options["selected_source"]), input_text)
+            picked_source = classify_source(picked)
+            if not picked_source["is_folder"]:
+                source, input_text = picked_source, picked
         if source["is_folder"]:
             inspected = inspect_source(input_text)
             raise SourceError(inspected["message"], status=422, code="needs_selection",
@@ -1383,7 +1414,7 @@ def _dropbox_mirrors(url: str) -> list[str]:
                         ("dl.dropboxusercontent.com", {"dl": "1", "raw": None}),
                         ("dl.dropboxusercontent.com", {"raw": "1", "dl": None})):
         cand = _with_query(urllib.parse.urlunparse(parts._replace(netloc=host)),
-                           st=None, e=None, **extra)
+                           e=None, **extra)  # rlkey/st preserved
         if cand not in out:
             out.append(cand)
     return out
@@ -2729,7 +2760,8 @@ async def api_use(request):
             return _json_error("Use the same device you first signed in with.", 403, "device")
         options = {k: str(form.get(k, "")) for k in _OPTION_KEYS.get(tool, ())}
         if selected:
-            options["source_folder"] = str(form.get("input", "")).strip()[:500]
+            options["source_folder"] = str(form.get("input", "")).strip()[:1000]
+            options["selected_source"] = selected[:1000]
             options["source_name"] = str(form.get("selected_name", "")).strip()[:300]
         drive_link = str(form.get("drive_link", "")).strip()
         if drive_link and not valid_drive_link(drive_link):

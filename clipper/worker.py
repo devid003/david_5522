@@ -296,7 +296,7 @@ def _dropbox_mirrors(url):
     for host, extra in ((u.netloc, {"dl": "1"}), (u.netloc, {"raw": "1"}),
                         ("dl.dropboxusercontent.com", {"dl": "1"}),
                         ("dl.dropboxusercontent.com", {"raw": "1"})):
-        qq = {k: v for k, v in q.items() if k not in ("dl", "raw", "st", "e")}
+        qq = {k: v for k, v in q.items() if k not in ("dl", "raw", "e")}  # rlkey/st preserved
         qq.update({k: [v] for k, v in extra.items()})
         cand = urllib.parse.urlunparse(u._replace(netloc=host, query=urllib.parse.urlencode(qq, doseq=True)))
         if cand not in out:
@@ -337,6 +337,18 @@ def _dropbox_listing_curl(folder_url, link_key, secure_hash, rlkey, sub_path):
         return data.get("entries") or []
 
 
+def _merge_share_params(url, donor):
+    """Copy rlkey/st from a folder share into a picker file URL if dropped."""
+    u = urllib.parse.urlparse(url)
+    have = urllib.parse.parse_qs(u.query)
+    give = urllib.parse.parse_qs(urllib.parse.urlparse(donor or "").query)
+    q = dict(have)
+    for k in ("rlkey", "st"):
+        if give.get(k) and not have.get(k):
+            q[k] = give[k]
+    return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(q, doseq=True)))
+
+
 def list_dropbox_videos(folder_url, max_depth=3):
     """Videos inside a public Dropbox folder share (recursive, no zip)."""
     m = re.search(r"/scl/fo/([^/]+)/([^/?]+)", folder_url)
@@ -372,7 +384,8 @@ def list_dropbox_videos(folder_url, max_depth=3):
                     walk(child.group(1), "/" + child_path.strip("/"), depth + 1)
             elif name.lower().endswith(VIDEO_EXTS):
                 videos.append({"name": name, "path": child_path,
-                               "size": raw.get("bytes"), "url": href})
+                               "size": raw.get("bytes"),
+                               "url": _merge_share_params(href, folder_url)})
 
     walk(root_hash, "", 0)
     videos.sort(key=lambda v: v["path"].lower())
@@ -387,10 +400,12 @@ def resolve_dropbox(url, opts=None):
     URL is always ONE file; a folder is never handed to yt-dlp or dl=1-zipped."""
     opts = opts or {}
     selected = str(opts.get("selected_source") or opts.get("source_url") or "").strip()
+    folder = str(opts.get("source_folder") or "").strip()
     if selected and _is_dropbox(selected) and not _is_dropbox_folder(selected):
-        return selected
+        return _merge_share_params(selected, folder or url)
     if not _is_dropbox_folder(url):
-        return url
+        return _merge_share_params(url, folder)
+    url = _merge_share_params(url, folder)  # recover rlkey/st if UI dropped them
     videos = list_dropbox_videos(url)
     want = str(opts.get("source_name") or opts.get("source_path") or "").strip().lower()
     chosen = None
@@ -399,7 +414,7 @@ def resolve_dropbox(url, opts=None):
                        or v["name"].lower() == want), None)
     chosen = chosen or videos[0]
     print(f"Dropbox folder: {len(videos)} videos, using {chosen['path']}")
-    return chosen["url"]
+    return _merge_share_params(chosen["url"], url)
 
 def _fix_link(url):
     """Share links that hide the real file behind a page: point them at the file itself."""

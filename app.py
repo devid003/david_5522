@@ -9865,8 +9865,19 @@ async def _member_autoclip_start(request):
         return JSONResponse({"ok": False, "message": "Upload your voice-over (max 1:30)."})
     if opts.get("voice") == "kokoro":
         has_file, link = False, "script:"
+    if not has_file and link != "script:":
+        _m = re.search(r"https?://[^\s<>\"']+", link)  # link + notes pasted together
+        if _m:
+            link = _m.group(0).rstrip(").,;!?]")  # query (rlkey/st) preserved whole
     if not has_file and not re.match(r"^(https?://\S+|script:)$", link):
         return JSONResponse({"ok": False, "message": "Upload a video or paste a YouTube / TikTok link."})
+    if not has_file and "dropbox.com" in link.lower() and "/scl/fo/" in link.lower():
+        _q = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+        _path = urllib.parse.urlparse(link).path.lower()
+        if not _q.get("rlkey") and not _path.endswith((".mp4", ".mov", ".webm", ".mkv", ".m4v")):
+            # Address-bar copies drop rlkey; fail now, before credits/job.
+            return JSONResponse({"ok": False, "message": "That Dropbox folder link is incomplete. "
+                                 "Copy the full Share link (including ?rlkey=...) or paste one video file link."})
     if user != await run(_owner_member):
         lim = int(await run(db.get_setting, "video_per_member", "1") or 1)
         if await run(autoclipper.active_count, user) >= lim:
@@ -9885,7 +9896,7 @@ async def _member_autoclip_start(request):
         opts["credits_pool"] = cpool
     try:
         jid = await run(autoclipper.create_job, user, uid, "upload" if has_file else ("script" if link == "script:" else "link"),
-                        "" if has_file else link[:500], fname, opts)
+                        "" if has_file else link[:1000], fname, opts)
     except Exception as e:  # noqa: BLE001
         if opts.get("credits"):
             await run(credits.refund, user, opts.get("credits_pool", "sv"))

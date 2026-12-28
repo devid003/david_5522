@@ -479,3 +479,35 @@ def test_dropbox_selected_file_stored_dl1_and_mirror_fallback():
         assert out.exists() and len(tried) == 3
     finally:
         pt._download_direct, pt._download_with_ytdlp = orig_direct, orig_ytdlp
+
+
+def test_dropbox_rlkey_st_preserved_and_incomplete_folder_rejected():
+    folder = ("https://www.dropbox.com/scl/fo/abc123/hash456"
+              "?rlkey=xyz&st=tok&e=1&dl=0")
+    # address-bar copy without rlkey: clear error at classify, before queue
+    try:
+        pt.classify_source("https://www.dropbox.com/scl/fo/abc123/hash456?e=1&dl=0")
+        raise AssertionError("incomplete folder must be rejected")
+    except pt.SourceError as exc:
+        assert exc.code == "dropbox_incomplete"
+    # picker href that dropped rlkey/st gets them merged from the folder
+    merged = pt._merge_share_params(
+        "https://www.dropbox.com/scl/fo/abc123/hash456/EP1/clip.mp4?raw=1", folder)
+    assert "rlkey=xyz" in merged and "st=tok" in merged
+    # mirrors keep rlkey/st
+    mirrors = pt._dropbox_mirrors(merged)
+    assert all("rlkey=xyz" in m and "st=tok" in m for m in mirrors)
+    # long source URLs are not truncated at 300 chars in options
+    long_url = folder + "&pad=" + "x" * 400
+    cleaned = pt.clean_options("auto-clip", {"source_folder": long_url,
+                                             "selected_source": merged})
+    assert cleaned["source_folder"] == long_url
+    assert cleaned["selected_source"] == merged
+    # folder + selected_source queues the picked file (dl=1, params intact)
+    picked = "https://www.dropbox.com/scl/fo/abc123/hash456/EP1/clip.mp4?raw=1"
+    ok, _, job = pt.reserve_job("owner@gmail.com", "auto-clip", folder,
+                                options={"selected_source": picked,
+                                         "source_folder": folder})
+    assert ok and "clip.mp4" in job["input"] and "dl=1" in job["input"]
+    assert "rlkey=xyz" in job["input"] and "st=tok" in job["input"]
+    assert job["options"]["selected_source"] == picked
