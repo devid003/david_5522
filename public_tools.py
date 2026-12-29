@@ -2296,6 +2296,10 @@ async def ads_txt(request):
     return PlainTextResponse(f"google.com, {pub.replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")
 
 
+async def discord_well_known(request):
+    return PlainTextResponse((_env("DISCORD_VERIFICATION") or _env("DISCORD_WELL_KNOWN") or "dh=devinity") + "\n")
+
+
 async def robots_txt(request):
     base = (_env("PUBLIC_URL") or "https://davedevid.duckdns.org").rstrip("/")
     return PlainTextResponse(f"User-agent: *\nAllow: /tools\nAllow: /guides\nAllow: /about\nAllow: /contact\nAllow: /privacy\nAllow: /terms\nDisallow: /tools/admin\nDisallow: /tools/api/\nDisallow: /tools/download/\nSitemap: {base}/sitemap.xml\n")
@@ -3088,5 +3092,6 @@ def routes() -> list[Route]:
         Route("/terms", terms_page),
         Route("/ads.txt", ads_txt),
         Route("/robots.txt", robots_txt),
+        Route("/.well-known/discord", discord_well_known),
         Route("/sitemap.xml", sitemap_xml),
     ]

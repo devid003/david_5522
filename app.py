@@ -352,7 +352,7 @@ class MaintenanceGate(BaseHTTPMiddleware):
         def _admin_path(p: str) -> bool:
             return any(p == a or (a != "/" and p.startswith(a + "/")) for a in admin_paths)
 
-        public_info = path in {"/about", "/contact", "/guides", "/privacy", "/terms", "/ads.txt", "/robots.txt", "/sitemap.xml"} or path.startswith("/guides/") or (request.method == "GET" and (path == "/tools" or path.startswith("/tools/")))
+        public_info = path in {"/about", "/contact", "/guides", "/privacy", "/terms", "/ads.txt", "/robots.txt", "/sitemap.xml", "/.well-known/discord"} or path.startswith("/guides/") or (request.method == "GET" and (path == "/tools" or path.startswith("/tools/")))
         if maintenance_on and not public_info and not _admin_path(path) and not path.startswith(("/static/", "/a/")):
             if not _wants_html(request):
                 return JSONResponse({"ok": False, "message": "The website is under maintenance. Please try again later."}, status_code=503)
@@ -3134,7 +3134,7 @@ async def android_logcat_page(request):
 ADMIN_PATH = os.getenv("ADMIN_PATH", "").strip().strip("/")
 ADMIN_HOSTS = {h.strip().lower() for h in os.getenv("ADMIN_HOSTS", "").split(",") if h.strip()}
 SITE_NAME = os.getenv("SITE_NAME", "Devinity")
-_PUBLIC = ("/privacy", "/terms", "/tools", "/about", "/contact", "/guides", "/ads.txt", "/robots.txt", "/sitemap.xml", "/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
+_PUBLIC = ("/privacy", "/terms", "/tools", "/about", "/contact", "/guides", "/ads.txt", "/robots.txt", "/sitemap.xml", "/.well-known/discord", "/gateway/", "/a/", "/api/rawclips/", "/bridge/", "/bot/status.png", "/status", "/health", "/api/public/", "/api/android-logcat", "/static/", "/manifest", "/join", "/members/", "/watch", "/voiceover", "/video-studio", "/image-studio", "/prompt-creator", "/ip-locator")
 _PLAIN_CSS = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f131a;color:#e6e9ef;"
               "font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
               ".c{text-align:center;padding:24px;max-width:420px}h1{font-size:28px;margin:0 0 8px}p{color:#9aa3b2;margin:0}")
