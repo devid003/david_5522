@@ -21,7 +21,7 @@ BLOCK_AFTER, BLOCK, BLOCK_MAX = 150, 120, 1800                # each new block o
 ATTACK_RPS, ATTACK_WINDOW, ATTACK_HOLD = 60, 10, 300
 MAX_ADDR = 20000
 CHEAP = ("/static/", "/bridge/", "/bot/")                       # small files and the site's own servers
-OPEN = CHEAP + ("/health", "/api/", "/oauth", "/auth/")         # never asked for the cookie page
+OPEN = CHEAP + ("/health", "/api/", "/oauth", "/auth/", "/ads.txt", "/robots.txt", "/sitemap.xml", "/.well-known/", "/tools", "/guides", "/about", "/contact", "/privacy", "/terms")         # never asked for the cookie page
 MAIN = None                                                   # the shield in front of the real website (not a self-test)
 STATS = {"blocked": 0, "seen": 0, "attack_until": 0.0, "last_attack": 0.0, "force": False}         # force: the owner's switch
 
