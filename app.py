@@ -3302,8 +3302,9 @@ class AdminPath:
             scope = dict(scope, path=inner, raw_path=inner.encode(), via_admin_path=True)
             return await self.app(scope, receive, self._rewriter(send, pre.encode()))
         if path == "/":
-            html = await _render_landing()
-            return await self._send(send, 200, html.encode())
+            await send({"type": "http.response.start", "status": 302, "headers": [(b"location", b"/members/login"), (b"cache-control", b"no-store"), (b"content-length", b"0")]})
+            await send({"type": "http.response.body", "body": b""})
+            return
 
         # Keep ordinary declared website endpoints reachable on the canonical
         # domain too. Previously AdminPath returned a blanket 404 for every
