@@ -2297,7 +2297,7 @@ async def ads_txt(request):
 
 
 async def discord_well_known(request):
-    return PlainTextResponse((_env("DISCORD_VERIFICATION") or _env("DISCORD_WELL_KNOWN") or "dh=devinity") + "\n")
+    return PlainTextResponse((_env("DISCORD_VERIFICATION") or _env("DISCORD_WELL_KNOWN") or "dh=6113edfef5d1feab5b3a75cab33d2474ca66420d") + "\n")
 
 
 async def robots_txt(request):
