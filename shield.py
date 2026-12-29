@@ -121,7 +121,7 @@ class Shield:
         if not self._allowed(ip, path, now, scope.get("method", "GET")):
             st["blocked"] += 1
             return await self._say(send, 429, "Too many requests. Wait a minute and try again.", retry=60)
-        if path.startswith(OPEN) or self._known(scope, ip, now):
+        if path == "/" or path.startswith(OPEN) or self._known(scope, ip, now):
             return await self.app(scope, receive, send)
         w = int(now // ATTACK_WINDOW)
         if w != self.win:
