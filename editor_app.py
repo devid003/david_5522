@@ -909,8 +909,7 @@ def live_clips() -> dict:
         with db.Session() as s:
             free = [[i, k] for i, k in s.execute(select(EdClip.id, EdClip.kind).where(EdClip.taken_by == 0).order_by(EdClip.id.desc()).limit(3000))]
             # taken_at > created_at: clips the owner gave to one person were never on the list, so they stay private
-            posted_ids = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.clip_id > 0))}
-            took = [{"id": i, "title": t or "Raw clip", "by": n, "status": "POSTED" if i in posted_ids else "PENDING", "mins": max(0, int((db.utcnow() - at).total_seconds() // 60))} for i, t, n, at in s.execute(
+            took = [{"id": i, "title": t or "Raw clip", "by": n, "mins": max(0, int((db.utcnow() - at).total_seconds() // 60))} for i, t, n, at in s.execute(
                 select(EdClip.id, EdClip.title, Editor.username, EdClip.taken_at).join(Editor, Editor.id == EdClip.taken_by)
                 .where(EdClip.taken_at > EdClip.created_at, EdClip.taken_at > db.utcnow() - dt.timedelta(hours=cfg()["hours"] or 24)).order_by(EdClip.taken_at.desc()).limit(40))]
         _LIVE.update(at=time.monotonic(), v={"free": free, "took": took})
@@ -2578,17 +2577,9 @@ async def clips_page(request: Request, u, f):
         hours = cfg()["hours"]
         with db.Session() as s:
             row = lambda c: {"left": "" if u.owner_poster else left(c.taken_at, hours) if c.taken_by else "", "file": f"{B}/clips/{c.id}/download" if playable(c.url) or c.file else "", "play": f"{B}/clips/{c.id}/watch" if playable(c.url) or c.file else "", "plats": " · ".join(PLATFORMS[x] for x in (c.plats or "").split(",") if x in PLATFORMS), "theme": bool(c.theme), "hd": hd_of(c.hd), "caps": captions(c), "pairs": [(x["plat"], x["text"]) for x in captions(c)], "tags": c.tags, "named": bool(c.title), "id": c.id, "title": c.title or "Raw clip", "thumb": thumb_src(c), "note": c.note, "kind": c.kind, "camp": c.camp, "at": c.created_at}  # noqa: E731
-            subs = {}
-            for q in s.scalars(select(EdPost).where(EdPost.user_id == u.id, EdPost.clip_id > 0).order_by(EdPost.id)):
-                subs[q.clip_id] = q          # latest submission wins
-            mine = []
-            for c in s.scalars(select(EdClip).where(EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60)):
-                q = subs.get(c.id)
-                mine.append(dict(row(c), posted=bool(q), status=q.status if q else "pending",
-                                 status_label="POSTED" if q else "PENDING",
-                                 status_note=("Approved" if q.status == "approved" else "Rejected — check My posts" if q.status == "rejected" else "Waiting for owner approval") if q else "Taken — post it, then send the link",
-                                 post_url=q.url if q else "", post_plat=PLATFORMS.get(q.platform, "") if q else "",
-                                 post_views=q.views if q else 0))
+            used = {i for (i,) in s.execute(select(EdPost.clip_id).where(EdPost.user_id == u.id))}
+            mine = [dict(row(c), posted=c.id in used) for c in s.scalars(select(EdClip).where(
+                EdClip.taken_by == u.id).order_by(EdClip.taken_at.desc()).limit(60))]
             q = select(EdClip).where(EdClip.taken_by == 0)
             if pick:
                 q = q.where(EdClip.kind == ("" if pick == "other" else pick))

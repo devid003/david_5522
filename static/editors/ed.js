@@ -15,7 +15,7 @@ if(document.body.hasAttribute('data-wait')){var touched=0;document.addEventListe
 (function(){var box=document.querySelector('[data-live]');if(!box)return;var pick=box.dataset.pick,known=null,busy=0,list=document.getElementById('took'),fresh=document.getElementById('fresh'),seen=null;
  function el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e}
  function ago(m){return m<1?'just now':m<60?m+' min ago':Math.floor(m/60)+' h ago'}
- function draw(took){if(!took.length)return;list.textContent='';took.slice(0,12).forEach(function(t){var l=el('li',null,seen&&!seen[t.id+t.by]?'hot':''),s=el('span','taken by ','soft');s.append(el('em',t.by),', '+ago(t.mins));l.append(el('b',t.title),el('span',t.status||'PENDING','tag status-'+(t.status||'PENDING').toLowerCase()),s);list.append(l)});seen={};took.forEach(function(t){seen[t.id+t.by]=1})}
+ function draw(took){if(!took.length)return;list.textContent='';took.slice(0,12).forEach(function(t){var l=el('li',null,seen&&!seen[t.id+t.by]?'hot':''),s=el('span','taken by ','soft');s.append(el('em',t.by),', '+ago(t.mins));l.append(el('b',t.title),s);list.append(l)});seen={};took.forEach(function(t){seen[t.id+t.by]=1})}
  function leave(c,by){if(c.dataset.gone)return;c.dataset.gone=1;c.querySelectorAll('button').forEach(function(b){b.disabled=true});
   if(by){var o=el('div','Clip taken by','over');o.append(el('b',by));c.append(o)}setTimeout(function(){c.classList.add('bye');setTimeout(function(){c.remove()},420)},by?3000:0)}
  function look(){if(busy||document.hidden)return;busy=1;fetch(box.dataset.live,{headers:{Accept:'application/json'}}).then(function(r){if(!r.ok||r.redirected)throw 0;return r.json()}).then(function(d){
